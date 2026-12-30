@@ -10,7 +10,7 @@ from std.ffi import c_int
 from numkong.devices import Allocator, CPUStream, Stream, Vector, _require_packed
 from numkong.library import KernelName
 from numkong.types import (
-    Capabilities,
+    Capability,
     Error,
     Input,
     MatrixView,
@@ -19,7 +19,7 @@ from numkong.types import (
     Size,
     StreamHandle,
     Workspace,
-    widened,
+    widened_output,
     _check,
     _input,
     _output,
@@ -28,18 +28,18 @@ from numkong.types import (
     _slot,
 )
 
-comptime MaxSimPackSizeKernel = def(Size, Size, Pointer[Workspace, MutAnyOrigin], Capabilities) thin abi("C") -> c_int
+comptime MaxSimPackSizeKernel = def(Size, Size, Pointer[Workspace, MutAnyOrigin], Capability) thin abi("C") -> c_int
 """The vectors, their depth, and the size of their pack as its device part."""
 
 comptime MaxSimPackedShapeKernel = def(
-    Input, Pointer[Size, MutAnyOrigin], Pointer[Size, MutAnyOrigin], Capabilities, StreamHandle
+    Input, Pointer[Size, MutAnyOrigin], Pointer[Size, MutAnyOrigin], Capability, StreamHandle
 ) thin abi("C") -> c_int
 """A pack, its vectors, and their depth."""
 
-comptime MaxSimPackKernel = def(Input, Size, Size, Size, Output, Capabilities, StreamHandle) thin abi("C") -> c_int
+comptime MaxSimPackKernel = def(Input, Size, Size, Size, Output, Capability, StreamHandle) thin abi("C") -> c_int
 """The vectors, their count, depth and stride, and the pack."""
 
-comptime MaxSimPackedKernel = def(Input, Input, Output, Capabilities, StreamHandle) thin abi("C") -> c_int
+comptime MaxSimPackedKernel = def(Input, Input, Output, Capability, StreamHandle) thin abi("C") -> c_int
 """The packed query, the packed document, and where the score lands."""
 
 comptime MAXSIM_PACK_SIZE_KERNELS: List[KernelName] = [
@@ -82,12 +82,62 @@ struct MaxSimPackedMatrix[kind: ScalarKind, A: Allocator](Movable):
     var _storage: Vector[DType.uint8, Self.A]
 
     def __init__(out self, var allocator: Self.A):
-        """A pack `maxsim_pack` fills.
+        """A pack `assign` fills.
 
         Args:
             allocator: Where its bytes live.
         """
         self._storage = Vector[DType.uint8](allocator^)
+
+    def __init__[
+        stored: ScalarKind, //
+    ](out self, vectors: MatrixView[stored, _], var allocator: Self.A, stream: Stream[Self.A.vendor]) raises Error:
+        """A pack of the vectors of a query or a document. Calls `nk_maxsim_pack_*_best`.
+
+        Parameters:
+            stored: The kind of the vectors, inferred.
+
+        Args:
+            vectors: One vector per row, not needed once the stream is done.
+            allocator: Where its bytes live.
+            stream: Where the pack will be used.
+        """
+        self = Self(allocator^)
+        self.assign(vectors, stream)
+
+    def assign[
+        stored: ScalarKind, //
+    ](mut self, vectors: MatrixView[stored, _], stream: Stream[Self.A.vendor]) raises Error:
+        """Packs the vectors of a query or a document, resizing the pack to fit. Calls `nk_maxsim_pack_*_best`.
+
+        Parameters:
+            stored: The kind of the vectors, inferred.
+
+        Args:
+            vectors: One vector per row, not needed once the stream is done.
+            stream: Where the pack will be used.
+        """
+        comptime assert stored == Self.kind, "the vectors and the pack hold different kinds"
+        self._storage.resize_uninitialized(maxsim_pack_size[Self.kind](vectors.rows, vectors.columns, stream))
+        try:
+            _require_packed(self._storage, stream, "nk_maxsim_pack")
+            _check(
+                stream.library()
+                .symbols()
+                .maxsim_pack.kernel[Self.kind]()(
+                    vectors._address(),
+                    vectors.rows,
+                    vectors.columns,
+                    vectors.stride_bytes,
+                    _output(self._storage.device_span()),
+                    stream.capabilities(),
+                    stream.handle(),
+                ),
+                "nk_maxsim_pack",
+            )
+        except error:
+            self._storage.resize_uninitialized(0)
+            raise error
 
 
 @fieldwise_init
@@ -141,7 +191,7 @@ def maxsim_packed_shape[
         The shape.
 
     Raises:
-        `UNEXPECTED_DIMENSIONS` before the first `maxsim_pack`.
+        `UNEXPECTED_DIMENSIONS` before the first `assign`.
         `MISSING_KERNEL` for a pack made for other capabilities.
     """
     _require_packed(packed._storage, stream, "nk_maxsim_packed_shape")
@@ -162,51 +212,13 @@ def maxsim_packed_shape[
     return MaxSimPackedShape(Int(vectors), Int(depth))
 
 
-def maxsim_pack[
-    stored: ScalarKind, kind: ScalarKind, A: Allocator, //
-](vectors: MatrixView[stored, _], mut packed: MaxSimPackedMatrix[kind, A], stream: Stream[A.vendor]) raises Error:
-    """Packs the vectors of a query or a document. Calls `nk_maxsim_pack_*_best`.
-
-    Parameters:
-        stored: The kind of the vectors, inferred.
-        kind: The kind of the pack, inferred.
-        A: Where the pack lives, inferred.
-
-    Args:
-        vectors: One vector per row, not needed once the stream is done.
-        packed: The pack, resized to fit.
-        stream: Where the pack will be used.
-    """
-    comptime assert stored == kind, "the vectors and the pack hold different kinds"
-    packed._storage.resize_uninitialized(maxsim_pack_size[kind](vectors.rows, vectors.columns, stream))
-    try:
-        _require_packed(packed._storage, stream, "nk_maxsim_pack")
-        _check(
-            stream.library()
-            .symbols()
-            .maxsim_pack.kernel[kind]()(
-                vectors._address(),
-                vectors.rows,
-                vectors.columns,
-                vectors.stride_bytes,
-                _output(packed._storage.device_span()),
-                stream.capabilities(),
-                stream.handle(),
-            ),
-            "nk_maxsim_pack",
-        )
-    except error:
-        packed._storage.resize_uninitialized(0)
-        raise error
-
-
-def maxsim[
+def maxsim_packed[
     kind: ScalarKind, QueryAllocator: Allocator, DocumentAllocator: Allocator, //
 ](
     query: MaxSimPackedMatrix[kind, QueryAllocator],
     document: MaxSimPackedMatrix[kind, DocumentAllocator],
     stream: CPUStream,
-) raises Error -> Scalar[widened(kind)]:
+) raises Error -> Scalar[widened_output(kind)]:
     """Adds up the angular distance from every query vector to its nearest document vector. Calls
     `nk_maxsim_packed_*_best`.
 
@@ -228,11 +240,11 @@ def maxsim[
         `MISSING_KERNEL` for a pack made for other capabilities.
     """
     comptime assert (
-        QueryAllocator.vendor == Capabilities.CPUS and DocumentAllocator.vendor == Capabilities.CPUS
+        QueryAllocator.vendor == Capability.CPUS and DocumentAllocator.vendor == Capability.CPUS
     ), "only the CPU compares token by token"
     _require_packed(query._storage, stream, "nk_maxsim_packed")
     _require_packed(document._storage, stream, "nk_maxsim_packed")
-    var result = Scalar[widened(kind)](0)
+    var result = Scalar[widened_output(kind)](0)
     _check(
         stream.library()
         .symbols()

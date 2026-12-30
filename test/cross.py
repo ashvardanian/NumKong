@@ -154,7 +154,7 @@ def test_sqeuclidean_broadcasts_batches_strides_and_out_dtypes(
     a_matrix, _ = make_random((10, ndim), dtype, np_rng)
     b_matrix, _ = make_random((10, ndim), dtype, np_rng)
     expected_distances = np.array([spd.sqeuclidean(a_matrix[i], b_matrix[i]) for i in range(10)]).astype(np.float32)
-    simd_distances = np.array(nk.sqeuclidean(a_matrix, b_matrix, out_dtype="float32", capabilities=capabilities))
+    simd_distances = np.array(nk.sqeuclidean(a_matrix, b_matrix, out_dtype="f32", capabilities=capabilities))
     assert_allclose(simd_distances, expected_distances, atol=NUMKONG_ATOL, rtol=NUMKONG_RTOL)
     assert simd_distances.dtype == expected_distances.dtype
 
@@ -252,7 +252,7 @@ def test_hammings_symmetric_matches_pairwise_hamming(capabilities, np_rng: np.ra
     bits = np_rng.integers(2, size=(count, bit_depth)).astype(np.uint8)
     packed = np.packbits(bits, axis=1, bitorder="little")
 
-    result = np.asarray(nk.hammings_symmetric(packed, dtype="uint1", capabilities=capabilities))
+    result = np.asarray(nk.hammings_symmetric(packed, dtype="u1", capabilities=capabilities))
 
     mask = np.triu(np.ones((count, count), dtype=bool))
     expected = np.zeros((count, count), dtype=np.float64)
@@ -287,7 +287,7 @@ def test_hammings_symmetric_matches_pairwise_hamming(capabilities, np_rng: np.ra
 def test_dots_packed_matches_the_precise_matmul(
     stats, rows: int, columns: int, depth: int, dtype: str, np_rng: np.random.Generator
 ):
-    """Test dots_pack + dots_packed against high-precision matmul."""
+    """Test DotsPackedMatrix + dots_packed against high-precision matmul."""
 
     depth = round_up_to(depth, PACKING_GRANULARITY.get(dtype, 1))
     _, _, precise_kernel = KERNELS_CROSS["dots_packed"]
@@ -299,7 +299,7 @@ def test_dots_packed_matches_the_precise_matmul(
     a_tensor, b_tensor = make_nk(a_raw, dtype), make_nk(b_raw, dtype)
     assert a_tensor.shape == (rows, depth)
     assert b_tensor.shape == (columns, depth)
-    b_packed = nk.dots_pack(b_tensor, dtype=dtype)
+    b_packed = nk.DotsPackedMatrix(b_tensor, dtype=dtype)
     assert b_packed.shape == (columns, depth)
     result_ns, result = timed_call(nk.dots_packed, a_tensor, b_packed)
     result = np.asarray(result)
@@ -349,7 +349,7 @@ def test_dots_packed_gradients_match_the_float64_reference(dtype, rows, columns,
     a_raw, a_base = make_random((rows, depth), dtype, np_rng)
     b_raw, b_base = make_random((columns, depth), dtype, np_rng)
     c_gradient = np_rng.standard_normal((rows, columns)).astype(np.float32)
-    b_transposed = nk.dots_pack(make_nk(b_raw, dtype), transposed=True)
+    b_transposed = nk.DotsPackedMatrix.transposed(make_nk(b_raw, dtype))
     assert b_transposed.shape == (depth, columns)
 
     fused = np.full((max(rows, columns), 2 * depth + 3), np.nan, dtype=np.float32)
@@ -374,7 +374,7 @@ def test_dots_packed_gradients_match_the_float64_reference(dtype, rows, columns,
                 b_gradient=fused[:columns, depth - 1 : 2 * depth - 1],
             )
     # dA multiplies c_gradient narrowed into the dtype of a, so the reference narrows it too
-    c_narrowed = np.asarray(nk.Tensor(c_gradient).astype(dtype).astype("float32"), dtype=np.float64)
+    c_narrowed = np.asarray(nk.Tensor(c_gradient).cast(dtype).cast("f32"), dtype=np.float64)
     assert_allclose(fused[:rows, :depth], c_narrowed @ np.asarray(b_base, dtype=np.float64), atol=1e-3, rtol=1e-4)
 
     # Every dB value sums its rows in order in float32, so any thread count stays in the same bound
@@ -394,13 +394,13 @@ def test_gpu_dots_score_alike_on_a_caller_workspace_and_their_own(np_rng: np.ran
     a = nk.Tensor(np_rng.standard_normal((rows, depth)))
     b = nk.Tensor(np_rng.standard_normal((columns, depth)))
     a_gpu = a.copy(capabilities=GPU)
-    storage = nk.zeros((nk.DotsPackedMatrix.pack_size(columns, depth, "float64", capabilities=GPU),), dtype="uint8")
-    packed = nk.dots_pack(b.copy(capabilities=GPU), out=storage.copy(capabilities=GPU), capabilities=GPU)
+    storage = nk.zeros((nk.DotsPackedMatrix.pack_size(columns, depth, "float64", capabilities=GPU),), dtype="u8")
+    packed = nk.DotsPackedMatrix(b.copy(capabilities=GPU), out=storage.copy(capabilities=GPU), capabilities=GPU)
     sizes = {"columns": columns}  # a GPU query never reads the device pack
     calls = [
-        (nk.dots_packed(a, nk.dots_pack(b)), nk.dots_packed_workspace, nk.dots_packed, (a_gpu, packed), sizes),
+        (nk.dots_packed(a, nk.DotsPackedMatrix(b)), nk.dots_packed_workspace, nk.dots_packed, (a_gpu, packed), sizes),
         (
-            nk.angulars_packed(a, nk.dots_pack(b)),
+            nk.angulars_packed(a, nk.DotsPackedMatrix(b)),
             nk.angulars_packed_workspace,
             nk.angulars_packed,
             (a_gpu, packed),
@@ -413,15 +413,15 @@ def test_gpu_dots_score_alike_on_a_caller_workspace_and_their_own(np_rng: np.ran
         if keywords:
             with pytest.raises(ValueError, match="columns="):
                 query(*operands, capabilities=GPU)
-        scratch = nk.zeros((max(workspace.device.fastest_bytes, 1),), dtype="uint8").copy(capabilities=GPU)
+        scratch = nk.zeros((max(workspace.device.fastest_bytes, 1),), dtype="u8").copy(capabilities=GPU)
         outs = [nk.zeros(expected.shape, dtype=expected.dtype).copy(capabilities=GPU) for _ in range(2)]
         kernel(*operands, out=outs[0], workspace=scratch, capabilities=GPU)
         kernel(*operands, out=outs[1], capabilities=GPU)
         if workspace.device.smallest_bytes:
-            short = nk.zeros((workspace.device.smallest_bytes - 1,), dtype="uint8").copy(capabilities=GPU)
+            short = nk.zeros((workspace.device.smallest_bytes - 1,), dtype="u8").copy(capabilities=GPU)
             with pytest.raises(ValueError, match="workspace needs at least"):
                 kernel(*operands, out=outs[0], workspace=short, capabilities=GPU)
-        nk.synchronize(GPU)
+        nk.stream_synchronize(GPU)
         # A symmetric kernel fills the upper triangle alone
         keep = np.triu if kernel is nk.dots_symmetric else np.asarray
         for out in outs:
@@ -441,18 +441,18 @@ def test_dots_packed_gradients_take_dots_packed_of_the_narrowed_gradient(dtype):
     ]
     for gradients, weights_values in cases:
         c_gradient = np.array(gradients, dtype=np.float32)
-        weights = nk.Tensor(np.array(weights_values, dtype=np.float32)).astype(dtype)
-        packed = nk.dots_pack(weights, transposed=True)
+        weights = nk.Tensor(np.array(weights_values, dtype=np.float32)).cast(dtype)
+        packed = nk.DotsPackedMatrix.transposed(weights)
         a_gradient, _ = nk.dots_packed_gradients(nk.zeros((1, 2), dtype=dtype), packed, c_gradient)
-        expected = nk.dots_packed(nk.Tensor(c_gradient).astype(dtype), packed)
+        expected = nk.dots_packed(nk.Tensor(c_gradient).cast(dtype), packed)
         np.testing.assert_array_equal(np.asarray(a_gradient), np.asarray(expected))
 
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
 def test_dots_packed_gradients_refuse_misaligned_and_read_only_outputs():
     """Outputs one byte off their float32 alignment, or read-only, are refused before any kernel runs."""
-    a = nk.zeros((4, 8), dtype="float16")
-    packed = nk.dots_pack(nk.zeros((8, 5), dtype="float16"), transposed=True)
+    a = nk.zeros((4, 8), dtype="f16")
+    packed = nk.DotsPackedMatrix.transposed(nk.zeros((8, 5), dtype="f16"))
     c_gradient = np.zeros((4, 5), dtype=np.float32)
     storage = np.zeros(4 * 8 * 4 + 1, dtype=np.uint8)
     shifted = np.ndarray((4, 8), dtype=np.float32, buffer=storage, offset=1)
@@ -466,12 +466,12 @@ def test_dots_packed_gradients_refuse_misaligned_and_read_only_outputs():
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
 @pytest.mark.parametrize("dtype", ["bfloat16", "float16", "float32"])
 def test_transposed_pack_multiplies_like_a_pack_of_the_copy(dtype, np_rng: np.random.Generator):
-    """dots_pack(w, transposed=True) packs the same values as dots_pack of the contiguous w.T copy."""
+    """DotsPackedMatrix.transposed(w) packs the same values as DotsPackedMatrix of the contiguous w.T copy."""
     a_raw, _ = make_random((6, 40), dtype, np_rng)
     w_raw, _ = make_random((40, 24), dtype, np_rng)
     a = make_nk(a_raw, dtype)
-    direct = nk.dots_pack(make_nk(w_raw, dtype), transposed=True)
-    copied = nk.dots_pack(make_nk(np.ascontiguousarray(w_raw.T), dtype))
+    direct = nk.DotsPackedMatrix.transposed(make_nk(w_raw, dtype))
+    copied = nk.DotsPackedMatrix(make_nk(np.ascontiguousarray(w_raw.T), dtype))
     assert_allclose(
         np.asarray(nk.dots_packed(a, direct)),
         np.asarray(nk.dots_packed(a, copied)),
@@ -480,18 +480,34 @@ def test_transposed_pack_multiplies_like_a_pack_of_the_copy(dtype, np_rng: np.ra
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
 @pytest.mark.parametrize("dtype", ["float64", "float32", "float16"])
-def test_dots_pack_infers_the_input_dtype(dtype, np_rng: np.random.Generator):
-    """dots_pack() without explicit dtype should infer from the input array."""
+def test_dots_packs_infer_the_input_dtype(dtype, np_rng: np.random.Generator):
+    """DotsPackedMatrix() without explicit dtype should infer from the input array."""
     rows, columns, depth = 4, 8, 32
     a, _ = make_random((rows, depth), dtype, np_rng)
     b, _ = make_random((columns, depth), dtype, np_rng)
 
-    packed = nk.dots_pack(b)
-    assert nk.dots_pack(b, dtype=None).dtype == packed.dtype
+    packed = nk.DotsPackedMatrix(b)
+    assert nk.DotsPackedMatrix(b, dtype=None).dtype == packed.dtype
     result = np.asarray(nk.dots_packed(a, packed))
 
     expected = a.astype(np.float64) @ b.astype(np.float64).T
     assert_allclose(result, expected)
+
+
+@pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
+def test_assign_refills_the_memory_of_its_pack(np_rng: np.random.Generator):
+    """assign answers for the new matrix from the bytes the pack was made with, which live inside the object,
+    and refuses a matrix they do not fit."""
+    a, _ = make_random((4, 32), "float32", np_rng)
+    first, _ = make_random((8, 32), "float32", np_rng)
+    second, _ = make_random((8, 32), "float32", np_rng)
+    packed = nk.DotsPackedMatrix(first)
+    address, nbytes = id(packed), packed.nbytes
+    assert packed.assign(second) is None
+    assert (id(packed), packed.nbytes) == (address, nbytes)
+    assert_allclose(np.asarray(nk.dots_packed(a, packed)), a.astype(np.float64) @ second.astype(np.float64).T)
+    with pytest.raises(ValueError, match="the pack holds"):
+        packed.assign(np.zeros((80, 32), dtype=np.float32))
 
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
@@ -501,11 +517,11 @@ def test_matmul_operator_multiplies_by_a_packed_matrix(np_rng: np.random.Generat
     a_matrix, _ = make_random((rows, depth), "float32", np_rng)
     b_matrix, _ = make_random((columns, depth), "float32", np_rng)
 
-    a_tensor = nk.zeros((rows, depth), dtype="float32")
+    a_tensor = nk.zeros((rows, depth), dtype="f32")
     a_tensor_view = np.asarray(a_tensor)
     np.copyto(a_tensor_view, a_matrix)
 
-    b_packed = nk.dots_pack(b_matrix, dtype="float32")
+    b_packed = nk.DotsPackedMatrix(b_matrix, dtype="f32")
     assert isinstance(b_packed, nk.DotsPackedMatrix)
     result = np.asarray(a_tensor @ b_packed)
     with pytest.raises(ValueError, match="unexpected dimensions"):
@@ -518,14 +534,14 @@ def test_matmul_operator_multiplies_by_a_packed_matrix(np_rng: np.random.Generat
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
 @pytest.mark.skipif(not scipy_available, reason="SciPy is not installed")
 def test_hammings_packed_matches_pairwise_hamming(np_rng: np.random.Generator):
-    """Test hammings_pack + hammings_packed against pairwise Hamming."""
+    """Test a uint1 DotsPackedMatrix + hammings_packed against pairwise Hamming."""
     num_rows_a, num_rows_b, bit_depth = 8, 16, 128
     a_bits = np_rng.integers(2, size=(num_rows_a, bit_depth)).astype(np.uint8)
     b_bits = np_rng.integers(2, size=(num_rows_b, bit_depth)).astype(np.uint8)
     a_packed = np.packbits(a_bits, axis=1, bitorder="little")
     b_packed_raw = np.packbits(b_bits, axis=1, bitorder="little")
 
-    b_packed = nk.hammings_pack(b_packed_raw, dtype="uint1")
+    b_packed = nk.DotsPackedMatrix(b_packed_raw, dtype="u1")
     result = np.asarray(nk.hammings_packed(a_packed, b_packed))
 
     expected = np.zeros((num_rows_a, num_rows_b), dtype=np.float64)
@@ -540,12 +556,12 @@ def test_hammings_packed_matches_pairwise_hamming(np_rng: np.random.Generator):
 @pytest.mark.skipif(not scipy_available, reason="SciPy is not installed")
 @pytest.mark.parametrize("metric", ["angular", "euclidean"])
 def test_spatials_packed_match_scipy_cdist(metric: str, np_rng: np.random.Generator):
-    """Test dots_pack + angulars/euclideans_packed against SciPy cdist."""
+    """Test DotsPackedMatrix + angulars/euclideans_packed against SciPy cdist."""
     num_rows_a, num_rows_b, depth = 8, 16, 64
     a, _ = make_random((num_rows_a, depth), "float32", np_rng)
     b, _ = make_random((num_rows_b, depth), "float32", np_rng)
 
-    b_packed = nk.dots_pack(b, dtype="float32")
+    b_packed = nk.DotsPackedMatrix(b, dtype="f32")
     if metric == "angular":
         result = np.asarray(nk.angulars_packed(a, b_packed))
         expected = spd.cdist(a, b, "cosine")
@@ -565,10 +581,10 @@ def test_spatials_symmetric_match_scipy_cdist(capabilities, metric: str, np_rng:
     vectors, _ = make_random((num_rows, depth), "float32", np_rng)
 
     if metric == "angular":
-        result = np.asarray(nk.angulars_symmetric(vectors, dtype="float32", capabilities=capabilities))
+        result = np.asarray(nk.angulars_symmetric(vectors, dtype="f32", capabilities=capabilities))
         expected = spd.cdist(vectors, vectors, "cosine")
     else:
-        result = np.asarray(nk.euclideans_symmetric(vectors, dtype="float32", capabilities=capabilities))
+        result = np.asarray(nk.euclideans_symmetric(vectors, dtype="f32", capabilities=capabilities))
         expected = spd.cdist(vectors, vectors, "euclidean")
 
     mask = np.triu(np.ones((num_rows, num_rows), dtype=bool))
@@ -578,14 +594,14 @@ def test_spatials_symmetric_match_scipy_cdist(capabilities, metric: str, np_rng:
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
 @pytest.mark.skipif(not scipy_available, reason="SciPy is not installed")
 def test_jaccards_packed_match_scipy_cdist(np_rng: np.random.Generator):
-    """Test hammings_pack + jaccards_packed against SciPy cdist."""
+    """Test a uint1 DotsPackedMatrix + jaccards_packed against SciPy cdist."""
     num_rows_a, num_rows_b, bit_depth = 8, 16, 128
     a_bits = np_rng.integers(2, size=(num_rows_a, bit_depth)).astype(np.uint8)
     b_bits = np_rng.integers(2, size=(num_rows_b, bit_depth)).astype(np.uint8)
     a_packed = np.packbits(a_bits, axis=1, bitorder="little")
     b_packed_raw = np.packbits(b_bits, axis=1, bitorder="little")
 
-    b_packed = nk.hammings_pack(b_packed_raw, dtype="uint1")
+    b_packed = nk.DotsPackedMatrix(b_packed_raw, dtype="u1")
     result = np.asarray(nk.jaccards_packed(a_packed, b_packed))
     expected = spd.cdist(a_bits, b_bits, "jaccard")
 
@@ -600,7 +616,7 @@ def test_jaccards_symmetric_match_scipy_cdist(capabilities, np_rng: np.random.Ge
     bits = np_rng.integers(2, size=(num_rows, bit_depth)).astype(np.uint8)
     packed = np.packbits(bits, axis=1, bitorder="little")
 
-    result = np.asarray(nk.jaccards_symmetric(packed, dtype="uint1", capabilities=capabilities))
+    result = np.asarray(nk.jaccards_symmetric(packed, dtype="u1", capabilities=capabilities))
     expected = spd.cdist(bits, bits, "jaccard")
 
     mask = np.triu(np.ones((num_rows, num_rows), dtype=bool))
@@ -612,10 +628,10 @@ def test_packed_kernels_refuse_another_familys_pack(np_rng: np.random.Generator)
     """New packed APIs should enforce the expected packer family."""
     a_float, _ = make_random((4, 8), "float32", np_rng)
     b_float, _ = make_random((5, 8), "float32", np_rng)
-    dots_packed = nk.dots_pack(b_float, dtype="float32")
+    dots_packed = nk.DotsPackedMatrix(b_float, dtype="f32")
 
     bits = np_rng.integers(2, size=(5, 64)).astype(np.uint8)
-    hamming_packed = nk.hammings_pack(np.packbits(bits, axis=1, bitorder="little"), dtype=None)
+    hamming_packed = nk.DotsPackedMatrix(np.packbits(bits, axis=1, bitorder="little"), dtype="u1")
     assert hamming_packed.shape == bits.shape
 
     with pytest.raises(TypeError):
@@ -642,7 +658,7 @@ def test_dots_verbs_refuse_or_match_over_random_views(verb: str, seed: int):
     a = random_view(rng, pool, rows, depth)
     transposed = verb != "dots_packed"
     b = random_view(rng, pool, depth, columns) if transposed else random_view(rng, pool, columns, depth)
-    pack = lambda: nk.dots_pack(b, transposed=transposed)
+    pack = lambda: (nk.DotsPackedMatrix.transposed if transposed else nk.DotsPackedMatrix)(b)
     if gradients:
         c_gradient = random_view(rng, floats, rows, columns)
         a_gradient, b_gradient = random_view(rng, floats, rows, depth), random_view(rng, floats, columns, depth)

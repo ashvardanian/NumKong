@@ -105,7 +105,7 @@ void check_maxsim_case(error_stats_t &stats, pack_size_kernel_type_ packed_size_
                        maxsim_kernel_type_ maxsim_fn, split_mix_generator_t &generator,
                        maxsim_case_t const &test_case) {
     using scalar_t = scalar_type_;
-    using result_t = typename scalar_t::maxsim_result_t;
+    using result_t = typename scalar_t::maxsim_output_t;
     using reference_t = bounded_reference_for<scalar_t, result_t>;
 
     std::size_t const query_count = test_case.query_count, document_count = test_case.document_count;

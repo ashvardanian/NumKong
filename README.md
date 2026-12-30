@@ -275,7 +275,7 @@ NumKong's `nk_dots_pack_*` family performs five transformations beyond simple re
 import numkong as nk, numpy as np
 
 right_matrix = np.random.randn(1000, 768).astype(np.float16)
-right_packed = nk.dots_pack(right_matrix, dtype=nk.float16)                       # pack once
+right_packed = nk.DotsPackedMatrix(right_matrix, dtype=nk.f16)                    # pack once
 for query_batch in stream: results = nk.dots_packed(query_batch, right_packed)    # reuse many times
 ```
 

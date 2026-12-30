@@ -12,8 +12,8 @@
 //!
 //! Operation extension traits live in their respective domain modules so each `<op>.rs` mirrors the
 //! C++ `<op>.hpp` layout:
-//! - [`crate::each`]: `ScaleOps` / `SumOps` / `BlendOps` / `FMAOps` / `TrigSinOps` /
-//!   `TrigCosOps` / `TrigAtanOps` / `AllCloseOps`
+//! - [`crate::each`]: `ScaleOps` / `AddOps` / `BlendOps` / `FMAOps` / `SinOps` /
+//!   `CosOps` / `AtanOps` / `AllCloseOps`
 //! - [`crate::reduce`]: `MomentsOps` / `MinMaxOps` / `BitwiseReductionsOps`
 //! - [`mod@crate::cast`]: `CastOps` dtype conversions
 //!
@@ -88,10 +88,10 @@ use crate::{
     },
     cast::{CastDType, cast},
     dot::Dot,
-    each::{EachBlend, EachFMA, EachScale, EachSum},
-    reduce::{ReduceMinMax, ReduceMoments, SumSqToF64, minmax_strided, moments_strided},
+    each::{Add, Blend, FMA, Scale},
+    reduce::{MinMax, Moments, SumSqToF64, minmax_strided, moments_strided},
     scalar::Roots,
-    trigonometry::{TrigAtan, TrigCos, TrigSin},
+    trigonometry::{Atan, Cos, Sin},
     types::{DType, DimensionLocation, DimensionMut, DimensionRef, FloatConvertible, PlainDType},
     vector::{Vector, VectorIndex},
 };
@@ -4870,13 +4870,13 @@ unsafe fn reduce_moments_recursive<Scalar>(
     strides: &[isize],
 ) -> Result<(Scalar::SumOutput, Scalar::SumSqOutput)>
 where
-    Scalar: ReduceMoments,
+    Scalar: Moments,
     Scalar::SumOutput: Default + core::ops::AddAssign,
     Scalar::SumSqOutput: Default + core::ops::AddAssign,
 {
     unsafe {
         if shape.is_empty() {
-            return Scalar::reduce_moments(core::slice::from_raw_parts(data, 1), core::mem::size_of::<Scalar>());
+            return Scalar::moments(core::slice::from_raw_parts(data, 1), core::mem::size_of::<Scalar>());
         }
         if shape[0] == 0 {
             return Ok((Scalar::SumOutput::default(), Scalar::SumSqOutput::default()));
@@ -4924,12 +4924,12 @@ unsafe fn reduce_minmax_recursive<Scalar>(
     logical_offset: usize,
 ) -> Result<Option<MinMaxResult<Scalar::Output>>>
 where
-    Scalar: ReduceMinMax,
+    Scalar: MinMax,
     Scalar::Output: Clone + PartialOrd,
 {
     unsafe {
         if shape.is_empty() {
-            return Ok(Scalar::reduce_minmax(core::slice::from_raw_parts(data, 1), core::mem::size_of::<Scalar>())?
+            return Ok(Scalar::minmax(core::slice::from_raw_parts(data, 1), core::mem::size_of::<Scalar>())?
                 .map(|lane| MinMaxResult { min_index: logical_offset, max_index: logical_offset, ..lane }));
         }
         if shape[0] == 0 {
@@ -5041,7 +5041,7 @@ fn rebind_view_rank<'a, Scalar, Alloc, const TARGET_MAX_RANK: usize, const SOURC
 
 fn unary_kernel_into<Source, SourceAlloc, Destination, OutputTensor, Kernel, const MAX_RANK: usize>(
     source: &TensorView<'_, Source, MAX_RANK, SourceAlloc>,
-    out: &mut OutputTensor,
+    result: &mut OutputTensor,
     mut kernel: Kernel,
 ) -> Result<()>
 where
@@ -5051,13 +5051,13 @@ where
     OutputTensor: WritableTensor<Destination, MAX_RANK> + ?Sized,
     Kernel: FnMut(&[Source], &mut [Destination]) -> Result<()>,
 {
-    validate_same_shape(source.shape(), out.shape())?;
+    validate_same_shape(source.shape(), result.shape())?;
     let mut target_strides = [0isize; MAX_RANK];
-    let out_ndim = out.ndim();
+    let out_ndim = result.ndim();
     for (dim, target_stride) in target_strides.iter_mut().enumerate().take(out_ndim) {
-        *target_stride = out.stride_bytes(dim);
+        *target_stride = result.stride_bytes(dim);
     }
-    let target_ptr = out.as_mut_ptr();
+    let target_ptr = result.as_mut_ptr();
     unsafe {
         walk_contiguous_blocks_2(
             source.data,
@@ -5086,7 +5086,7 @@ fn binary_kernel_into<
 >(
     first: &TensorView<'_, First, MAX_RANK, FirstAlloc>,
     second: &TensorView<'_, Second, MAX_RANK, SecondAlloc>,
-    out: &mut OutputTensor,
+    result: &mut OutputTensor,
     mut kernel: Kernel,
 ) -> Result<()>
 where
@@ -5099,13 +5099,13 @@ where
     Kernel: FnMut(&[First], &[Second], &mut [Destination]) -> Result<()>,
 {
     validate_same_shape(first.shape(), second.shape())?;
-    validate_same_shape(first.shape(), out.shape())?;
+    validate_same_shape(first.shape(), result.shape())?;
     let mut target_strides = [0isize; MAX_RANK];
-    let out_ndim = out.ndim();
+    let out_ndim = result.ndim();
     for (dim, target_stride) in target_strides.iter_mut().enumerate().take(out_ndim) {
-        *target_stride = out.stride_bytes(dim);
+        *target_stride = result.stride_bytes(dim);
     }
-    let target_ptr = out.as_mut_ptr();
+    let target_ptr = result.as_mut_ptr();
     unsafe {
         walk_contiguous_blocks_3(
             first.data,
@@ -5140,7 +5140,7 @@ fn ternary_kernel_into<
     first: &TensorView<'_, First, MAX_RANK, FirstAlloc>,
     second: &TensorView<'_, Second, MAX_RANK, SecondAlloc>,
     third: &TensorView<'_, Third, MAX_RANK, ThirdAlloc>,
-    out: &mut OutputTensor,
+    result: &mut OutputTensor,
     mut kernel: Kernel,
 ) -> Result<()>
 where
@@ -5156,13 +5156,13 @@ where
 {
     validate_same_shape(first.shape(), second.shape())?;
     validate_same_shape(first.shape(), third.shape())?;
-    validate_same_shape(first.shape(), out.shape())?;
+    validate_same_shape(first.shape(), result.shape())?;
     let mut target_strides = [0isize; MAX_RANK];
-    let out_ndim = out.ndim();
+    let out_ndim = result.ndim();
     for (dim, target_stride) in target_strides.iter_mut().enumerate().take(out_ndim) {
-        *target_stride = out.stride_bytes(dim);
+        *target_stride = result.stride_bytes(dim);
     }
-    let target_ptr = out.as_mut_ptr();
+    let target_ptr = result.as_mut_ptr();
     unsafe {
         walk_contiguous_blocks_4(
             first.data,
@@ -5194,7 +5194,7 @@ where
 // ops, a disjoint `&[T]` over `other`. No fabricated read-view aliases the span's storage, so no
 // overlapping `&[T]` + `&mut [T]` is ever constructed — sound under Stacked/Tree Borrows.
 
-impl<'a, Scalar: Clone + EachScale, const MAX_RANK: usize, Alloc: Allocator> TensorSpan<'a, Scalar, MAX_RANK, Alloc>
+impl<'a, Scalar: Clone + Scale, const MAX_RANK: usize, Alloc: Allocator> TensorSpan<'a, Scalar, MAX_RANK, Alloc>
 where
     Scalar::Scalar: From<f32> + core::ops::Mul<Output = Scalar::Scalar> + Copy,
 {
@@ -5209,7 +5209,7 @@ where
                 ptr,
                 &self.strides[..ndim],
                 &self.shape[..ndim],
-                |_src, dst, len| Scalar::each_scale_inplace(core::slice::from_raw_parts_mut(dst, len), alpha, beta),
+                |_src, dst, len| Scalar::scale_inplace(core::slice::from_raw_parts_mut(dst, len), alpha, beta),
             )
         }
     }
@@ -5230,7 +5230,7 @@ where
     }
 }
 
-impl<'a, Scalar: Clone + EachSum, const MAX_RANK: usize, Alloc: Allocator> TensorSpan<'a, Scalar, MAX_RANK, Alloc> {
+impl<'a, Scalar: Clone + Add, const MAX_RANK: usize, Alloc: Allocator> TensorSpan<'a, Scalar, MAX_RANK, Alloc> {
     /// In-place sum: selfᵢ = selfᵢ + otherᵢ.
     pub fn add_inplace<OtherAlloc: Allocator>(
         &mut self,
@@ -5247,17 +5247,14 @@ impl<'a, Scalar: Clone + EachSum, const MAX_RANK: usize, Alloc: Allocator> Tenso
                 &self.strides[..ndim],
                 &self.shape[..ndim],
                 |op, sp, len| {
-                    Scalar::each_sum_inplace(
-                        core::slice::from_raw_parts_mut(sp, len),
-                        core::slice::from_raw_parts(op, len),
-                    )
+                    Scalar::add_inplace(core::slice::from_raw_parts_mut(sp, len), core::slice::from_raw_parts(op, len))
                 },
             )
         }
     }
 }
 
-impl<'a, Scalar: Clone + EachBlend, const MAX_RANK: usize, Alloc: Allocator> TensorSpan<'a, Scalar, MAX_RANK, Alloc>
+impl<'a, Scalar: Clone + Blend, const MAX_RANK: usize, Alloc: Allocator> TensorSpan<'a, Scalar, MAX_RANK, Alloc>
 where
     Scalar::Scalar: From<f32> + Copy,
 {
@@ -5279,7 +5276,7 @@ where
                 &self.strides[..ndim],
                 &self.shape[..ndim],
                 |op, sp, len| {
-                    Scalar::each_blend_inplace(
+                    Scalar::blend_inplace(
                         core::slice::from_raw_parts_mut(sp, len),
                         core::slice::from_raw_parts(op, len),
                         alpha,
@@ -5291,15 +5288,15 @@ where
     }
 }
 
-impl<'a, Scalar: Clone + EachFMA, const MAX_RANK: usize, Alloc: Allocator> TensorSpan<'a, Scalar, MAX_RANK, Alloc>
+impl<'a, Scalar: Clone + FMA, const MAX_RANK: usize, Alloc: Allocator> TensorSpan<'a, Scalar, MAX_RANK, Alloc>
 where
     Scalar::Scalar: From<f32> + Copy,
 {
     /// In-place multiply tensor: selfᵢ = selfᵢ × otherᵢ.
     ///
-    /// Mirrors out-of-place `mul_tensor`, which is an FMA with `c = self` and `alpha = 1`, `beta =
-    /// 0`. The `c` operand is bound to `self` inside the kernel via the single span pointer, so
-    /// `other` remains the only foreign slice.
+    /// Mirrors out-of-place `mul`, which is an FMA with `c = self` and `alpha = 1`, `beta = 0`. The
+    /// `c` operand is bound to `self` inside the kernel via the single span pointer, so `other`
+    /// remains the only foreign slice.
     pub fn mul_inplace<OtherAlloc: Allocator>(
         &mut self,
         other: &TensorView<'_, Scalar, MAX_RANK, OtherAlloc>,
@@ -5317,7 +5314,7 @@ where
                 &self.strides[..ndim],
                 &self.shape[..ndim],
                 |op, sp, len| {
-                    Scalar::each_fma_inplace(
+                    Scalar::fma_inplace(
                         core::slice::from_raw_parts_mut(sp, len),
                         core::slice::from_raw_parts(op, len),
                         alpha,
@@ -5329,7 +5326,7 @@ where
     }
 }
 
-impl<'a, Scalar: Clone + TrigSin, const MAX_RANK: usize, Alloc: Allocator> TensorSpan<'a, Scalar, MAX_RANK, Alloc> {
+impl<'a, Scalar: Clone + Sin, const MAX_RANK: usize, Alloc: Allocator> TensorSpan<'a, Scalar, MAX_RANK, Alloc> {
     /// In-place sine: selfᵢ = sin(selfᵢ).
     pub fn sin_inplace(&mut self) -> Result<()> {
         let ptr = self.data;
@@ -5347,7 +5344,7 @@ impl<'a, Scalar: Clone + TrigSin, const MAX_RANK: usize, Alloc: Allocator> Tenso
     }
 }
 
-impl<'a, Scalar: Clone + TrigCos, const MAX_RANK: usize, Alloc: Allocator> TensorSpan<'a, Scalar, MAX_RANK, Alloc> {
+impl<'a, Scalar: Clone + Cos, const MAX_RANK: usize, Alloc: Allocator> TensorSpan<'a, Scalar, MAX_RANK, Alloc> {
     /// In-place cosine: selfᵢ = cos(selfᵢ).
     pub fn cos_inplace(&mut self) -> Result<()> {
         let ptr = self.data;
@@ -5365,7 +5362,7 @@ impl<'a, Scalar: Clone + TrigCos, const MAX_RANK: usize, Alloc: Allocator> Tenso
     }
 }
 
-impl<'a, Scalar: Clone + TrigAtan, const MAX_RANK: usize, Alloc: Allocator> TensorSpan<'a, Scalar, MAX_RANK, Alloc> {
+impl<'a, Scalar: Clone + Atan, const MAX_RANK: usize, Alloc: Allocator> TensorSpan<'a, Scalar, MAX_RANK, Alloc> {
     /// In-place arctangent: selfᵢ = atan(selfᵢ).
     pub fn atan_inplace(&mut self) -> Result<()> {
         let ptr = self.data;
@@ -5387,7 +5384,7 @@ impl<'a, Scalar: Clone + TrigAtan, const MAX_RANK: usize, Alloc: Allocator> Tens
 
 // region: Tensor Elementwise Operations
 
-impl<Scalar: Clone + EachScale, Alloc: Allocator, const MAX_RANK: usize> Tensor<Scalar, Alloc, MAX_RANK>
+impl<Scalar: Clone + Scale, Alloc: Allocator, const MAX_RANK: usize> Tensor<Scalar, Alloc, MAX_RANK>
 where
     Scalar::Scalar: From<f32> + core::ops::Mul<Output = Scalar::Scalar> + Copy,
 {
@@ -5398,7 +5395,7 @@ where
     where
         Alloc: Clone,
     {
-        self.view().scale_tensor(alpha, beta)
+        self.view().scale(alpha, beta)
     }
 
     /// Apply element-wise scale in-place: self\[i\] = α × self\[i\] + β
@@ -5407,7 +5404,7 @@ where
     }
 }
 
-impl<Scalar: Clone + EachSum, Alloc: Allocator, const MAX_RANK: usize> Tensor<Scalar, Alloc, MAX_RANK> {
+impl<Scalar: Clone + Add, Alloc: Allocator, const MAX_RANK: usize> Tensor<Scalar, Alloc, MAX_RANK> {
     /// Element-wise sum: result\[i\] = self\[i\] + other\[i\]
     ///
     /// Returns a new array with the summed values.
@@ -5420,7 +5417,7 @@ impl<Scalar: Clone + EachSum, Alloc: Allocator, const MAX_RANK: usize> Tensor<Sc
     {
         validate_same_shape(self.shape(), other.shape())?;
         let other_view = rebind_view_rank::<Scalar, OtherAlloc, MAX_RANK, OTHER_MAX_RANK>(&other.view())?;
-        self.view().add_tensor(&other_view)
+        self.view().add(&other_view)
     }
 
     /// Element-wise sum in-place: self\[i\] = self\[i\] + other\[i\]
@@ -5434,7 +5431,7 @@ impl<Scalar: Clone + EachSum, Alloc: Allocator, const MAX_RANK: usize> Tensor<Sc
     }
 }
 
-impl<Scalar: Clone + EachBlend, Alloc: Allocator, const MAX_RANK: usize> Tensor<Scalar, Alloc, MAX_RANK>
+impl<Scalar: Clone + Blend, Alloc: Allocator, const MAX_RANK: usize> Tensor<Scalar, Alloc, MAX_RANK>
 where
     Scalar::Scalar: From<f32> + Copy,
 {
@@ -5452,11 +5449,11 @@ where
     {
         validate_same_shape(self.shape(), other.shape())?;
         let other_view = rebind_view_rank::<Scalar, OtherAlloc, MAX_RANK, OTHER_MAX_RANK>(&other.view())?;
-        self.view().blend_tensor(&other_view, alpha, beta)
+        self.view().blend(&other_view, alpha, beta)
     }
 }
 
-impl<Scalar: Clone + EachFMA, Alloc: Allocator, const MAX_RANK: usize> Tensor<Scalar, Alloc, MAX_RANK>
+impl<Scalar: Clone + FMA, Alloc: Allocator, const MAX_RANK: usize> Tensor<Scalar, Alloc, MAX_RANK>
 where
     Scalar::Scalar: From<f32> + Copy,
 {
@@ -5477,7 +5474,7 @@ where
         validate_same_shape(self.shape(), addend.shape())?;
         let multiplier_view = rebind_view_rank::<Scalar, BAlloc, MAX_RANK, B_MAX_RANK>(&multiplier.view())?;
         let addend_view = rebind_view_rank::<Scalar, CAlloc, MAX_RANK, C_MAX_RANK>(&addend.view())?;
-        self.view().fma_tensors(&multiplier_view, &addend_view, alpha, beta)
+        self.view().fma(&multiplier_view, &addend_view, alpha, beta)
     }
 }
 
@@ -5485,35 +5482,35 @@ where
 
 // region: Tensor Explicit Elementwise + Cast
 
-impl<'a, Scalar: Clone + EachScale, const MAX_RANK: usize, Alloc: Allocator> TensorView<'a, Scalar, MAX_RANK, Alloc>
+impl<'a, Scalar: Clone + Scale, const MAX_RANK: usize, Alloc: Allocator> TensorView<'a, Scalar, MAX_RANK, Alloc>
 where
     Scalar::Scalar: From<f32> + core::ops::Mul<Output = Scalar::Scalar> + Copy,
 {
     /// Writes α × aᵢ + β into a new tensor.
-    pub fn scale_tensor(&self, alpha: Scalar::Scalar, beta: Scalar::Scalar) -> Result<Tensor<Scalar, Alloc, MAX_RANK>>
+    pub fn scale(&self, alpha: Scalar::Scalar, beta: Scalar::Scalar) -> Result<Tensor<Scalar, Alloc, MAX_RANK>>
     where
         Alloc: Clone,
     {
-        alloc_output_like(self.shape(), self.allocator.clone(), |span| self.scale_tensor_into(alpha, beta, span))
+        alloc_output_like(self.shape(), self.allocator.clone(), |span| self.scale_into(alpha, beta, span))
     }
 
     /// Writes α × aᵢ + β into the output tensor.
-    pub fn scale_tensor_into<OutputTensor: WritableTensor<Scalar, MAX_RANK> + ?Sized>(
+    pub fn scale_into<OutputTensor: WritableTensor<Scalar, MAX_RANK> + ?Sized>(
         &self,
         alpha: Scalar::Scalar,
         beta: Scalar::Scalar,
-        out: &mut OutputTensor,
+        result: &mut OutputTensor,
     ) -> Result<()> {
-        self.affine_into(alpha, beta, out)
+        self.affine_into(alpha, beta, result)
     }
 
     fn affine_into<OutputTensor: WritableTensor<Scalar, MAX_RANK> + ?Sized>(
         &self,
         alpha: Scalar::Scalar,
         beta: Scalar::Scalar,
-        out: &mut OutputTensor,
+        result: &mut OutputTensor,
     ) -> Result<()> {
-        unary_kernel_into(self, out, |source, target| Scalar::each_scale(source, alpha, beta, target))
+        unary_kernel_into(self, result, |source, target| Scalar::scale(source, alpha, beta, target))
     }
 
     /// Element-wise add scalar into a new tensor.
@@ -5544,58 +5541,58 @@ where
     pub fn add_scalar_into<OutputTensor: WritableTensor<Scalar, MAX_RANK> + ?Sized>(
         &self,
         scalar: Scalar::Scalar,
-        out: &mut OutputTensor,
+        result: &mut OutputTensor,
     ) -> Result<()> {
-        self.affine_into(Scalar::Scalar::from(1.0f32), scalar, out)
+        self.affine_into(Scalar::Scalar::from(1.0f32), scalar, result)
     }
 
     /// Element-wise subtract scalar into the output tensor.
     pub fn sub_scalar_into<OutputTensor: WritableTensor<Scalar, MAX_RANK> + ?Sized>(
         &self,
         scalar: Scalar::Scalar,
-        out: &mut OutputTensor,
+        result: &mut OutputTensor,
     ) -> Result<()> {
-        self.affine_into(Scalar::Scalar::from(1.0f32), Scalar::Scalar::from(-1.0f32) * scalar, out)
+        self.affine_into(Scalar::Scalar::from(1.0f32), Scalar::Scalar::from(-1.0f32) * scalar, result)
     }
 
     /// Element-wise multiply scalar into the output tensor.
     pub fn mul_scalar_into<OutputTensor: WritableTensor<Scalar, MAX_RANK> + ?Sized>(
         &self,
         scalar: Scalar::Scalar,
-        out: &mut OutputTensor,
+        result: &mut OutputTensor,
     ) -> Result<()> {
-        self.affine_into(scalar, Scalar::Scalar::from(0.0f32), out)
+        self.affine_into(scalar, Scalar::Scalar::from(0.0f32), result)
     }
 }
 
-impl<'a, Scalar: Clone + EachSum, const MAX_RANK: usize, Alloc: Allocator> TensorView<'a, Scalar, MAX_RANK, Alloc> {
+impl<'a, Scalar: Clone + Add, const MAX_RANK: usize, Alloc: Allocator> TensorView<'a, Scalar, MAX_RANK, Alloc> {
     /// Element-wise sum of two tensors into a new tensor.
-    pub fn add_tensor<OtherAlloc: Allocator>(
+    pub fn add<OtherAlloc: Allocator>(
         &self,
         other: &TensorView<'_, Scalar, MAX_RANK, OtherAlloc>,
     ) -> Result<Tensor<Scalar, Alloc, MAX_RANK>>
     where
         Alloc: Clone,
     {
-        alloc_output_like(self.shape(), self.allocator.clone(), |span| self.add_tensor_into(other, span))
+        alloc_output_like(self.shape(), self.allocator.clone(), |span| self.add_into(other, span))
     }
 
     /// Element-wise sum of two tensors into the output tensor.
-    pub fn add_tensor_into<OtherAlloc: Allocator, OutputTensor: WritableTensor<Scalar, MAX_RANK> + ?Sized>(
+    pub fn add_into<OtherAlloc: Allocator, OutputTensor: WritableTensor<Scalar, MAX_RANK> + ?Sized>(
         &self,
         other: &TensorView<'_, Scalar, MAX_RANK, OtherAlloc>,
-        out: &mut OutputTensor,
+        result: &mut OutputTensor,
     ) -> Result<()> {
-        binary_kernel_into(self, other, out, |first, second, target| Scalar::each_sum(first, second, target))
+        binary_kernel_into(self, other, result, |first, second, target| Scalar::add(first, second, target))
     }
 }
 
-impl<'a, Scalar: Clone + EachBlend, const MAX_RANK: usize, Alloc: Allocator> TensorView<'a, Scalar, MAX_RANK, Alloc>
+impl<'a, Scalar: Clone + Blend, const MAX_RANK: usize, Alloc: Allocator> TensorView<'a, Scalar, MAX_RANK, Alloc>
 where
     Scalar::Scalar: From<f32> + Copy,
 {
     /// Writes α × aᵢ + β × otherᵢ into a new tensor.
-    pub fn blend_tensor<OtherAlloc: Allocator>(
+    pub fn blend<OtherAlloc: Allocator>(
         &self,
         other: &TensorView<'_, Scalar, MAX_RANK, OtherAlloc>,
         alpha: Scalar::Scalar,
@@ -5604,49 +5601,49 @@ where
     where
         Alloc: Clone,
     {
-        alloc_output_like(self.shape(), self.allocator.clone(), |span| self.blend_tensor_into(other, alpha, beta, span))
+        alloc_output_like(self.shape(), self.allocator.clone(), |span| self.blend_into(other, alpha, beta, span))
     }
 
     /// Writes α × aᵢ + β × otherᵢ into the output tensor.
-    pub fn blend_tensor_into<OtherAlloc: Allocator, OutputTensor: WritableTensor<Scalar, MAX_RANK> + ?Sized>(
+    pub fn blend_into<OtherAlloc: Allocator, OutputTensor: WritableTensor<Scalar, MAX_RANK> + ?Sized>(
         &self,
         other: &TensorView<'_, Scalar, MAX_RANK, OtherAlloc>,
         alpha: Scalar::Scalar,
         beta: Scalar::Scalar,
-        out: &mut OutputTensor,
+        result: &mut OutputTensor,
     ) -> Result<()> {
-        binary_kernel_into(self, other, out, |first, second, target| {
-            Scalar::each_blend(first, second, alpha, beta, target)
+        binary_kernel_into(self, other, result, |first, second, target| {
+            Scalar::blend(first, second, alpha, beta, target)
         })
     }
 
     /// Element-wise difference of two tensors into a new tensor.
-    pub fn sub_tensor<OtherAlloc: Allocator>(
+    pub fn sub<OtherAlloc: Allocator>(
         &self,
         other: &TensorView<'_, Scalar, MAX_RANK, OtherAlloc>,
     ) -> Result<Tensor<Scalar, Alloc, MAX_RANK>>
     where
         Alloc: Clone,
     {
-        alloc_output_like(self.shape(), self.allocator.clone(), |span| self.sub_tensor_into(other, span))
+        alloc_output_like(self.shape(), self.allocator.clone(), |span| self.sub_into(other, span))
     }
 
     /// Element-wise difference of two tensors into the output tensor.
-    pub fn sub_tensor_into<OtherAlloc: Allocator, OutputTensor: WritableTensor<Scalar, MAX_RANK> + ?Sized>(
+    pub fn sub_into<OtherAlloc: Allocator, OutputTensor: WritableTensor<Scalar, MAX_RANK> + ?Sized>(
         &self,
         other: &TensorView<'_, Scalar, MAX_RANK, OtherAlloc>,
-        out: &mut OutputTensor,
+        result: &mut OutputTensor,
     ) -> Result<()> {
-        self.blend_tensor_into(other, Scalar::Scalar::from(1.0f32), Scalar::Scalar::from(-1.0f32), out)
+        self.blend_into(other, Scalar::Scalar::from(1.0f32), Scalar::Scalar::from(-1.0f32), result)
     }
 }
 
-impl<'a, Scalar: Clone + EachFMA, const MAX_RANK: usize, Alloc: Allocator> TensorView<'a, Scalar, MAX_RANK, Alloc>
+impl<'a, Scalar: Clone + FMA, const MAX_RANK: usize, Alloc: Allocator> TensorView<'a, Scalar, MAX_RANK, Alloc>
 where
     Scalar::Scalar: From<f32> + Copy,
 {
     /// Writes α × aᵢ × bᵢ + β × cᵢ into a new tensor.
-    pub fn fma_tensors<BAlloc: Allocator, CAlloc: Allocator>(
+    pub fn fma<BAlloc: Allocator, CAlloc: Allocator>(
         &self,
         b: &TensorView<'_, Scalar, MAX_RANK, BAlloc>,
         c: &TensorView<'_, Scalar, MAX_RANK, CAlloc>,
@@ -5656,45 +5653,41 @@ where
     where
         Alloc: Clone,
     {
-        alloc_output_like(self.shape(), self.allocator.clone(), |span| self.fma_tensors_into(b, c, alpha, beta, span))
+        alloc_output_like(self.shape(), self.allocator.clone(), |span| self.fma_into(b, c, alpha, beta, span))
     }
 
     /// Writes α × aᵢ × bᵢ + β × cᵢ into the output tensor.
-    pub fn fma_tensors_into<
-        BAlloc: Allocator,
-        CAlloc: Allocator,
-        OutputTensor: WritableTensor<Scalar, MAX_RANK> + ?Sized,
-    >(
+    pub fn fma_into<BAlloc: Allocator, CAlloc: Allocator, OutputTensor: WritableTensor<Scalar, MAX_RANK> + ?Sized>(
         &self,
         b: &TensorView<'_, Scalar, MAX_RANK, BAlloc>,
         c: &TensorView<'_, Scalar, MAX_RANK, CAlloc>,
         alpha: Scalar::Scalar,
         beta: Scalar::Scalar,
-        out: &mut OutputTensor,
+        result: &mut OutputTensor,
     ) -> Result<()> {
-        ternary_kernel_into(self, b, c, out, |first, second, third, target| {
-            Scalar::each_fma(first, second, third, alpha, beta, target)
+        ternary_kernel_into(self, b, c, result, |first, second, third, target| {
+            Scalar::fma(first, second, third, alpha, beta, target)
         })
     }
 
     /// Element-wise product of two tensors into a new tensor.
-    pub fn mul_tensor<OtherAlloc: Allocator>(
+    pub fn mul<OtherAlloc: Allocator>(
         &self,
         other: &TensorView<'_, Scalar, MAX_RANK, OtherAlloc>,
     ) -> Result<Tensor<Scalar, Alloc, MAX_RANK>>
     where
         Alloc: Clone,
     {
-        alloc_output_like(self.shape(), self.allocator.clone(), |span| self.mul_tensor_into(other, span))
+        alloc_output_like(self.shape(), self.allocator.clone(), |span| self.mul_into(other, span))
     }
 
     /// Element-wise product of two tensors into the output tensor.
-    pub fn mul_tensor_into<OtherAlloc: Allocator, OutputTensor: WritableTensor<Scalar, MAX_RANK> + ?Sized>(
+    pub fn mul_into<OtherAlloc: Allocator, OutputTensor: WritableTensor<Scalar, MAX_RANK> + ?Sized>(
         &self,
         other: &TensorView<'_, Scalar, MAX_RANK, OtherAlloc>,
-        out: &mut OutputTensor,
+        result: &mut OutputTensor,
     ) -> Result<()> {
-        self.fma_tensors_into(other, self, Scalar::Scalar::from(1.0f32), Scalar::Scalar::from(0.0f32), out)
+        self.fma_into(other, self, Scalar::Scalar::from(1.0f32), Scalar::Scalar::from(0.0f32), result)
     }
 }
 
@@ -5708,12 +5701,12 @@ impl<'a, Source: Clone + CastDType, const MAX_RANK: usize, Alloc: Allocator> Ten
     }
 
     /// Casts every element to `Destination`, writing into the output tensor.
-    pub fn cast_into<Destination, OutputTensor>(&self, out: &mut OutputTensor) -> Result<()>
+    pub fn cast_into<Destination, OutputTensor>(&self, to: &mut OutputTensor) -> Result<()>
     where
         Destination: Clone + CastDType,
         OutputTensor: WritableTensor<Destination, MAX_RANK> + ?Sized,
     {
-        unary_kernel_into(self, out, |source, target: &mut [Destination]| cast(source, target))
+        unary_kernel_into(self, to, |source, target: &mut [Destination]| cast(source, target))
     }
 }
 
@@ -5721,7 +5714,7 @@ impl<'a, Source: Clone + CastDType, const MAX_RANK: usize, Alloc: Allocator> Ten
 
 // region: Tensor Trigonometry
 
-impl<'a, Scalar: Clone + TrigSin, const MAX_RANK: usize, Alloc: Allocator> TensorView<'a, Scalar, MAX_RANK, Alloc> {
+impl<'a, Scalar: Clone + Sin, const MAX_RANK: usize, Alloc: Allocator> TensorView<'a, Scalar, MAX_RANK, Alloc> {
     /// Element-wise sine into a new tensor.
     pub fn sin(&self) -> Result<Tensor<Scalar, Alloc, MAX_RANK>>
     where
@@ -5733,13 +5726,13 @@ impl<'a, Scalar: Clone + TrigSin, const MAX_RANK: usize, Alloc: Allocator> Tenso
     /// Element-wise sine into the output tensor.
     pub fn sin_into<OutputTensor: WritableTensor<Scalar, MAX_RANK> + ?Sized>(
         &self,
-        out: &mut OutputTensor,
+        result: &mut OutputTensor,
     ) -> Result<()> {
-        unary_kernel_into(self, out, |source, target| Scalar::sin(source, target))
+        unary_kernel_into(self, result, |source, target| Scalar::sin(source, target))
     }
 }
 
-impl<'a, Scalar: Clone + TrigCos, const MAX_RANK: usize, Alloc: Allocator> TensorView<'a, Scalar, MAX_RANK, Alloc> {
+impl<'a, Scalar: Clone + Cos, const MAX_RANK: usize, Alloc: Allocator> TensorView<'a, Scalar, MAX_RANK, Alloc> {
     /// Element-wise cosine into a new tensor.
     pub fn cos(&self) -> Result<Tensor<Scalar, Alloc, MAX_RANK>>
     where
@@ -5751,13 +5744,13 @@ impl<'a, Scalar: Clone + TrigCos, const MAX_RANK: usize, Alloc: Allocator> Tenso
     /// Element-wise cosine into the output tensor.
     pub fn cos_into<OutputTensor: WritableTensor<Scalar, MAX_RANK> + ?Sized>(
         &self,
-        out: &mut OutputTensor,
+        result: &mut OutputTensor,
     ) -> Result<()> {
-        unary_kernel_into(self, out, |source, target| Scalar::cos(source, target))
+        unary_kernel_into(self, result, |source, target| Scalar::cos(source, target))
     }
 }
 
-impl<'a, Scalar: Clone + TrigAtan, const MAX_RANK: usize, Alloc: Allocator> TensorView<'a, Scalar, MAX_RANK, Alloc> {
+impl<'a, Scalar: Clone + Atan, const MAX_RANK: usize, Alloc: Allocator> TensorView<'a, Scalar, MAX_RANK, Alloc> {
     /// Element-wise arctangent into a new tensor.
     pub fn atan(&self) -> Result<Tensor<Scalar, Alloc, MAX_RANK>>
     where
@@ -5769,9 +5762,9 @@ impl<'a, Scalar: Clone + TrigAtan, const MAX_RANK: usize, Alloc: Allocator> Tens
     /// Element-wise arctangent into the output tensor.
     pub fn atan_into<OutputTensor: WritableTensor<Scalar, MAX_RANK> + ?Sized>(
         &self,
-        out: &mut OutputTensor,
+        result: &mut OutputTensor,
     ) -> Result<()> {
-        unary_kernel_into(self, out, |source, target| Scalar::atan(source, target))
+        unary_kernel_into(self, result, |source, target| Scalar::atan(source, target))
     }
 }
 
@@ -5781,14 +5774,14 @@ impl<'a, Scalar: Clone + TrigAtan, const MAX_RANK: usize, Alloc: Allocator> Tens
 
 fn reduction_writer<Scalar: PlainDType, Out: WritableTensor<Scalar, MAX_RANK> + ?Sized, const MAX_RANK: usize>(
     shape: &[usize],
-    out: &mut Out,
+    result: &mut Out,
 ) -> Result<impl FnMut(usize, Scalar)> {
-    validate_same_shape(shape, out.shape())?;
+    validate_same_shape(shape, result.shape())?;
     let mut strides = [0isize; MAX_RANK];
     for (dim, stride) in strides.iter_mut().enumerate().take(shape.len()) {
-        *stride = out.stride_bytes(dim);
+        *stride = result.stride_bytes(dim);
     }
-    let base = out.as_mut_ptr().cast::<u8>();
+    let base = result.as_mut_ptr().cast::<u8>();
     Ok(move |index, value| {
         let offset = logical_index_byte_offset(index, shape, &strides[..shape.len()]);
         unsafe { *base.offset(offset).cast::<Scalar>() = value };
@@ -5796,11 +5789,11 @@ fn reduction_writer<Scalar: PlainDType, Out: WritableTensor<Scalar, MAX_RANK> + 
 }
 
 pub(crate) type MomentsAxisResult<Scalar, const MAX_RANK: usize, Alloc> = Result<(
-    Tensor<<Scalar as ReduceMoments>::SumOutput, Alloc, MAX_RANK>,
-    Tensor<<Scalar as ReduceMoments>::SumSqOutput, Alloc, MAX_RANK>,
+    Tensor<<Scalar as Moments>::SumOutput, Alloc, MAX_RANK>,
+    Tensor<<Scalar as Moments>::SumSqOutput, Alloc, MAX_RANK>,
 )>;
 
-impl<'a, Scalar: Clone + ReduceMoments, const MAX_RANK: usize, Alloc: Allocator> TensorView<'a, Scalar, MAX_RANK, Alloc>
+impl<'a, Scalar: Clone + Moments, const MAX_RANK: usize, Alloc: Allocator> TensorView<'a, Scalar, MAX_RANK, Alloc>
 where
     Scalar::SumOutput: Clone + Default + core::ops::AddAssign,
     Scalar::SumSqOutput: Clone + Default + core::ops::AddAssign + SumSqToF64,
@@ -5834,8 +5827,8 @@ where
         &self,
         axis: AnyIndex,
         keep_dims: KeepDims,
-        sum_out: &mut SumTensor,
-        sumsq_out: &mut SumSqTensor,
+        sum: &mut SumTensor,
+        sumsq: &mut SumSqTensor,
     ) -> Result<()>
     where
         AnyIndex: VectorIndex,
@@ -5846,8 +5839,8 @@ where
         let mut shape_buf = [0usize; MAX_RANK];
         let reduced_ndim = reduced_shape_into(self.shape(), axis, keep_dims, &mut shape_buf);
         let expected_shape = &shape_buf[..reduced_ndim];
-        let mut write_sum = reduction_writer(expected_shape, sum_out)?;
-        let mut write_sumsq = reduction_writer(expected_shape, sumsq_out)?;
+        let mut write_sum = reduction_writer(expected_shape, sum)?;
+        let mut write_sumsq = reduction_writer(expected_shape, sumsq)?;
         self.for_each_moment(axis, |index, sum, sumsq| {
             write_sum(index, sum);
             write_sumsq(index, sumsq);
@@ -5901,7 +5894,7 @@ where
         &self,
         axis: AnyIndex,
         keep_dims: KeepDims,
-        out: &mut SumTensor,
+        result: &mut SumTensor,
     ) -> Result<()>
     where
         AnyIndex: VectorIndex,
@@ -5911,7 +5904,7 @@ where
         let mut shape_buf = [0usize; MAX_RANK];
         let reduced_ndim = reduced_shape_into(self.shape(), axis, keep_dims, &mut shape_buf);
         let expected_shape = &shape_buf[..reduced_ndim];
-        let mut write = reduction_writer(expected_shape, out)?;
+        let mut write = reduction_writer(expected_shape, result)?;
         self.for_each_moment(axis, |index, sum, _| write(index, sum))
     }
 
@@ -5943,7 +5936,7 @@ where
         &self,
         axis: AnyIndex,
         keep_dims: KeepDims,
-        out: &mut NormTensor,
+        result: &mut NormTensor,
     ) -> Result<()>
     where
         AnyIndex: VectorIndex,
@@ -5953,15 +5946,15 @@ where
         let mut shape_buf = [0usize; MAX_RANK];
         let reduced_ndim = reduced_shape_into(self.shape(), axis, keep_dims, &mut shape_buf);
         let expected_shape = &shape_buf[..reduced_ndim];
-        let mut write = reduction_writer(expected_shape, out)?;
+        let mut write = reduction_writer(expected_shape, result)?;
         self.for_each_moment(axis, |index, _, sumsq| write(index, Roots::sqrt(sumsq.to_f64())))
     }
 }
 
 pub(crate) type MinMaxAxisResult<Scalar, const MAX_RANK: usize, Alloc> =
-    Result<MinMaxResult<Tensor<<Scalar as ReduceMinMax>::Output, Alloc, MAX_RANK>, Tensor<usize, Alloc, MAX_RANK>>>;
+    Result<MinMaxResult<Tensor<<Scalar as MinMax>::Output, Alloc, MAX_RANK>, Tensor<usize, Alloc, MAX_RANK>>>;
 
-impl<'a, Scalar: Clone + ReduceMinMax, const MAX_RANK: usize, Alloc: Allocator> TensorView<'a, Scalar, MAX_RANK, Alloc>
+impl<'a, Scalar: Clone + MinMax, const MAX_RANK: usize, Alloc: Allocator> TensorView<'a, Scalar, MAX_RANK, Alloc>
 where
     Scalar::Output: Clone + Default + PartialOrd,
 {
@@ -6002,10 +5995,10 @@ where
         &self,
         axis: AnyIndex,
         keep_dims: KeepDims,
-        min_out: &mut ValueTensor,
-        argmin_out: &mut IndexTensor,
-        max_out: &mut ValueTensor,
-        argmax_out: &mut IndexTensor,
+        min_value: &mut ValueTensor,
+        min_index: &mut IndexTensor,
+        max_value: &mut ValueTensor,
+        max_index: &mut IndexTensor,
     ) -> Result<()>
     where
         AnyIndex: VectorIndex,
@@ -6016,10 +6009,10 @@ where
         let mut shape_buf = [0usize; MAX_RANK];
         let reduced_ndim = reduced_shape_into(self.shape(), axis, keep_dims, &mut shape_buf);
         let expected_shape = &shape_buf[..reduced_ndim];
-        let mut write_min = reduction_writer(expected_shape, min_out)?;
-        let mut write_argmin = reduction_writer(expected_shape, argmin_out)?;
-        let mut write_max = reduction_writer(expected_shape, max_out)?;
-        let mut write_argmax = reduction_writer(expected_shape, argmax_out)?;
+        let mut write_min = reduction_writer(expected_shape, min_value)?;
+        let mut write_argmin = reduction_writer(expected_shape, min_index)?;
+        let mut write_max = reduction_writer(expected_shape, max_value)?;
+        let mut write_argmax = reduction_writer(expected_shape, max_index)?;
 
         let mut outcome = Ok(());
         for_each_axis_lane(self, axis, |lane_ptr, lane_len, lane_stride, output_index| {
@@ -6595,10 +6588,10 @@ mod tests {
     use crate::{
         cast::{CastOps, CastToBlockScaledOps, NVFP4},
         dot::{Dot, DotOps},
-        each::{AllCloseOps, ScaleOps, SumOps},
+        each::{AddOps, AllCloseOps, ScaleOps},
         reduce::MomentsOps,
         testing::{TestableType, assert_close, assert_slices_close, status_of},
-        trigonometry::TrigSinOps,
+        trigonometry::SinOps,
         types::{bf16c, f16, f16c, f32c},
     };
 
@@ -7219,29 +7212,28 @@ mod tests {
         let right = Tensor::<f32c>::from_slice(&right_values, &[2]).unwrap();
         let parts = |values: &[f32c]| values.iter().flat_map(|value| [value.re, value.im]).collect::<Vec<f32>>();
 
-        let added = left.add_tensor(&right).unwrap();
+        let added = left.add(&right).unwrap();
         let expected = [f32c { re: 6.0, im: 8.0 }, f32c { re: 10.0, im: 12.0 }];
-        assert_slices_close(&parts(added.as_slice()), &parts(&expected), "add_tensor");
+        assert_slices_close(&parts(added.as_slice()), &parts(&expected), "add");
 
         let scaled = left.scale(f32c { re: 1.0, im: 0.0 }, f32c { re: 1.0, im: 0.0 }).unwrap();
         let expected = [f32c { re: 2.0, im: 2.0 }, f32c { re: 4.0, im: 4.0 }];
         assert_slices_close(&parts(scaled.as_slice()), &parts(&expected), "scale");
 
-        let blended =
-            left.view().blend_tensor(&right.view(), f32c { re: 1.0, im: 0.0 }, f32c { re: -1.0, im: 0.0 }).unwrap();
+        let blended = left.view().blend(&right.view(), f32c { re: 1.0, im: 0.0 }, f32c { re: -1.0, im: 0.0 }).unwrap();
         let expected = [f32c { re: -4.0, im: -4.0 }, f32c { re: -4.0, im: -4.0 }];
-        assert_slices_close(&parts(blended.as_slice()), &parts(&expected), "blend_tensor");
+        assert_slices_close(&parts(blended.as_slice()), &parts(&expected), "blend");
 
         let fma = left
             .view()
-            .fma_tensors(&right.view(), &zeros.view(), f32c { re: 1.0, im: 0.0 }, f32c { re: 0.0, im: 0.0 })
+            .fma(&right.view(), &zeros.view(), f32c { re: 1.0, im: 0.0 }, f32c { re: 0.0, im: 0.0 })
             .unwrap();
         let expected = [f32c { re: -7.0, im: 16.0 }, f32c { re: -11.0, im: 52.0 }];
-        assert_slices_close(&parts(fma.as_slice()), &parts(&expected), "fma_tensors");
+        assert_slices_close(&parts(fma.as_slice()), &parts(&expected), "fma");
 
         let mut inplace = Tensor::<f32c>::from_slice(&left_values, &[2]).unwrap();
-        inplace.add_tensor_inplace(&right).unwrap();
-        assert_slices_close(&parts(inplace.as_slice()), &parts(added.as_slice()), "add_tensor_inplace");
+        inplace.add_inplace(&right).unwrap();
+        assert_slices_close(&parts(inplace.as_slice()), &parts(added.as_slice()), "add_inplace");
 
         let widened = left.cast::<bf16c>().unwrap();
         let first = widened.flat(0_usize).unwrap();
@@ -7260,11 +7252,11 @@ mod tests {
         let complex_column = strided.slice(&[SliceRange::full(), SliceRange::range(0, 1)]).unwrap();
         let mut out = Tensor::<f16c>::full(&[2, 1], f16c { re: f16::ZERO, im: f16::ZERO }).unwrap();
         complex_column
-            .scale_tensor_into(f16c { re: f16::ONE, im: f16::ZERO }, f16c { re: f16::ZERO, im: f16::ONE }, &mut out)
+            .scale_into(f16c { re: f16::ONE, im: f16::ZERO }, f16c { re: f16::ZERO, im: f16::ONE }, &mut out)
             .unwrap();
         let halves = out.as_slice().iter().flat_map(|value| [value.re, value.im]).collect::<Vec<f16>>();
         let expected = [1.0, 3.0, 3.0, 5.0].map(f16::from_f32);
-        assert_slices_close(&halves, &expected, "scale_tensor_into");
+        assert_slices_close(&halves, &expected, "scale_into");
     }
     #[test]
     fn tensor_ref_reads_owners_and_views_alike() {
@@ -7294,14 +7286,14 @@ mod tests {
         assert_slices_close(r2.as_slice(), r1.as_slice(), "add_scalar of a view");
         assert!((r1.flat(0_usize).unwrap() - 3.0).abs() < 0.01);
 
-        // SumOps works on Tensor with TensorView as other
+        // AddOps works on Tensor with TensorView as other
         let other = Tensor::<f32>::full(&[3, 4], 1.0).unwrap();
-        let r3 = SumOps::add_tensor(&t, &other).unwrap();
+        let r3 = AddOps::add(&t, &other).unwrap();
         assert!((r3.flat(0_usize).unwrap() - 3.0).abs() < 0.01);
 
-        // TrigSinOps works on both
+        // SinOps works on both
         let small = Tensor::<f32>::full(&[4], 0.0).unwrap();
-        let r4 = TrigSinOps::sin(&small).unwrap();
+        let r4 = SinOps::sin(&small).unwrap();
         assert!((r4.flat(0_usize).unwrap() - 0.0).abs() < 0.01);
 
         let row = t.slice((0_usize, ..)).unwrap();

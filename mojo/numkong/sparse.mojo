@@ -10,7 +10,7 @@ from std.ffi import c_int
 from numkong.devices import CPUStream
 from numkong.library import KernelName
 from numkong.types import (
-    Capabilities,
+    Capability,
     Error,
     Input,
     Output,
@@ -32,12 +32,12 @@ comptime SparseIntersectKernel = def(
     Size,
     Optional[Output],
     Pointer[Size, MutAnyOrigin],
-    Capabilities,
+    Capability,
     StreamHandle,
 ) thin abi("C") -> c_int
 """`a`, `b`, both lengths, the shared indices or null to only count them, and their count."""
 
-comptime SparseDotKernel = def(Input, Input, Input, Input, Size, Size, Output, Capabilities, StreamHandle) thin abi(
+comptime SparseDotKernel = def(Input, Input, Input, Input, Size, Size, Output, Capability, StreamHandle) thin abi(
     "C"
 ) -> c_int
 """Both sides' indices, both sides' weights, both lengths, and where the product lands."""

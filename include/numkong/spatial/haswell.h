@@ -31,7 +31,7 @@
 
 #include "numkong/types.h"          // `nk_u32_t`
 #include "numkong/cast/haswell.h"   // `nk_partial_load_f16x8_to_f32x8_haswell_`
-#include "numkong/dot/haswell.h"    // `nk_dot_f32x4_state_haswell_t`
+#include "numkong/dot/haswell.h"    // `nk_dot_state_f32x4_haswell_t`
 #include "numkong/reduce/haswell.h" // `nk_reduce_add_f32x8_haswell_`
 #include "numkong/spatial/serial.h" // `nk_euclidean_rescan_f64_serial_`, `nk_euclidean_rescan_bf16_serial_`
 
@@ -653,11 +653,11 @@ nk_sqeuclidean_e5m2_haswell_cycle:
 NUMKONG_INLINE void nk_dot_nvfp4_with_norms_haswell_(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b, nk_size_t n,
                                                      nk_b128_vec_t *dots_vec, nk_f32_t *a_norm,
                                                      nk_b128_vec_t *b_norms_vec) {
-    nk_dot_nvfp4x128_state_haswell_t dot_state, a_state, b_state;
-    nk_dot_nvfp4x128_operand_haswell_t a_operand, b_operand;
+    nk_dot_state_nvfp4x128_haswell_t dot_state, a_state, b_state;
+    nk_dot_operand_nvfp4x128_haswell_t a_operand, b_operand;
     nk_b128_vec_t sums_vec;
-    nk_dot_nvfp4x128_init_haswell(&dot_state), nk_dot_nvfp4x128_init_haswell(&a_state),
-        nk_dot_nvfp4x128_init_haswell(&b_state);
+    nk_dot_init_nvfp4x128_haswell(&dot_state), nk_dot_init_nvfp4x128_haswell(&a_state),
+        nk_dot_init_nvfp4x128_haswell(&b_state);
     for (nk_size_t dimensions = 0; dimensions < n; dimensions += 128) {
         nk_size_t const active_dimensions = n - dimensions < 128 ? n - dimensions : 128;
         if (active_dimensions == 128) {
@@ -668,11 +668,11 @@ NUMKONG_INLINE void nk_dot_nvfp4_with_norms_haswell_(nk_nvfp4_cref_t const *a, n
             nk_partial_load_nvfp4x128_haswell_(nk_nvfp4_cref_at_(a, dimensions), &a_operand, active_dimensions);
             nk_partial_load_nvfp4x128_haswell_(nk_nvfp4_cref_at_(b, dimensions), &b_operand, active_dimensions);
         }
-        nk_dot_nvfp4x128_update_haswell(&dot_state, a_operand, b_operand, dimensions, active_dimensions);
-        nk_dot_nvfp4x128_update_haswell(&a_state, a_operand, a_operand, dimensions, active_dimensions);
-        nk_dot_nvfp4x128_update_haswell(&b_state, b_operand, b_operand, dimensions, active_dimensions);
+        nk_dot_update_nvfp4x128_haswell(&dot_state, a_operand, b_operand, dimensions, active_dimensions);
+        nk_dot_update_nvfp4x128_haswell(&a_state, a_operand, a_operand, dimensions, active_dimensions);
+        nk_dot_update_nvfp4x128_haswell(&b_state, b_operand, b_operand, dimensions, active_dimensions);
     }
-    nk_dot_nvfp4x128_finalize_haswell(&dot_state, &a_state, &b_state, &dot_state, n, &sums_vec);
+    nk_dot_finalize_nvfp4x128_haswell(&dot_state, &a_state, &b_state, &dot_state, n, &sums_vec);
     nk_f32_t const dot = nk_f32_tensor_scaled_serial_(sums_vec.f32s[0], a->tensor_scale, b->tensor_scale);
     nk_f32_t const b_norm = nk_f32_tensor_scaled_serial_(sums_vec.f32s[2], b->tensor_scale, b->tensor_scale);
     *a_norm = nk_f32_tensor_scaled_serial_(sums_vec.f32s[1], a->tensor_scale, a->tensor_scale);
@@ -688,7 +688,7 @@ NUMKONG_INLINE int nk_nvfp4_squared_differences_haswell_(nk_nvfp4_cref_t const *
     nk_nvfp4_difference_t const mode = nk_nvfp4_difference_factors_(a->tensor_scale, b->tensor_scale, &a_factor,
                                                                     &b_factor);
     if (mode == nk_nvfp4_difference_three_dot_k) return 0;
-    nk_dot_nvfp4x128_operand_haswell_t a_operand, b_operand;
+    nk_dot_operand_nvfp4x128_haswell_t a_operand, b_operand;
     __m256 squares_f32x8 = _mm256_setzero_ps();
     for (nk_size_t dimensions = 0; dimensions < n; dimensions += 128) {
         nk_size_t const active_dimensions = n - dimensions < 128 ? n - dimensions : 128;
@@ -700,7 +700,7 @@ NUMKONG_INLINE int nk_nvfp4_squared_differences_haswell_(nk_nvfp4_cref_t const *
             nk_partial_load_nvfp4x128_haswell_(nk_nvfp4_cref_at_(a, dimensions), &a_operand, active_dimensions);
             nk_partial_load_nvfp4x128_haswell_(nk_nvfp4_cref_at_(b, dimensions), &b_operand, active_dimensions);
         }
-        nk_dot_nvfp4x128_differences_update_haswell(&squares_f32x8, a_operand, b_operand, a_factor, b_factor);
+        nk_dot_update_differences_nvfp4x128_haswell(&squares_f32x8, a_operand, b_operand, a_factor, b_factor);
     }
     // Elements held at 2⁻⁷ of their values square to 2⁻¹⁴ of theirs
     nk_f32_t const sum = nk_reduce_add_f32x8_haswell_(squares_f32x8) * 16384.0f;
@@ -710,11 +710,11 @@ NUMKONG_INLINE int nk_nvfp4_squared_differences_haswell_(nk_nvfp4_cref_t const *
 }
 
 /** The angular distance from a dot and two squared norms, summed relative to powers of two. */
-NUMKONG_INLINE nk_f32_t nk_angular_from_wide_f32_haswell_(nk_dot_ue8m0_state_haswell_t const *dot_state,
-                                                          nk_dot_ue8m0_state_haswell_t const *a_state,
-                                                          nk_dot_ue8m0_state_haswell_t const *b_state, nk_size_t n) {
+NUMKONG_INLINE nk_f32_t nk_angular_from_wide_f32_haswell_(nk_dot_state_ue8m0_haswell_t const *dot_state,
+                                                          nk_dot_state_ue8m0_haswell_t const *a_state,
+                                                          nk_dot_state_ue8m0_haswell_t const *b_state, nk_size_t n) {
     nk_b128_vec_t sums_vec, exponents_vec, dots_vec;
-    nk_dot_ue8m0_finalize_haswell(dot_state, a_state, b_state, dot_state, n, &sums_vec, &exponents_vec);
+    nk_dot_finalize_ue8m0_haswell(dot_state, a_state, b_state, dot_state, n, &sums_vec, &exponents_vec);
     // Norm exponents are twice a code less 127, so they halve exactly
     nk_i32_t const row = exponents_vec.i32s[1] / 2, column = exponents_vec.i32s[2] / 2;
     nk_i32_t const lanes[4] = {0, 0, 0, 0};
@@ -726,10 +726,10 @@ NUMKONG_INLINE nk_f32_t nk_angular_from_wide_f32_haswell_(nk_dot_ue8m0_state_has
 }
 
 /** The Euclidean distance from squared differences summed relative to powers of two. */
-NUMKONG_INLINE nk_f32_t nk_euclidean_from_wide_f32_haswell_(nk_dot_ue8m0_state_haswell_t const *state, nk_size_t n) {
+NUMKONG_INLINE nk_f32_t nk_euclidean_from_wide_f32_haswell_(nk_dot_state_ue8m0_haswell_t const *state, nk_size_t n) {
     nk_b128_vec_t sums_vec, exponents_vec;
     nk_i32_t const lanes[4] = {0, 0, 0, 0};
-    nk_dot_ue8m0_finalize_haswell(state, state, state, state, n, &sums_vec, &exponents_vec);
+    nk_dot_finalize_ue8m0_haswell(state, state, state, state, n, &sums_vec, &exponents_vec);
     // The exponent is even, so the root halves it exactly
     sums_vec.xmm_ps = _mm_sqrt_ps(sums_vec.xmm_ps);
     nk_dot_f32x4_from_relative_haswell_(&sums_vec, 1, exponents_vec.i32s[0] / 2, lanes, 0, sums_vec.f32s);
@@ -737,19 +737,19 @@ NUMKONG_INLINE nk_f32_t nk_euclidean_from_wide_f32_haswell_(nk_dot_ue8m0_state_h
 }
 
 /** The squared Euclidean distance from the same state, without the root. */
-NUMKONG_INLINE nk_f32_t nk_sqeuclidean_from_wide_f32_haswell_(nk_dot_ue8m0_state_haswell_t const *state, nk_size_t n) {
+NUMKONG_INLINE nk_f32_t nk_sqeuclidean_from_wide_f32_haswell_(nk_dot_state_ue8m0_haswell_t const *state, nk_size_t n) {
     nk_b128_vec_t sums_vec, exponents_vec;
     nk_i32_t const lanes[4] = {0, 0, 0, 0};
-    nk_dot_ue8m0_finalize_haswell(state, state, state, state, n, &sums_vec, &exponents_vec);
+    nk_dot_finalize_ue8m0_haswell(state, state, state, state, n, &sums_vec, &exponents_vec);
     nk_dot_f32x4_from_relative_haswell_(&sums_vec, 1, exponents_vec.i32s[0], lanes, 0, sums_vec.f32s);
     return sums_vec.f32s[0];
 }
 
 /** Accumulates the squared differences of two rows in @p state. */
 NUMKONG_INLINE void nk_mxfp4_squared_differences_haswell_(nk_mxfp4_cref_t const *a, nk_mxfp4_cref_t const *b,
-                                                          nk_size_t n, nk_dot_ue8m0_state_haswell_t *state) {
-    nk_dot_ue8m0_f32x128_operand_haswell_t a_operand, b_operand;
-    nk_dot_ue8m0_init_haswell(state);
+                                                          nk_size_t n, nk_dot_state_ue8m0_haswell_t *state) {
+    nk_dot_operand_ue8m0_f32x128_haswell_t a_operand, b_operand;
+    nk_dot_init_ue8m0_haswell(state);
     for (nk_size_t dimensions = 0; dimensions < n; dimensions += 128) {
         nk_size_t const active_dimensions = n - dimensions < 128 ? n - dimensions : 128;
         if (active_dimensions == 128) {
@@ -760,16 +760,16 @@ NUMKONG_INLINE void nk_mxfp4_squared_differences_haswell_(nk_mxfp4_cref_t const 
             nk_partial_load_mxfp4x128_haswell_(nk_mxfp4_cref_at_(a, dimensions), &a_operand, active_dimensions);
             nk_partial_load_mxfp4x128_haswell_(nk_mxfp4_cref_at_(b, dimensions), &b_operand, active_dimensions);
         }
-        nk_dot_ue8m0_f32x128_differences_update_haswell(state, a_operand, b_operand, dimensions, active_dimensions);
+        nk_dot_update_differences_ue8m0_f32x128_haswell(state, a_operand, b_operand, dimensions, active_dimensions);
     }
 }
 
 /** @copydoc nk_mxfp4_squared_differences_haswell_ */
 NUMKONG_INLINE void nk_mxfp6e2m3_squared_differences_haswell_(nk_mxfp6e2m3_cref_t const *a,
                                                               nk_mxfp6e2m3_cref_t const *b, nk_size_t n,
-                                                              nk_dot_ue8m0_state_haswell_t *state) {
-    nk_dot_ue8m0_f32x128_operand_haswell_t a_operand, b_operand;
-    nk_dot_ue8m0_init_haswell(state);
+                                                              nk_dot_state_ue8m0_haswell_t *state) {
+    nk_dot_operand_ue8m0_f32x128_haswell_t a_operand, b_operand;
+    nk_dot_init_ue8m0_haswell(state);
     for (nk_size_t dimensions = 0; dimensions < n; dimensions += 128) {
         nk_size_t const active_dimensions = n - dimensions < 128 ? n - dimensions : 128;
         if (active_dimensions == 128) {
@@ -780,16 +780,16 @@ NUMKONG_INLINE void nk_mxfp6e2m3_squared_differences_haswell_(nk_mxfp6e2m3_cref_
             nk_partial_load_mxfp6e2m3x128_haswell_(nk_mxfp6e2m3_cref_at_(a, dimensions), &a_operand, active_dimensions);
             nk_partial_load_mxfp6e2m3x128_haswell_(nk_mxfp6e2m3_cref_at_(b, dimensions), &b_operand, active_dimensions);
         }
-        nk_dot_ue8m0_f32x128_differences_update_haswell(state, a_operand, b_operand, dimensions, active_dimensions);
+        nk_dot_update_differences_ue8m0_f32x128_haswell(state, a_operand, b_operand, dimensions, active_dimensions);
     }
 }
 
 /** @copydoc nk_mxfp4_squared_differences_haswell_ */
 NUMKONG_INLINE void nk_mxfp6e3m2_squared_differences_haswell_(nk_mxfp6e3m2_cref_t const *a,
                                                               nk_mxfp6e3m2_cref_t const *b, nk_size_t n,
-                                                              nk_dot_ue8m0_state_haswell_t *state) {
-    nk_dot_ue8m0_f32x128_operand_haswell_t a_operand, b_operand;
-    nk_dot_ue8m0_init_haswell(state);
+                                                              nk_dot_state_ue8m0_haswell_t *state) {
+    nk_dot_operand_ue8m0_f32x128_haswell_t a_operand, b_operand;
+    nk_dot_init_ue8m0_haswell(state);
     for (nk_size_t dimensions = 0; dimensions < n; dimensions += 128) {
         nk_size_t const active_dimensions = n - dimensions < 128 ? n - dimensions : 128;
         if (active_dimensions == 128) {
@@ -800,16 +800,16 @@ NUMKONG_INLINE void nk_mxfp6e3m2_squared_differences_haswell_(nk_mxfp6e3m2_cref_
             nk_partial_load_mxfp6e3m2x128_haswell_(nk_mxfp6e3m2_cref_at_(a, dimensions), &a_operand, active_dimensions);
             nk_partial_load_mxfp6e3m2x128_haswell_(nk_mxfp6e3m2_cref_at_(b, dimensions), &b_operand, active_dimensions);
         }
-        nk_dot_ue8m0_f32x128_differences_update_haswell(state, a_operand, b_operand, dimensions, active_dimensions);
+        nk_dot_update_differences_ue8m0_f32x128_haswell(state, a_operand, b_operand, dimensions, active_dimensions);
     }
 }
 
 /** @copydoc nk_mxfp4_squared_differences_haswell_ */
 NUMKONG_INLINE void nk_mxfp8e4m3_squared_differences_haswell_(nk_mxfp8e4m3_cref_t const *a,
                                                               nk_mxfp8e4m3_cref_t const *b, nk_size_t n,
-                                                              nk_dot_ue8m0_state_haswell_t *state) {
-    nk_dot_ue8m0_f32x128_operand_haswell_t a_operand, b_operand;
-    nk_dot_ue8m0_init_haswell(state);
+                                                              nk_dot_state_ue8m0_haswell_t *state) {
+    nk_dot_operand_ue8m0_f32x128_haswell_t a_operand, b_operand;
+    nk_dot_init_ue8m0_haswell(state);
     for (nk_size_t dimensions = 0; dimensions < n; dimensions += 128) {
         nk_size_t const active_dimensions = n - dimensions < 128 ? n - dimensions : 128;
         if (active_dimensions == 128) {
@@ -820,16 +820,16 @@ NUMKONG_INLINE void nk_mxfp8e4m3_squared_differences_haswell_(nk_mxfp8e4m3_cref_
             nk_partial_load_mxfp8e4m3x128_haswell_(nk_mxfp8e4m3_cref_at_(a, dimensions), &a_operand, active_dimensions);
             nk_partial_load_mxfp8e4m3x128_haswell_(nk_mxfp8e4m3_cref_at_(b, dimensions), &b_operand, active_dimensions);
         }
-        nk_dot_ue8m0_f32x128_differences_update_haswell(state, a_operand, b_operand, dimensions, active_dimensions);
+        nk_dot_update_differences_ue8m0_f32x128_haswell(state, a_operand, b_operand, dimensions, active_dimensions);
     }
 }
 
 /** @copydoc nk_mxfp4_squared_differences_haswell_ */
 NUMKONG_INLINE void nk_mxfp8e5m2_squared_differences_haswell_(nk_mxfp8e5m2_cref_t const *a,
                                                               nk_mxfp8e5m2_cref_t const *b, nk_size_t n,
-                                                              nk_dot_ue8m0_state_haswell_t *state) {
-    nk_dot_ue8m0_f32x128_operand_haswell_t a_operand, b_operand;
-    nk_dot_ue8m0_init_haswell(state);
+                                                              nk_dot_state_ue8m0_haswell_t *state) {
+    nk_dot_operand_ue8m0_f32x128_haswell_t a_operand, b_operand;
+    nk_dot_init_ue8m0_haswell(state);
     for (nk_size_t dimensions = 0; dimensions < n; dimensions += 128) {
         nk_size_t const active_dimensions = n - dimensions < 128 ? n - dimensions : 128;
         if (active_dimensions == 128) {
@@ -840,7 +840,7 @@ NUMKONG_INLINE void nk_mxfp8e5m2_squared_differences_haswell_(nk_mxfp8e5m2_cref_
             nk_partial_load_mxfp8e5m2x128_haswell_(nk_mxfp8e5m2_cref_at_(a, dimensions), &a_operand, active_dimensions);
             nk_partial_load_mxfp8e5m2x128_haswell_(nk_mxfp8e5m2_cref_at_(b, dimensions), &b_operand, active_dimensions);
         }
-        nk_dot_ue8m0_f32x128_differences_update_haswell(state, a_operand, b_operand, dimensions, active_dimensions);
+        nk_dot_update_differences_ue8m0_f32x128_haswell(state, a_operand, b_operand, dimensions, active_dimensions);
     }
 }
 
@@ -1652,9 +1652,9 @@ NUMKONG_API nk_status_t nk_angular_mxfp4_haswell(nk_mxfp4_cref_t const *a, nk_mx
     if (!NUMKONG_DTYPE_MXFP4) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp4_k);
-    nk_dot_ue8m0_state_haswell_t dot_state, a_state, b_state;
-    nk_dot_ue8m0_f32x128_operand_haswell_t a_operand, b_operand;
-    nk_dot_ue8m0_init_haswell(&dot_state), nk_dot_ue8m0_init_haswell(&a_state), nk_dot_ue8m0_init_haswell(&b_state);
+    nk_dot_state_ue8m0_haswell_t dot_state, a_state, b_state;
+    nk_dot_operand_ue8m0_f32x128_haswell_t a_operand, b_operand;
+    nk_dot_init_ue8m0_haswell(&dot_state), nk_dot_init_ue8m0_haswell(&a_state), nk_dot_init_ue8m0_haswell(&b_state);
     for (nk_size_t dimensions = 0; dimensions < n; dimensions += 128) {
         nk_size_t const active_dimensions = n - dimensions < 128 ? n - dimensions : 128;
         if (active_dimensions == 128) {
@@ -1665,9 +1665,9 @@ NUMKONG_API nk_status_t nk_angular_mxfp4_haswell(nk_mxfp4_cref_t const *a, nk_mx
             nk_partial_load_mxfp4x128_haswell_(nk_mxfp4_cref_at_(a, dimensions), &a_operand, active_dimensions);
             nk_partial_load_mxfp4x128_haswell_(nk_mxfp4_cref_at_(b, dimensions), &b_operand, active_dimensions);
         }
-        nk_dot_ue8m0_f32x128_update_haswell(&dot_state, a_operand, b_operand, dimensions, active_dimensions);
-        nk_dot_ue8m0_f32x128_update_haswell(&a_state, a_operand, a_operand, dimensions, active_dimensions);
-        nk_dot_ue8m0_f32x128_update_haswell(&b_state, b_operand, b_operand, dimensions, active_dimensions);
+        nk_dot_update_ue8m0_f32x128_haswell(&dot_state, a_operand, b_operand, dimensions, active_dimensions);
+        nk_dot_update_ue8m0_f32x128_haswell(&a_state, a_operand, a_operand, dimensions, active_dimensions);
+        nk_dot_update_ue8m0_f32x128_haswell(&b_state, b_operand, b_operand, dimensions, active_dimensions);
     }
     *result = nk_angular_from_wide_f32_haswell_(&dot_state, &a_state, &b_state, n);
     return nk_success_k;
@@ -1678,7 +1678,7 @@ NUMKONG_API nk_status_t nk_euclidean_mxfp4_haswell(nk_mxfp4_cref_t const *a, nk_
     if (!NUMKONG_DTYPE_MXFP4) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp4_k);
-    nk_dot_ue8m0_state_haswell_t state;
+    nk_dot_state_ue8m0_haswell_t state;
     nk_mxfp4_squared_differences_haswell_(a, b, n, &state);
     *result = nk_euclidean_from_wide_f32_haswell_(&state, n);
     return nk_success_k;
@@ -1689,7 +1689,7 @@ NUMKONG_API nk_status_t nk_sqeuclidean_mxfp4_haswell(nk_mxfp4_cref_t const *a, n
     if (!NUMKONG_DTYPE_MXFP4) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp4_k);
-    nk_dot_ue8m0_state_haswell_t state;
+    nk_dot_state_ue8m0_haswell_t state;
     nk_mxfp4_squared_differences_haswell_(a, b, n, &state);
     *result = nk_sqeuclidean_from_wide_f32_haswell_(&state, n);
     return nk_success_k;
@@ -1700,9 +1700,9 @@ NUMKONG_API nk_status_t nk_angular_mxfp6e2m3_haswell(nk_mxfp6e2m3_cref_t const *
     if (!NUMKONG_DTYPE_MXFP6E2M3) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp6e2m3_k);
-    nk_dot_ue8m0_state_haswell_t dot_state, a_state, b_state;
-    nk_dot_ue8m0_f32x128_operand_haswell_t a_operand, b_operand;
-    nk_dot_ue8m0_init_haswell(&dot_state), nk_dot_ue8m0_init_haswell(&a_state), nk_dot_ue8m0_init_haswell(&b_state);
+    nk_dot_state_ue8m0_haswell_t dot_state, a_state, b_state;
+    nk_dot_operand_ue8m0_f32x128_haswell_t a_operand, b_operand;
+    nk_dot_init_ue8m0_haswell(&dot_state), nk_dot_init_ue8m0_haswell(&a_state), nk_dot_init_ue8m0_haswell(&b_state);
     for (nk_size_t dimensions = 0; dimensions < n; dimensions += 128) {
         nk_size_t const active_dimensions = n - dimensions < 128 ? n - dimensions : 128;
         if (active_dimensions == 128) {
@@ -1713,9 +1713,9 @@ NUMKONG_API nk_status_t nk_angular_mxfp6e2m3_haswell(nk_mxfp6e2m3_cref_t const *
             nk_partial_load_mxfp6e2m3x128_haswell_(nk_mxfp6e2m3_cref_at_(a, dimensions), &a_operand, active_dimensions);
             nk_partial_load_mxfp6e2m3x128_haswell_(nk_mxfp6e2m3_cref_at_(b, dimensions), &b_operand, active_dimensions);
         }
-        nk_dot_ue8m0_f32x128_update_haswell(&dot_state, a_operand, b_operand, dimensions, active_dimensions);
-        nk_dot_ue8m0_f32x128_update_haswell(&a_state, a_operand, a_operand, dimensions, active_dimensions);
-        nk_dot_ue8m0_f32x128_update_haswell(&b_state, b_operand, b_operand, dimensions, active_dimensions);
+        nk_dot_update_ue8m0_f32x128_haswell(&dot_state, a_operand, b_operand, dimensions, active_dimensions);
+        nk_dot_update_ue8m0_f32x128_haswell(&a_state, a_operand, a_operand, dimensions, active_dimensions);
+        nk_dot_update_ue8m0_f32x128_haswell(&b_state, b_operand, b_operand, dimensions, active_dimensions);
     }
     *result = nk_angular_from_wide_f32_haswell_(&dot_state, &a_state, &b_state, n);
     return nk_success_k;
@@ -1726,7 +1726,7 @@ NUMKONG_API nk_status_t nk_euclidean_mxfp6e2m3_haswell(nk_mxfp6e2m3_cref_t const
     if (!NUMKONG_DTYPE_MXFP6E2M3) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp6e2m3_k);
-    nk_dot_ue8m0_state_haswell_t state;
+    nk_dot_state_ue8m0_haswell_t state;
     nk_mxfp6e2m3_squared_differences_haswell_(a, b, n, &state);
     *result = nk_euclidean_from_wide_f32_haswell_(&state, n);
     return nk_success_k;
@@ -1737,7 +1737,7 @@ NUMKONG_API nk_status_t nk_sqeuclidean_mxfp6e2m3_haswell(nk_mxfp6e2m3_cref_t con
     if (!NUMKONG_DTYPE_MXFP6E2M3) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp6e2m3_k);
-    nk_dot_ue8m0_state_haswell_t state;
+    nk_dot_state_ue8m0_haswell_t state;
     nk_mxfp6e2m3_squared_differences_haswell_(a, b, n, &state);
     *result = nk_sqeuclidean_from_wide_f32_haswell_(&state, n);
     return nk_success_k;
@@ -1748,9 +1748,9 @@ NUMKONG_API nk_status_t nk_angular_mxfp6e3m2_haswell(nk_mxfp6e3m2_cref_t const *
     if (!NUMKONG_DTYPE_MXFP6E3M2) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp6e3m2_k);
-    nk_dot_ue8m0_state_haswell_t dot_state, a_state, b_state;
-    nk_dot_ue8m0_f32x128_operand_haswell_t a_operand, b_operand;
-    nk_dot_ue8m0_init_haswell(&dot_state), nk_dot_ue8m0_init_haswell(&a_state), nk_dot_ue8m0_init_haswell(&b_state);
+    nk_dot_state_ue8m0_haswell_t dot_state, a_state, b_state;
+    nk_dot_operand_ue8m0_f32x128_haswell_t a_operand, b_operand;
+    nk_dot_init_ue8m0_haswell(&dot_state), nk_dot_init_ue8m0_haswell(&a_state), nk_dot_init_ue8m0_haswell(&b_state);
     for (nk_size_t dimensions = 0; dimensions < n; dimensions += 128) {
         nk_size_t const active_dimensions = n - dimensions < 128 ? n - dimensions : 128;
         if (active_dimensions == 128) {
@@ -1761,9 +1761,9 @@ NUMKONG_API nk_status_t nk_angular_mxfp6e3m2_haswell(nk_mxfp6e3m2_cref_t const *
             nk_partial_load_mxfp6e3m2x128_haswell_(nk_mxfp6e3m2_cref_at_(a, dimensions), &a_operand, active_dimensions);
             nk_partial_load_mxfp6e3m2x128_haswell_(nk_mxfp6e3m2_cref_at_(b, dimensions), &b_operand, active_dimensions);
         }
-        nk_dot_ue8m0_f32x128_update_haswell(&dot_state, a_operand, b_operand, dimensions, active_dimensions);
-        nk_dot_ue8m0_f32x128_update_haswell(&a_state, a_operand, a_operand, dimensions, active_dimensions);
-        nk_dot_ue8m0_f32x128_update_haswell(&b_state, b_operand, b_operand, dimensions, active_dimensions);
+        nk_dot_update_ue8m0_f32x128_haswell(&dot_state, a_operand, b_operand, dimensions, active_dimensions);
+        nk_dot_update_ue8m0_f32x128_haswell(&a_state, a_operand, a_operand, dimensions, active_dimensions);
+        nk_dot_update_ue8m0_f32x128_haswell(&b_state, b_operand, b_operand, dimensions, active_dimensions);
     }
     *result = nk_angular_from_wide_f32_haswell_(&dot_state, &a_state, &b_state, n);
     return nk_success_k;
@@ -1774,7 +1774,7 @@ NUMKONG_API nk_status_t nk_euclidean_mxfp6e3m2_haswell(nk_mxfp6e3m2_cref_t const
     if (!NUMKONG_DTYPE_MXFP6E3M2) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp6e3m2_k);
-    nk_dot_ue8m0_state_haswell_t state;
+    nk_dot_state_ue8m0_haswell_t state;
     nk_mxfp6e3m2_squared_differences_haswell_(a, b, n, &state);
     *result = nk_euclidean_from_wide_f32_haswell_(&state, n);
     return nk_success_k;
@@ -1785,7 +1785,7 @@ NUMKONG_API nk_status_t nk_sqeuclidean_mxfp6e3m2_haswell(nk_mxfp6e3m2_cref_t con
     if (!NUMKONG_DTYPE_MXFP6E3M2) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp6e3m2_k);
-    nk_dot_ue8m0_state_haswell_t state;
+    nk_dot_state_ue8m0_haswell_t state;
     nk_mxfp6e3m2_squared_differences_haswell_(a, b, n, &state);
     *result = nk_sqeuclidean_from_wide_f32_haswell_(&state, n);
     return nk_success_k;
@@ -1796,9 +1796,9 @@ NUMKONG_API nk_status_t nk_angular_mxfp8e4m3_haswell(nk_mxfp8e4m3_cref_t const *
     if (!NUMKONG_DTYPE_MXFP8E4M3) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp8e4m3_k);
-    nk_dot_ue8m0_state_haswell_t dot_state, a_state, b_state;
-    nk_dot_ue8m0_f32x128_operand_haswell_t a_operand, b_operand;
-    nk_dot_ue8m0_init_haswell(&dot_state), nk_dot_ue8m0_init_haswell(&a_state), nk_dot_ue8m0_init_haswell(&b_state);
+    nk_dot_state_ue8m0_haswell_t dot_state, a_state, b_state;
+    nk_dot_operand_ue8m0_f32x128_haswell_t a_operand, b_operand;
+    nk_dot_init_ue8m0_haswell(&dot_state), nk_dot_init_ue8m0_haswell(&a_state), nk_dot_init_ue8m0_haswell(&b_state);
     for (nk_size_t dimensions = 0; dimensions < n; dimensions += 128) {
         nk_size_t const active_dimensions = n - dimensions < 128 ? n - dimensions : 128;
         if (active_dimensions == 128) {
@@ -1809,9 +1809,9 @@ NUMKONG_API nk_status_t nk_angular_mxfp8e4m3_haswell(nk_mxfp8e4m3_cref_t const *
             nk_partial_load_mxfp8e4m3x128_haswell_(nk_mxfp8e4m3_cref_at_(a, dimensions), &a_operand, active_dimensions);
             nk_partial_load_mxfp8e4m3x128_haswell_(nk_mxfp8e4m3_cref_at_(b, dimensions), &b_operand, active_dimensions);
         }
-        nk_dot_ue8m0_f32x128_update_haswell(&dot_state, a_operand, b_operand, dimensions, active_dimensions);
-        nk_dot_ue8m0_f32x128_update_haswell(&a_state, a_operand, a_operand, dimensions, active_dimensions);
-        nk_dot_ue8m0_f32x128_update_haswell(&b_state, b_operand, b_operand, dimensions, active_dimensions);
+        nk_dot_update_ue8m0_f32x128_haswell(&dot_state, a_operand, b_operand, dimensions, active_dimensions);
+        nk_dot_update_ue8m0_f32x128_haswell(&a_state, a_operand, a_operand, dimensions, active_dimensions);
+        nk_dot_update_ue8m0_f32x128_haswell(&b_state, b_operand, b_operand, dimensions, active_dimensions);
     }
     *result = nk_angular_from_wide_f32_haswell_(&dot_state, &a_state, &b_state, n);
     return nk_success_k;
@@ -1822,7 +1822,7 @@ NUMKONG_API nk_status_t nk_euclidean_mxfp8e4m3_haswell(nk_mxfp8e4m3_cref_t const
     if (!NUMKONG_DTYPE_MXFP8E4M3) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp8e4m3_k);
-    nk_dot_ue8m0_state_haswell_t state;
+    nk_dot_state_ue8m0_haswell_t state;
     nk_mxfp8e4m3_squared_differences_haswell_(a, b, n, &state);
     *result = nk_euclidean_from_wide_f32_haswell_(&state, n);
     return nk_success_k;
@@ -1833,7 +1833,7 @@ NUMKONG_API nk_status_t nk_sqeuclidean_mxfp8e4m3_haswell(nk_mxfp8e4m3_cref_t con
     if (!NUMKONG_DTYPE_MXFP8E4M3) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp8e4m3_k);
-    nk_dot_ue8m0_state_haswell_t state;
+    nk_dot_state_ue8m0_haswell_t state;
     nk_mxfp8e4m3_squared_differences_haswell_(a, b, n, &state);
     *result = nk_sqeuclidean_from_wide_f32_haswell_(&state, n);
     return nk_success_k;
@@ -1844,9 +1844,9 @@ NUMKONG_API nk_status_t nk_angular_mxfp8e5m2_haswell(nk_mxfp8e5m2_cref_t const *
     if (!NUMKONG_DTYPE_MXFP8E5M2) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp8e5m2_k);
-    nk_dot_ue8m0_state_haswell_t dot_state, a_state, b_state;
-    nk_dot_ue8m0_f32x128_operand_haswell_t a_operand, b_operand;
-    nk_dot_ue8m0_init_haswell(&dot_state), nk_dot_ue8m0_init_haswell(&a_state), nk_dot_ue8m0_init_haswell(&b_state);
+    nk_dot_state_ue8m0_haswell_t dot_state, a_state, b_state;
+    nk_dot_operand_ue8m0_f32x128_haswell_t a_operand, b_operand;
+    nk_dot_init_ue8m0_haswell(&dot_state), nk_dot_init_ue8m0_haswell(&a_state), nk_dot_init_ue8m0_haswell(&b_state);
     for (nk_size_t dimensions = 0; dimensions < n; dimensions += 128) {
         nk_size_t const active_dimensions = n - dimensions < 128 ? n - dimensions : 128;
         if (active_dimensions == 128) {
@@ -1857,9 +1857,9 @@ NUMKONG_API nk_status_t nk_angular_mxfp8e5m2_haswell(nk_mxfp8e5m2_cref_t const *
             nk_partial_load_mxfp8e5m2x128_haswell_(nk_mxfp8e5m2_cref_at_(a, dimensions), &a_operand, active_dimensions);
             nk_partial_load_mxfp8e5m2x128_haswell_(nk_mxfp8e5m2_cref_at_(b, dimensions), &b_operand, active_dimensions);
         }
-        nk_dot_ue8m0_f32x128_update_haswell(&dot_state, a_operand, b_operand, dimensions, active_dimensions);
-        nk_dot_ue8m0_f32x128_update_haswell(&a_state, a_operand, a_operand, dimensions, active_dimensions);
-        nk_dot_ue8m0_f32x128_update_haswell(&b_state, b_operand, b_operand, dimensions, active_dimensions);
+        nk_dot_update_ue8m0_f32x128_haswell(&dot_state, a_operand, b_operand, dimensions, active_dimensions);
+        nk_dot_update_ue8m0_f32x128_haswell(&a_state, a_operand, a_operand, dimensions, active_dimensions);
+        nk_dot_update_ue8m0_f32x128_haswell(&b_state, b_operand, b_operand, dimensions, active_dimensions);
     }
     *result = nk_angular_from_wide_f32_haswell_(&dot_state, &a_state, &b_state, n);
     return nk_success_k;
@@ -1870,7 +1870,7 @@ NUMKONG_API nk_status_t nk_euclidean_mxfp8e5m2_haswell(nk_mxfp8e5m2_cref_t const
     if (!NUMKONG_DTYPE_MXFP8E5M2) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp8e5m2_k);
-    nk_dot_ue8m0_state_haswell_t state;
+    nk_dot_state_ue8m0_haswell_t state;
     nk_mxfp8e5m2_squared_differences_haswell_(a, b, n, &state);
     *result = nk_euclidean_from_wide_f32_haswell_(&state, n);
     return nk_success_k;
@@ -1881,7 +1881,7 @@ NUMKONG_API nk_status_t nk_sqeuclidean_mxfp8e5m2_haswell(nk_mxfp8e5m2_cref_t con
     if (!NUMKONG_DTYPE_MXFP8E5M2) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp8e5m2_k);
-    nk_dot_ue8m0_state_haswell_t state;
+    nk_dot_state_ue8m0_haswell_t state;
     nk_mxfp8e5m2_squared_differences_haswell_(a, b, n, &state);
     *result = nk_sqeuclidean_from_wide_f32_haswell_(&state, n);
     return nk_success_k;

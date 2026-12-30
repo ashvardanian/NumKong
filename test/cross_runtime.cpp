@@ -6,7 +6,7 @@
  */
 #undef NDEBUG // ! A test's oracle must stay live in every build
 
-#include "numkong/dots.hpp" // `nk::dots_pack`, `nk::hammings_packed`, `nk::jaccards_packed`
+#include "numkong/dots.hpp" // `nk::dots_packed_matrix`, `nk::hammings_packed`, `nk::jaccards_packed`
 
 #include "harness.hpp" // `run_kernel_case`, `error_stats_t`
 #include "cross.hpp"   // `test_dots_packed`
@@ -19,7 +19,7 @@ namespace ashvardanian::numkong::test {
 template <nk_kernel_kind_t kind_>
 static error_stats_t test_sets_packed_sdk() {
     constexpr bool jaccard = kind_ == nk_kernel_jaccard_k;
-    using result_t = std::conditional_t<jaccard, u1x8_t::jaccard_result_t, u1x8_t::hamming_result_t>;
+    using result_t = std::conditional_t<jaccard, u1x8_t::jaccard_output_t, u1x8_t::hamming_output_t>;
     error_stats_t stats(jaccard ? nk_jaccard_error_bound(u1x8_t::dtype()) : nk_error_bound_t {0, 0, 0});
     split_mix_generator_t generator(case_stream_key());
     nk::dots_packed_matrix<u1x8_t> packed_matrix;
@@ -35,7 +35,7 @@ static error_stats_t test_sets_packed_sdk() {
         else hammings_reference(a_view, b_view, {c_reference.data(), rows, columns});
 
         nk::matrix_span<result_t> c_span(c.values_data(), rows, columns);
-        if (!stats.expect_status(nk::dots_pack(b_view, packed_matrix))) return false;
+        if (!stats.expect_status(packed_matrix.assign(b_view))) return false;
         if constexpr (jaccard) {
             if (!stats.expect_status(nk::jaccards_packed(a_view, packed_matrix, c_span, {}))) return false;
         }

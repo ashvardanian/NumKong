@@ -198,51 +198,51 @@ NUMKONG_INLINE __m512h nk_atan_f16x32_sapphire_(__m512h values_f16x32) {
 
 #if NUMKONG_TARGET_SAPPHIRE
 #if NUMKONG_FAMILY_TRIGONOMETRY
-NUMKONG_API nk_status_t nk_trig_sin_f16_sapphire(nk_f16_t const *ins, nk_size_t n, nk_f16_t *outs, nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_trig_sin_f16_sapphire(nk_f16_t const *a, nk_size_t n, nk_f16_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_size_t i = 0;
     for (; i + 32 <= n; i += 32) {
-        __m512h angles_f16x32 = _mm512_castsi512_ph(_mm512_loadu_si512(ins + i));
-        _mm512_storeu_si512(outs + i, _mm512_castph_si512(nk_sin_f16x32_sapphire_(angles_f16x32)));
+        __m512h angles_f16x32 = _mm512_castsi512_ph(_mm512_loadu_si512(a + i));
+        _mm512_storeu_si512(result + i, _mm512_castph_si512(nk_sin_f16x32_sapphire_(angles_f16x32)));
     }
     if (i < n) {
         __mmask32 mask_m32 = (__mmask32)_bzhi_u32(0xFFFFFFFF, (unsigned)(n - i));
-        __m512h angles_f16x32 = _mm512_castsi512_ph(_mm512_maskz_loadu_epi16(mask_m32, ins + i));
-        _mm512_mask_storeu_epi16(outs + i, mask_m32, _mm512_castph_si512(nk_sin_f16x32_sapphire_(angles_f16x32)));
+        __m512h angles_f16x32 = _mm512_castsi512_ph(_mm512_maskz_loadu_epi16(mask_m32, a + i));
+        _mm512_mask_storeu_epi16(result + i, mask_m32, _mm512_castph_si512(nk_sin_f16x32_sapphire_(angles_f16x32)));
     }
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_trig_cos_f16_sapphire(nk_f16_t const *ins, nk_size_t n, nk_f16_t *outs, nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_trig_cos_f16_sapphire(nk_f16_t const *a, nk_size_t n, nk_f16_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_size_t i = 0;
     for (; i + 32 <= n; i += 32) {
-        __m512h angles_f16x32 = _mm512_castsi512_ph(_mm512_loadu_si512(ins + i));
-        _mm512_storeu_si512(outs + i, _mm512_castph_si512(nk_cos_f16x32_sapphire_(angles_f16x32)));
+        __m512h angles_f16x32 = _mm512_castsi512_ph(_mm512_loadu_si512(a + i));
+        _mm512_storeu_si512(result + i, _mm512_castph_si512(nk_cos_f16x32_sapphire_(angles_f16x32)));
     }
     if (i < n) {
         __mmask32 mask_m32 = (__mmask32)_bzhi_u32(0xFFFFFFFF, (unsigned)(n - i));
-        __m512h angles_f16x32 = _mm512_castsi512_ph(_mm512_maskz_loadu_epi16(mask_m32, ins + i));
-        _mm512_mask_storeu_epi16(outs + i, mask_m32, _mm512_castph_si512(nk_cos_f16x32_sapphire_(angles_f16x32)));
+        __m512h angles_f16x32 = _mm512_castsi512_ph(_mm512_maskz_loadu_epi16(mask_m32, a + i));
+        _mm512_mask_storeu_epi16(result + i, mask_m32, _mm512_castph_si512(nk_cos_f16x32_sapphire_(angles_f16x32)));
     }
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_trig_atan_f16_sapphire(nk_f16_t const *ins, nk_size_t n, nk_f16_t *outs,
+NUMKONG_API nk_status_t nk_trig_atan_f16_sapphire(nk_f16_t const *a, nk_size_t n, nk_f16_t *result,
                                                   nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_size_t i = 0;
     for (; i + 32 <= n; i += 32) {
-        __m512h values_f16x32 = _mm512_castsi512_ph(_mm512_loadu_si512(ins + i));
-        _mm512_storeu_si512(outs + i, _mm512_castph_si512(nk_atan_f16x32_sapphire_(values_f16x32)));
+        __m512h values_f16x32 = _mm512_castsi512_ph(_mm512_loadu_si512(a + i));
+        _mm512_storeu_si512(result + i, _mm512_castph_si512(nk_atan_f16x32_sapphire_(values_f16x32)));
     }
     if (i < n) {
         __mmask32 mask_m32 = (__mmask32)_bzhi_u32(0xFFFFFFFF, (unsigned)(n - i));
-        __m512h values_f16x32 = _mm512_castsi512_ph(_mm512_maskz_loadu_epi16(mask_m32, ins + i));
-        _mm512_mask_storeu_epi16(outs + i, mask_m32, _mm512_castph_si512(nk_atan_f16x32_sapphire_(values_f16x32)));
+        __m512h values_f16x32 = _mm512_castsi512_ph(_mm512_maskz_loadu_epi16(mask_m32, a + i));
+        _mm512_mask_storeu_epi16(result + i, mask_m32, _mm512_castph_si512(nk_atan_f16x32_sapphire_(values_f16x32)));
     }
     return nk_success_k;
 }

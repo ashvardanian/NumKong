@@ -23,8 +23,7 @@ extern "C" {
  *  @param[in] module The numkong module object.
  *  @return 0 on success, -1 on failure, with a Python exception set.
  *
- *  For each scalar type — bfloat16, float16, float8_e4m3, float8_e5m2, float6_e2m3, float6_e3m2 —
- *  this function:
+ *  For each scalar type — bf16, f16, e4m3, e5m2, e2m3, e3m2 — this function:
  *  1. Creates a PyArray_DescrProto with appropriate ArrFuncs: getitem, setitem, copyswap,
  *     copyswapn, nonzero.
  *  2. Registers the dtype via PyArray_RegisterDataType.

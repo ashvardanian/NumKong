@@ -10,17 +10,17 @@
  *
  *  @example
  *  ```typescript
- *  import { dot, euclidean, Float16Array } from 'numkong';
+ *  import { dot, euclidean, DType, F32Array, F16Array } from 'numkong';
  *
  *  // Auto-detected types
- *  const a = new Float32Array([1, 2, 3]);
- *  const b = new Float32Array([4, 5, 6]);
+ *  const a = new F32Array([1, 2, 3]);
+ *  const b = new F32Array([4, 5, 6]);
  *  dot(a, b);        // 32
  *  euclidean(a, b);  // 5.196...
  *
  *  // Custom types with explicit dtype
- *  const c = new Float16Array([1, 2, 3]);
- *  const d = new Float16Array([4, 5, 6]);
+ *  const c = new F16Array([1, 2, 3]);
+ *  const d = new F16Array([4, 5, 6]);
  *  dot(c, d, DType.F16); // 32
  *  ```
  *
@@ -32,7 +32,7 @@ import { createRequire } from "node:module";
 import * as path from "node:path";
 import { existsSync } from "node:fs";
 import { getFileName, getRoot } from "bindings";
-import { setConversionFunctions, Float16Array, BFloat16Array, E4M3Array, E5M2Array, BinaryArray, TensorBase, VectorBase, VectorView, Vector, MatrixBase, Matrix, DotsPackedShape, DType, dtypeToString, dimensionsToValues, outputDType, requireMatrix, KernelFamily, MissingKernelError } from "./types.js";
+import { setConversionFunctions, F64Array, F32Array, F16Array, BF16Array, E4M3Array, E5M2Array, I32Array, I8Array, U32Array, U16Array, U8Array, U1x8Array, TensorBase, VectorBase, VectorView, Vector, MatrixBase, Matrix, DotsPackedShape, DType, dtypeName, dimensionsToValues, kernelOutputDType, requireMatrix, KernelFamily, MissingKernelError } from "./types.js";
 
 function loadNativeAddon(): any {
   // Duplicate-libomp guard. We ship our own `libomp.dylib` next to
@@ -67,14 +67,14 @@ let addon: Parameters<typeof setConversionFunctions>[0] & { [member: string]: an
 
 if (addon) {
   setConversionFunctions({
-    castF16ToF32: addon.castF16ToF32,
-    castF32ToF16: addon.castF32ToF16,
-    castBF16ToF32: addon.castBF16ToF32,
-    castF32ToBF16: addon.castF32ToBF16,
-    castE4M3ToF32: addon.castE4M3ToF32,
-    castF32ToE4M3: addon.castF32ToE4M3,
-    castE5M2ToF32: addon.castE5M2ToF32,
-    castF32ToE5M2: addon.castF32ToE5M2,
+    f16ToF32: addon.f16ToF32,
+    f32ToF16: addon.f32ToF16,
+    bf16ToF32: addon.bf16ToF32,
+    f32ToBF16: addon.f32ToBF16,
+    e4m3ToF32: addon.e4m3ToF32,
+    f32ToE4M3: addon.f32ToE4M3,
+    e5m2ToF32: addon.e5m2ToF32,
+    f32ToE5M2: addon.f32ToE5M2,
   });
 } else {
   throw new Error(
@@ -84,25 +84,25 @@ if (addon) {
   );
 }
 
-export { Float16Array, BFloat16Array, E4M3Array, E5M2Array, BinaryArray, TensorBase, VectorBase, VectorView, Vector, MatrixBase, Matrix, outputDType };
+export { F64Array, F32Array, F16Array, BF16Array, E4M3Array, E5M2Array, I32Array, I8Array, U32Array, U16Array, U8Array, U1x8Array, TensorBase, VectorBase, VectorView, Vector, MatrixBase, Matrix, kernelOutputDType };
 export type { DotsPackedShape, MissingKernelError };
 
 /** Convert a single FP16 value, as uint16 bits, to FP32. */
-export const castF16ToF32 = addon.castF16ToF32;
+export const f16ToF32 = addon.f16ToF32;
 /** Convert a single FP32 value to FP16, returning uint16 bits. */
-export const castF32ToF16 = addon.castF32ToF16;
+export const f32ToF16 = addon.f32ToF16;
 /** Convert a single BF16 value, as uint16 bits, to FP32. */
-export const castBF16ToF32 = addon.castBF16ToF32;
+export const bf16ToF32 = addon.bf16ToF32;
 /** Convert a single FP32 value to BF16, returning uint16 bits. */
-export const castF32ToBF16 = addon.castF32ToBF16;
+export const f32ToBF16 = addon.f32ToBF16;
 /** Convert a single E4M3 value, as uint8 bits, to FP32. */
-export const castE4M3ToF32 = addon.castE4M3ToF32;
+export const e4m3ToF32 = addon.e4m3ToF32;
 /** Convert a single FP32 value to E4M3, returning uint8 bits. */
-export const castF32ToE4M3 = addon.castF32ToE4M3;
+export const f32ToE4M3 = addon.f32ToE4M3;
 /** Convert a single E5M2 value, as uint8 bits, to FP32. */
-export const castE5M2ToF32 = addon.castE5M2ToF32;
+export const e5m2ToF32 = addon.e5m2ToF32;
 /** Convert a single FP32 value to E5M2, returning uint8 bits. */
-export const castF32ToE5M2 = addon.castF32ToE5M2;
+export const f32ToE5M2 = addon.f32ToE5M2;
 /** Bulk conversion between different numeric types; modifies the destination array in place. */
 export const cast = addon.cast;
 
@@ -111,26 +111,26 @@ export { DType };
 /** Numeric arrays supported by distance metrics with auto-detected dtype.
  *
  *  These standard TypedArrays are auto-detected by the N-API binding. */
-export type NumericArray = Float64Array | Float32Array | Int8Array | Uint8Array;
+export type NumericArray = F64Array | F32Array | I8Array | U8Array;
 
 /** Extended array types supported by distance metrics with explicit dtype parameter.
  *
- *  Includes Uint16Array, the backing type for Float16Array and BFloat16Array, in addition to the
+ *  Includes U16Array, the backing type for F16Array and BF16Array, in addition to the
  *  auto-detected types. Pass a `DType` as the third argument to distance functions when using
  *  custom types. */
-export type DistanceArray = Float64Array | Float32Array | Int8Array | Uint8Array | Uint16Array;
+export type DistanceArray = F64Array | F32Array | I8Array | U8Array | U16Array;
 
 /** Union type for all array types, including custom types for conversions. */
-export type NumKongArray =
-  | Float64Array
-  | Float32Array
-  | Float16Array
-  | BFloat16Array
+export type ScalarArray =
+  | F64Array
+  | F32Array
+  | F16Array
+  | BF16Array
   | E4M3Array
   | E5M2Array
-  | Int8Array
-  | Uint8Array
-  | BinaryArray;
+  | I8Array
+  | U8Array
+  | U1x8Array;
 
 /** Which runtime a device belongs to, as the `nk_<kind>_*` C functions name it. */
 export type DeviceKind = 'cpu' | 'cuda' | 'rocm' | 'metal';
@@ -165,11 +165,11 @@ function deviceKindIndex(kind: DeviceKind): number {
 export class Device {
   /**
    *  @param kind - The runtime the device belongs to.
-   *  @param ordinal - The runtime's own index of the device, below {@link Device.count}.
+   *  @param ordinal - The runtime's own index of the device, below {@link Device.countDevices}.
    *  @throws Without a device of `kind`, or past the last one.
    */
   constructor(readonly kind: DeviceKind, readonly ordinal: number = 0) {
-    if (!Number.isInteger(ordinal) || ordinal < 0 || ordinal >= Device.count(kind))
+    if (!Number.isInteger(ordinal) || ordinal < 0 || ordinal >= Device.countDevices(kind))
       throw new RangeError(`No ${kind} device at ordinal ${ordinal}`);
   }
 
@@ -180,8 +180,8 @@ export class Device {
 
   /** How many devices of `kind` the process sees: one CPU, or the GPUs its runtime counts, zero
    *  without one. */
-  static count(kind: DeviceKind): number {
-    return addon.deviceCount(deviceKindIndex(kind));
+  static countDevices(kind: DeviceKind): number {
+    return addon.countDevices(deviceKindIndex(kind));
   }
 
   /** The capabilities this device runs, compiled in or not, as a bitmask. */
@@ -207,11 +207,11 @@ export class Device {
  *  `cpus`, `gpus` and `any` groups to theirs. */
 export const Capability: Readonly<Record<string, bigint>> = Object.freeze(addon.Capability);
 
-/** The dtype of the custom arrays, which extend `Uint8Array` and would read as U8. */
+/** The dtype of the custom arrays, which extend `U8Array` and would read as U8. */
 function narrowDType(array: DistanceArray): DType | undefined {
   if (array instanceof E4M3Array) return DType.E4M3;
   if (array instanceof E5M2Array) return DType.E5M2;
-  if (array instanceof BinaryArray) return DType.U1;
+  if (array instanceof U1x8Array) return DType.U1;
   return undefined;
 }
 
@@ -291,11 +291,11 @@ export function dot(a: DistanceArray | TensorBase, b: DistanceArray | TensorBase
  *
  *  Use {@link toBinary} to convert numeric arrays to bit-packed format.
  *
- *  @param a - The first bit-packed vector, as Uint8Array, BinaryArray, or TensorBase.
+ *  @param a - The first bit-packed vector, as U8Array, U1x8Array, or TensorBase.
  *  @param b - The second bit-packed vector, matching the length of `a`.
  *  @returns The Hamming distance, the number of differing bits, between `a` and `b`.
  */
-export const hamming = (a: Uint8Array | BinaryArray | TensorBase, b: Uint8Array | BinaryArray | TensorBase): number => {
+export const hamming = (a: U8Array | U1x8Array | TensorBase, b: U8Array | U1x8Array | TensorBase): number => {
   if (a instanceof TensorBase) return addon.hamming(a.toTypedArray(), (b as TensorBase).toTypedArray());
   return addon.hamming(a, b);
 };
@@ -307,11 +307,11 @@ export const hamming = (a: Uint8Array | BinaryArray | TensorBase, b: Uint8Array 
  *
  *  Use {@link toBinary} to convert numeric arrays to bit-packed format.
  *
- *  @param a - The first bit-packed vector, as Uint8Array, BinaryArray, or TensorBase.
+ *  @param a - The first bit-packed vector, as U8Array, U1x8Array, or TensorBase.
  *  @param b - The second bit-packed vector, matching the length of `a`.
  *  @returns The Jaccard distance, 1 minus the Jaccard similarity, between `a` and `b`.
  */
-export const jaccard = (a: Uint8Array | BinaryArray | TensorBase, b: Uint8Array | BinaryArray | TensorBase): number => {
+export const jaccard = (a: U8Array | U1x8Array | TensorBase, b: U8Array | U1x8Array | TensorBase): number => {
   if (a instanceof TensorBase) return addon.jaccard(a.toTypedArray(), (b as TensorBase).toTypedArray());
   return addon.jaccard(a, b);
 };
@@ -322,15 +322,15 @@ export const jaccard = (a: Uint8Array | BinaryArray | TensorBase, b: Uint8Array 
  *  Both vectors must represent valid probability distributions, non-negative and summing to 1.
  *  Supports f64 and f32, auto-detected, and f16 and bf16 with an explicit dtype.
  *
- *  @param a - The first probability distribution, as Float32Array, Float64Array, or TensorBase.
+ *  @param a - The first probability distribution, as F32Array, F64Array, or TensorBase.
  *  @param b - The second probability distribution, matching the type and length of `a`.
  *  @param dtype - Optional dtype for custom types, e.g. `DType.F16`, `DType.BF16`.
  *  @returns The Kullback-Leibler divergence KL(a || b) = Σ a[i] · log(a[i] / b[i]).
  */
-export function kullbackleibler(a: Float64Array | Float32Array, b: Float64Array | Float32Array): number;
-export function kullbackleibler(a: Float64Array | Float32Array | Uint16Array, b: Float64Array | Float32Array | Uint16Array, dtype: DType): number;
+export function kullbackleibler(a: F64Array | F32Array, b: F64Array | F32Array): number;
+export function kullbackleibler(a: F64Array | F32Array | U16Array, b: F64Array | F32Array | U16Array, dtype: DType): number;
 export function kullbackleibler(a: TensorBase, b: TensorBase): number;
-export function kullbackleibler(a: Float64Array | Float32Array | Uint16Array | TensorBase, b: Float64Array | Float32Array | Uint16Array | TensorBase, dtype?: DType): number {
+export function kullbackleibler(a: F64Array | F32Array | U16Array | TensorBase, b: F64Array | F32Array | U16Array | TensorBase, dtype?: DType): number {
   return distance('kullbackleibler', a, b, dtype);
 }
 
@@ -342,15 +342,15 @@ export function kullbackleibler(a: Float64Array | Float32Array | Uint16Array | T
  *  Jensen-Shannon is the square root of the symmetrized KL divergence:
  *  d_JS(a, b) = √(0.5 × (KL(a‖m) + KL(b‖m))), where m = (a + b) / 2.
  *
- *  @param a - The first probability distribution, as Float32Array, Float64Array, or TensorBase.
+ *  @param a - The first probability distribution, as F32Array, F64Array, or TensorBase.
  *  @param b - The second probability distribution, matching the type and length of `a`.
  *  @param dtype - Optional dtype for custom types, e.g. `DType.F16`, `DType.BF16`.
  *  @returns The Jensen-Shannon distance between `a` and `b`.
  */
-export function jensenshannon(a: Float64Array | Float32Array, b: Float64Array | Float32Array): number;
-export function jensenshannon(a: Float64Array | Float32Array | Uint16Array, b: Float64Array | Float32Array | Uint16Array, dtype: DType): number;
+export function jensenshannon(a: F64Array | F32Array, b: F64Array | F32Array): number;
+export function jensenshannon(a: F64Array | F32Array | U16Array, b: F64Array | F32Array | U16Array, dtype: DType): number;
 export function jensenshannon(a: TensorBase, b: TensorBase): number;
-export function jensenshannon(a: Float64Array | Float32Array | Uint16Array | TensorBase, b: Float64Array | Float32Array | Uint16Array | TensorBase, dtype?: DType): number {
+export function jensenshannon(a: F64Array | F32Array | U16Array | TensorBase, b: F64Array | F32Array | U16Array | TensorBase, dtype?: DType): number {
   return distance('jensenshannon', a, b, dtype);
 }
 
@@ -358,7 +358,7 @@ export function jensenshannon(a: Float64Array | Float32Array | Uint16Array | Ten
  *  Quantizes a numeric vector into a bit-packed binary representation.
  *
  *  Converts each element to a single bit, 1 for positive values and 0 for non-positive ones, with
- *  element 0 in the least significant bit of byte 0, matching {@link BinaryArray} and the C
+ *  element 0 in the least significant bit of byte 0, matching {@link U1x8Array} and the C
  *  `nk_u1x8_t`. This is the required format for {@link hamming} and {@link jaccard} distance
  *  functions. Dimension count must be a multiple of 8, the dimensions per byte.
  *
@@ -367,19 +367,19 @@ export function jensenshannon(a: Float64Array | Float32Array | Uint16Array | Ten
  *
  *  @example
  *  ```ts
- *  const vec = new Float32Array([1.5, -2.3, 0.0, 3.1, -1.0, 2.0, 0.5, -0.5]);
+ *  const vec = new F32Array([1.5, -2.3, 0.0, 3.1, -1.0, 2.0, 0.5, -0.5]);
  *  const binary = toBinary(vec);
- *  // Result: Uint8Array([0b01101001]) = [0x69]
+ *  // Result: U8Array([0b01101001]) = [0x69]
  *  //   bits 7..0: [0, 1, 1, 0, 1, 0, 0, 1] for elements [+, -, 0, +, -, +, +, -]
  *
  *  // Use with Hamming distance
- *  const a = toBinary(new Float32Array([1, 2, 3, 4, 5, 6, 7, 8]));
- *  const b = toBinary(new Float32Array([1, -2, 3, 4, 5, 6, 7, 8]));
+ *  const a = toBinary(new F32Array([1, 2, 3, 4, 5, 6, 7, 8]));
+ *  const b = toBinary(new F32Array([1, -2, 3, 4, 5, 6, 7, 8]));
  *  const dist = hamming(a, b); // Counts differing bits
  *  ```
  */
-export const toBinary = (vector: Float32Array | Float64Array | Int8Array): Uint8Array => {
-  const packedVector = new Uint8Array(dimensionsToValues(DType.U1, vector.length));
+export const toBinary = (vector: F32Array | F64Array | I8Array): U8Array => {
+  const packedVector = new U8Array(dimensionsToValues(DType.U1, vector.length));
 
   for (let i = 0; i < vector.length; i++) {
     if (vector[i] > 0) {
@@ -392,7 +392,7 @@ export const toBinary = (vector: Float32Array | Float64Array | Int8Array): Uint8
 
 /**
  *  Queries the packed buffer's byte count for a matrix with the given __[columns,depth]__ and
- *  dtype, matching what `dotsPack` would allocate.
+ *  dtype, matching what `DotsPackedMatrix.from` allocates.
  *  @param columns - Number of vectors being packed, the matrix rows.
  *  @param depth - Dimensionality per vector, the matrix columns.
  *  @param dtype - Element dtype of the source matrix.
@@ -426,39 +426,64 @@ export class DotsPackedMatrix {
     if (buffer.byteLength < 64) throw new RangeError('Packed buffer is shorter than its header');
   }
 
+  /**
+   *  Packs a Matrix for use with packed GEMM-like operations, such as `dotsPacked`.
+   *  @param matrix - The matrix to pack, __[rows,columns]__ shaped.
+   *  @param options - Optional CPU `stream` whose threads share the call.
+   *  @returns The packed matrix, sized via `dotsPackSize`.
+   */
+  static from(matrix: Matrix, options?: { stream?: Stream }): DotsPackedMatrix {
+    const packed = new DotsPackedMatrix(new ArrayBuffer(dotsPackSize(matrix.rows, matrix.columns, matrix.dtype)), matrix.dtype);
+    packed.assign(matrix, options);
+    return packed;
+  }
+
+  /**
+   *  Packs the transpose of a Matrix into the layout `from` writes for it, without a copy, like
+   *  a weight W of y = x @ W.T for `dotsPackedGradients`.
+   *  @param matrix - The matrix whose transpose to pack, __[depth,columns]__ shaped.
+   *  @param options - Optional CPU `stream` whose threads share the call.
+   *  @returns The packed matrix of __[columns,depth]__, sized via `dotsPackSize`.
+   */
+  static fromTransposed(matrix: Matrix, options?: { stream?: Stream }): DotsPackedMatrix {
+    const packed = new DotsPackedMatrix(new ArrayBuffer(dotsPackSize(matrix.columns, matrix.rows, matrix.dtype)), matrix.dtype);
+    packed.assignTransposed(matrix, options);
+    return packed;
+  }
+
+  /**
+   *  Packs another Matrix into this pack's buffer, which stays where it is.
+   *  @param matrix - The matrix to pack, __[rows,columns]__ shaped, of this pack's dtype.
+   *  @param options - Optional CPU `stream` whose threads share the call.
+   *  @throws A `RangeError` when its pack is longer than the buffer.
+   */
+  assign(matrix: Matrix, options?: { stream?: Stream }): void {
+    if (matrix.dtype !== this.dtype) throw new TypeError(`Expected a ${dtypeName(this.dtype)} Matrix`);
+    addon.dotsPack(matrix.toTypedArray(), matrix.rows, matrix.columns, matrix.rowStride, matrix.dtype, streamThreads(options), this.buffer);
+  }
+
+  /**
+   *  Packs the transpose of another Matrix into this pack's buffer, as `fromTransposed` packs.
+   *  @param matrix - The matrix whose transpose to pack, __[depth,columns]__ shaped, of this pack's
+   *      dtype.
+   *  @param options - Optional CPU `stream` whose threads share the call.
+   *  @throws A `RangeError` when its pack is longer than the buffer.
+   */
+  assignTransposed(matrix: Matrix, options?: { stream?: Stream }): void {
+    if (matrix.dtype !== this.dtype) throw new TypeError(`Expected a ${dtypeName(this.dtype)} Matrix`);
+    addon.dotsPackTransposed(matrix.toTypedArray(), matrix.columns, matrix.rows, matrix.rowStride, matrix.dtype, streamThreads(options), this.buffer);
+  }
+
   /** The packed columns and depth, read from the pack. */
   get shape(): DotsPackedShape { return addon.dotsPackedShape(this.buffer, this.dtype); }
 
   toString(): string {
-    return `DotsPackedMatrix(${dtypeToString(this.dtype)})`;
+    return `DotsPackedMatrix(${dtypeName(this.dtype)})`;
   }
 
   [Symbol.for('nodejs.util.inspect.custom')](): string {
     return this.toString();
   }
-}
-
-/**
- *  Packs a Matrix for use with packed GEMM-like operations, such as `dotsPacked`.
- *  @param matrix - The matrix to pack, __[rows,columns]__ shaped.
- *  @param options - Optional CPU `stream` whose threads share the call.
- *  @returns The packed matrix, sized via `dotsPackSize`.
- */
-export function dotsPack(matrix: Matrix, options?: { stream?: Stream }): DotsPackedMatrix {
-  const buffer = addon.dotsPack(matrix.toTypedArray(), matrix.rows, matrix.columns, matrix.rowStride, matrix.dtype, streamThreads(options));
-  return new DotsPackedMatrix(buffer, matrix.dtype);
-}
-
-/**
- *  Packs the transpose of a Matrix into the layout `dotsPack` writes for it, without a copy, like
- *  a weight W of y = x @ W.T for `dotsPackedGradients`.
- *  @param matrix - The matrix whose transpose to pack, __[depth,columns]__ shaped.
- *  @param options - Optional CPU `stream` whose threads share the call.
- *  @returns The packed matrix of __[columns,depth]__, sized via `dotsPackSize`.
- */
-export function dotsPackTransposed(matrix: Matrix, options?: { stream?: Stream }): DotsPackedMatrix {
-  const buffer = addon.dotsPackTransposed(matrix.toTypedArray(), matrix.columns, matrix.rows, matrix.rowStride, matrix.dtype, streamThreads(options));
-  return new DotsPackedMatrix(buffer, matrix.dtype);
 }
 
 /** The threads of a call: those of its CPU stream, or one without it. */
@@ -469,7 +494,7 @@ function streamThreads(options?: { stream?: Stream }): number {
 }
 
 function packedOperation(compiledName: string, family: KernelFamily, a: Matrix, packed: DotsPackedMatrix, out?: Matrix, options?: { stream?: Stream }): Matrix {
-  const outDType = outputDType(family, a.dtype);
+  const outDType = kernelOutputDType(family, a.dtype);
   out ??= new Matrix(a.rows, packed.shape.columns, outDType);
   if (packed.dtype !== a.dtype || out.dtype !== outDType || out.rows !== a.rows)
     throw new Error('Incompatible packed matrix dtype or output shape');
@@ -485,7 +510,7 @@ function packedOperation(compiledName: string, family: KernelFamily, a: Matrix, 
 }
 
 function symmetricOperation(compiledName: string, family: KernelFamily, vectors: Matrix, out?: Matrix, options?: { rowsBegin?: number; rowsEnd?: number; stream?: Stream }): Matrix {
-  const outDType = outputDType(family, vectors.dtype);
+  const outDType = kernelOutputDType(family, vectors.dtype);
   out ??= new Matrix(vectors.rows, vectors.rows, outDType);
   requireMatrix(out, outDType, vectors.rows, vectors.rows);
   addon[compiledName](
@@ -501,7 +526,7 @@ function symmetricOperation(compiledName: string, family: KernelFamily, vectors:
 /**
  *  Computes the dot products between every row of `a` and every packed vector in `packed`.
  *  @param a - The query matrix, __[rows,columns]__ shaped, columns matching packed's depth.
- *  @param packed - The packed matrix produced by `dotsPack`.
+ *  @param packed - The packed matrix produced by `DotsPackedMatrix.from`.
  *  @param out - Optional output matrix to write into, __[a.rows,columns]__ shaped.
  *  @param options - Optional CPU `stream` whose threads share the call.
  *  @returns The distance matrix: `out` when given, otherwise a newly allocated Matrix.
@@ -515,7 +540,7 @@ export function dotsPacked(a: Matrix, packed: DotsPackedMatrix, out?: Matrix, op
  *  the dtype of `a` and multiplies it by the transposed pack, and the gradient of `b` sums the
  *  float32 `cGradient` times `a` over the rows.
  *  @param a - The forward's bfloat16 or float16 input, __[rows,depth]__ shaped.
- *  @param bTransposed - `b` packed by `dotsPackTransposed` in the dtype of `a`.
+ *  @param bTransposed - `b` packed by `DotsPackedMatrix.fromTransposed` in the dtype of `a`.
  *  @param cGradient - The float32 gradient of `c`, __[rows,columns]__ shaped.
  *  @param out - Optional float32 outputs, `aGradient` __[rows,depth]__ and `bGradient`
  *      __[columns,depth]__.
@@ -545,7 +570,7 @@ export function dotsPackedGradients(a: Matrix, bTransposed: DotsPackedMatrix, cG
 /**
  *  Computes the angular distances between every row of `a` and every packed vector in `packed`.
  *  @param a - The query matrix, __[rows,columns]__ shaped, columns matching packed's depth.
- *  @param packed - The packed matrix produced by `dotsPack`.
+ *  @param packed - The packed matrix produced by `DotsPackedMatrix.from`.
  *  @param out - Optional output matrix to write into, __[a.rows,columns]__ shaped.
  *  @param options - Optional CPU `stream` whose threads share the call.
  *  @returns The distance matrix: `out` when given, otherwise a newly allocated Matrix.
@@ -557,7 +582,7 @@ export function angularsPacked(a: Matrix, packed: DotsPackedMatrix, out?: Matrix
 /**
  *  Computes the Euclidean distances between every row of `a` and every packed vector in `packed`.
  *  @param a - The query matrix, __[rows,columns]__ shaped, columns matching packed's depth.
- *  @param packed - The packed matrix produced by `dotsPack`.
+ *  @param packed - The packed matrix produced by `DotsPackedMatrix.from`.
  *  @param out - Optional output matrix to write into, __[a.rows,columns]__ shaped.
  *  @param options - Optional CPU `stream` whose threads share the call.
  *  @returns The distance matrix: `out` when given, otherwise a newly allocated Matrix.

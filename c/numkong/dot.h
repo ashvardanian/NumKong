@@ -69,10 +69,10 @@
  *  are exposed per scalar type as:
  *
  *  - the state type, named by the scalar type, the count and the ISA suffix, like
- *    @c nk_dot_f32x8_state_loongsonasx_t
- *  - the init, like @c nk_dot_f32x8_init_loongsonasx
- *  - the update, like @c nk_dot_f32x8_update_loongsonasx
- *  - the finalize, like @c nk_dot_f32x8_finalize_loongsonasx
+ *    @c nk_dot_state_f32x8_loongsonasx_t
+ *  - the init, like @c nk_dot_init_f32x8_loongsonasx
+ *  - the update, like @c nk_dot_update_f32x8_loongsonasx
+ *  - the finalize, like @c nk_dot_finalize_f32x8_loongsonasx
  *
  *  @section dot_x86_instructions Relevant x86 Instructions
  *

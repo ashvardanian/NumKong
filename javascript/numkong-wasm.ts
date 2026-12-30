@@ -15,7 +15,9 @@
  *  @packageDocumentation
  */
 
-import { TensorBase, Matrix, DotsPackedShape, DType, dtypeToString, dimensionsPerValue, outputDType, requireMatrix, KernelFamily, MissingKernelError, setConversionFunctions } from './types.js';
+import { F64Array, F32Array, I32Array, I8Array, U32Array, U8Array, TensorBase, Matrix, DotsPackedShape, DType, dtypeName, dimensionsPerValue, kernelOutputDType, requireMatrix, KernelFamily, MissingKernelError, setConversionFunctions } from './types.js';
+
+export { F64Array, F32Array, I32Array, I8Array, U32Array, U16Array, U8Array } from './types.js';
 
 /** Emscripten module interface.
  *
@@ -86,11 +88,11 @@ let wasmWordBytes = 4;
 let resultPtr: number = 0;
 
 /** Heap views, created from the `wasmMemory` buffer. */
-let HEAP32: Int32Array;
-let HEAPU8: Uint8Array;
-let HEAPU32: Uint32Array;
-let HEAPF32: Float32Array;
-let HEAPF64: Float64Array;
+let HEAP32: I32Array;
+let HEAPU8: U8Array;
+let HEAPU32: U32Array;
+let HEAPF32: F32Array;
+let HEAPF64: F64Array;
 
 /** Every buffer the heap had, as growing it detaches them while their offsets stay valid. */
 const heapBuffers = new WeakSet<ArrayBuffer>();
@@ -101,11 +103,11 @@ function requireModule(): EmscriptenModule {
   const buffer = Module.wasmMemory.buffer;
   if (HEAPU8?.buffer === buffer) return Module;
   heapBuffers.add(buffer);
-  HEAP32 = new Int32Array(buffer);
-  HEAPU8 = new Uint8Array(buffer);
-  HEAPU32 = new Uint32Array(buffer);
-  HEAPF32 = new Float32Array(buffer);
-  HEAPF64 = new Float64Array(buffer);
+  HEAP32 = new I32Array(buffer);
+  HEAPU8 = new U8Array(buffer);
+  HEAPU32 = new U32Array(buffer);
+  HEAPF32 = new F32Array(buffer);
+  HEAPF64 = new F64Array(buffer);
   return Module;
 }
 
@@ -154,13 +156,13 @@ function checkStatus(status: number): void {
   if (status === 0) return;
   // The C string is decoded by hand, as the module exports `wasmMemory` but not `UTF8ToString`.
   const module = requireModule();
-  const text = new Uint8Array(module.wasmMemory.buffer, Number(module._nk_status_name(status)));
+  const text = new U8Array(module.wasmMemory.buffer, Number(module._nk_status_name(status)));
   const name = new TextDecoder().decode(text.subarray(0, text.indexOf(0)));
   throw status === MISSING_KERNEL ? missingKernelError(name) : new Error(name);
 }
 
 /** Converts one narrow value, read as its bits, to a float, within the result buffer. */
-function castToF32(bits: number, dtype: DType): number {
+function toF32(bits: number, dtype: DType): number {
   const module = requireModule(), word = resultPtr / 4;
   HEAPU32[word] = bits;
   checkStatus(module._nk_cast_best(
@@ -169,7 +171,7 @@ function castToF32(bits: number, dtype: DType): number {
 }
 
 /** Converts one float to the bits of a narrow value, within the result buffer. */
-function castFromF32(value: number, dtype: DType): number {
+function f32To(value: number, dtype: DType): number {
   const module = requireModule(), word = resultPtr / 4;
   HEAPF32[word] = value;
   HEAPU32[word + 1] = 0;
@@ -220,14 +222,14 @@ export function initWASM(wasmModule: EmscriptenModule): void {
   Capability = Object.freeze({ ...names, cpus, gpus, any });
 
   setConversionFunctions({
-    castF16ToF32: (bits) => castToF32(bits, DType.F16),
-    castF32ToF16: (value) => castFromF32(value, DType.F16),
-    castBF16ToF32: (bits) => castToF32(bits, DType.BF16),
-    castF32ToBF16: (value) => castFromF32(value, DType.BF16),
-    castE4M3ToF32: (bits) => castToF32(bits, DType.E4M3),
-    castF32ToE4M3: (value) => castFromF32(value, DType.E4M3),
-    castE5M2ToF32: (bits) => castToF32(bits, DType.E5M2),
-    castF32ToE5M2: (value) => castFromF32(value, DType.E5M2),
+    f16ToF32: (bits) => toF32(bits, DType.F16),
+    f32ToF16: (value) => f32To(value, DType.F16),
+    bf16ToF32: (bits) => toF32(bits, DType.BF16),
+    f32ToBF16: (value) => f32To(value, DType.BF16),
+    e4m3ToF32: (bits) => toF32(bits, DType.E4M3),
+    f32ToE4M3: (value) => f32To(value, DType.E4M3),
+    e5m2ToF32: (bits) => toF32(bits, DType.E5M2),
+    f32ToE5M2: (value) => f32To(value, DType.E5M2),
   });
 }
 
@@ -237,18 +239,18 @@ type ResultType = 'f32' | 'f64' | 'i32' | 'u32';
 /** The dtype of a tensor or a TypedArray. */
 function detectDType(input: TensorBase | any): DType {
   if (input instanceof TensorBase) return input.dtype;
-  if (input instanceof Float64Array) return DType.F64;
-  if (input instanceof Float32Array) return DType.F32;
-  if (input instanceof Int8Array) return DType.I8;
-  // E4M3Array, E5M2Array and BinaryArray extend Uint8Array, so they are told apart first
+  if (input instanceof F64Array) return DType.F64;
+  if (input instanceof F32Array) return DType.F32;
+  if (input instanceof I8Array) return DType.I8;
+  // E4M3Array, E5M2Array and U1x8Array extend U8Array, so they are told apart first
   switch (input.constructor.name) {
-    case 'Float16Array': return DType.F16;
-    case 'BFloat16Array': return DType.BF16;
+    case 'F16Array': return DType.F16;
+    case 'BF16Array': return DType.BF16;
     case 'E4M3Array': return DType.E4M3;
     case 'E5M2Array': return DType.E5M2;
-    case 'BinaryArray': return DType.U1;
+    case 'U1x8Array': return DType.U1;
   }
-  if (input instanceof Uint8Array) return DType.U8;
+  if (input instanceof U8Array) return DType.U8;
   throw new Error(`Unsupported array type: ${input.constructor.name}`);
 }
 
@@ -264,10 +266,10 @@ function resultTypeOf(metric: string, dtype: DType): ResultType {
 }
 
 /** The bytes at an offset of `buffer`, read from the current heap when it was ever the heap's. */
-function viewBytes(buffer: ArrayBuffer, byteOffset: number, byteLength: number): Uint8Array {
+function viewBytes(buffer: ArrayBuffer, byteOffset: number, byteLength: number): U8Array {
   return heapBuffers.has(buffer)
     ? HEAPU8.subarray(byteOffset, byteOffset + byteLength)
-    : new Uint8Array(buffer, byteOffset, byteLength);
+    : new U8Array(buffer, byteOffset, byteLength);
 }
 
 /** Allocate WASM memory and copy the data into it, returning a number byte-offset from
@@ -293,7 +295,7 @@ function readResult(ptr: number, resultType: ResultType): number {
 function pairwise(metric: string, dtype: DType, resultType: ResultType, a: TensorBase | any, b: TensorBase | any): number {
   const module = requireModule();
   if (a.length !== b.length) throw new Error(`Array length mismatch: ${a.length} !== ${b.length}`);
-  const kernel = requireKernel(`_nk_${metric}_${dtypeToString(dtype)}_best`);
+  const kernel = requireKernel(`_nk_${metric}_${dtypeName(dtype)}_best`);
   const dimensions = a.length * dimensionsPerValue(dtype);
   const isOnHeapA = heapBuffers.has(a.buffer), isOnHeapB = heapBuffers.has(b.buffer);
   // Both offsets are read before a copy can grow the heap, which zeroes those of its TypedArrays
@@ -362,11 +364,11 @@ export function dot(a: TensorBase | any, b: TensorBase | any): number {
  *
  *  Both vectors are treated as bit-packed, u1 dtype, where each byte holds 8 bits.
  *
- *  @param a - The first bit-packed vector, as Uint8Array, BinaryArray, or TensorBase.
+ *  @param a - The first bit-packed vector, as U8Array, U1x8Array, or TensorBase.
  *  @param b - The second bit-packed vector, matching the length of `a`.
  *  @returns The Hamming distance, the number of differing bits, between `a` and `b`.
  */
-export function hamming(a: TensorBase | Uint8Array | any, b: TensorBase | Uint8Array | any): number {
+export function hamming(a: TensorBase | U8Array | any, b: TensorBase | U8Array | any): number {
   return pairwise('hamming', DType.U1, 'u32', a, b);
 }
 
@@ -375,11 +377,11 @@ export function hamming(a: TensorBase | Uint8Array | any, b: TensorBase | Uint8A
  *
  *  Both vectors are treated as bit-packed, u1 dtype, where each byte holds 8 bits.
  *
- *  @param a - The first bit-packed vector, as Uint8Array, BinaryArray, or TensorBase.
+ *  @param a - The first bit-packed vector, as U8Array, U1x8Array, or TensorBase.
  *  @param b - The second bit-packed vector, matching the length of `a`.
  *  @returns The Jaccard distance, 1 minus the Jaccard similarity, between `a` and `b`.
  */
-export function jaccard(a: TensorBase | Uint8Array | any, b: TensorBase | Uint8Array | any): number {
+export function jaccard(a: TensorBase | U8Array | any, b: TensorBase | U8Array | any): number {
   return pairwise('jaccard', DType.U1, 'f32', a, b);
 }
 
@@ -388,11 +390,11 @@ export function jaccard(a: TensorBase | Uint8Array | any, b: TensorBase | Uint8A
  *
  *  Both vectors must represent valid probability distributions, non-negative and summing to 1.
  *
- *  @param a - The first probability distribution, as Float32Array, Float64Array, or TensorBase.
+ *  @param a - The first probability distribution, as F32Array, F64Array, or TensorBase.
  *  @param b - The second probability distribution, matching the type and length of `a`.
  *  @returns The Kullback-Leibler divergence KL(a || b) = Σ a[i] · log(a[i] / b[i]).
  */
-export function kullbackleibler(a: TensorBase | Float64Array | Float32Array, b: TensorBase | Float64Array | Float32Array): number {
+export function kullbackleibler(a: TensorBase | F64Array | F32Array, b: TensorBase | F64Array | F32Array): number {
   return distance('kullbackleibler', a, b);
 }
 
@@ -403,11 +405,11 @@ export function kullbackleibler(a: TensorBase | Float64Array | Float32Array, b: 
  *  Jensen-Shannon is the square root of the symmetrized KL divergence:
  *  d_JS(a, b) = √(0.5 × (KL(a‖m) + KL(b‖m))), where m = (a + b) / 2.
  *
- *  @param a - The first probability distribution, as Float32Array, Float64Array, or TensorBase.
+ *  @param a - The first probability distribution, as F32Array, F64Array, or TensorBase.
  *  @param b - The second probability distribution, matching the type and length of `a`.
  *  @returns The Jensen-Shannon distance between `a` and `b`.
  */
-export function jensenshannon(a: TensorBase | Float64Array | Float32Array, b: TensorBase | Float64Array | Float32Array): number {
+export function jensenshannon(a: TensorBase | F64Array | F32Array, b: TensorBase | F64Array | F32Array): number {
   return distance('jensenshannon', a, b);
 }
 
@@ -419,11 +421,11 @@ export type DeviceKind = 'cpu' | 'cuda' | 'rocm' | 'metal';
 export class Device {
   /**
    *  @param kind - The runtime the device belongs to.
-   *  @param ordinal - The runtime's own index of the device, below {@link Device.count}.
+   *  @param ordinal - The runtime's own index of the device, below {@link Device.countDevices}.
    *  @throws Without a device of `kind`, or past the last one.
    */
   constructor(readonly kind: DeviceKind, readonly ordinal: number = 0) {
-    if (!Number.isInteger(ordinal) || ordinal < 0 || ordinal >= Device.count(kind))
+    if (!Number.isInteger(ordinal) || ordinal < 0 || ordinal >= Device.countDevices(kind))
       throw new RangeError(`No ${kind} device at ordinal ${ordinal}`);
   }
 
@@ -433,7 +435,7 @@ export class Device {
   }
 
   /** How many devices of `kind` the module sees: one CPU, and zero of every GPU kind. */
-  static count(kind: DeviceKind): number {
+  static countDevices(kind: DeviceKind): number {
     return kind === 'cpu' ? 1 : 0;
   }
 
@@ -501,6 +503,62 @@ export class DotsPackedMatrix {
     packedRegistry?.register(this, this.heapPointer, this);
   }
 
+  /**
+   *  Packs a Matrix for use with packed GEMM-like operations, such as `dotsPacked`.
+   *  @param matrix - The matrix to pack, __[rows,columns]__ shaped.
+   *  @param options - Optional CPU `stream` whose threads share the call.
+   *  @returns The packed matrix, sized via `dotsPackSize`.
+   */
+  static from(matrix: Matrix, options?: { stream?: Stream }): DotsPackedMatrix {
+    const packed = new DotsPackedMatrix(dotsPackSize(matrix.rows, matrix.columns, matrix.dtype), matrix.dtype);
+    try {
+      packed.assign(matrix, options);
+    } catch (error) {
+      packed.dispose();
+      throw error;
+    }
+    return packed;
+  }
+
+  /**
+   *  Packs the transpose of a Matrix into the layout `from` writes for it, without a copy, like
+   *  a weight W of y = x @ W.T for `dotsPackedGradients`.
+   *  @param matrix - The matrix whose transpose to pack, __[depth,columns]__ shaped.
+   *  @param options - Optional CPU `stream` whose threads share the call.
+   *  @returns The packed matrix of __[columns,depth]__, sized via `dotsPackSize`.
+   */
+  static fromTransposed(matrix: Matrix, options?: { stream?: Stream }): DotsPackedMatrix {
+    const packed = new DotsPackedMatrix(dotsPackSize(matrix.columns, matrix.rows, matrix.dtype), matrix.dtype);
+    try {
+      packed.assignTransposed(matrix, options);
+    } catch (error) {
+      packed.dispose();
+      throw error;
+    }
+    return packed;
+  }
+
+  /**
+   *  Packs another Matrix into this pack's buffer, which stays where it is.
+   *  @param matrix - The matrix to pack, __[rows,columns]__ shaped, of this pack's dtype.
+   *  @param options - Optional CPU `stream` whose threads share the call.
+   *  @throws A `RangeError` when its pack is longer than the buffer.
+   */
+  assign(matrix: Matrix, options?: { stream?: Stream }): void {
+    wasmPack('dots_pack', matrix, matrix.rows, matrix.columns, this);
+  }
+
+  /**
+   *  Packs the transpose of another Matrix into this pack's buffer, as `fromTransposed` packs.
+   *  @param matrix - The matrix whose transpose to pack, __[depth,columns]__ shaped, of this pack's
+   *      dtype.
+   *  @param options - Optional CPU `stream` whose threads share the call.
+   *  @throws A `RangeError` when its pack is longer than the buffer.
+   */
+  assignTransposed(matrix: Matrix, options?: { stream?: Stream }): void {
+    wasmPack('dots_pack_transposed', matrix, matrix.columns, matrix.rows, this);
+  }
+
   /** Frees the pack at once; later calls with it throw. */
   dispose(): void {
     if (!this.heapPointer) return;
@@ -513,7 +571,7 @@ export class DotsPackedMatrix {
   get shape(): DotsPackedShape { return dotsPackedShape(this); }
 
   toString(): string {
-    return `DotsPackedMatrix(${dtypeToString(this.dtype)})`;
+    return `DotsPackedMatrix(${dtypeName(this.dtype)})`;
   }
 }
 
@@ -532,7 +590,7 @@ function allocAndCopyMatrix(matrix: Matrix): number {
 
 /**
  *  Queries the packed buffer's byte count for a matrix with the given __[columns,depth]__ and
- *  dtype, matching what `dotsPack` would allocate.
+ *  dtype, matching what `DotsPackedMatrix.from` allocates.
  *  @param columns - Number of vectors being packed, the matrix rows.
  *  @param depth - Dimensionality per vector, the matrix columns.
  *  @param dtype - Element dtype of the source matrix.
@@ -541,7 +599,7 @@ function allocAndCopyMatrix(matrix: Matrix): number {
 export function dotsPackSize(columns: number, depth: number, dtype: DType): number {
   const module = requireModule();
 
-  const kernel = requireKernel(`_nk_dots_pack_size_${dtypeToString(dtype)}_best`);
+  const kernel = requireKernel(`_nk_dots_pack_size_${dtypeName(dtype)}_best`);
   // The record holds a host and a device shape of three words each
   const packSizePtr = allocate(6 * wasmWordBytes);
   try {
@@ -556,7 +614,7 @@ export function dotsPackSize(columns: number, depth: number, dtype: DType): numb
 function dotsPackedShape(packed: DotsPackedMatrix): DotsPackedShape {
   const module = requireModule();
 
-  const kernel = requireKernel(`_nk_dots_packed_shape_${dtypeToString(packed.dtype)}_best`);
+  const kernel = requireKernel(`_nk_dots_packed_shape_${dtypeName(packed.dtype)}_best`);
 
   const pointer = packedPointer(packed);
   const outPtr = allocate(2 * wasmWordBytes);
@@ -568,13 +626,17 @@ function dotsPackedShape(packed: DotsPackedMatrix): DotsPackedShape {
   }
 }
 
-/** Packs @p matrix through `_nk_<packPrefix>_<dtype>_best` as @p columns vectors of @p depth. */
-function wasmPack(packPrefix: string, matrix: Matrix, columns: number, depth: number): DotsPackedMatrix {
+/** Packs `matrix` through `_nk_<packPrefix>_<dtype>_best` as `columns` vectors of `depth`, into
+ *  `packed`. */
+function wasmPack(packPrefix: string, matrix: Matrix, columns: number, depth: number, packed: DotsPackedMatrix): void {
   const module = requireModule();
 
-  const kernel = requireKernel(`_nk_${packPrefix}_${dtypeToString(matrix.dtype)}_best`);
+  if (matrix.dtype !== packed.dtype) throw new TypeError(`Expected a ${dtypeName(packed.dtype)} Matrix`);
+  if (packed.byteLength < dotsPackSize(columns, depth, matrix.dtype))
+    throw new RangeError('Packed buffer is too short');
+  const kernel = requireKernel(`_nk_${packPrefix}_${dtypeName(matrix.dtype)}_best`);
 
-  const packed = new DotsPackedMatrix(dotsPackSize(columns, depth, matrix.dtype), matrix.dtype);
+  const pointer = packedPointer(packed);
   let matrixPtr = 0;
 
   try {
@@ -583,52 +645,26 @@ function wasmPack(packPrefix: string, matrix: Matrix, columns: number, depth: nu
       toWASMWord(matrixPtr),
       toWASMWord(columns), toWASMWord(depth),
       toWASMWord(matrix.rowStride),
-      toWASMWord(packedPointer(packed)),
+      toWASMWord(pointer),
       toWASMWord(0), toWASMWord(columns),
       cpus, toWASMWord(0),
     ));
-  } catch (error) {
-    packed.dispose();
-    throw error;
   } finally {
     module._free(matrixPtr);
   }
-
-  return packed;
-}
-
-/**
- *  Packs a Matrix for use with packed GEMM-like operations, such as `dotsPacked`.
- *  @param matrix - The matrix to pack, __[rows,columns]__ shaped.
- *  @param options - Optional CPU `stream` whose threads share the call.
- *  @returns The packed matrix, sized via `dotsPackSize`.
- */
-export function dotsPack(matrix: Matrix, options?: { stream?: Stream }): DotsPackedMatrix {
-  return wasmPack('dots_pack', matrix, matrix.rows, matrix.columns);
-}
-
-/**
- *  Packs the transpose of a Matrix into the layout `dotsPack` writes for it, without a copy, like
- *  a weight W of y = x @ W.T for `dotsPackedGradients`.
- *  @param matrix - The matrix whose transpose to pack, __[depth,columns]__ shaped.
- *  @param options - Optional CPU `stream` whose threads share the call.
- *  @returns The packed matrix of __[columns,depth]__, sized via `dotsPackSize`.
- */
-export function dotsPackTransposed(matrix: Matrix, options?: { stream?: Stream }): DotsPackedMatrix {
-  return wasmPack('dots_pack_transposed', matrix, matrix.columns, matrix.rows);
 }
 
 function wasmPackedOperation(metricPrefix: string, family: KernelFamily, a: Matrix, packed: DotsPackedMatrix, out?: Matrix): Matrix {
   const module = requireModule();
 
-  const outDType = outputDType(family, a.dtype);
+  const outDType = kernelOutputDType(family, a.dtype);
   out ??= new Matrix(a.rows, packed.shape.columns, outDType);
   if (packed.dtype !== a.dtype || out.dtype !== outDType || out.rows !== a.rows)
     throw new Error('Incompatible packed matrix dtype or output shape');
   if (packed.byteLength < dotsPackSize(out.columns, a.columns, packed.dtype))
     throw new RangeError('Packed buffer is too short');
 
-  const kernel = requireKernel(`_nk_${metricPrefix}_${dtypeToString(a.dtype)}_best`);
+  const kernel = requireKernel(`_nk_${metricPrefix}_${dtypeName(a.dtype)}_best`);
 
   const pointer = packedPointer(packed);
   const resultByteLength = out.rows * out.rowStride;
@@ -661,11 +697,11 @@ function wasmSymmetricOperation(metricPrefix: string, family: KernelFamily, vect
   const module = requireModule();
 
   const resolvedRowsEnd = rowsEnd ?? vectors.rows;
-  const outDType = outputDType(family, vectors.dtype);
+  const outDType = kernelOutputDType(family, vectors.dtype);
   out ??= new Matrix(vectors.rows, vectors.rows, outDType);
   requireMatrix(out, outDType, vectors.rows, vectors.rows);
 
-  const kernel = requireKernel(`_nk_${metricPrefix}_${dtypeToString(vectors.dtype)}_best`);
+  const kernel = requireKernel(`_nk_${metricPrefix}_${dtypeName(vectors.dtype)}_best`);
 
   const resultByteLength = out.rows * out.rowStride;
   let vectorsPtr = 0, resultPtr = 0;
@@ -698,7 +734,7 @@ function wasmSymmetricOperation(metricPrefix: string, family: KernelFamily, vect
 /**
  *  Computes the dot products between every row of `a` and every packed vector in `packed`.
  *  @param a - The query matrix, __[rows,columns]__ shaped, columns matching packed's depth.
- *  @param packed - The packed matrix produced by `dotsPack`.
+ *  @param packed - The packed matrix produced by `DotsPackedMatrix.from`.
  *  @param out - Optional output matrix to write into, __[a.rows,columns]__ shaped.
  *  @param options - Optional CPU `stream` whose threads share the call.
  *  @returns The distance matrix: `out` when given, otherwise a newly allocated Matrix.
@@ -712,7 +748,7 @@ export function dotsPacked(a: Matrix, packed: DotsPackedMatrix, out?: Matrix, op
  *  the dtype of `a` and multiplies it by the transposed pack, and the gradient of `b` sums the
  *  float32 `cGradient` times `a` over the rows.
  *  @param a - The forward's bfloat16 or float16 input, __[rows,depth]__ shaped.
- *  @param bTransposed - `b` packed by `dotsPackTransposed` in the dtype of `a`.
+ *  @param bTransposed - `b` packed by `DotsPackedMatrix.fromTransposed` in the dtype of `a`.
  *  @param cGradient - The float32 gradient of `c`, __[rows,columns]__ shaped.
  *  @param out - Optional float32 outputs, `aGradient` __[rows,depth]__ and `bGradient`
  *      __[columns,depth]__.
@@ -726,7 +762,7 @@ export function dotsPackedGradients(a: Matrix, bTransposed: DotsPackedMatrix, cG
     throw new Error(`a must have the dtype and ${depth} columns of the transposed pack`);
   }
   requireMatrix(cGradient, DType.F32, a.rows, columns);
-  const dtypeStr = dtypeToString(a.dtype);
+  const dtypeStr = dtypeName(a.dtype);
   const dotsFn = requireKernel(`_nk_dots_packed_${dtypeStr}_best`);
   const gradientsFn = requireKernel(`_nk_dots_packed_gradients_${dtypeStr}_best`);
   const workspaceFn = requireKernel(`_nk_dots_packed_gradients_workspace_${dtypeStr}_best`);
@@ -788,7 +824,7 @@ export function dotsPackedGradients(a: Matrix, bTransposed: DotsPackedMatrix, cG
 /**
  *  Computes the angular distances between every row of `a` and every packed vector in `packed`.
  *  @param a - The query matrix, __[rows,columns]__ shaped, columns matching packed's depth.
- *  @param packed - The packed matrix produced by `dotsPack`.
+ *  @param packed - The packed matrix produced by `DotsPackedMatrix.from`.
  *  @param out - Optional output matrix to write into, __[a.rows,columns]__ shaped.
  *  @param options - Optional CPU `stream` whose threads share the call.
  *  @returns The distance matrix: `out` when given, otherwise a newly allocated Matrix.
@@ -800,7 +836,7 @@ export function angularsPacked(a: Matrix, packed: DotsPackedMatrix, out?: Matrix
 /**
  *  Computes the Euclidean distances between every row of `a` and every packed vector in `packed`.
  *  @param a - The query matrix, __[rows,columns]__ shaped, columns matching packed's depth.
- *  @param packed - The packed matrix produced by `dotsPack`.
+ *  @param packed - The packed matrix produced by `DotsPackedMatrix.from`.
  *  @param out - Optional output matrix to write into, __[a.rows,columns]__ shaped.
  *  @param options - Optional CPU `stream` whose threads share the call.
  *  @returns The distance matrix: `out` when given, otherwise a newly allocated Matrix.

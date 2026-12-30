@@ -14,7 +14,7 @@
 
 #include "numkong/dots/serial.h" // `nk_cross_packed_buffer_header_t`
 #include "numkong/dots/neon.h" // `nk_dots_transpose_rows_b16_neon_`, `nk_dots_rebased_scan_f32x4_neon_`
-#include "numkong/dot/neonbfdot.h"    // `nk_dot_bf16x8_state_neonbfdot_t`
+#include "numkong/dot/neonbfdot.h"    // `nk_dot_state_bf16x8_neonbfdot_t`
 #include "numkong/reduce/neonbfdot.h" // `nk_reduce_moments_chunked_bf16_neonbfdot_`
 
 #if defined(__cplusplus)
@@ -105,10 +105,10 @@ NUMKONG_OUTLINED void nk_dots_packed_bf16_rebase_neonbfdot_(nk_bf16_t const *a_r
 /** Reduces four BFDOT states of row @p a_row to four F32 outputs, summing again through
  *  @c nk_dots_packed_bf16_rebase_neonbfdot_ any that came out infinite or NaN, as lanes and partial
  *  sums can overflow on the way to a finite dot. */
-NUMKONG_INLINE void nk_dots_packed_bf16_finalize_neonbfdot_(nk_dot_bf16x8_state_neonbfdot_t const *states,
+NUMKONG_INLINE void nk_dots_packed_bf16_finalize_neonbfdot_(nk_dot_state_bf16x8_neonbfdot_t const *states,
                                                             nk_bf16_t const *a_row, nk_bf16_t const *const *b_columns,
                                                             nk_size_t depth, nk_b128_vec_t *result) {
-    nk_dot_bf16x8_finalize_neonbfdot(states, states + 1, states + 2, states + 3, depth, result);
+    nk_dot_finalize_bf16x8_neonbfdot(states, states + 1, states + 2, states + 3, depth, result);
     uint32x4_t const exponent_u32x4 = vdupq_n_u32(0x7F800000u);
     if (vmaxvq_u32(vceqq_u32(vandq_u32(result->u32x4, exponent_u32x4), exponent_u32x4)))
         nk_dots_packed_bf16_rebase_neonbfdot_(a_row, b_columns, depth, result);
@@ -119,7 +119,7 @@ NUMKONG_INLINE void nk_dots_packed_bf16_finalize_neonbfdot_(nk_dot_bf16x8_state_
 NUMKONG_INLINE void nk_dots_packed_bf16_rows4_neonbfdot_(nk_bf16_t const *a, nk_size_t a_stride,
                                                          nk_bf16_t const *const *b_columns, nk_size_t depth_begin,
                                                          nk_size_t depth_end, nk_size_t tail_dimensions,
-                                                         nk_dot_bf16x8_state_neonbfdot_t *states) {
+                                                         nk_dot_state_bf16x8_neonbfdot_t *states) {
     nk_bf16_t const *a_rows[4];
     float32x4_t sums_f32x4[4][4];
     for (nk_size_t row = 0; row != 4; ++row) {
@@ -154,7 +154,7 @@ NUMKONG_INLINE void nk_dots_packed_bf16_rows4_neonbfdot_(nk_bf16_t const *a, nk_
 NUMKONG_INLINE void nk_dots_packed_bf16_row_neonbfdot_(nk_bf16_t const *a, nk_bf16_t const *const *b_columns,
                                                        nk_size_t depth_begin, nk_size_t depth_end,
                                                        nk_size_t tail_dimensions,
-                                                       nk_dot_bf16x8_state_neonbfdot_t *states) {
+                                                       nk_dot_state_bf16x8_neonbfdot_t *states) {
     float32x4_t sums_f32x4[4];
     for (nk_size_t column = 0; column != 4; ++column) sums_f32x4[column] = states[column].sum_f32x4;
     for (nk_size_t depth_index = depth_begin; depth_index < depth_end; depth_index += 8) {
@@ -181,10 +181,10 @@ NUMKONG_INLINE void nk_dots_packed_bf16_rows_columns8_neonbfdot_(nk_bf16_t const
                                                                  nk_size_t c_stride) {
     nk_size_t const aligned_depth = depth / 8 * 8, tail_dimensions = depth - aligned_depth;
     nk_bf16_t const *a_rows[3], *b_columns[8];
-    nk_dot_bf16x8_state_neonbfdot_t states[3][8];
+    nk_dot_state_bf16x8_neonbfdot_t states[3][8];
     for (nk_size_t row = 0; row != row_count; ++row) {
         a_rows[row] = (nk_bf16_t const *)nk_advance_bytes_const_(a, row * a_stride);
-        for (nk_size_t column = 0; column != 8; ++column) nk_dot_bf16x8_init_neonbfdot(&states[row][column]);
+        for (nk_size_t column = 0; column != 8; ++column) nk_dot_init_bf16x8_neonbfdot(&states[row][column]);
     }
     bfloat16x8_t a_bf16x8[3];
     for (nk_size_t depth_index = 0; depth_index < aligned_depth; depth_index += 8) {
@@ -224,12 +224,12 @@ NUMKONG_INLINE void nk_dots_packed_bf16_columns4_neonbfdot_(nk_bf16_t const *a, 
                                                             nk_bf16_t const *const *b_columns, nk_size_t tile_columns,
                                                             nk_size_t block_count, nk_size_t depth, nk_f32_t *c,
                                                             nk_size_t c_stride,
-                                                            nk_dot_bf16x8_state_neonbfdot_t *states) {
+                                                            nk_dot_state_bf16x8_neonbfdot_t *states) {
     // Four 2048-deep B panels take 16 KiB, leaving L1 room for A's rows and the accumulators
     nk_size_t const panel_depth = 2048;
     nk_size_t const aligned_depth = depth / 8 * 8, tail_dimensions = depth - aligned_depth;
 
-    for (nk_size_t state = 0; state != block_count * 4; ++state) nk_dot_bf16x8_init_neonbfdot(&states[state]);
+    for (nk_size_t state = 0; state != block_count * 4; ++state) nk_dot_init_bf16x8_neonbfdot(&states[state]);
     nk_size_t depth_begin = 0;
     do {
         nk_size_t const depth_end = aligned_depth - depth_begin > panel_depth ? depth_begin + panel_depth
@@ -268,7 +268,7 @@ NUMKONG_INLINE void nk_dots_packed_tile_bf16_neonbfdot_(nk_bf16_t const *a, void
                                                                          sizeof(nk_cross_packed_buffer_header_t));
     nk_size_t const row_end = first_row + rows, column_end = first_column + columns;
     // 64 rows of 4 accumulators take 4 KiB of stack, and their 2048-deep A panel 256 KiB of L2
-    nk_dot_bf16x8_state_neonbfdot_t states[64 * 4];
+    nk_dot_state_bf16x8_neonbfdot_t states[64 * 4];
     nk_size_t const block_rows = sizeof(states) / sizeof(states[0]) / 4;
     for (nk_size_t block_first = first_row; block_first < row_end; block_first += block_rows) {
         nk_size_t const block_count = row_end - block_first < block_rows ? row_end - block_first : block_rows;
@@ -320,9 +320,9 @@ nk_define_cross_pack_size_(dots, bf16, neonbfdot, bf16, bf16, /*norm_value_type=
 nk_define_cross_packed_shape_(dots, bf16, neonbfdot)
 nk_define_cross_pack_(dots, bf16, neonbfdot, bf16, bf16, /*norm_value_type=*/f32, nk_dots_reduce_sumsq_bf16_neonbfdot_,
                       /*depth_simd_dimensions=*/8, /*dimensions_per_value=*/1, /*scale_bytes=*/1)
-nk_define_cross_symmetric_(dots, bf16, neonbfdot, bf16, f32, nk_b128_vec_t, nk_dot_bf16x8_state_neonbfdot_t,
-                           nk_b128_vec_t, nk_dot_bf16x8_init_neonbfdot, nk_load_b128_neon_, nk_partial_load_b16x8_neon_,
-                           nk_dot_bf16x8_update_neonbfdot, nk_dot_bf16x8_finalize_neonbfdot, nk_store_b128_neon_,
+nk_define_cross_symmetric_(dots, bf16, neonbfdot, bf16, f32, nk_b128_vec_t, nk_dot_state_bf16x8_neonbfdot_t,
+                           nk_b128_vec_t, nk_dot_init_bf16x8_neonbfdot, nk_load_b128_neon_, nk_partial_load_b16x8_neon_,
+                           nk_dot_update_bf16x8_neonbfdot, nk_dot_finalize_bf16x8_neonbfdot, nk_store_b128_neon_,
                            nk_partial_store_b32x4_neon_,
                            /*depth_simd_dimensions=*/8, /*dimensions_per_value=*/1)
 #endif

@@ -5,8 +5,8 @@
  *  @brief Ragged attention operations for NumKong Python bindings.
  *
  *  This module owns:
- *  - @c AttentionPackedMatrix: the opaque pre-packed ragged KV-cache.
- *  - @c attention_pack: packs keys and values into it.
+ *  - @c AttentionPackedMatrix: the opaque pre-packed ragged KV-cache, which packs keys and values
+ *    as it is made and again in @c assign.
  *  - @c attention_packed: computes attention over it under a band of visible keys.
  */
 #define PY_SSIZE_T_CLEAN
@@ -219,16 +219,60 @@ static PyGetSetDef AttentionPackedMatrix_getset[] = {
     {NULL, NULL, NULL, NULL, NULL},
 };
 
+static char const doc_AttentionPackedMatrix[] =                                                      //
+    "Pack ragged K/V token matrices into a backend-opaque KV-cache blob.\n\n"                        //
+    "Args:\n"                                                                                        //
+    "  k, v (array_like): Token matrices, 2-D (tokens, heads*depth) or\n"                            //
+    "    3-D (tokens, heads, depth); bf16, f16, e4m3 or i8, rows may be strided\n"                   //
+    "    interior views of a fused QKV buffer, and depth may be strided too, so\n"                   //
+    "    a depth-major buffer's transposed view packs without a copy. CUDA or ROCm\n"                //
+    "    Tensors from from_dlpack() pack on their GPU.\n"                                            //
+    "  key_offsets (u32 array): Slot boundaries of the segments, length segments+1, never\n"         //
+    "    decreasing; segment s keeps its keys from row key_offsets[s]. A GPU reads it\n"             //
+    "    too, so there it sits in pinned or unified memory, as key_lengths does.\n"                  //
+    "  key_lengths (u32 array, optional): Keys held per segment, at most the slot width;\n"          //
+    "    defaults to adjacent offset differences, as in self-attention.\n"                           //
+    "  depth (int, optional): Required when k/v are 2-D.\n"                                          //
+    "  out (Tensor, optional): Required for GPU k and v: a C-contiguous Tensor on their\n"           //
+    "    GPU of AttentionPackedMatrix.pack_size(..., capabilities=...) bytes or more,\n"             //
+    "    holding the packed bytes for the AttentionPackedMatrix's lifetime.\n"                       //
+    "  capabilities (Capability, optional): A GPU mask, like nk.capabilities_enabled_metal(0),\n"    //
+    "    packs on that GPU from memory it reaches, and needs out= there too. A CPU mask\n"           //
+    "    that selects another pack kernel than the default raises MissingKernelError.\n"             //
+    "  stream (Stream, optional): A GPU stream to queue on, a Stream.cpu() of threads, or None.\n\n" //
+    "Returns:\n"                                                                                     //
+    "  AttentionPackedMatrix: Opaque packed KV-cache for attention_*_packed().\n\n"                  //
+    "Signature:\n"                                                                                   //
+    "  >>> def __new__(cls, k, v, /, key_offsets, key_lengths=None,\n"                               //
+    "  ...             depth=None, out=None, capabilities=None,\n"                                   //
+    "  ...             stream=None) -> AttentionPackedMatrix: ...";
+
+static char const doc_AttentionPackedMatrix_assign[] =                                            //
+    "Pack other keys and values of the pack's dtype into the memory the pack holds, which must\n" //
+    "fit them.\n\n"                                                                               //
+    "Signature:\n"                                                                                //
+    "  >>> def assign(self, k, v, /, key_offsets, key_lengths=None, depth=None,\n"                //
+    "  ...               capabilities=None, stream=None) -> None: ...";
+
+static PyObject *AttentionPackedMatrix_pack(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
+
+static PyObject *AttentionPackedMatrix_tp_new(PyTypeObject *type, PyObject *args, PyObject *kwds) {
+    return new_through_fastcall(AttentionPackedMatrix_pack, type, args, kwds);
+}
+
 static PyMethodDef AttentionPackedMatrix_methods[] = {
     {"pack_size", (PyCFunction)AttentionPackedMatrix_pack_size, METH_CLASS | METH_FASTCALL | METH_KEYWORDS,
      "Return packed buffer size in bytes for given dimensions, dtype and capabilities, GPU ones included."},
+    {"assign", (PyCFunction)AttentionPackedMatrix_pack, METH_FASTCALL | METH_KEYWORDS,
+     doc_AttentionPackedMatrix_assign},
     {NULL, NULL, 0, NULL},
 };
 
 PyTypeObject *AttentionPackedMatrixType;
 
 static PyType_Slot AttentionPackedMatrix_slots[] = {
-    {Py_tp_doc, (void *)"Opaque pre-packed ragged KV-cache for scaled-dot-product attention"},
+    {Py_tp_doc, (void *)doc_AttentionPackedMatrix},
+    {Py_tp_new, (void *)AttentionPackedMatrix_tp_new},
     {Py_tp_dealloc, (void *)PackedBuffer_dealloc},
     {Py_tp_methods, AttentionPackedMatrix_methods},
     {Py_tp_getset, AttentionPackedMatrix_getset},
@@ -240,7 +284,7 @@ PyType_Spec AttentionPackedMatrix_spec = {
     .name = "numkong.AttentionPackedMatrix",
     .basicsize = sizeof(PackedBuffer),
     .itemsize = sizeof(nk_byte_t),
-    .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE | Py_TPFLAGS_DISALLOW_INSTANTIATION,
+    .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE,
     .slots = AttentionPackedMatrix_slots,
 };
 
@@ -307,39 +351,11 @@ static int attention_parse_token_matrix(Py_buffer const *buffer, char const *nam
     return 0;
 }
 
-char const doc_attention_pack[] =                                                                    //
-    "attention_pack(k, v, /, key_offsets, key_lengths=None, depth=None, out=None) ->\n"              //
-    "AttentionPackedMatrix\n\n"                                                                      //
-    "Pack ragged K/V token matrices into a backend-opaque KV-cache blob.\n\n"                        //
-    "Args:\n"                                                                                        //
-    "  k, v (array_like): Token matrices, 2-D (tokens, heads*depth) or\n"                            //
-    "    3-D (tokens, heads, depth); bf16, f16, e4m3 or i8, rows may be strided\n"                   //
-    "    interior views of a fused QKV buffer, and depth may be strided too, so\n"                   //
-    "    a depth-major buffer's transposed view packs without a copy. CUDA or ROCm\n"                //
-    "    Tensors from from_dlpack() pack on their GPU.\n"                                            //
-    "  key_offsets (u32 array): Slot boundaries of the segments, length segments+1, never\n"         //
-    "    decreasing; segment s keeps its keys from row key_offsets[s]. A GPU reads it\n"             //
-    "    too, so there it sits in pinned or unified memory, as key_lengths does.\n"                  //
-    "  key_lengths (u32 array, optional): Keys held per segment, at most the slot width;\n"          //
-    "    defaults to adjacent offset differences, as in self-attention.\n"                           //
-    "  depth (int, optional): Required when k/v are 2-D.\n"                                          //
-    "  out (Tensor, optional): Required for GPU k and v: a C-contiguous Tensor on their\n"           //
-    "    GPU of AttentionPackedMatrix.pack_size(..., capabilities=...) bytes or more,\n"             //
-    "    holding the packed bytes for the AttentionPackedMatrix's lifetime.\n"                       //
-    "  capabilities (Capability, optional): A GPU mask, like nk.capabilities_enabled_metal(0),\n"    //
-    "    packs on that GPU from memory it reaches, and needs out= there too. A CPU mask\n"           //
-    "    that selects another pack kernel than the default raises MissingKernelError.\n"             //
-    "  stream (Stream, optional): A GPU stream to queue on, a Stream.cpu() of threads, or None.\n\n" //
-    "Returns:\n"                                                                                     //
-    "  AttentionPackedMatrix: Opaque packed KV-cache for attention_*_packed().\n\n"                  //
-    "Signature:\n"                                                                                   //
-    "  >>> def attention_pack(k, v, /, key_offsets, key_lengths=None,\n"                             //
-    "  ...                    depth=None, out=None, capabilities=None,\n"                            //
-    "  ...                    stream=None) -> AttentionPackedMatrix: ...";
-
-PyObject *api_attention_pack(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
-    nk_unused_(self);
-
+/** Packs keys and values into a new AttentionPackedMatrix, when @p self is the type, or again into
+ *  the pack @p self is, which keeps its dtype and its storage. */
+static PyObject *AttentionPackedMatrix_pack(PyObject *self, PyObject *const *args, Py_ssize_t nargs,
+                                            PyObject *kwnames) {
+    PackedBuffer *const into = PyType_Check(self) ? NULL : (PackedBuffer *)self;
     PyObject *k_obj = NULL, *v_obj = NULL, *offsets_obj = NULL, *lengths_obj = NULL, *out_object = NULL;
     nk_size_t depth = 0;
     nk_capability_t capabilities = nk_cap_cpus_k;
@@ -347,7 +363,7 @@ PyObject *api_attention_pack(PyObject *self, PyObject *const *args, Py_ssize_t n
 
     Py_ssize_t nkw = kwnames ? PyTuple_Size(kwnames) : 0;
     if (nargs < 2 || nargs > 3 || nargs + nkw > 8) {
-        PyErr_SetString(PyExc_TypeError, doc_attention_pack);
+        PyErr_SetString(PyExc_TypeError, doc_AttentionPackedMatrix);
         return NULL;
     }
     k_obj = args[0], v_obj = args[1];
@@ -357,7 +373,7 @@ PyObject *api_attention_pack(PyObject *self, PyObject *const *args, Py_ssize_t n
         PyObject *value = args[nargs + i];
         if (PyUnicode_CompareWithASCIIString(name, "key_offsets") == 0) offsets_obj = value;
         else if (PyUnicode_CompareWithASCIIString(name, "key_lengths") == 0) lengths_obj = value;
-        else if (PyUnicode_CompareWithASCIIString(name, "out") == 0) {
+        else if (!into && PyUnicode_CompareWithASCIIString(name, "out") == 0) {
             if (value != Py_None) out_object = value;
         }
         else if (PyUnicode_CompareWithASCIIString(name, "depth") == 0) {
@@ -367,7 +383,7 @@ PyObject *api_attention_pack(PyObject *self, PyObject *const *args, Py_ssize_t n
         else if (!parse_dispatch_keyword(name, value, &capabilities, &stream)) return NULL;
     }
     if (!offsets_obj) {
-        PyErr_SetString(PyExc_TypeError, "attention_pack() requires 'key_offsets'");
+        PyErr_SetString(PyExc_TypeError, "packing requires 'key_offsets'");
         return NULL;
     }
     PyObject *const operands[] = {k_obj, v_obj};
@@ -376,17 +392,22 @@ PyObject *api_attention_pack(PyObject *self, PyObject *const *args, Py_ssize_t n
         PyErr_SetString(PyExc_ValueError, "k and v must live on one device");
         return NULL;
     }
-    int const reached = operands_device(operands, 2, out_object, &device);
+    PyObject *const memory = into ? PackedBuffer_memory(into) : out_object;
+    int const reached = operands_device(operands, 2, memory, &device);
     if (reached && device.device_type != kDLCPU && !device_capabilities(device, &capabilities)) return NULL;
     // A GPU pack runs the GPU bits of the mask, from their device or from `capabilities=`
     int const on_gpu = (capabilities & nk_cap_gpus_k) != 0;
     if (on_gpu) capabilities &= nk_cap_gpus_k;
     if (!settle_stream(capabilities, &stream)) return NULL;
+    if (into && !reached) {
+        PyErr_SetString(PyExc_ValueError, "k and v must be on the device of the pack");
+        return NULL;
+    }
     if (out_object && (!PyObject_TypeCheck(out_object, TensorType) || !on_gpu || !reached)) {
         PyErr_SetString(PyExc_ValueError, "out must be a Tensor on the device of k, as packing on the host allocates");
         return NULL;
     }
-    if (on_gpu && !out_object) {
+    if (on_gpu && !memory) {
         PyErr_SetString(PyExc_ValueError, "packing on a GPU needs out=, a Tensor its device reaches of " //
                                           "AttentionPackedMatrix.pack_size(..., capabilities=...) bytes");
         return NULL;
@@ -410,8 +431,9 @@ PyObject *api_attention_pack(PyObject *self, PyObject *const *args, Py_ssize_t n
                      k_buffer.format ? k_buffer.format : "?");
         goto cleanup;
     }
-    if (resolve_nk_dtype_in_py_buffer(&v_buffer) != dtype) {
-        PyErr_SetString(PyExc_TypeError, "k and v must share the same dtype");
+    if (resolve_nk_dtype_in_py_buffer(&v_buffer) != dtype || (into && into->dtype != dtype)) {
+        PyErr_SetString(PyExc_TypeError,
+                        into ? "k and v must be of the dtype of the pack" : "k and v must share the same dtype");
         goto cleanup;
     }
 
@@ -490,7 +512,8 @@ PyObject *api_attention_pack(PyObject *self, PyObject *const *args, Py_ssize_t n
             goto cleanup;
         }
     }
-    packed = PackedBuffer_new(AttentionPackedMatrixType, dtype, workspace.device.fastest_bytes, out);
+    packed = into ? PackedBuffer_refill(into, workspace.device.fastest_bytes)
+                  : PackedBuffer_new(AttentionPackedMatrixType, dtype, workspace.device.fastest_bytes, out);
     if (!packed) goto cleanup;
     nk_capability_t pack_capabilities;
     if (!PackedBuffer_capabilities(packed, &pack_capabilities) ||
@@ -518,7 +541,7 @@ PyObject *api_attention_pack(PyObject *self, PyObject *const *args, Py_ssize_t n
                              v_stride, task.key_value_packed, 0, segment_count * heads, stream.handle)
                    : nk_parallel_for_tiles(segment_count * heads, stream.threads, attention_pack_tile_, &task);
         PyEval_RestoreThread(save);
-        check_status(status);
+        if (check_status(status)) packed->bytes = workspace.device.fastest_bytes;
     }
 
 cleanup:
@@ -530,7 +553,7 @@ cleanup:
         Py_XDECREF((PyObject *)packed);
         return NULL;
     }
-    return (PyObject *)packed;
+    return packing_result((PyObject *)packed, into != NULL);
 }
 
 char const doc_attention_packed[] =                                                                      //
@@ -545,7 +568,7 @@ char const doc_attention_packed[] =                                             
     "Args:\n"                                                                                            //
     "  q (array_like): Query tokens, 2-D (tokens, heads*depth) or 3-D\n"                                 //
     "    (tokens, heads, depth), same dtype and device as the packed KV-cache.\n"                        //
-    "  kv (AttentionPackedMatrix): Packed KV-cache from attention_pack().\n"                             //
+    "  kv (AttentionPackedMatrix): Packed KV-cache from AttentionPackedMatrix().\n"                      //
     "  query_offsets (u32 array): Cumulative query offsets, length segments+1, the last equal to\n"      //
     "    the query tokens; arange(segments+1) turns the call into a batched single-query pool.\n"        //
     "    A GPU reads it too, so there it sits in pinned or unified memory.\n"                            //
@@ -629,7 +652,7 @@ static int attention_arguments_parse_(char const *name, PyObject *queries_object
         return 0;
     }
     if (!PyObject_TypeCheck(packed_object, AttentionPackedMatrixType)) {
-        PyErr_SetString(PyExc_TypeError, "kv must be an AttentionPackedMatrix from attention_pack()");
+        PyErr_SetString(PyExc_TypeError, "kv must be an AttentionPackedMatrix");
         return 0;
     }
     PackedBuffer *packed = (PackedBuffer *)packed_object;

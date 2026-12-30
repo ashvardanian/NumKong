@@ -16,13 +16,13 @@
 
 #include "harness.hpp" // `comparison_family_t`
 
-#include "numkong/attention.hpp"    // `attention_packed_matrix`, `attention_pack`
+#include "numkong/attention.hpp"    // `attention_packed_matrix`, `attention_packed`
 #include "numkong/cast.hpp"         // `cast`
 #include "numkong/devices.hpp"      // `cuda_device_allocator`, `stream`
 #include "numkong/dot.hpp"          // `dot`
 #include "numkong/dots.hpp"         // `dots_packed_matrix`, `dots_packed_shape`
 #include "numkong/each.hpp"         // `sub`
-#include "numkong/maxsim.hpp"       // `maxsim_packed_matrix`, `maxsim_pack`
+#include "numkong/maxsim.hpp"       // `maxsim_packed_matrix`, `maxsim_packed`
 #include "numkong/random.hpp"       // `fill_uniform`
 #include "numkong/spatial.hpp"      // `euclidean`
 #include "numkong/spatials.hpp"     // `angulars_symmetric`
@@ -733,9 +733,9 @@ error_stats_t test_tensor_symmetric() {
     stats.expect_true(nk::succeeded(a_status), "tensor allocation");
     auto am = a.as_matrix();
 
-    using dot_t = typename value_type_::dot_result_t;
-    using angular_t = typename value_type_::angular_result_t;
-    using euclidean_t = typename value_type_::euclidean_result_t;
+    using dot_t = typename value_type_::dot_output_t;
+    using angular_t = typename value_type_::angular_output_t;
+    using euclidean_t = typename value_type_::euclidean_output_t;
     dot_t products[16] {};
     angular_t angles[16] {};
     euclidean_t distances[16] {};
@@ -754,9 +754,9 @@ error_stats_t test_tensor_packed() {
     stats.expect_true(nk::succeeded(a_status) && nk::succeeded(b_status), "tensor allocation");
 
     nk::dots_packed_matrix<value_type_> packed;
-    auto const packed_status = nk::dots_pack(b, packed);
+    auto const packed_status = packed.assign(b);
     auto am = a.as_matrix();
-    auto [result, result_status] = nk::matrix<typename value_type_::dot_result_t>::zeros({4, 6});
+    auto [result, result_status] = nk::matrix<typename value_type_::dot_output_t>::zeros({4, 6});
     stats.expect_true(nk::succeeded(packed_status) && !packed.empty(), "packed matrix empty");
     stats.expect_true(nk::succeeded(result_status) && !result.empty(), "packed result empty");
     if (stats.failed_expectations) return stats;
@@ -768,7 +768,7 @@ error_stats_t test_tensor_packed() {
             nk::status_t::missing_kernel_k,
         "a pack was read under other capabilities than it was laid out for");
     stats.expect_status(nk::dots_packed(am, packed, result.span(), {}));
-    auto [narrow, narrow_status] = nk::matrix<typename value_type_::dot_result_t>::zeros({4, 5});
+    auto [narrow, narrow_status] = nk::matrix<typename value_type_::dot_output_t>::zeros({4, 5});
     stats.expect_status(narrow_status);
     if (nk::failed(narrow_status)) return stats;
     stats.expect_true(nk::dots_packed(am, packed, narrow.span(), {}) == nk::status_t::unexpected_dimensions_k,
@@ -785,9 +785,9 @@ error_stats_t test_tensor_maxsim() {
     stats.expect_true(nk::succeeded(q_status) && nk::succeeded(d_status), "tensor allocation");
 
     nk::maxsim_packed_matrix<value_type_> pq, pd;
-    if (!stats.expect_status(nk::maxsim_pack(q, pq)) || !stats.expect_status(nk::maxsim_pack(d, pd))) return stats;
-    stats.expect_status(nk::maxsim(pq, pd).status);
-    stats.expect_true(nk::maxsim(pq, pd, nk::cpu_stream_t::from_raw(nk_cap_serial_k, nullptr)).status ==
+    if (!stats.expect_status(pq.assign(q)) || !stats.expect_status(pd.assign(d))) return stats;
+    stats.expect_status(nk::maxsim_packed(pq, pd).status);
+    stats.expect_true(nk::maxsim_packed(pq, pd, nk::cpu_stream_t::from_raw(nk_cap_serial_k, nullptr)).status ==
                           nk::status_t::missing_kernel_k,
                       "a pack was read under other capabilities than it was laid out for");
     return stats;
@@ -943,8 +943,8 @@ error_stats_t test_custom_allocator_factories() {
     nk::dots_packed_matrix<nk::f32_t, counting_allocator<nk::byte_t>> packed(counting);
     if (!stats.expect_status(size_status) || !stats.expect_status(packed.reserve(bytes))) return stats;
     auto const *storage = packed.data();
-    stats.expect_status(nk::dots_pack(av.as_matrix(), packed));
-    stats.expect_status(nk::dots_pack(nk::matrix_view<nk::f32_t>(a.data(), 1, 8), packed));
+    stats.expect_status(packed.assign(av.as_matrix()));
+    stats.expect_status(packed.assign(nk::matrix_view<nk::f32_t>(a.data(), 1, 8)));
     stats.expect_true(allocations == 3 && packed.data() == storage && packed.capacity_bytes() >= bytes,
                       "repacking moved the reserved buffer");
     auto const [shape, shape_status] = nk::dots_packed_shape(packed);
@@ -1221,7 +1221,7 @@ void accumulate_elements(error_stats_t &stats, nk::tensor_view<value_type_> actu
 /** Compare the packed attention view against direct dispatch for full and causal windows. */
 template <typename value_type_>
 error_stats_t test_tensor_attention() {
-    using result_t = typename value_type_::attention_result_t;
+    using result_t = typename value_type_::attention_output_t;
     error_stats_t stats(comparison_family_t::bounded_k);
     split_mix_generator_t generator(case_stream_key());
     constexpr std::size_t tokens = 10, heads = 4, key_value_heads = 2, depth = 32;
@@ -1243,8 +1243,7 @@ error_stats_t test_tensor_attention() {
     }
 
     nk::attention_packed_matrix<value_type_> packed;
-    auto const pack_status = nk::attention_pack(keys.value.view(), values.value.view(), key_offsets, key_lengths,
-                                                packed);
+    auto const pack_status = packed.assign(keys.value.view(), values.value.view(), key_offsets, key_lengths);
     if (!stats.expect_status(pack_status)) return stats;
     auto const [shape, shape_status] = nk::attention_packed_shape(packed);
     stats.expect_status(shape_status);
@@ -1298,7 +1297,7 @@ error_stats_t test_tensor_attention() {
                                                      key_value_heads, scale, NUMKONG_SIZE_MAX, NUMKONG_SIZE_MAX,
                                                      {}) == nk::status_t::unexpected_dimensions_k,
                       "mismatched output shape must be rejected");
-    stats.expect_true(nk::attention_pack(keys.value.view(), values.value.view(), key_lengths, key_lengths, packed) ==
+    stats.expect_true(packed.assign(keys.value.view(), values.value.view(), key_lengths, key_lengths) ==
                           nk::status_t::unexpected_dimensions_k,
                       "key offsets must hold one more entry than lengths");
 
@@ -1306,22 +1305,21 @@ error_stats_t test_tensor_attention() {
     nk_u32_t const slot_offsets[] = {0, 6, 10}, slot_lengths[] = {4, 4}, overfull_lengths[] = {4, 5};
     nk::vector_view<nk_u32_t> const slot_offsets_view(slot_offsets, 3u), slot_lengths_view(slot_lengths, 2u);
     if (!stats.expect_status(
-            nk::attention_pack(keys.value.view(), values.value.view(), slot_offsets_view, slot_lengths_view, packed)))
+            packed.assign(keys.value.view(), values.value.view(), slot_offsets_view, slot_lengths_view)))
         return stats;
     auto const [spare_shape, spare_status] = nk::attention_packed_shape(packed);
     stats.expect_status(spare_status);
     stats.expect_true(nk::succeeded(spare_status) && spare_shape.segments == slot_lengths_view.size() &&
                           spare_shape.key_offsets[1] == 6 && spare_shape.key_lengths[0] == 4,
                       "spare slot capacity must survive the pack");
-    stats.expect_true(nk::attention_pack(keys.value.view(), values.value.view(), slot_offsets_view,
-                                         nk::vector_view<nk_u32_t>(overfull_lengths, 2u),
-                                         packed) == nk::status_t::unexpected_dimensions_k,
-                      "keys must fit their slot");
-    nk_u32_t const past_rows[] = {0, tokens + 1};
     stats.expect_true(
-        nk::attention_pack(keys.value.view(), values.value.view(), nk::vector_view<nk_u32_t>(past_rows, 2u), {},
-                           packed) == nk::status_t::unexpected_dimensions_k,
-        "slots must not run past the key rows");
+        packed.assign(keys.value.view(), values.value.view(), slot_offsets_view,
+                      nk::vector_view<nk_u32_t>(overfull_lengths, 2u)) == nk::status_t::unexpected_dimensions_k,
+        "keys must fit their slot");
+    nk_u32_t const past_rows[] = {0, tokens + 1};
+    stats.expect_true(packed.assign(keys.value.view(), values.value.view(), nk::vector_view<nk_u32_t>(past_rows, 2u),
+                                    {}) == nk::status_t::unexpected_dimensions_k,
+                      "slots must not run past the key rows");
     return stats;
 }
 

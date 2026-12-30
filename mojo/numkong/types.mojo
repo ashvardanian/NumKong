@@ -87,7 +87,7 @@ struct Status(Equatable, ImplicitlyCopyable, TrivialRegisterPassable):
     """The raw code, kept even when this build does not name it."""
     comptime SUCCESS = Self(0)
     """Finished on the CPU, or queued on a GPU stream."""
-    comptime OUT_OF_MEMORY = Self(-10)
+    comptime BAD_ALLOC = Self(-10)
     """An allocation failed, or the stream could not record more work."""
     comptime UNEXPECTED_DIMENSIONS = Self(-15)
     """Operand shapes contradict each other."""
@@ -130,7 +130,7 @@ struct Error(Copyable, ImplicitlyCopyable, Writable):
         """
         writer.write("NumKong: ")
         match self.status:
-            case == Status.OUT_OF_MEMORY:
+            case == Status.BAD_ALLOC:
                 writer.write("out of memory")
             case == Status.UNEXPECTED_DIMENSIONS:
                 writer.write("unexpected dimensions")
@@ -403,7 +403,7 @@ def _is_unsigned_integer(kind: ScalarKind) -> Bool:
             return False
 
 
-def widened(kind: ScalarKind) -> DType:
+def widened_output(kind: ScalarKind) -> DType:
     """What distances of `kind` are measured in: `Float64` for `F64` and `F32`, `Float32` for the rest.
 
     Args:
@@ -415,7 +415,7 @@ def widened(kind: ScalarKind) -> DType:
     return DType.float64 if _is_double(kind) else DType.float32
 
 
-def dot_result(kind: ScalarKind) -> DType:
+def dot_output(kind: ScalarKind) -> DType:
     """What dot products of `kind` add up in, as C's `nk_dot_output_dtype` answers.
 
     Args:
@@ -428,7 +428,7 @@ def dot_result(kind: ScalarKind) -> DType:
         return DType.int32
     if _is_unsigned_integer(kind):
         return DType.uint32
-    return widened(kind)
+    return widened_output(kind)
 
 
 # endregion Kinds
@@ -437,7 +437,7 @@ def dot_result(kind: ScalarKind) -> DType:
 
 
 @fieldwise_init
-struct Capabilities(Equatable, ImplicitlyCopyable, TrivialRegisterPassable):
+struct Capability(Equatable, ImplicitlyCopyable, TrivialRegisterPassable):
     """A mask of instruction sets and GPU generations: `nk_capability_t`."""
 
     var bits: UInt64

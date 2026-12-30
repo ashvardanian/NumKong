@@ -24,7 +24,7 @@
 //! - [`Scope`]: The span of such a body, which the safe `_on` verbs queue on
 //! - [`CUDAUnifiedAllocator`]: Memory the host and the device of a stream both address
 //! - [`CUDAPinnedAllocator`], [`CUDADeviceAllocator`]: Host memory that device copies without
-//!   staging, and memory only it addresses, which [`Scope::copy`] moves between
+//!   staging, and memory only it addresses, which [`Scope::memory_copy`] moves between
 //! - `HIP` and `Metal` twins of the three, each on streams of its own vendor alone
 //! - [`StreamAllocator`]: What a pack lives in, whose stream decides the layout, over the blocks of
 //!   a [`BlockAllocator`]
@@ -115,7 +115,7 @@ pub enum Status {
     /// `nk_unexpected_dimensions_k`: operand shapes contradict each other.
     UnexpectedDimensions = -15,
     /// `nk_missing_gpu_k`: no GPU of the vendor this build targets answers.
-    MissingGpu = -16,
+    MissingGPU = -16,
     /// `nk_device_code_mismatch_k`: the device code lacks the kernel, or it failed to run.
     DeviceCodeMismatch = -17,
     /// `nk_device_memory_mismatch_k`: an operand lies in memory the device cannot address.
@@ -138,7 +138,7 @@ impl Status {
     const LISTED: [Status; 9] = [
         Status::BadAlloc,
         Status::UnexpectedDimensions,
-        Status::MissingGpu,
+        Status::MissingGPU,
         Status::DeviceCodeMismatch,
         Status::DeviceMemoryMismatch,
         Status::MissingKernel,
@@ -242,33 +242,33 @@ pub enum Capability {
     /// Serial fallback capability without SIMD. Always available.
     Serial = 1 << 0,
     /// ARM NEON.
-    Neon = 1 << 1,
+    NEON = 1 << 1,
     /// ARM NEON FP16.
-    NeonHalf = 1 << 2,
+    NEONHalf = 1 << 2,
     /// ARM NEON BF16.
-    NeonBfDot = 1 << 3,
+    NEONBFDot = 1 << 3,
     /// ARM NEON FP16 FML.
-    NeonFhm = 1 << 4,
+    NEONFHM = 1 << 4,
     /// ARM NEON i8 dot.
-    NeonSdot = 1 << 5,
+    NEONSDot = 1 << 5,
     /// ARM NEON FP8.
-    NeonFp8 = 1 << 6,
+    NEONFP8 = 1 << 6,
     /// ARM SVE.
-    Sve = 1 << 7,
+    SVE = 1 << 7,
     /// ARM SVE FP16.
-    SveHalf = 1 << 8,
+    SVEHalf = 1 << 8,
     /// ARM SVE i8 dot.
-    SveSdot = 1 << 9,
+    SVESDot = 1 << 9,
     /// ARM SVE BF16.
-    SveBfDot = 1 << 10,
+    SVEBFDot = 1 << 10,
     /// ARM SVE2.
-    Sve2 = 1 << 11,
+    SVE2 = 1 << 11,
     /// ARM SME.
-    Sme = 1 << 12,
+    SME = 1 << 12,
     /// ARM SME F64.
-    SmeF64 = 1 << 13,
+    SMEF64 = 1 << 13,
     /// ARM SME BI32I32.
-    SmeBi32 = 1 << 14,
+    SMEBI32 = 1 << 14,
     /// Intel AVX2.
     Haswell = 1 << 15,
     /// Intel AVX2+VNNI.
@@ -288,31 +288,31 @@ pub enum Capability {
     /// Intel AVX10.2.
     Diamond = 1 << 23,
     /// Intel Sapphire AMX.
-    SapphireAmx = 1 << 24,
+    SapphireAMX = 1 << 24,
     /// Intel Granite AMX FP16.
-    GraniteAmx = 1 << 25,
+    GraniteAMX = 1 << 25,
     /// Intel Diamond Rapids AMX.
-    DiamondAmx = 1 << 26,
+    DiamondAMX = 1 << 26,
     /// RISC-V Vector.
-    Rvv = 1 << 27,
+    RVV = 1 << 27,
     /// RISC-V Zvfbfwma.
-    RvvBf16 = 1 << 28,
+    RVVBF16 = 1 << 28,
     /// RISC-V Zvfh.
-    RvvHalf = 1 << 29,
+    RVVHalf = 1 << 29,
     /// RISC-V Zvbb.
-    RvvBb = 1 << 30,
+    RVVBB = 1 << 30,
     /// WASM SIMD128.
     V128 = 1 << 31,
     /// WASM Relaxed SIMD.
     V128Relaxed = 1 << 32,
     /// Power VSX 128-bit SIMD.
-    PowerVsx = 1 << 33,
+    PowerVSX = 1 << 33,
     /// LoongArch LASX 256-bit SIMD.
-    LoongsonAsx = 1 << 34,
+    LoongsonASX = 1 << 34,
     /// Power VSX plus the ISA 3.1 Matrix-Multiply Assist, as on POWER10.
-    PowerMma = 1 << 35,
+    PowerMMA = 1 << 35,
     /// NVIDIA baseline, running on every CUDA device.
-    Cuda = 1 << 48,
+    CUDA = 1 << 48,
     /// NVIDIA SM 8.0.
     Ampere = 1 << 49,
     /// NVIDIA SM 8.9.
@@ -322,17 +322,17 @@ pub enum Capability {
     /// NVIDIA SM 10.x.
     Blackwell = 1 << 52,
     /// NVIDIA SM 12.x.
-    BlackwellRtx = 1 << 53,
+    BlackwellRTX = 1 << 53,
     /// NVIDIA SM 10.3.
     BlackwellUltra = 1 << 54,
     /// AMD baseline, running on every ROCm device.
-    Rocm = 1 << 56,
+    ROCm = 1 << 56,
     /// AMD gfx942.
-    Cdna3 = 1 << 57,
+    CDNA3 = 1 << 57,
     /// AMD gfx950.
-    Cdna4 = 1 << 58,
+    CDNA4 = 1 << 58,
     /// AMD gfx1250.
-    Cdna5 = 1 << 59,
+    CDNA5 = 1 << 59,
     /// Apple baseline, running on every Metal device.
     Metal = 1 << 60,
     /// Apple GPU family 9.
@@ -344,20 +344,20 @@ pub enum Capability {
 /// Every [`Capability`], in bit order.
 const CAPABILITIES: [Capability; 50] = [
     Capability::Serial,
-    Capability::Neon,
-    Capability::NeonHalf,
-    Capability::NeonBfDot,
-    Capability::NeonFhm,
-    Capability::NeonSdot,
-    Capability::NeonFp8,
-    Capability::Sve,
-    Capability::SveHalf,
-    Capability::SveSdot,
-    Capability::SveBfDot,
-    Capability::Sve2,
-    Capability::Sme,
-    Capability::SmeF64,
-    Capability::SmeBi32,
+    Capability::NEON,
+    Capability::NEONHalf,
+    Capability::NEONBFDot,
+    Capability::NEONFHM,
+    Capability::NEONSDot,
+    Capability::NEONFP8,
+    Capability::SVE,
+    Capability::SVEHalf,
+    Capability::SVESDot,
+    Capability::SVEBFDot,
+    Capability::SVE2,
+    Capability::SME,
+    Capability::SMEF64,
+    Capability::SMEBI32,
     Capability::Haswell,
     Capability::Alder,
     Capability::Sierra,
@@ -367,29 +367,29 @@ const CAPABILITIES: [Capability; 50] = [
     Capability::Turin,
     Capability::Sapphire,
     Capability::Diamond,
-    Capability::SapphireAmx,
-    Capability::GraniteAmx,
-    Capability::DiamondAmx,
-    Capability::Rvv,
-    Capability::RvvBf16,
-    Capability::RvvHalf,
-    Capability::RvvBb,
+    Capability::SapphireAMX,
+    Capability::GraniteAMX,
+    Capability::DiamondAMX,
+    Capability::RVV,
+    Capability::RVVBF16,
+    Capability::RVVHalf,
+    Capability::RVVBB,
     Capability::V128,
     Capability::V128Relaxed,
-    Capability::PowerVsx,
-    Capability::LoongsonAsx,
-    Capability::PowerMma,
-    Capability::Cuda,
+    Capability::PowerVSX,
+    Capability::LoongsonASX,
+    Capability::PowerMMA,
+    Capability::CUDA,
     Capability::Ampere,
     Capability::Ada,
     Capability::Hopper,
     Capability::Blackwell,
-    Capability::BlackwellRtx,
+    Capability::BlackwellRTX,
     Capability::BlackwellUltra,
-    Capability::Rocm,
-    Capability::Cdna3,
-    Capability::Cdna4,
-    Capability::Cdna5,
+    Capability::ROCm,
+    Capability::CDNA3,
+    Capability::CDNA4,
+    Capability::CDNA5,
     Capability::Metal,
     Capability::Apple9,
     Capability::Apple10,
@@ -404,7 +404,7 @@ const CAPABILITIES: [Capability; 50] = [
 /// let enabled = Capabilities::enabled_cpu();
 /// enabled.configure_thread_cpu()?;
 /// println!("dispatching to {enabled}");
-/// if enabled.contains(Capability::SapphireAmx) {
+/// if enabled.contains(Capability::SapphireAMX) {
 ///     println!("AMX is enabled");
 /// }
 /// for ordinal in 0..Capabilities::count_devices_cuda()? {
@@ -422,21 +422,21 @@ impl Capabilities {
 
     /// Every CPU capability, the bits below the first GPU vendor's, C's `nk_cap_cpus_k`. Calls
     /// without a mask of their own pass it, as dispatch clamps it to what this CPU runs.
-    pub const CPUS: Self = Capabilities(Capability::Cuda as nk_capability_t - 1);
+    pub const CPUS: Self = Capabilities(Capability::CUDA as nk_capability_t - 1);
 
     /// Every GPU capability, which the CPU never detects or enables, C's `nk_cap_gpus_k`.
     pub const GPUS: Self = Capabilities(
-        Capability::Cuda as nk_capability_t
+        Capability::CUDA as nk_capability_t
             | Capability::Ampere as nk_capability_t
             | Capability::Ada as nk_capability_t
             | Capability::Hopper as nk_capability_t
             | Capability::Blackwell as nk_capability_t
-            | Capability::BlackwellRtx as nk_capability_t
+            | Capability::BlackwellRTX as nk_capability_t
             | Capability::BlackwellUltra as nk_capability_t
-            | Capability::Rocm as nk_capability_t
-            | Capability::Cdna3 as nk_capability_t
-            | Capability::Cdna4 as nk_capability_t
-            | Capability::Cdna5 as nk_capability_t
+            | Capability::ROCm as nk_capability_t
+            | Capability::CDNA3 as nk_capability_t
+            | Capability::CDNA4 as nk_capability_t
+            | Capability::CDNA5 as nk_capability_t
             | Capability::Metal as nk_capability_t
             | Capability::Apple9 as nk_capability_t
             | Capability::Apple10 as nk_capability_t,
@@ -497,7 +497,7 @@ impl Capabilities {
         let mut count: nk_size_t = 0;
         // C reports an empty runtime as `nk_missing_gpu_k`, which for a count means zero.
         match unsafe { nk_count_devices_cuda(&mut count) }.check() {
-            Err(Error { status: Status::MissingGpu, .. }) => Ok(0),
+            Err(Error { status: Status::MissingGPU, .. }) => Ok(0),
             result => result.map(|()| count),
         }
     }
@@ -529,7 +529,7 @@ impl Capabilities {
     pub fn count_devices_rocm() -> Result<usize> {
         let mut count: nk_size_t = 0;
         match unsafe { nk_count_devices_rocm(&mut count) }.check() {
-            Err(Error { status: Status::MissingGpu, .. }) => Ok(0),
+            Err(Error { status: Status::MissingGPU, .. }) => Ok(0),
             result => result.map(|()| count),
         }
     }
@@ -559,7 +559,7 @@ impl Capabilities {
     pub fn count_devices_metal() -> Result<usize> {
         let mut count: nk_size_t = 0;
         match unsafe { nk_count_devices_metal(&mut count) }.check() {
-            Err(Error { status: Status::MissingGpu, .. }) => Ok(0),
+            Err(Error { status: Status::MissingGPU, .. }) => Ok(0),
             result => result.map(|()| count),
         }
     }
@@ -682,7 +682,7 @@ mod vendors {
     /// ```
     /// use numkong::{Capabilities, CUDAStream};
     ///
-    /// // A vendor with no devices fails with `Status::MissingGpu`.
+    /// // A vendor with no devices fails with `Status::MissingGPU`.
     /// for ordinal in 0..Capabilities::count_devices_cuda()? {
     ///     let stream = CUDAStream::new(ordinal)?;
     ///     stream.synchronize()?;
@@ -725,11 +725,11 @@ mod vendors {
     pub type MetalUnifiedAllocator<'stream> = UnifiedAllocator<'stream, Metal>;
 
     impl Vendor for CUDA {
-        const CAPABILITY: Capability = Capability::Cuda;
+        const CAPABILITY: Capability = Capability::CUDA;
     }
 
     impl Vendor for HIP {
-        const CAPABILITY: Capability = Capability::Rocm;
+        const CAPABILITY: Capability = Capability::ROCm;
     }
 
     impl Vendor for Metal {
@@ -802,7 +802,7 @@ impl<V: GPU> Stream<V> {
     /// A new stream on device `ordinal` of the vendor, dispatching with the mask enabled there, and
     /// freed on drop.
     ///
-    /// Fails with [`Status::MissingGpu`] past the last device or where this build lacks the vendor.
+    /// Fails with [`Status::MissingGPU`] past the last device or where this build lacks the vendor.
     pub fn new(ordinal: usize) -> Result<Self> {
         let capabilities = V::ENABLED(ordinal)?;
         let mut handle = core::ptr::null_mut();
@@ -867,7 +867,7 @@ impl<V: Vendor> Stream<V> {
     /// let triangle = [[1.0_f32, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
     /// let packs = ShapesPackedMatrix::new(&triangle, &[0, 3])?;
     /// let mut distances = [1.0_f64; 1];
-    /// CPUStream::default().scope(|scope| packs.rmsds_into_on(&packs, &mut distances, scope))?;
+    /// CPUStream::default().scope(|scope| packs.rmsds_packed_into_on(&packs, &mut distances, scope))?;
     /// assert!(distances[0] < 1e-6);
     /// # Ok::<(), numkong::Error>(())
     /// ```
@@ -926,7 +926,7 @@ impl<V: Vendor> Scope<'_, '_, V> {
     /// # Safety
     /// Both ranges must be valid for `bytes` and disjoint. Keep both alive and the source
     /// unchanged, and leave the target alone on the host, until the stream is joined.
-    pub unsafe fn copy(&self, target: *mut u8, source: *const u8, bytes: usize) -> Result<()> {
+    pub unsafe fn memory_copy(&self, target: *mut u8, source: *const u8, bytes: usize) -> Result<()> {
         let (capabilities, stream) = (self.stream.capabilities.0, self.stream.handle);
         unsafe { nk_memory_copy_best(target.cast(), source.cast(), bytes, capabilities, stream) }.check()
     }
@@ -987,7 +987,7 @@ pub struct UnifiedAllocator<'stream, V: GPU> {
 }
 
 impl<'stream, V: GPU> UnifiedAllocator<'stream, V> {
-    /// Allocates on `stream`, or fails with [`Status::MissingGpu`] where this build lacks the
+    /// Allocates on `stream`, or fails with [`Status::MissingGPU`] where this build lacks the
     /// vendor.
     pub fn new(stream: &'stream Stream<V>) -> Result<Self> {
         Ok(Self { memory: StreamMemory::new(nk_allocator_init_unified_best, stream)? })
@@ -1013,14 +1013,14 @@ unsafe impl<V: GPU> StreamAllocator for UnifiedAllocator<'_, V> {
 }
 
 /// Host memory the device of one stream copies from and to without staging, for the host side of
-/// [`Scope::copy`]: page-locked blocks on CUDA and ROCm, and a shared buffer on Metal.
+/// [`Scope::memory_copy`]: page-locked blocks on CUDA and ROCm, and a shared buffer on Metal.
 #[derive(Clone, Copy, Debug)]
 pub struct PinnedAllocator<'stream, V: GPU> {
     memory: StreamMemory<'stream, V>,
 }
 
 impl<'stream, V: GPU> PinnedAllocator<'stream, V> {
-    /// Allocates on `stream`, or fails with [`Status::MissingGpu`] where this build lacks the
+    /// Allocates on `stream`, or fails with [`Status::MissingGPU`] where this build lacks the
     /// vendor.
     pub fn new(stream: &'stream Stream<V>) -> Result<Self> {
         Ok(Self { memory: StreamMemory::new(nk_allocator_init_pinned_best, stream)? })
@@ -1046,9 +1046,9 @@ unsafe impl<V: GPU> StreamAllocator for PinnedAllocator<'_, V> {
 }
 
 /// Memory only the device of one stream addresses, for operands its verbs read and write and
-/// [`Scope::copy`] fills: device-local blocks on CUDA and ROCm, and a shared buffer on Metal. The
-/// host never reads or writes it, so it backs packs as a [`StreamAllocator`], but no host
-/// container, as it isn't an [`Allocator`]:
+/// [`Scope::memory_copy`] fills: device-local blocks on CUDA and ROCm, and a shared buffer on
+/// Metal. The host never reads or writes it, so it backs packs as a [`StreamAllocator`], but no
+/// host container, as it isn't an [`Allocator`]:
 /// ```compile_fail,E0277
 /// use numkong::{GPU, Tensor, capabilities::DeviceAllocator};
 ///
@@ -1062,11 +1062,11 @@ pub struct DeviceAllocator<'stream, V: GPU> {
 }
 
 impl<'stream, V: GPU> DeviceAllocator<'stream, V> {
-    /// Allocates on `stream`, or fails with [`Status::MissingGpu`] where this build lacks the
+    /// Allocates on `stream`, or fails with [`Status::MissingGPU`] where this build lacks the
     /// vendor, or for a null stream, which every free would make wait for the whole device.
     pub fn new(stream: &'stream Stream<V>) -> Result<Self> {
         if stream.handle.is_null() {
-            return Err(fail(Status::MissingGpu, "a null stream names no device"));
+            return Err(fail(Status::MissingGPU, "a null stream names no device"));
         }
         Ok(Self { memory: StreamMemory::new(nk_allocator_init_device_best, stream)? })
     }
@@ -1097,7 +1097,7 @@ unsafe impl<V: GPU> BlockAllocator for DeviceAllocator<'_, V> {
     }
 
     unsafe fn copy_block(&self, target: NonNull<u8>, source: *const u8, bytes: usize) -> Result<()> {
-        self.memory.stream.scope(|scope| unsafe { scope.copy(target.as_ptr(), source, bytes) })
+        self.memory.stream.scope(|scope| unsafe { scope.memory_copy(target.as_ptr(), source, bytes) })
     }
 }
 
@@ -1385,7 +1385,7 @@ mod tests {
             assert_eq!(zeros.is_ok(), present);
             assert_eq!(gpu.synchronize().is_ok(), present);
             // It names no device to free behind
-            assert_eq!(status_of(DeviceAllocator::new(&gpu)), Some(Status::MissingGpu));
+            assert_eq!(status_of(DeviceAllocator::new(&gpu)), Some(Status::MissingGPU));
         }
         check::<CUDA>(Capabilities::count_devices_cuda());
         check::<HIP>(Capabilities::count_devices_rocm());
@@ -1406,8 +1406,8 @@ mod tests {
             let layout = Layout::array::<u8>(sent.len()).unwrap();
             let staged = on_device.allocate(layout).unwrap();
             let copied = stream.scope(|scope| unsafe {
-                scope.copy(staged.as_ptr(), sent.as_ptr(), layout.size())?;
-                scope.copy(received.as_mut_ptr(), staged.as_ptr(), layout.size())
+                scope.memory_copy(staged.as_ptr(), sent.as_ptr(), layout.size())?;
+                scope.memory_copy(received.as_mut_ptr(), staged.as_ptr(), layout.size())
             });
             copied.unwrap();
             unsafe { on_device.deallocate(staged, layout) };
@@ -1420,13 +1420,13 @@ mod tests {
     fn streams_follow_their_vendor() {
         fn check<V: GPU>(count: Result<usize>) {
             let count = count.unwrap();
-            assert_eq!(status_of(Stream::<V>::new(count)), Some(Status::MissingGpu));
+            assert_eq!(status_of(Stream::<V>::new(count)), Some(Status::MissingGPU));
             let adopted = unsafe { Stream::<V>::adopt(count, core::ptr::null_mut()) };
-            assert_eq!(status_of(adopted), Some(Status::MissingGpu));
+            assert_eq!(status_of(adopted), Some(Status::MissingGPU));
             let gpu = V::CAPABILITY.into();
             if count == 0 {
                 let null = unsafe { Stream::<V>::from_raw(gpu, core::ptr::null_mut()) };
-                assert_eq!(status_of(null.synchronize()), Some(Status::MissingGpu));
+                assert_eq!(status_of(null.synchronize()), Some(Status::MissingGPU));
                 return;
             }
             // A borrowed handle outlives its wrapper, which never frees it
@@ -1472,7 +1472,7 @@ mod tests {
             let packs = ShapesPackedMatrix::new_in(&triangle, &[0, 3], unified)?;
             let mut distances = Vec::new_in(unified);
             distances.resize(1, f64::NAN);
-            stream.scope(|scope| packs.rmsds_into_on(&packs, &mut distances, scope))?;
+            stream.scope(|scope| packs.rmsds_packed_into_on(&packs, &mut distances, scope))?;
             Ok::<f64, Error>(distances[0])
         });
         assert!(worker.join().unwrap().unwrap() < 1e-6);

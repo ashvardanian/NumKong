@@ -358,19 +358,19 @@ struct f32_t {
 
     using scale_t = nk_f32_t;
     using sparse_dot_index_t = u32_t;
-    using dot_result_t = f64_t;           // `nk_dot_f32` output
+    using dot_output_t = f64_t;           // `nk_dot_f32` output
     using squared_norm_t = f64_t;         // `nk_dots_pack_f32_best` column sum of squares
-    using sqeuclidean_result_t = f64_t;   // `nk_sqeuclidean_f32` output
-    using euclidean_result_t = f64_t;     // `nk_euclidean_f32` output
-    using angular_result_t = f64_t;       // `nk_angular_f32` output
-    using curved_result_t = f64_t;        // `nk_bilinear_f32` output
-    using probability_result_t = f64_t;   // `nk_kullbackleibler_f32` output
+    using sqeuclidean_output_t = f64_t;   // `nk_sqeuclidean_f32` output
+    using euclidean_output_t = f64_t;     // `nk_euclidean_f32` output
+    using angular_output_t = f64_t;       // `nk_angular_f32` output
+    using curved_output_t = f64_t;        // `nk_bilinear_f32` output
+    using probability_output_t = f64_t;   // `nk_kullbackleibler_f32` output
     using reduce_moments_sum_t = f64_t;   // `nk_reduce_moments_f32` sum output
     using reduce_moments_sumsq_t = f64_t; // `nk_reduce_moments_f32` sumsq output
     using reduce_minmax_value_t = f32_t;  // `nk_reduce_minmax_f32` value output
     using shapes_distance_t = f64_t;      // `nk_chamfers_packed_f32` output and pack constants
     using gradient_t = f32_t;
-    using maxsim_result_t = f64_t;
+    using maxsim_output_t = f64_t;
 
     using dot_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, nk_f64_t *, nk_stream_t);
     using angular_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, nk_f64_t *, nk_stream_t);
@@ -403,7 +403,7 @@ struct f32_t {
                                                 nk_size_t, nk_size_t, nk_f64_t *, nk_stream_t);
     using scale_kernel_t = nk_status_t (*)(raw_t const *, nk_size_t, scale_t const *, scale_t const *, raw_t *,
                                            nk_stream_t);
-    using sum_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, raw_t *, nk_stream_t);
+    using add_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, raw_t *, nk_stream_t);
     using blend_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, scale_t const *, scale_t const *,
                                            raw_t *, nk_stream_t);
     using fma_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, raw_t const *, nk_size_t, scale_t const *,
@@ -655,13 +655,13 @@ struct f64_t {
     using component_t = f64_t;
 
     using scale_t = nk_f64_t;
-    using dot_result_t = f64_t;           // `nk_dot_f64` output
+    using dot_output_t = f64_t;           // `nk_dot_f64` output
     using squared_norm_t = f64_t;         // `nk_dots_pack_f64_best` column sum of squares
-    using sqeuclidean_result_t = f64_t;   // `nk_sqeuclidean_f64` output
-    using euclidean_result_t = f64_t;     // `nk_euclidean_f64` output
-    using angular_result_t = f64_t;       // `nk_angular_f64` output
-    using curved_result_t = f64_t;        // `nk_bilinear_f64` output
-    using probability_result_t = f64_t;   // `nk_kullbackleibler_f64` output
+    using sqeuclidean_output_t = f64_t;   // `nk_sqeuclidean_f64` output
+    using euclidean_output_t = f64_t;     // `nk_euclidean_f64` output
+    using angular_output_t = f64_t;       // `nk_angular_f64` output
+    using curved_output_t = f64_t;        // `nk_bilinear_f64` output
+    using probability_output_t = f64_t;   // `nk_kullbackleibler_f64` output
     using reduce_moments_sum_t = f64_t;   // `nk_reduce_moments_f64` sum output
     using reduce_moments_sumsq_t = f64_t; // `nk_reduce_moments_f64` sumsq output
     using reduce_minmax_value_t = f64_t;  // `nk_reduce_minmax_f64` value output
@@ -676,7 +676,7 @@ struct f64_t {
     using probability_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, nk_f64_t *, nk_stream_t);
     using scale_kernel_t = nk_status_t (*)(raw_t const *, nk_size_t, scale_t const *, scale_t const *, raw_t *,
                                            nk_stream_t);
-    using sum_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, raw_t *, nk_stream_t);
+    using add_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, raw_t *, nk_stream_t);
     using blend_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, scale_t const *, scale_t const *,
                                            raw_t *, nk_stream_t);
     using fma_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, raw_t const *, nk_size_t, scale_t const *,
@@ -941,9 +941,9 @@ struct f32c_t {
     using component_t = f32_t;
     using raw_t = nk_f32c_t;
 
-    using dot_result_t = f64c_t;    // `nk_dot_f32c` output
-    using vdot_result_t = f64c_t;   // `nk_vdot_f32c` output
-    using curved_result_t = f64c_t; // `nk_bilinear_f32c` output
+    using dot_output_t = f64c_t;    // `nk_dot_f32c` output
+    using vdot_output_t = f64c_t;   // `nk_vdot_f32c` output
+    using curved_output_t = f64c_t; // `nk_bilinear_f32c` output
     using scale_t = nk_f32c_t;
 
     using dot_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, nk_f64c_t *, nk_stream_t);
@@ -952,7 +952,7 @@ struct f32c_t {
                                             nk_stream_t);
     using scale_kernel_t = nk_status_t (*)(raw_t const *, nk_size_t, scale_t const *, scale_t const *, raw_t *,
                                            nk_stream_t);
-    using sum_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, raw_t *, nk_stream_t);
+    using add_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, raw_t *, nk_stream_t);
     using blend_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, scale_t const *, scale_t const *,
                                            raw_t *, nk_stream_t);
     using fma_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, raw_t const *, nk_size_t, scale_t const *,
@@ -1181,9 +1181,9 @@ struct f64c_t {
     using component_t = f64_t;
     using raw_t = nk_f64c_t;
 
-    using dot_result_t = f64c_t;    // `nk_dot_f64c` output
-    using vdot_result_t = f64c_t;   // `nk_vdot_f64c` output
-    using curved_result_t = f64c_t; // `nk_bilinear_f64c` output
+    using dot_output_t = f64c_t;    // `nk_dot_f64c` output
+    using vdot_output_t = f64c_t;   // `nk_vdot_f64c` output
+    using curved_output_t = f64c_t; // `nk_bilinear_f64c` output
     using scale_t = nk_f64c_t;
 
     using dot_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, nk_f64c_t *, nk_stream_t);
@@ -1192,7 +1192,7 @@ struct f64c_t {
                                             nk_stream_t);
     using scale_kernel_t = nk_status_t (*)(raw_t const *, nk_size_t, scale_t const *, scale_t const *, raw_t *,
                                            nk_stream_t);
-    using sum_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, raw_t *, nk_stream_t);
+    using add_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, raw_t *, nk_stream_t);
     using blend_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, scale_t const *, scale_t const *,
                                            raw_t *, nk_stream_t);
     using fma_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, raw_t const *, nk_size_t, scale_t const *,
@@ -1436,20 +1436,20 @@ struct f16_t {
     using component_t = f16_t;
 
     using scale_t = nk_f32_t;
-    using dot_result_t = f32_t;           // `nk_dot_f16` output
+    using dot_output_t = f32_t;           // `nk_dot_f16` output
     using squared_norm_t = f32_t;         // `nk_dots_pack_f16_best` column sum of squares
-    using sqeuclidean_result_t = f32_t;   // `nk_sqeuclidean_f16` output
-    using euclidean_result_t = f32_t;     // `nk_euclidean_f16` output
-    using angular_result_t = f32_t;       // `nk_angular_f16` output
-    using curved_result_t = f32_t;        // `nk_bilinear_f16` output
-    using probability_result_t = f32_t;   // `nk_kullbackleibler_f16` output
+    using sqeuclidean_output_t = f32_t;   // `nk_sqeuclidean_f16` output
+    using euclidean_output_t = f32_t;     // `nk_euclidean_f16` output
+    using angular_output_t = f32_t;       // `nk_angular_f16` output
+    using curved_output_t = f32_t;        // `nk_bilinear_f16` output
+    using probability_output_t = f32_t;   // `nk_kullbackleibler_f16` output
     using reduce_moments_sum_t = f32_t;   // `nk_reduce_moments_f16` sum output
     using reduce_moments_sumsq_t = f32_t; // `nk_reduce_moments_f16` sumsq output
     using reduce_minmax_value_t = f16_t;  // `nk_reduce_minmax_f16` value output
     using shapes_distance_t = f32_t;      // `nk_chamfers_packed_f16` output and pack constants
-    using attention_result_t = f32_t;
+    using attention_output_t = f32_t;
     using gradient_t = f32_t;
-    using maxsim_result_t = f32_t;
+    using maxsim_output_t = f32_t;
 
     using dot_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, nk_f32_t *, nk_stream_t);
     using angular_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, nk_f32_t *, nk_stream_t);
@@ -1480,7 +1480,7 @@ struct f16_t {
                                                   nk_size_t, nk_size_t, nk_size_t, nk_stream_t);
     using scale_kernel_t = nk_status_t (*)(raw_t const *, nk_size_t, scale_t const *, scale_t const *, raw_t *,
                                            nk_stream_t);
-    using sum_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, raw_t *, nk_stream_t);
+    using add_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, raw_t *, nk_stream_t);
     using blend_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, scale_t const *, scale_t const *,
                                            raw_t *, nk_stream_t);
     using fma_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, raw_t const *, nk_size_t, scale_t const *,
@@ -1613,19 +1613,19 @@ struct bf16_t {
 
     using scale_t = nk_f32_t;
     using sparse_dot_index_t = u16_t;
-    using dot_result_t = f32_t;           // `nk_dot_bf16` output
+    using dot_output_t = f32_t;           // `nk_dot_bf16` output
     using squared_norm_t = f32_t;         // `nk_dots_pack_bf16_best` column sum of squares
-    using attention_result_t = f32_t;     // `nk_attention_*_packed_*` output
-    using sqeuclidean_result_t = f32_t;   // `nk_sqeuclidean_bf16` output
-    using euclidean_result_t = f32_t;     // `nk_euclidean_bf16` output
-    using angular_result_t = f32_t;       // `nk_angular_bf16` output
-    using curved_result_t = f32_t;        // `nk_bilinear_bf16` output
-    using probability_result_t = f32_t;   // `nk_kullbackleibler_bf16` output
+    using attention_output_t = f32_t;     // `nk_attention_*_packed_*` output
+    using sqeuclidean_output_t = f32_t;   // `nk_sqeuclidean_bf16` output
+    using euclidean_output_t = f32_t;     // `nk_euclidean_bf16` output
+    using angular_output_t = f32_t;       // `nk_angular_bf16` output
+    using curved_output_t = f32_t;        // `nk_bilinear_bf16` output
+    using probability_output_t = f32_t;   // `nk_kullbackleibler_bf16` output
     using reduce_moments_sum_t = f32_t;   // `nk_reduce_moments_bf16` sum output
     using reduce_moments_sumsq_t = f32_t; // `nk_reduce_moments_bf16` sumsq output
     using reduce_minmax_value_t = bf16_t; // `nk_reduce_minmax_bf16` value output
     using gradient_t = f32_t;
-    using maxsim_result_t = f32_t;
+    using maxsim_output_t = f32_t;
 
     using dot_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, nk_f32_t *, nk_stream_t);
     using angular_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, nk_f32_t *, nk_stream_t);
@@ -1638,7 +1638,7 @@ struct bf16_t {
                                                 nk_size_t, nk_size_t, nk_f32_t *, nk_stream_t);
     using scale_kernel_t = nk_status_t (*)(raw_t const *, nk_size_t, scale_t const *, scale_t const *, raw_t *,
                                            nk_stream_t);
-    using sum_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, raw_t *, nk_stream_t);
+    using add_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, raw_t *, nk_stream_t);
     using blend_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, scale_t const *, scale_t const *,
                                            raw_t *, nk_stream_t);
     using fma_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, raw_t const *, nk_size_t, scale_t const *,
@@ -1780,9 +1780,9 @@ struct f16c_t {
     using component_t = f16_t;
     using raw_t = nk_f16c_t;
 
-    using dot_result_t = f32c_t;    // `nk_dot_f16c` output
-    using vdot_result_t = f32c_t;   // `nk_vdot_f16c` output
-    using curved_result_t = f32c_t; // `nk_bilinear_f16c` output
+    using dot_output_t = f32c_t;    // `nk_dot_f16c` output
+    using vdot_output_t = f32c_t;   // `nk_vdot_f16c` output
+    using curved_output_t = f32c_t; // `nk_bilinear_f16c` output
 
     using dot_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, nk_f32c_t *, nk_stream_t);
     using vdot_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, nk_f32c_t *, nk_stream_t);
@@ -1850,9 +1850,9 @@ struct bf16c_t {
     using component_t = bf16_t;
     using raw_t = nk_bf16c_t;
 
-    using dot_result_t = f32c_t;    // `nk_dot_bf16c` output
-    using vdot_result_t = f32c_t;   // `nk_vdot_bf16c` output
-    using curved_result_t = f32c_t; // `nk_bilinear_bf16c` output
+    using dot_output_t = f32c_t;    // `nk_dot_bf16c` output
+    using vdot_output_t = f32c_t;   // `nk_vdot_bf16c` output
+    using curved_output_t = f32c_t; // `nk_bilinear_bf16c` output
 
     using dot_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, nk_f32c_t *, nk_stream_t);
     using vdot_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, nk_f32c_t *, nk_stream_t);
@@ -1926,12 +1926,12 @@ struct e4m3_t {
     using component_t = e4m3_t;
 
     using scale_t = nk_f32_t;
-    using dot_result_t = f32_t;           // `nk_dot_e4m3` output
+    using dot_output_t = f32_t;           // `nk_dot_e4m3` output
     using squared_norm_t = f32_t;         // `nk_dots_pack_e4m3_best` column sum of squares
-    using attention_result_t = f32_t;     // `nk_attention_*_packed_*` output
-    using sqeuclidean_result_t = f32_t;   // `nk_sqeuclidean_e4m3` output
-    using euclidean_result_t = f32_t;     // `nk_euclidean_e4m3` output
-    using angular_result_t = f32_t;       // `nk_angular_e4m3` output
+    using attention_output_t = f32_t;     // `nk_attention_*_packed_*` output
+    using sqeuclidean_output_t = f32_t;   // `nk_sqeuclidean_e4m3` output
+    using euclidean_output_t = f32_t;     // `nk_euclidean_e4m3` output
+    using angular_output_t = f32_t;       // `nk_angular_e4m3` output
     using reduce_moments_sum_t = f32_t;   // `nk_reduce_moments_e4m3` sum output
     using reduce_moments_sumsq_t = f32_t; // `nk_reduce_moments_e4m3` sumsq output
     using reduce_minmax_value_t = e4m3_t; // `nk_reduce_minmax_e4m3` value output
@@ -1942,7 +1942,7 @@ struct e4m3_t {
     using sqeuclidean_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, nk_f32_t *, nk_stream_t);
     using scale_kernel_t = nk_status_t (*)(raw_t const *, nk_size_t, scale_t const *, scale_t const *, raw_t *,
                                            nk_stream_t);
-    using sum_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, raw_t *, nk_stream_t);
+    using add_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, raw_t *, nk_stream_t);
     using blend_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, scale_t const *, scale_t const *,
                                            raw_t *, nk_stream_t);
     using fma_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, raw_t const *, nk_size_t, scale_t const *,
@@ -2094,11 +2094,11 @@ struct e5m2_t {
     using component_t = e5m2_t;
 
     using scale_t = nk_f32_t;
-    using dot_result_t = f32_t;           // `nk_dot_e5m2` output
+    using dot_output_t = f32_t;           // `nk_dot_e5m2` output
     using squared_norm_t = f32_t;         // `nk_dots_pack_e5m2_best` column sum of squares
-    using sqeuclidean_result_t = f32_t;   // `nk_sqeuclidean_e5m2` output
-    using euclidean_result_t = f32_t;     // `nk_euclidean_e5m2` output
-    using angular_result_t = f32_t;       // `nk_angular_e5m2` output
+    using sqeuclidean_output_t = f32_t;   // `nk_sqeuclidean_e5m2` output
+    using euclidean_output_t = f32_t;     // `nk_euclidean_e5m2` output
+    using angular_output_t = f32_t;       // `nk_angular_e5m2` output
     using reduce_moments_sum_t = f32_t;   // `nk_reduce_moments_e5m2` sum output
     using reduce_moments_sumsq_t = f32_t; // `nk_reduce_moments_e5m2` sumsq output
     using reduce_minmax_value_t = e5m2_t; // `nk_reduce_minmax_e5m2` value output
@@ -2109,7 +2109,7 @@ struct e5m2_t {
     using sqeuclidean_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, nk_f32_t *, nk_stream_t);
     using scale_kernel_t = nk_status_t (*)(raw_t const *, nk_size_t, scale_t const *, scale_t const *, raw_t *,
                                            nk_stream_t);
-    using sum_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, raw_t *, nk_stream_t);
+    using add_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, raw_t *, nk_stream_t);
     using blend_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, scale_t const *, scale_t const *,
                                            raw_t *, nk_stream_t);
     using fma_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, raw_t const *, nk_size_t, scale_t const *,
@@ -2252,11 +2252,11 @@ struct e2m3_t {
     using component_t = e2m3_t;
 
     using scale_t = nk_f32_t;
-    using dot_result_t = f32_t;           // `nk_dot_e2m3` output
+    using dot_output_t = f32_t;           // `nk_dot_e2m3` output
     using squared_norm_t = f32_t;         // `nk_dots_pack_e2m3_best` column sum of squares
-    using sqeuclidean_result_t = f32_t;   // `nk_sqeuclidean_e2m3` output
-    using euclidean_result_t = f32_t;     // `nk_euclidean_e2m3` output
-    using angular_result_t = f32_t;       // `nk_angular_e2m3` output
+    using sqeuclidean_output_t = f32_t;   // `nk_sqeuclidean_e2m3` output
+    using euclidean_output_t = f32_t;     // `nk_euclidean_e2m3` output
+    using angular_output_t = f32_t;       // `nk_angular_e2m3` output
     using reduce_moments_sum_t = f32_t;   // `nk_reduce_moments_e2m3` sum output
     using reduce_moments_sumsq_t = f32_t; // `nk_reduce_moments_e2m3` sumsq output
     using reduce_minmax_value_t = e2m3_t; // `nk_reduce_minmax_e2m3` value output
@@ -2267,7 +2267,7 @@ struct e2m3_t {
     using sqeuclidean_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, nk_f32_t *, nk_stream_t);
     using scale_kernel_t = nk_status_t (*)(raw_t const *, nk_size_t, scale_t const *, scale_t const *, raw_t *,
                                            nk_stream_t);
-    using sum_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, raw_t *, nk_stream_t);
+    using add_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, raw_t *, nk_stream_t);
     using blend_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, scale_t const *, scale_t const *,
                                            raw_t *, nk_stream_t);
     using fma_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, raw_t const *, nk_size_t, scale_t const *,
@@ -2407,11 +2407,11 @@ struct e3m2_t {
     using component_t = e3m2_t;
 
     using scale_t = nk_f32_t;
-    using dot_result_t = f32_t;           // `nk_dot_e3m2` output
+    using dot_output_t = f32_t;           // `nk_dot_e3m2` output
     using squared_norm_t = f32_t;         // `nk_dots_pack_e3m2_best` column sum of squares
-    using sqeuclidean_result_t = f32_t;   // `nk_sqeuclidean_e3m2` output
-    using euclidean_result_t = f32_t;     // `nk_euclidean_e3m2` output
-    using angular_result_t = f32_t;       // `nk_angular_e3m2` output
+    using sqeuclidean_output_t = f32_t;   // `nk_sqeuclidean_e3m2` output
+    using euclidean_output_t = f32_t;     // `nk_euclidean_e3m2` output
+    using angular_output_t = f32_t;       // `nk_angular_e3m2` output
     using reduce_moments_sum_t = f32_t;   // `nk_reduce_moments_e3m2` sum output
     using reduce_moments_sumsq_t = f32_t; // `nk_reduce_moments_e3m2` sumsq output
     using reduce_minmax_value_t = e3m2_t; // `nk_reduce_minmax_e3m2` value output
@@ -2422,7 +2422,7 @@ struct e3m2_t {
     using sqeuclidean_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, nk_f32_t *, nk_stream_t);
     using scale_kernel_t = nk_status_t (*)(raw_t const *, nk_size_t, scale_t const *, scale_t const *, raw_t *,
                                            nk_stream_t);
-    using sum_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, raw_t *, nk_stream_t);
+    using add_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, raw_t *, nk_stream_t);
     using blend_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, scale_t const *, scale_t const *,
                                            raw_t *, nk_stream_t);
     using fma_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, raw_t const *, nk_size_t, scale_t const *,
@@ -3676,12 +3676,12 @@ struct i8_t {
     using component_t = i8_t;
 
     using scale_t = nk_f32_t;
-    using dot_result_t = i32_t;           // `nk_dot_i8` output
+    using dot_output_t = i32_t;           // `nk_dot_i8` output
     using squared_norm_t = u32_t;         // `nk_dots_pack_i8_best` column sum of squares
-    using attention_result_t = f32_t;     // `nk_attention_*_packed_*` output
-    using sqeuclidean_result_t = u32_t;   // `nk_sqeuclidean_i8` output
-    using euclidean_result_t = f32_t;     // `nk_euclidean_i8` output
-    using angular_result_t = f32_t;       // `nk_angular_i8` output
+    using attention_output_t = f32_t;     // `nk_attention_*_packed_*` output
+    using sqeuclidean_output_t = u32_t;   // `nk_sqeuclidean_i8` output
+    using euclidean_output_t = f32_t;     // `nk_euclidean_i8` output
+    using angular_output_t = f32_t;       // `nk_angular_i8` output
     using reduce_moments_sum_t = i64_t;   // `nk_reduce_moments_i8` sum output
     using reduce_moments_sumsq_t = u64_t; // `nk_reduce_moments_i8` sumsq output
     using reduce_minmax_value_t = i8_t;   // `nk_reduce_minmax_i8` value output
@@ -3692,7 +3692,7 @@ struct i8_t {
     using angular_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, nk_f32_t *, nk_stream_t);
     using scale_kernel_t = nk_status_t (*)(raw_t const *, nk_size_t, scale_t const *, scale_t const *, raw_t *,
                                            nk_stream_t);
-    using sum_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, raw_t *, nk_stream_t);
+    using add_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, raw_t *, nk_stream_t);
     using blend_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, scale_t const *, scale_t const *,
                                            raw_t *, nk_stream_t);
     using fma_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, raw_t const *, nk_size_t, scale_t const *,
@@ -3860,12 +3860,12 @@ struct u8_t {
     using component_t = u8_t;
 
     using scale_t = nk_f32_t;
-    using dot_result_t = u32_t;           // `nk_dot_u8` output
+    using dot_output_t = u32_t;           // `nk_dot_u8` output
     using squared_norm_t = u32_t;         // `nk_dots_pack_u8_best` column sum of squares
-    using sqeuclidean_result_t = u32_t;   // `nk_sqeuclidean_u8` output
-    using euclidean_result_t = f32_t;     // `nk_euclidean_u8` output
-    using angular_result_t = f32_t;       // `nk_angular_u8` output
-    using hamming_result_t = u32_t;       // `nk_hamming_u8` output
+    using sqeuclidean_output_t = u32_t;   // `nk_sqeuclidean_u8` output
+    using euclidean_output_t = f32_t;     // `nk_euclidean_u8` output
+    using angular_output_t = f32_t;       // `nk_angular_u8` output
+    using hamming_output_t = u32_t;       // `nk_hamming_u8` output
     using reduce_moments_sum_t = u64_t;   // `nk_reduce_moments_u8` sum output
     using reduce_moments_sumsq_t = u64_t; // `nk_reduce_moments_u8` sumsq output
     using reduce_minmax_value_t = u8_t;   // `nk_reduce_minmax_u8` value output
@@ -3877,7 +3877,7 @@ struct u8_t {
     using angular_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, nk_f32_t *, nk_stream_t);
     using scale_kernel_t = nk_status_t (*)(raw_t const *, nk_size_t, scale_t const *, scale_t const *, raw_t *,
                                            nk_stream_t);
-    using sum_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, raw_t *, nk_stream_t);
+    using add_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, raw_t *, nk_stream_t);
     using blend_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, scale_t const *, scale_t const *,
                                            raw_t *, nk_stream_t);
     using fma_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, raw_t const *, nk_size_t, scale_t const *,
@@ -4032,7 +4032,7 @@ struct i32_t {
 
     using scale_kernel_t = nk_status_t (*)(raw_t const *, nk_size_t, scale_t const *, scale_t const *, raw_t *,
                                            nk_stream_t);
-    using sum_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, raw_t *, nk_stream_t);
+    using add_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, raw_t *, nk_stream_t);
     using blend_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, scale_t const *, scale_t const *,
                                            raw_t *, nk_stream_t);
     using fma_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, raw_t const *, nk_size_t, scale_t const *,
@@ -4170,7 +4170,7 @@ struct u32_t {
     using signed_t = nk_i32_t;
     using component_t = u32_t;
 
-    using jaccard_result_t = f32_t;       // `nk_jaccard_u32` output
+    using jaccard_output_t = f32_t;       // `nk_jaccard_u32` output
     using reduce_moments_sum_t = u64_t;   // `nk_reduce_moments_u32` sum output
     using reduce_moments_sumsq_t = u64_t; // `nk_reduce_moments_u32` sumsq output
     using reduce_minmax_value_t = u32_t;  // `nk_reduce_minmax_u32` value output
@@ -4181,7 +4181,7 @@ struct u32_t {
     using scale_t = nk_f64_t;
     using scale_kernel_t = nk_status_t (*)(raw_t const *, nk_size_t, scale_t const *, scale_t const *, raw_t *,
                                            nk_stream_t);
-    using sum_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, raw_t *, nk_stream_t);
+    using add_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, raw_t *, nk_stream_t);
     using blend_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, scale_t const *, scale_t const *,
                                            raw_t *, nk_stream_t);
     using fma_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, raw_t const *, nk_size_t, scale_t const *,
@@ -4311,7 +4311,7 @@ struct i64_t {
 
     using scale_kernel_t = nk_status_t (*)(raw_t const *, nk_size_t, scale_t const *, scale_t const *, raw_t *,
                                            nk_stream_t);
-    using sum_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, raw_t *, nk_stream_t);
+    using add_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, raw_t *, nk_stream_t);
     using blend_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, scale_t const *, scale_t const *,
                                            raw_t *, nk_stream_t);
     using fma_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, raw_t const *, nk_size_t, scale_t const *,
@@ -4458,7 +4458,7 @@ struct u64_t {
     using scale_t = nk_f64_t;
     using scale_kernel_t = nk_status_t (*)(raw_t const *, nk_size_t, scale_t const *, scale_t const *, raw_t *,
                                            nk_stream_t);
-    using sum_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, raw_t *, nk_stream_t);
+    using add_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, raw_t *, nk_stream_t);
     using blend_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, scale_t const *, scale_t const *,
                                            raw_t *, nk_stream_t);
     using fma_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, raw_t const *, nk_size_t, scale_t const *,
@@ -4588,7 +4588,7 @@ struct i16_t {
 
     using scale_kernel_t = nk_status_t (*)(raw_t const *, nk_size_t, scale_t const *, scale_t const *, raw_t *,
                                            nk_stream_t);
-    using sum_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, raw_t *, nk_stream_t);
+    using add_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, raw_t *, nk_stream_t);
     using blend_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, scale_t const *, scale_t const *,
                                            raw_t *, nk_stream_t);
     using fma_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, raw_t const *, nk_size_t, scale_t const *,
@@ -4721,7 +4721,7 @@ struct u16_t {
     using signed_t = nk_i16_t;
     using component_t = u16_t;
 
-    using jaccard_result_t = f32_t;       // `nk_jaccard_u16` output
+    using jaccard_output_t = f32_t;       // `nk_jaccard_u16` output
     using reduce_moments_sum_t = u64_t;   // `nk_reduce_moments_u16` sum output
     using reduce_moments_sumsq_t = u64_t; // `nk_reduce_moments_u16` sumsq output
     using reduce_minmax_value_t = u16_t;  // `nk_reduce_minmax_u16` value output
@@ -4732,7 +4732,7 @@ struct u16_t {
     using scale_t = nk_f32_t;
     using scale_kernel_t = nk_status_t (*)(raw_t const *, nk_size_t, scale_t const *, scale_t const *, raw_t *,
                                            nk_stream_t);
-    using sum_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, raw_t *, nk_stream_t);
+    using add_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, raw_t *, nk_stream_t);
     using blend_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, nk_size_t, scale_t const *, scale_t const *,
                                            raw_t *, nk_stream_t);
     using fma_kernel_t = nk_status_t (*)(raw_t const *, raw_t const *, raw_t const *, nk_size_t, scale_t const *,
@@ -5209,11 +5209,11 @@ struct u1x8_t {
     using component_t = u8_t;
     using dimension_proxy_t = dimension_proxy<u1x8_t>;
 
-    using dot_result_t = u32_t;           // `nk_dot_u1` output
+    using dot_output_t = u32_t;           // `nk_dot_u1` output
     using squared_norm_t = u32_t;         // `nk_dots_pack_u1_best` column popcount
-    using sqeuclidean_result_t = u32_t;   // `nk_sqeuclidean_u1` output
-    using hamming_result_t = u32_t;       // `nk_hamming_u1` output
-    using jaccard_result_t = f32_t;       // `nk_jaccard_u1` output
+    using sqeuclidean_output_t = u32_t;   // `nk_sqeuclidean_u1` output
+    using hamming_output_t = u32_t;       // `nk_hamming_u1` output
+    using jaccard_output_t = f32_t;       // `nk_jaccard_u1` output
     using reduce_moments_sum_t = u64_t;   // `nk_reduce_moments_u1` sum output
     using reduce_moments_sumsq_t = u64_t; // `nk_reduce_moments_u1` sumsq output
     using reduce_minmax_value_t = u8_t;   // `nk_reduce_minmax_u1` value output
@@ -5340,11 +5340,11 @@ struct i4x2_t {
     using component_t = i8_t;
     using dimension_proxy_t = dimension_proxy<i4x2_t>;
 
-    using dot_result_t = i32_t;           // `nk_dot_i4` output
+    using dot_output_t = i32_t;           // `nk_dot_i4` output
     using squared_norm_t = u32_t;         // `nk_dots_pack_i4_best` column sum of squares
-    using sqeuclidean_result_t = u32_t;   // `nk_sqeuclidean_i4` output
-    using euclidean_result_t = f32_t;     // `nk_euclidean_i4` output
-    using angular_result_t = f32_t;       // `nk_angular_i4` output
+    using sqeuclidean_output_t = u32_t;   // `nk_sqeuclidean_i4` output
+    using euclidean_output_t = f32_t;     // `nk_euclidean_i4` output
+    using angular_output_t = f32_t;       // `nk_angular_i4` output
     using reduce_moments_sum_t = i64_t;   // `nk_reduce_moments_i4` sum output
     using reduce_moments_sumsq_t = u64_t; // `nk_reduce_moments_i4` sumsq output
     using reduce_minmax_value_t = i8_t;   // `nk_reduce_minmax_i4` value output
@@ -5465,11 +5465,11 @@ struct u4x2_t {
     using component_t = u8_t;
     using dimension_proxy_t = dimension_proxy<u4x2_t>;
 
-    using dot_result_t = u32_t;           // `nk_dot_u4_best` output
+    using dot_output_t = u32_t;           // `nk_dot_u4_best` output
     using squared_norm_t = u32_t;         // `nk_dots_pack_u4_best` column sum of squares
-    using sqeuclidean_result_t = u32_t;   // `nk_sqeuclidean_u4_best` output
-    using euclidean_result_t = f32_t;     // `nk_euclidean_u4_best` output
-    using angular_result_t = f32_t;       // `nk_angular_u4_best` output
+    using sqeuclidean_output_t = u32_t;   // `nk_sqeuclidean_u4_best` output
+    using euclidean_output_t = f32_t;     // `nk_euclidean_u4_best` output
+    using angular_output_t = f32_t;       // `nk_angular_u4_best` output
     using reduce_moments_sum_t = u64_t;   // `nk_reduce_moments_u4` sum output
     using reduce_moments_sumsq_t = u64_t; // `nk_reduce_moments_u4` sumsq output
     using reduce_minmax_value_t = u8_t;   // `nk_reduce_minmax_u4` value output
@@ -5584,11 +5584,11 @@ struct e2m1x2_t {
     using raw_t = nk_e2m1x2_t;
     using component_t = f32_t;
 
-    using dot_result_t = f32_t;           // `nk_dot_e2m1` output
+    using dot_output_t = f32_t;           // `nk_dot_e2m1` output
     using squared_norm_t = f32_t;         // `nk_dots_pack_e2m1_best` column sum of squares
-    using sqeuclidean_result_t = f32_t;   // `nk_sqeuclidean_e2m1` output
-    using euclidean_result_t = f32_t;     // `nk_euclideans_packed_e2m1` output
-    using angular_result_t = f32_t;       // `nk_angulars_packed_e2m1` output
+    using sqeuclidean_output_t = f32_t;   // `nk_sqeuclidean_e2m1` output
+    using euclidean_output_t = f32_t;     // `nk_euclideans_packed_e2m1` output
+    using angular_output_t = f32_t;       // `nk_angulars_packed_e2m1` output
     using reduce_moments_sum_t = f32_t;   // `nk_reduce_moments_e2m1_serial` sum output
     using reduce_moments_sumsq_t = f32_t; // `nk_reduce_moments_e2m1_serial` sumsq output
 
@@ -5668,8 +5668,8 @@ constexpr f32_t dimension_proxy<e2m1x2_t>::get() const noexcept { return f32_t(e
  *  @brief NVIDIA NVFP4 block value: 16 E2M1 nibbles + 1 UE4M3 scale byte per value.
  *
  *  Per-tensor f32 tensor_scale multiplier lives on the enclosing tensor, not per block, and is
- *  passed explicitly to @c decode_to and @c encode_from. <tt>sizeof(nvfp4_t) == 9</tt>, and one value
- *  represents 16 logical elements — <tt>nk::tensor<nvfp4_t>(n)</tt> allocates ⌈n/16⌉ × 9 bytes.
+ *  passed explicitly to @c nvfp4_to_f32x16 and @c f32x16_to_nvfp4. <tt>sizeof(nvfp4_t) == 9</tt>, and one
+ *  value represents 16 logical elements — <tt>nk::tensor<nvfp4_t>(n)</tt> allocates ⌈n/16⌉ × 9 bytes.
  */
 struct nvfp4_t {
     using raw_t = nk_nvfp4_t;
@@ -5681,7 +5681,7 @@ struct nvfp4_t {
     using tensor_scale_t = f32_t;
 
     /** Output of @c nk_dots_packed_nvfp4 and @c nk_dot_nvfp4. */
-    using dot_result_t = f32_t;
+    using dot_output_t = f32_t;
 
     /** Column squared norm in @c nk_dots_pack_nvfp4_best, separate from the scales. */
     using squared_norm_t = f32_t;
@@ -5691,16 +5691,16 @@ struct nvfp4_t {
     using reduce_moments_sumsq_t = f32_t;
 
     /** Output of @c nk_angulars_packed_nvfp4. */
-    using angular_result_t = f32_t;
+    using angular_output_t = f32_t;
 
     /** Output of @c nk_euclideans_packed_nvfp4. */
-    using euclidean_result_t = f32_t;
+    using euclidean_output_t = f32_t;
 
     /** Output of @c nk_sqeuclidean_nvfp4_best. */
-    using sqeuclidean_result_t = f32_t;
+    using sqeuclidean_output_t = f32_t;
 
     /** Output of @c nk_attention_packed_nvfp4. */
-    using attention_result_t = f32_t;
+    using attention_output_t = f32_t;
     using gradient_t = f32_t;
     using dimension_proxy_t = dimension_proxy<nvfp4_t>;
 
@@ -5739,8 +5739,8 @@ struct nvfp4_t {
 
     constexpr dimension_proxy<nvfp4_t> operator[](unsigned i) & noexcept { return {&raw_, i}; }
 
-    /** Decode through @c nk::decode_to, a multiversioned kernel. */
-    void decode_to(float *) const = delete;
+    /** Decode through @c nk::nvfp4_to_f32x16, a multiversioned kernel. */
+    void to_f32x16(float *) const = delete;
 };
 
 /** OCP MXFP4 block value: 32 E2M1 nibbles + 1 UE8M0 pow-2 scale byte per value. */
@@ -5754,22 +5754,22 @@ struct mxfp4_t {
     using tensor_scale_t = void;
 
     /** Output of @c nk_dots_packed_mxfp4. */
-    using dot_result_t = f32_t;
+    using dot_output_t = f32_t;
 
     /** Column squared norm in @c nk_dots_pack_mxfp4_best, separate from the scales. */
     using squared_norm_t = f32_t;
 
     /** Output of @c nk_angulars_packed_mxfp4. */
-    using angular_result_t = f32_t;
+    using angular_output_t = f32_t;
 
     /** Output of @c nk_euclideans_packed_mxfp4. */
-    using euclidean_result_t = f32_t;
+    using euclidean_output_t = f32_t;
 
     /** Output of @c nk_sqeuclidean_mxfp4_best. */
-    using sqeuclidean_result_t = f32_t;
+    using sqeuclidean_output_t = f32_t;
 
     /** Output of @c nk_attention_packed_mxfp4. */
-    using attention_result_t = f32_t;
+    using attention_output_t = f32_t;
     using gradient_t = f32_t;
     using dimension_proxy_t = dimension_proxy<mxfp4_t>;
 
@@ -5808,8 +5808,8 @@ struct mxfp4_t {
 
     constexpr dimension_proxy<mxfp4_t> operator[](unsigned i) & noexcept { return {&raw_, i}; }
 
-    /** Decode through @c nk::decode_to, a multiversioned kernel. */
-    void decode_to(float *) const = delete;
+    /** Decode through @c nk::to_f32x32, a multiversioned kernel. */
+    void to_f32x32(float *) const = delete;
 };
 
 /** OCP MXFP6 E2M3 block value: 32 E2M3 elements + 1 UE8M0 scale byte per value. */
@@ -5824,22 +5824,22 @@ struct mxfp6e2m3_t {
     using dimension_proxy_t = dimension_proxy<mxfp6e2m3_t>;
 
     /** Output of @c nk_dots_packed_mxfp6e2m3_best. */
-    using dot_result_t = f32_t;
+    using dot_output_t = f32_t;
 
     /** Column squared norm in @c nk_dots_pack_mxfp6e2m3_best, separate from the scales. */
     using squared_norm_t = f32_t;
 
     /** Output of @c nk_angulars_packed_mxfp6e2m3_best. */
-    using angular_result_t = f32_t;
+    using angular_output_t = f32_t;
 
     /** Output of @c nk_euclideans_packed_mxfp6e2m3_best. */
-    using euclidean_result_t = f32_t;
+    using euclidean_output_t = f32_t;
 
     /** Output of @c nk_sqeuclidean_mxfp6e2m3_best. */
-    using sqeuclidean_result_t = f32_t;
+    using sqeuclidean_output_t = f32_t;
 
     /** Output of @c nk_attention_packed_mxfp6e2m3_best. */
-    using attention_result_t = f32_t;
+    using attention_output_t = f32_t;
     using gradient_t = f32_t;
 
     using dot_kernel_t = nk_status_t (*)(cref_t const *, cref_t const *, nk_size_t, nk_f32_t *, nk_stream_t);
@@ -5877,8 +5877,8 @@ struct mxfp6e2m3_t {
 
     constexpr dimension_proxy<mxfp6e2m3_t> operator[](unsigned i) & noexcept { return {&raw_, i}; }
 
-    /** Decode through @c nk::decode_to, a multiversioned kernel. */
-    void decode_to(float *) const = delete;
+    /** Decode through @c nk::to_f32x32, a multiversioned kernel. */
+    void to_f32x32(float *) const = delete;
 };
 
 /** OCP MXFP6 E3M2 block value: 32 E3M2 elements + 1 UE8M0 scale byte per value. */
@@ -5893,22 +5893,22 @@ struct mxfp6e3m2_t {
     using dimension_proxy_t = dimension_proxy<mxfp6e3m2_t>;
 
     /** Output of @c nk_dots_packed_mxfp6e3m2_best. */
-    using dot_result_t = f32_t;
+    using dot_output_t = f32_t;
 
     /** Column squared norm in @c nk_dots_pack_mxfp6e3m2_best, separate from the scales. */
     using squared_norm_t = f32_t;
 
     /** Output of @c nk_angulars_packed_mxfp6e3m2_best. */
-    using angular_result_t = f32_t;
+    using angular_output_t = f32_t;
 
     /** Output of @c nk_euclideans_packed_mxfp6e3m2_best. */
-    using euclidean_result_t = f32_t;
+    using euclidean_output_t = f32_t;
 
     /** Output of @c nk_sqeuclidean_mxfp6e3m2_best. */
-    using sqeuclidean_result_t = f32_t;
+    using sqeuclidean_output_t = f32_t;
 
     /** Output of @c nk_attention_packed_mxfp6e3m2_best. */
-    using attention_result_t = f32_t;
+    using attention_output_t = f32_t;
     using gradient_t = f32_t;
 
     using dot_kernel_t = nk_status_t (*)(cref_t const *, cref_t const *, nk_size_t, nk_f32_t *, nk_stream_t);
@@ -5946,8 +5946,8 @@ struct mxfp6e3m2_t {
 
     constexpr dimension_proxy<mxfp6e3m2_t> operator[](unsigned i) & noexcept { return {&raw_, i}; }
 
-    /** Decode through @c nk::decode_to, a multiversioned kernel. */
-    void decode_to(float *) const = delete;
+    /** Decode through @c nk::to_f32x32, a multiversioned kernel. */
+    void to_f32x32(float *) const = delete;
 };
 
 /** OCP MXFP8 E4M3 block value: 32 E4M3 elements + 1 UE8M0 scale byte per value. */
@@ -5961,22 +5961,22 @@ struct mxfp8e4m3_t {
     using tensor_scale_t = void;
 
     /** Output of @c nk_dots_packed_mxfp8e4m3. */
-    using dot_result_t = f32_t;
+    using dot_output_t = f32_t;
 
     /** Column squared norm in @c nk_dots_pack_mxfp8e4m3_best, separate from the scales. */
     using squared_norm_t = f32_t;
 
     /** Output of @c nk_angulars_packed_mxfp8e4m3. */
-    using angular_result_t = f32_t;
+    using angular_output_t = f32_t;
 
     /** Output of @c nk_euclideans_packed_mxfp8e4m3. */
-    using euclidean_result_t = f32_t;
+    using euclidean_output_t = f32_t;
 
     /** Output of @c nk_sqeuclidean_mxfp8e4m3_best. */
-    using sqeuclidean_result_t = f32_t;
+    using sqeuclidean_output_t = f32_t;
 
     /** Output of @c nk_attention_packed_mxfp8e4m3. */
-    using attention_result_t = f32_t;
+    using attention_output_t = f32_t;
     using gradient_t = f32_t;
     using dimension_proxy_t = dimension_proxy<mxfp8e4m3_t>;
 
@@ -6015,8 +6015,8 @@ struct mxfp8e4m3_t {
 
     constexpr dimension_proxy<mxfp8e4m3_t> operator[](unsigned i) & noexcept { return {&raw_, i}; }
 
-    /** Decode through @c nk::decode_to, a multiversioned kernel. */
-    void decode_to(float *) const = delete;
+    /** Decode through @c nk::to_f32x32, a multiversioned kernel. */
+    void to_f32x32(float *) const = delete;
 };
 
 /** OCP MXFP8 E5M2 block value: 32 E5M2 elements + 1 UE8M0 scale byte per value. */
@@ -6030,22 +6030,22 @@ struct mxfp8e5m2_t {
     using tensor_scale_t = void;
 
     /** Output of @c nk_dots_packed_mxfp8e5m2. */
-    using dot_result_t = f32_t;
+    using dot_output_t = f32_t;
 
     /** Column squared norm in @c nk_dots_pack_mxfp8e5m2_best, separate from the scales. */
     using squared_norm_t = f32_t;
 
     /** Output of @c nk_angulars_packed_mxfp8e5m2. */
-    using angular_result_t = f32_t;
+    using angular_output_t = f32_t;
 
     /** Output of @c nk_euclideans_packed_mxfp8e5m2. */
-    using euclidean_result_t = f32_t;
+    using euclidean_output_t = f32_t;
 
     /** Output of @c nk_sqeuclidean_mxfp8e5m2_best. */
-    using sqeuclidean_result_t = f32_t;
+    using sqeuclidean_output_t = f32_t;
 
     /** Output of @c nk_attention_packed_mxfp8e5m2. */
-    using attention_result_t = f32_t;
+    using attention_output_t = f32_t;
     using gradient_t = f32_t;
     using dimension_proxy_t = dimension_proxy<mxfp8e5m2_t>;
 
@@ -6084,8 +6084,8 @@ struct mxfp8e5m2_t {
 
     constexpr dimension_proxy<mxfp8e5m2_t> operator[](unsigned i) & noexcept { return {&raw_, i}; }
 
-    /** Decode through @c nk::decode_to, a multiversioned kernel. */
-    void decode_to(float *) const = delete;
+    /** Decode through @c nk::to_f32x32, a multiversioned kernel. */
+    void to_f32x32(float *) const = delete;
 };
 
 /** OCP MXINT8 block value: 32 signed i8 elements + 1 UE8M0 scale byte per value. */
@@ -6127,8 +6127,8 @@ struct mxint8_t {
 
     constexpr dimension_proxy<mxint8_t> operator[](unsigned i) & noexcept { return {&raw_, i}; }
 
-    /** Decode through @c nk::decode_to, a multiversioned kernel. */
-    void decode_to(float *) const = delete;
+    /** Decode through @c nk::to_f32x32, a multiversioned kernel. */
+    void to_f32x32(float *) const = delete;
 };
 
 #pragma region Enum Conversion

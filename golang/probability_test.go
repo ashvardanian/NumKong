@@ -15,7 +15,7 @@ import (
 
 func TestKullbackLeiblerF64(t *testing.T) {
 	// Kullback-Leibler of identical distributions = 0
-	a := []float64{0.25, 0.25, 0.25, 0.25}
+	a := []numkong.F64{0.25, 0.25, 0.25, 0.25}
 	result, err := numkong.KullbackLeiblerF64(a, a)
 	if err != nil {
 		t.Fatal(err)
@@ -25,7 +25,7 @@ func TestKullbackLeiblerF64(t *testing.T) {
 	}
 
 	// Kullback-Leibler is non-negative
-	b := []float64{0.1, 0.2, 0.3, 0.4}
+	b := []numkong.F64{0.1, 0.2, 0.3, 0.4}
 	result, err = numkong.KullbackLeiblerF64(a, b)
 	if err != nil {
 		t.Fatal(err)
@@ -37,7 +37,7 @@ func TestKullbackLeiblerF64(t *testing.T) {
 
 func TestKullbackLeiblerF32(t *testing.T) {
 	// Kullback-Leibler of identical distributions = 0
-	a := []float32{0.25, 0.25, 0.25, 0.25}
+	a := []numkong.F32{0.25, 0.25, 0.25, 0.25}
 	result, err := numkong.KullbackLeiblerF32(a, a)
 	if err != nil {
 		t.Fatal(err)
@@ -47,7 +47,7 @@ func TestKullbackLeiblerF32(t *testing.T) {
 	}
 
 	// Kullback-Leibler is non-negative
-	b := []float32{0.1, 0.2, 0.3, 0.4}
+	b := []numkong.F32{0.1, 0.2, 0.3, 0.4}
 	result, err = numkong.KullbackLeiblerF32(a, b)
 	if err != nil {
 		t.Fatal(err)
@@ -59,7 +59,7 @@ func TestKullbackLeiblerF32(t *testing.T) {
 
 func TestJensenShannonF64(t *testing.T) {
 	// Jensen-Shannon of identical distributions = 0
-	a := []float64{0.25, 0.25, 0.25, 0.25}
+	a := []numkong.F64{0.25, 0.25, 0.25, 0.25}
 	result, err := numkong.JensenShannonF64(a, a)
 	if err != nil {
 		t.Fatal(err)
@@ -69,7 +69,7 @@ func TestJensenShannonF64(t *testing.T) {
 	}
 
 	// Jensen-Shannon is symmetric
-	b := []float64{0.1, 0.2, 0.3, 0.4}
+	b := []numkong.F64{0.1, 0.2, 0.3, 0.4}
 	ab, err := numkong.JensenShannonF64(a, b)
 	if err != nil {
 		t.Fatal(err)
@@ -90,7 +90,7 @@ func TestJensenShannonF64(t *testing.T) {
 
 func TestJensenShannonF32(t *testing.T) {
 	// Jensen-Shannon of identical distributions = 0
-	a := []float32{0.25, 0.25, 0.25, 0.25}
+	a := []numkong.F32{0.25, 0.25, 0.25, 0.25}
 	result, err := numkong.JensenShannonF32(a, a)
 	if err != nil {
 		t.Fatal(err)
@@ -100,7 +100,7 @@ func TestJensenShannonF32(t *testing.T) {
 	}
 
 	// Jensen-Shannon is symmetric
-	b := []float32{0.1, 0.2, 0.3, 0.4}
+	b := []numkong.F32{0.1, 0.2, 0.3, 0.4}
 	ab, err := numkong.JensenShannonF32(a, b)
 	if err != nil {
 		t.Fatal(err)

@@ -2307,78 +2307,78 @@ NUMKONG_INLINE void nk_store_b16x16_rvv_(nk_b256_vec_t const *source, void *dest
 }
 
 /** One MXFP4 block of a pack or panel, 32 doubled codes in signed bytes, and its scale. */
-typedef struct nk_dot_scaled_e2m1x32_operand_rvv_t {
+typedef struct nk_dot_operand_scaled_e2m1x32_rvv_t {
     nk_i8_t const *values;
     nk_f32_t scale;
-} nk_dot_scaled_e2m1x32_operand_rvv_t;
+} nk_dot_operand_scaled_e2m1x32_rvv_t;
 
 /** One MXFP6 E2M3 block of a pack or panel, 32 values times 8 in signed bytes, and its scale. */
-typedef struct nk_dot_scaled_e2m3x32_operand_rvv_t {
+typedef struct nk_dot_operand_scaled_e2m3x32_rvv_t {
     nk_i8_t const *values;
     nk_f32_t scale;
-} nk_dot_scaled_e2m3x32_operand_rvv_t;
+} nk_dot_operand_scaled_e2m3x32_rvv_t;
 
 /** One MXFP6 E3M2 block of a pack or panel, 32 values times 16 as halfwords, and its scale. */
-typedef struct nk_dot_scaled_e3m2x32_operand_rvv_t {
+typedef struct nk_dot_operand_scaled_e3m2x32_rvv_t {
     nk_i16_t const *values;
     nk_f32_t scale;
-} nk_dot_scaled_e3m2x32_operand_rvv_t;
+} nk_dot_operand_scaled_e3m2x32_rvv_t;
 
 /** One MXFP8 E4M3 block of a pack or panel, 32 values held as BF16, and its scale. */
-typedef struct nk_dot_scaled_e4m3x32_operand_rvv_t {
+typedef struct nk_dot_operand_scaled_e4m3x32_rvv_t {
     nk_u16_t const *values;
     nk_f32_t scale;
-} nk_dot_scaled_e4m3x32_operand_rvv_t;
+} nk_dot_operand_scaled_e4m3x32_rvv_t;
 
 /** One MXFP8 E5M2 block of a pack or panel, 32 values held as BF16, and its scale. */
-typedef struct nk_dot_scaled_e5m2x32_operand_rvv_t {
+typedef struct nk_dot_operand_scaled_e5m2x32_rvv_t {
     nk_u16_t const *values;
     nk_f32_t scale;
-} nk_dot_scaled_e5m2x32_operand_rvv_t;
+} nk_dot_operand_scaled_e5m2x32_rvv_t;
 
 /** Block partials times their scale products. */
-typedef struct nk_dot_scaled_f32_state_rvv_t {
+typedef struct nk_dot_state_scaled_f32_rvv_t {
     nk_f32_t sum;
-} nk_dot_scaled_f32_state_rvv_t;
+} nk_dot_state_scaled_f32_rvv_t;
 
 NUMKONG_INLINE void nk_load_scaled_e2m1x32_rvv_(void const *values, nk_u8_t const *scales, nk_size_t offset,
-                                                nk_dot_scaled_e2m1x32_operand_rvv_t *destination) {
+                                                nk_dot_operand_scaled_e2m1x32_rvv_t *destination) {
     destination->values = (nk_i8_t const *)values + offset;
     destination->scale = nk_f32_staged_scale_(scales, offset / 32);
 }
 
 NUMKONG_INLINE void nk_load_scaled_e2m3x32_rvv_(void const *values, nk_u8_t const *scales, nk_size_t offset,
-                                                nk_dot_scaled_e2m3x32_operand_rvv_t *destination) {
+                                                nk_dot_operand_scaled_e2m3x32_rvv_t *destination) {
     destination->values = (nk_i8_t const *)values + offset;
     destination->scale = nk_f32_staged_scale_(scales, offset / 32);
 }
 
 NUMKONG_INLINE void nk_load_scaled_e3m2x32_rvv_(void const *values, nk_u8_t const *scales, nk_size_t offset,
-                                                nk_dot_scaled_e3m2x32_operand_rvv_t *destination) {
+                                                nk_dot_operand_scaled_e3m2x32_rvv_t *destination) {
     destination->values = (nk_i16_t const *)values + offset;
     destination->scale = nk_f32_staged_scale_(scales, offset / 32);
 }
 
 NUMKONG_INLINE void nk_load_scaled_e4m3x32_rvv_(void const *values, nk_u8_t const *scales, nk_size_t offset,
-                                                nk_dot_scaled_e4m3x32_operand_rvv_t *destination) {
+                                                nk_dot_operand_scaled_e4m3x32_rvv_t *destination) {
     destination->values = (nk_u16_t const *)values + offset;
     destination->scale = nk_f32_staged_scale_(scales, offset / 32);
 }
 
 NUMKONG_INLINE void nk_load_scaled_e5m2x32_rvv_(void const *values, nk_u8_t const *scales, nk_size_t offset,
-                                                nk_dot_scaled_e5m2x32_operand_rvv_t *destination) {
+                                                nk_dot_operand_scaled_e5m2x32_rvv_t *destination) {
     destination->values = (nk_u16_t const *)values + offset;
     destination->scale = nk_f32_staged_scale_(scales, offset / 32);
 }
 
 /** Starts a sum at @p seed, the raw partial an earlier depth chunk stored. */
-NUMKONG_INLINE void nk_dot_scaled_f32_init_rvv_(nk_dot_scaled_f32_state_rvv_t *state, nk_f32_t seed) {
+NUMKONG_INLINE void nk_dot_scaled_f32_init_rvv_(nk_dot_state_scaled_f32_rvv_t *state, nk_f32_t seed) {
     state->sum = seed;
 }
 
 NUMKONG_INLINE void nk_dot_scaled_f32_reduce_rvv_(                                              //
-    nk_dot_scaled_f32_state_rvv_t const *state_a, nk_dot_scaled_f32_state_rvv_t const *state_b, //
-    nk_dot_scaled_f32_state_rvv_t const *state_c, nk_dot_scaled_f32_state_rvv_t const *state_d, //
+    nk_dot_state_scaled_f32_rvv_t const *state_a, nk_dot_state_scaled_f32_rvv_t const *state_b, //
+    nk_dot_state_scaled_f32_rvv_t const *state_c, nk_dot_state_scaled_f32_rvv_t const *state_d, //
     nk_b128_vec_t *result) {
     result->f32s[0] = state_a->sum, result->f32s[1] = state_b->sum;
     result->f32s[2] = state_c->sum, result->f32s[3] = state_d->sum;
@@ -2395,27 +2395,27 @@ NUMKONG_INLINE nk_i32_t nk_dot_i8x32_block_rvv_(nk_i8_t const *a, nk_i8_t const 
 
 /** One MXFP4 block of doubled codes: the 4 the two doublings put in comes back out after the
  *  scale product. */
-NUMKONG_INLINE void nk_dot_scaled_e2m1x32_update_rvv_(nk_dot_scaled_f32_state_rvv_t *state,
-                                                      nk_dot_scaled_e2m1x32_operand_rvv_t a,
-                                                      nk_dot_scaled_e2m1x32_operand_rvv_t b) {
+NUMKONG_INLINE void nk_dot_scaled_e2m1x32_update_rvv_(nk_dot_state_scaled_f32_rvv_t *state,
+                                                      nk_dot_operand_scaled_e2m1x32_rvv_t a,
+                                                      nk_dot_operand_scaled_e2m1x32_rvv_t b) {
     nk_i32_t const block = nk_dot_i8x32_block_rvv_(a.values, b.values);
     state->sum += (nk_f32_t)block * ((a.scale * b.scale) * 0.25f);
 }
 
 /** One E2M3 block of values times eight: the 64 the two lifts put in comes back out after the
  *  scale product. */
-NUMKONG_INLINE void nk_dot_scaled_e2m3x32_update_rvv_(nk_dot_scaled_f32_state_rvv_t *state,
-                                                      nk_dot_scaled_e2m3x32_operand_rvv_t a,
-                                                      nk_dot_scaled_e2m3x32_operand_rvv_t b) {
+NUMKONG_INLINE void nk_dot_scaled_e2m3x32_update_rvv_(nk_dot_state_scaled_f32_rvv_t *state,
+                                                      nk_dot_operand_scaled_e2m3x32_rvv_t a,
+                                                      nk_dot_operand_scaled_e2m3x32_rvv_t b) {
     nk_i32_t const block = nk_dot_i8x32_block_rvv_(a.values, b.values);
     state->sum += (nk_f32_t)block * ((a.scale * b.scale) * 0x1p-6f);
 }
 
 /** One E3M2 block of values times sixteen: products reach 200,704 and the block sum stays exact
  *  in F32; the 256 the two lifts put in comes back out after the scale product. */
-NUMKONG_INLINE void nk_dot_scaled_e3m2x32_update_rvv_(nk_dot_scaled_f32_state_rvv_t *state,
-                                                      nk_dot_scaled_e3m2x32_operand_rvv_t a,
-                                                      nk_dot_scaled_e3m2x32_operand_rvv_t b) {
+NUMKONG_INLINE void nk_dot_scaled_e3m2x32_update_rvv_(nk_dot_state_scaled_f32_rvv_t *state,
+                                                      nk_dot_operand_scaled_e3m2x32_rvv_t a,
+                                                      nk_dot_operand_scaled_e3m2x32_rvv_t b) {
     nk_size_t const count = __riscv_vsetvl_e16m4(32);
     vint32m8_t const products_i32m8 = __riscv_vwmul_vv_i32m8(__riscv_vle16_v_i16m4(a.values, count),
                                                              __riscv_vle16_v_i16m4(b.values, count), count);
@@ -2436,16 +2436,16 @@ NUMKONG_INLINE nk_f32_t nk_dot_bf16x32_block_rvv_(nk_u16_t const *a, nk_u16_t co
 }
 
 /** One E4M3 block held as BF16, summed in F32 and flushed once. */
-NUMKONG_INLINE void nk_dot_scaled_e4m3x32_update_rvv_(nk_dot_scaled_f32_state_rvv_t *state,
-                                                      nk_dot_scaled_e4m3x32_operand_rvv_t a,
-                                                      nk_dot_scaled_e4m3x32_operand_rvv_t b) {
+NUMKONG_INLINE void nk_dot_scaled_e4m3x32_update_rvv_(nk_dot_state_scaled_f32_rvv_t *state,
+                                                      nk_dot_operand_scaled_e4m3x32_rvv_t a,
+                                                      nk_dot_operand_scaled_e4m3x32_rvv_t b) {
     state->sum += nk_dot_bf16x32_block_rvv_(a.values, b.values) * (a.scale * b.scale);
 }
 
 /** @copydoc nk_dot_scaled_e4m3x32_update_rvv_ */
-NUMKONG_INLINE void nk_dot_scaled_e5m2x32_update_rvv_(nk_dot_scaled_f32_state_rvv_t *state,
-                                                      nk_dot_scaled_e5m2x32_operand_rvv_t a,
-                                                      nk_dot_scaled_e5m2x32_operand_rvv_t b) {
+NUMKONG_INLINE void nk_dot_scaled_e5m2x32_update_rvv_(nk_dot_state_scaled_f32_rvv_t *state,
+                                                      nk_dot_operand_scaled_e5m2x32_rvv_t a,
+                                                      nk_dot_operand_scaled_e5m2x32_rvv_t b) {
     state->sum += nk_dot_bf16x32_block_rvv_(a.values, b.values) * (a.scale * b.scale);
 }
 
@@ -2617,8 +2617,8 @@ nk_define_cross_pack_rows_(dots, mxfp4, rvv, e2m1x2, u16, nk_b256_vec_t, nk_load
                            nk_partial_load_e2m1x32_to_i8x32_rvv_, nk_store_b16x16_rvv_, nk_partial_store_b16x16_rvv_,
                            /*simd_width=*/16, /*dimensions_per_value=*/2, nk_cross_pack_scales_ue8m0_rebased_serial_)
 
-nk_define_cross_scaled_packed_tile_(dots, mxfp4, rvv, u16, nk_dot_scaled_e2m1x32_operand_rvv_t,
-                                    nk_dot_scaled_f32_state_rvv_t, nk_dot_scaled_f32_init_rvv_,
+nk_define_cross_scaled_packed_tile_(dots, mxfp4, rvv, u16, nk_dot_operand_scaled_e2m1x32_rvv_t,
+                                    nk_dot_state_scaled_f32_rvv_t, nk_dot_scaled_f32_init_rvv_,
                                     nk_load_scaled_e2m1x32_rvv_, nk_dot_scaled_e2m1x32_update_rvv_,
                                     nk_dot_scaled_f32_reduce_rvv_, nk_dot_f32x4_from_relative_rvv_,
                                     nk_cross_scaled_exact_wide_mxfp4_rvv_, nk_dot_from_wide_f32_serial_,
@@ -2633,8 +2633,8 @@ nk_define_cross_pack_rows_(dots, mxfp6e2m3, rvv, e2m3, i8, nk_b128_vec_t, nk_loa
                            nk_partial_load_e2m3x16_to_i8x16_rvv_, nk_store_b8x16_rvv_, nk_partial_store_b8x16_rvv_,
                            /*simd_width=*/16, /*dimensions_per_value=*/1, nk_cross_pack_scales_ue8m0_rebased_serial_)
 
-nk_define_cross_scaled_packed_tile_(dots, mxfp6e2m3, rvv, i8, nk_dot_scaled_e2m3x32_operand_rvv_t,
-                                    nk_dot_scaled_f32_state_rvv_t, nk_dot_scaled_f32_init_rvv_,
+nk_define_cross_scaled_packed_tile_(dots, mxfp6e2m3, rvv, i8, nk_dot_operand_scaled_e2m3x32_rvv_t,
+                                    nk_dot_state_scaled_f32_rvv_t, nk_dot_scaled_f32_init_rvv_,
                                     nk_load_scaled_e2m3x32_rvv_, nk_dot_scaled_e2m3x32_update_rvv_,
                                     nk_dot_scaled_f32_reduce_rvv_, nk_dot_f32x4_from_relative_rvv_,
                                     nk_cross_scaled_exact_wide_mxfp6e2m3_rvv_, nk_dot_from_wide_f32_serial_,
@@ -2649,8 +2649,8 @@ nk_define_cross_pack_rows_(dots, mxfp6e3m2, rvv, e3m2, i16, nk_b256_vec_t, nk_lo
                            nk_partial_load_e3m2x16_to_i16x16_rvv_, nk_store_b16x16_rvv_, nk_partial_store_b16x16_rvv_,
                            /*simd_width=*/16, /*dimensions_per_value=*/1, nk_cross_pack_scales_ue8m0_rebased_serial_)
 
-nk_define_cross_scaled_packed_tile_(dots, mxfp6e3m2, rvv, i16, nk_dot_scaled_e3m2x32_operand_rvv_t,
-                                    nk_dot_scaled_f32_state_rvv_t, nk_dot_scaled_f32_init_rvv_,
+nk_define_cross_scaled_packed_tile_(dots, mxfp6e3m2, rvv, i16, nk_dot_operand_scaled_e3m2x32_rvv_t,
+                                    nk_dot_state_scaled_f32_rvv_t, nk_dot_scaled_f32_init_rvv_,
                                     nk_load_scaled_e3m2x32_rvv_, nk_dot_scaled_e3m2x32_update_rvv_,
                                     nk_dot_scaled_f32_reduce_rvv_, nk_dot_f32x4_from_relative_rvv_,
                                     nk_cross_scaled_exact_wide_mxfp6e3m2_rvv_, nk_dot_from_wide_f32_serial_,
@@ -2665,8 +2665,8 @@ nk_define_cross_pack_rows_(dots, mxfp8e4m3, rvv, e4m3, bf16, nk_b256_vec_t, nk_l
                            nk_partial_load_e4m3x16_to_bf16x16_rvv_, nk_store_b16x16_rvv_, nk_partial_store_b16x16_rvv_,
                            /*simd_width=*/16, /*dimensions_per_value=*/1, nk_cross_pack_scales_ue8m0_rebased_serial_)
 
-nk_define_cross_scaled_packed_tile_(dots, mxfp8e4m3, rvv, bf16, nk_dot_scaled_e4m3x32_operand_rvv_t,
-                                    nk_dot_scaled_f32_state_rvv_t, nk_dot_scaled_f32_init_rvv_,
+nk_define_cross_scaled_packed_tile_(dots, mxfp8e4m3, rvv, bf16, nk_dot_operand_scaled_e4m3x32_rvv_t,
+                                    nk_dot_state_scaled_f32_rvv_t, nk_dot_scaled_f32_init_rvv_,
                                     nk_load_scaled_e4m3x32_rvv_, nk_dot_scaled_e4m3x32_update_rvv_,
                                     nk_dot_scaled_f32_reduce_rvv_, nk_dot_f32x4_from_relative_rvv_,
                                     nk_cross_scaled_exact_wide_mxfp8e4m3_rvv_, nk_dot_from_wide_f32_serial_,
@@ -2681,8 +2681,8 @@ nk_define_cross_pack_rows_(dots, mxfp8e5m2, rvv, e5m2, bf16, nk_b256_vec_t, nk_l
                            nk_partial_load_e5m2x16_to_bf16x16_rvv_, nk_store_b16x16_rvv_, nk_partial_store_b16x16_rvv_,
                            /*simd_width=*/16, /*dimensions_per_value=*/1, nk_cross_pack_scales_ue8m0_rebased_serial_)
 
-nk_define_cross_scaled_packed_tile_(dots, mxfp8e5m2, rvv, bf16, nk_dot_scaled_e5m2x32_operand_rvv_t,
-                                    nk_dot_scaled_f32_state_rvv_t, nk_dot_scaled_f32_init_rvv_,
+nk_define_cross_scaled_packed_tile_(dots, mxfp8e5m2, rvv, bf16, nk_dot_operand_scaled_e5m2x32_rvv_t,
+                                    nk_dot_state_scaled_f32_rvv_t, nk_dot_scaled_f32_init_rvv_,
                                     nk_load_scaled_e5m2x32_rvv_, nk_dot_scaled_e5m2x32_update_rvv_,
                                     nk_dot_scaled_f32_reduce_rvv_, nk_dot_f32x4_from_relative_rvv_,
                                     nk_cross_scaled_exact_wide_mxfp8e5m2_rvv_, nk_dot_from_wide_f32_serial_,

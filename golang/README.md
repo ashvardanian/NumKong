@@ -5,7 +5,7 @@ It covers dot products, dense distances, geospatial helpers, packed matrix kerne
 
 ## Quickstart
 
-This program scores two `float32` slices, and every result comes back widened to `float64`:
+This program scores two `F32` slices, and every result comes back widened to `F64`:
 
 ```go
 package main
@@ -17,14 +17,14 @@ import (
 )
 
 func main() {
-	a := []float32{1, 2, 3}
-	b := []float32{4, 5, 6}
+	a := []nk.F32{1, 2, 3}
+	b := []nk.F32{4, 5, 6}
 
 	dot, err := nk.DotF32(a, b)
 	if err != nil {
 		panic(err)
 	}
-	fmt.Println(dot) // 32, widened to float64
+	fmt.Println(dot) // 32, widened to F64
 }
 ```
 
@@ -33,7 +33,7 @@ func main() {
 __Slice-based API.__
 Plain Go slices are the input model.
 __Widened outputs.__
-`int8` and `float32` storage widens into safer return types.
+`I8` and `F32` storage widens into safer return types.
 __Packed matrix kernels.__
 GEMM-like batch workloads with pack-once-reuse-many semantics via `DotsPackedMatrix`.
 __Symmetric self-similarity.__
@@ -62,7 +62,7 @@ You can inspect the runtime SIMD surface from Go.
 | Host-side parallelism        | reusable `WorkerPool` ⁷    | partial, in `gonum/optimize`            |
 
 > ¹ Dots, distances, binary, probability, geospatial and MaxSim.
-> ² BFloat16 through sub-byte types widen automatically, and sums are Kahan-compensated.
+> ² BF16 through sub-byte types widen automatically, and sums are Kahan-compensated.
 > ³ The highest capability the CPU runs and the build holds, across x86, Arm, RISC-V, Power and LoongArch.
 > ⁴ Pack once, then reuse the packed form across query batches.
 > ⁵ Up to 2x faster for self-distances.
@@ -89,7 +89,7 @@ Any C99-capable compiler that cGo supports works: GCC or Clang, and MinGW-w64 on
 
 ## Dot Products
 
-Dot products cover `float64`, `float32`, `int8`, and `uint8`.
+Dot products cover `F64`, `F32`, `I8`, and `U8`.
 
 ```go
 package main
@@ -101,33 +101,33 @@ import (
 )
 
 func main() {
-	a64 := []float64{1, 2, 3}
-	b64 := []float64{4, 5, 6}
+	a64 := []nk.F64{1, 2, 3}
+	b64 := []nk.F64{4, 5, 6}
 	fmt.Println(nk.DotF64(a64, b64))
 
-	a32 := []float32{1, 2, 3}
-	b32 := []float32{4, 5, 6}
-	fmt.Println(nk.DotF32(a32, b32)) // widened to float64
+	a32 := []nk.F32{1, 2, 3}
+	b32 := []nk.F32{4, 5, 6}
+	fmt.Println(nk.DotF32(a32, b32)) // widened to F64
 
-	a8 := []int8{1, 2, 3, 4}
-	b8 := []int8{4, 3, 2, 1}
-	fmt.Println(nk.DotI8(a8, b8)) // widened to int32
+	a8 := []nk.I8{1, 2, 3, 4}
+	b8 := []nk.I8{4, 3, 2, 1}
+	fmt.Println(nk.DotI8(a8, b8)) // widened to I32
 
-	au := []uint8{1, 2, 3, 4}
-	bu := []uint8{4, 3, 2, 1}
-	fmt.Println(nk.DotU8(au, bu)) // widened to uint32
+	au := []nk.U8{1, 2, 3, 4}
+	bu := []nk.U8{4, 3, 2, 1}
+	fmt.Println(nk.DotU8(au, bu)) // widened to U32
 }
 ```
 
-`DotF32` returns `float64`.
-`DotI8` returns `int32`.
-`DotU8` returns `uint32`.
+`DotF32` returns `F64`.
+`DotI8` returns `I32`.
+`DotU8` returns `U32`.
 Those widened outputs are deliberate.
 
 ## Dense Distances
 
 The dense distance family includes squared Euclidean, Euclidean, and angular distance.
-Each metric supports `float64`, `float32`, `int8`, and `uint8`.
+Each metric supports `F64`, `F32`, `I8`, and `U8`.
 
 ```go
 package main
@@ -139,8 +139,8 @@ import (
 )
 
 func main() {
-	a := []float64{1, 2, 3, 4}
-	b := []float64{4, 3, 2, 1}
+	a := []nk.F64{1, 2, 3, 4}
+	b := []nk.F64{4, 3, 2, 1}
 
 	fmt.Println(nk.SqEuclideanF64(a, b))
 	fmt.Println(nk.EuclideanF64(a, b))
@@ -148,11 +148,11 @@ func main() {
 }
 ```
 
-The `int8` and `uint8` families widen their outputs.
-`AngularF32` and `EuclideanF32` return `float64`.
-`AngularI8`, `AngularU8`, `EuclideanI8`, `EuclideanU8` return `float32`.
-`SqEuclideanI8` and `SqEuclideanU8` return `uint32`.
-The `F16` and `BF16` families take `Float16` and `BFloat16` bits and return `float32`.
+The `I8` and `U8` families widen their outputs.
+`AngularF32` and `EuclideanF32` return `F64`.
+`AngularI8`, `AngularU8`, `EuclideanI8`, `EuclideanU8` return `F32`.
+`SqEuclideanI8` and `SqEuclideanU8` return `U32`.
+The `F16` and `BF16` families take `F16` and `BF16` bits and return `F32`.
 `SqEuclideanU1` counts the differing bits of two packed binary vectors.
 
 ## Set Similarity
@@ -161,25 +161,25 @@ Hamming and Jaccard distances for binary and set-hash vectors.
 
 ```go
 // Byte-level Hamming distance
-a := []uint8{1, 2, 3, 4}
-b := []uint8{1, 0, 3, 5}
+a := []nk.U8{1, 2, 3, 4}
+b := []nk.U8{1, 0, 3, 5}
 fmt.Println(nk.HammingU8(a, b)) // 2 <nil>
 
 // Bit-level Hamming distance (packed binary vectors)
-x := []byte{0xFF}
-y := []byte{0x0F}
+x := []nk.U1x8{0xFF}
+y := []nk.U1x8{0x0F}
 fmt.Println(nk.HammingU1(x, y, 8)) // 4 <nil>
 
 // Bit-level Jaccard distance
 fmt.Println(nk.JaccardU1(x, y, 8)) // 0.5 <nil>
 
 // Set-hash Jaccard (MinHash-style)
-h16a := []uint16{1, 2, 3, 4}
-h16b := []uint16{3, 4, 5, 6}
+h16a := []nk.U16{1, 2, 3, 4}
+h16b := []nk.U16{3, 4, 5, 6}
 fmt.Println(nk.JaccardU16(h16a, h16b))
 
-h32a := []uint32{10, 20, 30}
-h32b := []uint32{30, 40, 50}
+h32a := []nk.U32{10, 20, 30}
+h32b := []nk.U32{30, 40, 50}
 fmt.Println(nk.JaccardU32(h32a, h32b))
 ```
 
@@ -197,16 +197,16 @@ import (
 )
 
 func main() {
-	p := []float64{0.25, 0.25, 0.25, 0.25}
-	q := []float64{0.1, 0.2, 0.3, 0.4}
+	p := []nk.F64{0.25, 0.25, 0.25, 0.25}
+	q := []nk.F64{0.1, 0.2, 0.3, 0.4}
 
 	fmt.Println(nk.KullbackLeiblerF64(p, q)) // KL divergence
 	fmt.Println(nk.JensenShannonF64(p, q))   // JS distance (symmetric)
 }
 ```
 
-`KullbackLeiblerF64` and `JensenShannonF64` take `[]float64` and return `float64`.
-`KullbackLeiblerF32` and `JensenShannonF32` take `[]float32` and return `float64` (widened).
+`KullbackLeiblerF64` and `JensenShannonF64` take `[]F64` and return `F64`.
+`KullbackLeiblerF32` and `JensenShannonF32` take `[]F32` and return `F64` (widened).
 
 ## Geospatial Metrics
 
@@ -226,11 +226,11 @@ import (
 
 func main() {
 	// Statue of Liberty (40.6892°N, 74.0445°W) → Big Ben (51.5007°N, 0.1246°W)
-	libertyLatitudes := []float64{0.7101605100}
-	libertyLongitudes := []float64{-1.2923203180}
-	bigBenLatitudes := []float64{0.8988567821}
-	bigBenLongitudes := []float64{-0.0021746802}
-	distances := make([]float64, 1)
+	libertyLatitudes := []nk.F64{0.7101605100}
+	libertyLongitudes := []nk.F64{-1.2923203180}
+	bigBenLatitudes := []nk.F64{0.8988567821}
+	bigBenLongitudes := []nk.F64{-0.0021746802}
+	distances := make([]nk.F64, 1)
 
 	liberty, err := nk.NewVincentysPackedMatrixF64(libertyLatitudes, libertyLongitudes)
 	if err != nil {
@@ -267,12 +267,12 @@ import (
 
 func main() {
 	rows, columns, depth := 4, 8, 16
-	a := make([]float32, rows*depth)     // 4 query vectors of dimension 16
-	b := make([]float32, columns*depth)  // 8 database vectors of dimension 16
+	a := make([]nk.F32, rows*depth)     // 4 query vectors of dimension 16
+	b := make([]nk.F32, columns*depth)  // 8 database vectors of dimension 16
 
 	// Fill with sample data
-	for i := range a { a[i] = float32(i % 7) }
-	for i := range b { b[i] = float32(i % 5) }
+	for i := range a { a[i] = nk.F32(i % 7) }
+	for i := range b { b[i] = nk.F32(i % 5) }
 
 	// Pack the right-hand side (once, reuse across batches)
 	bPacked, err := nk.NewDotsPackedMatrixF32(b, columns, depth)
@@ -281,18 +281,18 @@ func main() {
 	}
 
 	// Compute A × Bᵀ
-	c := make([]float64, rows*columns)
+	c := make([]nk.F64, rows*columns)
 	if err := nk.DotsPackedF32(a, bPacked, c, rows); err != nil {
 		panic(err)
 	}
 
 	// Angular and Euclidean distances use the same DotsPackedMatrix
-	angDist := make([]float64, rows*columns)
+	angDist := make([]nk.F64, rows*columns)
 	if err := nk.AngularsPackedF32(a, bPacked, angDist, rows); err != nil {
 		panic(err)
 	}
 
-	eucDist := make([]float64, rows*columns)
+	eucDist := make([]nk.F64, rows*columns)
 	if err := nk.EuclideansPackedF32(a, bPacked, eucDist, rows); err != nil {
 		panic(err)
 	}
@@ -301,25 +301,25 @@ func main() {
 }
 ```
 
-`DotsPackedF64` takes `[]float64` and produces `[]float64`.
-`DotsPackedF32` takes `[]float32` and produces `[]float64` (widened).
-`DotsPackedI8` takes `[]int8` and produces `[]int32` (widened).
-`DotsPackedU8` takes `[]uint8` and produces `[]uint32` (widened).
+`DotsPackedF64` takes `[]F64` and produces `[]F64`.
+`DotsPackedF32` takes `[]F32` and produces `[]F64` (widened).
+`DotsPackedI8` takes `[]I8` and produces `[]I32` (widened).
+`DotsPackedU8` takes `[]U8` and produces `[]U32` (widened).
 The same widening pattern applies to `AngularsPacked*` and `EuclideansPacked*` variants.
 
 For training C = A × Bᵀ, `NewDotsPackedMatrixTransposedBF16` packs a weight from B itself, read as its transpose.
-`DotsPackedGradientsBF16` then writes both `float32` gradients, of A and of B, from the gradient of C.
-`BFloat16` and `Float16` slices hold raw bit patterns, and the `F16` and `F32` variants follow the same shape.
+`DotsPackedGradientsBF16` then writes both `F32` gradients, of A and of B, from the gradient of C.
+`BF16` and `F16` slices hold raw bit patterns, and the `F16` and `F32` variants follow the same shape.
 
 ```go
-aBits := []nk.BFloat16{0x3F80, 0x4000, 0x4040, 0x4080} // A: 2×2, the values 1, 2, 3 and 4
-bBits := []nk.BFloat16{0x3F80, 0, 0x4000, 0x3F80, 0xBF80, 0x4040} // B: 3×2
-cGradient := []float32{1, -2, 0.5, 3, 1, -1} // 2×3
+aBits := []nk.BF16{0x3F80, 0x4000, 0x4040, 0x4080} // A: 2×2, the values 1, 2, 3 and 4
+bBits := []nk.BF16{0x3F80, 0, 0x4000, 0x3F80, 0xBF80, 0x4040} // B: 3×2
+cGradient := []nk.F32{1, -2, 0.5, 3, 1, -1} // 2×3
 bTransposed, err := nk.NewDotsPackedMatrixTransposedBF16(bBits, 2, 3)
 if err != nil {
 	panic(err)
 }
-aGradient, bGradient := make([]float32, 2*2), make([]float32, 3*2)
+aGradient, bGradient := make([]nk.F32, 2*2), make([]nk.F32, 3*2)
 if err := nk.DotsPackedGradientsBF16(aBits, bTransposed, cGradient, aGradient, bGradient, 2); err != nil {
 	panic(err)
 }
@@ -341,23 +341,23 @@ import (
 
 func main() {
 	n, depth := 4, 8
-	vectors := make([]float32, n*depth)
-	for i := range vectors { vectors[i] = float32(i % 5) }
+	vectors := make([]nk.F32, n*depth)
+	for i := range vectors { vectors[i] = nk.F32(i % 5) }
 
 	// Gram matrix: all-pairs dot products
-	gram := make([]float64, n*n)
+	gram := make([]nk.F64, n*n)
 	if err := nk.DotsSymmetricF32(vectors, n, depth, gram); err != nil {
 		panic(err)
 	}
 
 	// Angular distance matrix
-	angDist := make([]float64, n*n)
+	angDist := make([]nk.F64, n*n)
 	if err := nk.AngularsSymmetricF32(vectors, n, depth, angDist); err != nil {
 		panic(err)
 	}
 
 	// Euclidean distance matrix
-	eucDist := make([]float64, n*n)
+	eucDist := make([]nk.F64, n*n)
 	if err := nk.EuclideansSymmetricF32(vectors, n, depth, eucDist); err != nil {
 		panic(err)
 	}
@@ -400,25 +400,25 @@ func main() {
 	}
 
 	// Hamming distances: n database vectors × columns query vectors
-	hammingResult := make([]uint32, n*columns)
+	hammingResult := make([]nk.U32, n*columns)
 	if err := nk.HammingsPackedU1(vectors, queryPacked, hammingResult, n); err != nil {
 		panic(err)
 	}
 
 	// Jaccard distances
-	jaccardResult := make([]float32, n*columns)
+	jaccardResult := make([]nk.F32, n*columns)
 	if err := nk.JaccardsPackedU1(vectors, queryPacked, jaccardResult, n); err != nil {
 		panic(err)
 	}
 
 	// Symmetric Hamming distance matrix
-	hammingSym := make([]uint32, n*n)
+	hammingSym := make([]nk.U32, n*n)
 	if err := nk.HammingsSymmetricU1(vectors, n, depth, hammingSym); err != nil {
 		panic(err)
 	}
 
 	// Symmetric Jaccard distance matrix
-	jaccardSym := make([]float32, n*n)
+	jaccardSym := make([]nk.F32, n*n)
 	if err := nk.JaccardsSymmetricU1(vectors, n, depth, jaccardSym); err != nil {
 		panic(err)
 	}
@@ -448,10 +448,10 @@ import (
 func main() {
 	queryTokens, docTokens, depth := 4, 8, 16
 
-	queries := make([]float32, queryTokens*depth)
-	docs := make([]float32, docTokens*depth)
-	for i := range queries { queries[i] = float32(i%5) + 1 }
-	for i := range docs { docs[i] = float32(i%3) + 1 }
+	queries := make([]nk.F32, queryTokens*depth)
+	docs := make([]nk.F32, docTokens*depth)
+	for i := range queries { queries[i] = nk.F32(i%5) + 1 }
+	for i := range docs { docs[i] = nk.F32(i%3) + 1 }
 
 	// Pack both sides
 	qPacked, err := nk.NewMaxSimPackedMatrixF32(queries, queryTokens, depth)
@@ -464,7 +464,7 @@ func main() {
 	}
 
 	// Compute MaxSim score
-	score, err := nk.MaxSimF32(qPacked, dPacked)
+	score, err := nk.MaxSimPackedF32(qPacked, dPacked)
 	if err != nil {
 		panic(err)
 	}
@@ -490,10 +490,10 @@ import (
 func main() {
 	columns, depth, totalQueries := 1024, 128, 10000
 
-	db := make([]float32, columns*depth)
-	queries := make([]float32, totalQueries*depth)
-	for i := range db { db[i] = float32(i%7) * 0.1 }
-	for i := range queries { queries[i] = float32(i%11) * 0.1 }
+	db := make([]nk.F32, columns*depth)
+	queries := make([]nk.F32, totalQueries*depth)
+	for i := range db { db[i] = nk.F32(i%7) * 0.1 }
+	for i := range queries { queries[i] = nk.F32(i%11) * 0.1 }
 
 	dbPacked, err := nk.NewDotsPackedMatrixF32(db, columns, depth)
 	if err != nil {
@@ -505,13 +505,13 @@ func main() {
 	defer pool.Close()
 
 	// Packed batch operations dispatch to the pool
-	results := make([]float64, totalQueries*columns)
+	results := make([]nk.F64, totalQueries*columns)
 	if err := dbPacked.DotsF32WithPool(queries, results, totalQueries, pool); err != nil {
 		panic(err)
 	}
 
 	// Angular and Euclidean distances use the same pool
-	angResults := make([]float64, totalQueries*columns)
+	angResults := make([]nk.F64, totalQueries*columns)
 	if err := dbPacked.AngularsF32WithPool(queries, angResults, totalQueries, pool); err != nil {
 		panic(err)
 	}
@@ -524,8 +524,8 @@ Symmetric operations also support pool-based parallelism:
 
 ```go
 n, depth := 1000, 128
-vectors := make([]float32, n*depth)
-gram := make([]float64, n*n)
+vectors := make([]nk.F32, n*depth)
+gram := make([]nk.F64, n*n)
 
 pool := nk.NewWorkerPool(0) // 0 = GOMAXPROCS
 defer pool.Close()
@@ -561,7 +561,7 @@ unlock, _ := cpu.ConfigureThread(enabled) // lock thread, configure what dispatc
 defer unlock()                            // release the OS thread on return
 
 fmt.Println(enabled)                 // like "serial,neon,neonhalf,neonfhm,neonsdot"
-fmt.Println(enabled.Has(nk.CapNEON)) // test one capability
+fmt.Println(enabled.Contains(nk.CapNEON)) // test one capability
 
 if gpu, err := nk.NewDevice(nk.DeviceMetal, 0); err == nil {
 	fmt.Println(gpu.CapabilitiesEnabled()) // like "metal,apple9"

@@ -133,7 +133,7 @@ NUMKONG_API nk_status_t nk_each_fma_f16_neonfhm(nk_f16_t const *a, nk_f16_t cons
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_each_sum_e4m3_neonfhm(nk_e4m3_t const *a, nk_e4m3_t const *b, nk_size_t n, nk_e4m3_t *result,
+NUMKONG_API nk_status_t nk_each_add_e4m3_neonfhm(nk_e4m3_t const *a, nk_e4m3_t const *b, nk_size_t n, nk_e4m3_t *result,
                                                  nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
@@ -171,7 +171,7 @@ NUMKONG_API nk_status_t nk_each_fma_e4m3_neonfhm(nk_e4m3_t const *a, nk_e4m3_t c
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_each_sum_e5m2_neonfhm(nk_e5m2_t const *a, nk_e5m2_t const *b, nk_size_t n, nk_e5m2_t *result,
+NUMKONG_API nk_status_t nk_each_add_e5m2_neonfhm(nk_e5m2_t const *a, nk_e5m2_t const *b, nk_size_t n, nk_e5m2_t *result,
                                                  nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E5M2) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;

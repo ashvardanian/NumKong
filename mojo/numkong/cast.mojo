@@ -11,7 +11,7 @@ from std.sys.info import size_of
 from numkong.devices import CPUStream, Stream
 from numkong.library import KernelName, Kernels
 from numkong.types import (
-    Capabilities,
+    Capability,
     Error,
     Input,
     Output,
@@ -30,13 +30,13 @@ from numkong.types import (
     _stores,
 )
 
-comptime CastKernel = def(Input, c_int, Output, c_int, Size, Capabilities, StreamHandle) thin abi("C") -> c_int
+comptime CastKernel = def(Input, c_int, Output, c_int, Size, Capability, StreamHandle) thin abi("C") -> c_int
 """`nk_cast_best`: the source and its kind, the target and its kind, and the dimensions."""
 
-comptime ConvertKernel = def(Input, Output, Capabilities) thin abi("C") -> None
+comptime ConvertKernel = def(Input, Output, Capability) thin abi("C") -> None
 """One value, pair or block, and its conversion."""
 
-comptime ConvertScaledKernel = def(Input, c_float, Output, Capabilities) thin abi("C") -> None
+comptime ConvertScaledKernel = def(Input, c_float, Output, Capability) thin abi("C") -> None
 """One NVFP4 block, the scale of its tensor, and its conversion."""
 
 comptime DECODE_KERNELS: List[KernelName] = [
@@ -127,7 +127,7 @@ def cast[
 
 
 def cast[
-    Source: _ReadableMatrix, Target: _WritableMatrix, vendor: Capabilities, //
+    Source: _ReadableMatrix, Target: _WritableMatrix, vendor: Capability, //
 ](source: Source, target: Target, stream: Stream[vendor]) raises Error:
     """Converts rows laid back to back, encoding, decoding or transcoding block-scaled kinds. Calls `nk_cast_best`.
 
@@ -156,7 +156,7 @@ def cast[
         and to_kind.dimensions_in(to_shape.stride_bytes) == to_shape.columns,
         "nk_cast",
     )
-    comptime if to_kind == ScalarKind.NVFP4 and vendor == Capabilities.CPUS:
+    comptime if to_kind == ScalarKind.NVFP4 and vendor == Capability.CPUS:
         comptime Reference = _BlockScaledReference[MutAnyOrigin, MutAnyOrigin]
         var tensor_scale = target._output().unsafe_bitcast[Reference]()[].tensor_scale
         if tensor_scale:
@@ -195,7 +195,7 @@ struct Block[kind: ScalarKind](Copyable, Defaultable):
         self.scale = 0
 
 
-def decode_to[kind: ScalarKind, //](block: Block[kind], mut destination: Array[Float32, 32], stream: CPUStream):
+def to_f32x32[kind: ScalarKind, //](block: Block[kind], mut destination: Array[Float32, 32], stream: CPUStream):
     """Decodes one MX block. Calls `nk_*_to_f32x32_best`.
 
     Parameters:
@@ -212,7 +212,7 @@ def decode_to[kind: ScalarKind, //](block: Block[kind], mut destination: Array[F
     )
 
 
-def decode_to(
+def nvfp4_to_f32x16(
     block: Block[ScalarKind.NVFP4],
     tensor_scale: Float32,
     mut destination: Array[Float32, 16],
@@ -231,7 +231,7 @@ def decode_to(
     )
 
 
-def encode_from[kind: ScalarKind](source: Array[Float32, 32], stream: CPUStream) -> Block[kind]:
+def f32x32_to[kind: ScalarKind](source: Array[Float32, 32], stream: CPUStream) -> Block[kind]:
     """Encodes one MX block, deriving its scale. Calls `nk_f32x32_to_*_best`.
 
     Parameters:
@@ -250,7 +250,7 @@ def encode_from[kind: ScalarKind](source: Array[Float32, 32], stream: CPUStream)
     return block^
 
 
-def encode_from(source: Array[Float32, 16], tensor_scale: Float32, stream: CPUStream) -> Block[ScalarKind.NVFP4]:
+def f32x16_to_nvfp4(source: Array[Float32, 16], tensor_scale: Float32, stream: CPUStream) -> Block[ScalarKind.NVFP4]:
     """Encodes one NVFP4 block, deriving its scale. Calls `nk_f32x16_to_nvfp4_best`.
 
     Args:
@@ -291,7 +291,7 @@ def to_f32[
     return result
 
 
-def from_f32[
+def f32_to[
     dtype: DType, //, kind: ScalarKind = ScalarKind.of[dtype]()
 ](value: Float32, mut result: Scalar[dtype], stream: CPUStream):
     """Rounds into one small float. Calls `nk_f32_to_*_best`.
@@ -310,7 +310,7 @@ def from_f32[
     stream.library().symbols().encode.kernel[kind]()(_input_slot(value), _output_slot(result), stream.capabilities())
 
 
-def decode_to(pair: UInt8, mut destination: Array[Float32, 2], stream: CPUStream):
+def e2m1x2_to_f32x2(pair: UInt8, mut destination: Array[Float32, 2], stream: CPUStream):
     """Decodes two E2M1 values. Calls `nk_e2m1x2_to_f32x2_best`.
 
     Args:
@@ -323,7 +323,7 @@ def decode_to(pair: UInt8, mut destination: Array[Float32, 2], stream: CPUStream
     )
 
 
-def encode_from(source: Array[Float32, 2], stream: CPUStream) -> UInt8:
+def f32x2_to_e2m1x2(source: Array[Float32, 2], stream: CPUStream) -> UInt8:
     """Encodes two E2M1 values. Calls `nk_f32x2_to_e2m1x2_best`.
 
     Args:

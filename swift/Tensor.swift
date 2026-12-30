@@ -66,9 +66,9 @@ public final class Tensor<Element>: @unchecked Sendable {
     }
 
     @inlinable
-    public subscript(row: Int, col: Int) -> Element {
-        get { rawPointer[row * columns + col] }
-        set { rawPointer[row * columns + col] = newValue }
+    public subscript(row: Int, column: Int) -> Element {
+        get { rawPointer[row * columns + column] }
+        set { rawPointer[row * columns + column] = newValue }
     }
 
     @inlinable
@@ -120,7 +120,7 @@ extension Tensor {
         let count = rows * columns
         let ptr = UnsafeMutablePointer<Element>.allocate(capacity: count)
         let raw = UnsafeMutableRawPointer(ptr)
-        raw.initializeMemory(as: UInt8.self, repeating: 0, count: count * MemoryLayout<Element>.stride)
+        raw.initializeMemory(as: U8.self, repeating: 0, count: count * MemoryLayout<Element>.stride)
         return Tensor(rawPointer: ptr, rows: rows, columns: columns)
     }
 }
@@ -134,12 +134,7 @@ extension Tensor where Element: ExpressibleByIntegerLiteral {
 
 // MARK: - Dots Extensions
 
-extension Tensor where Element: NumKongDotsMatrixElement {
-    /// Packs this tensor into a kernel-optimized layout for batch dot products.
-    public func dotsPack() throws(Error) -> DotsPackedMatrix<Element> {
-        try DotsPackedMatrix<Element>(packing: view)
-    }
-
+extension Tensor where Element: Dots {
     /// Computes dot products between this tensor's rows and a packed matrix, owning the result.
     public func dotsPacked(_ packed: DotsPackedMatrix<Element>) throws(Error) -> Tensor<Element.DotsOutput> {
         let result = try Tensor<Element.DotsOutput>._zeroInitialized(rows: rows, columns: packed.shape.columns)
@@ -159,22 +154,15 @@ extension Tensor where Element: NumKongDotsMatrixElement {
 
 // MARK: - Gradients Extensions
 
-extension Tensor where Element: NumKongDotsTransposedMatrixElement {
-    /// Packs the transpose of this tensor, read as __[depth,columns]__, for `dotsPackedGradients`.
-    public func dotsPackTransposed() throws(Error) -> DotsPackedMatrix<Element> {
-        try DotsPackedMatrix<Element>(packingTransposed: view)
-    }
-}
-
-extension Tensor where Element: NumKongDotsGradientsMatrixElement {
-    /// Computes both Float32 gradients of c = self × bᵀ from `cGradient`, owning the results.
-    public func dotsPackedGradients(_ bTransposed: DotsPackedMatrix<Element>, _ cGradient: Tensor<Float32>)
+extension Tensor where Element: DotsGradients {
+    /// Computes both F32 gradients of c = self × bᵀ from `cGradient`, owning the results.
+    public func dotsPackedGradients(_ bTransposed: DotsPackedMatrix<Element>, _ cGradient: Tensor<F32>)
         throws(Error) -> (
-            aGradient: Tensor<Float32>, bGradient: Tensor<Float32>
+            aGradient: Tensor<F32>, bGradient: Tensor<F32>
         )
     {
-        let aGradient = try Tensor<Float32>._zeroInitialized(rows: rows, columns: columns)
-        let bGradient = try Tensor<Float32>._zeroInitialized(rows: bTransposed.shape.depth, columns: columns)
+        let aGradient = try Tensor<F32>._zeroInitialized(rows: rows, columns: columns)
+        let bGradient = try Tensor<F32>._zeroInitialized(rows: bTransposed.shape.depth, columns: columns)
         var aSpan = aGradient.span
         var bSpan = bGradient.span
         try NumKong.dotsPackedGradients(view, bTransposed, cGradient.view, &aSpan, &bSpan)
@@ -184,7 +172,7 @@ extension Tensor where Element: NumKongDotsGradientsMatrixElement {
 
 // MARK: - Spatials Extensions
 
-extension Tensor where Element: NumKongSpatialsMatrixElement {
+extension Tensor where Element: Spatials {
     /// Computes angular distances between this tensor's rows and a packed matrix.
     public func angularsPacked(_ packed: DotsPackedMatrix<Element>) throws(Error) -> Tensor<Element.SpatialOutput> {
         let result = try Tensor<Element.SpatialOutput>._zeroInitialized(rows: rows, columns: packed.shape.columns)
@@ -224,7 +212,7 @@ extension Tensor where Element: NumKongSpatialsMatrixElement {
 
 // MARK: - Sets Extensions
 
-extension Tensor where Element: NumKongSetsMatrixElement {
+extension Tensor where Element: Sets {
     /// Computes Hamming distances between this tensor's rows and a packed matrix.
     public func hammingsPacked(_ packed: DotsPackedMatrix<Element>) throws(Error) -> Tensor<Element.HammingOutput> {
         let result = try Tensor<Element.HammingOutput>._zeroInitialized(rows: rows, columns: packed.shape.columns)
@@ -262,18 +250,9 @@ extension Tensor where Element: NumKongSetsMatrixElement {
     }
 }
 
-// MARK: - MaxSim Extensions
-
-extension Tensor where Element: NumKongMaxSimElement {
-    /// Packs this tensor into a MaxSim-optimized layout for late-interaction scoring.
-    public func maxSimPack() throws(Error) -> MaxSimPackedMatrix<Element> {
-        try MaxSimPackedMatrix<Element>(packing: view)
-    }
-}
-
 // MARK: - DotsPackedMatrix convenience from Tensor
 
-extension DotsPackedMatrix where Element: NumKongDotsMatrixElement {
+extension DotsPackedMatrix where Element: Dots {
     /// Packs a tensor's storage into a kernel-optimized layout for batch dot products.
     public convenience init(packing tensor: Tensor<Element>) throws(Error) {
         try self.init(packing: tensor.view)

@@ -10,8 +10,8 @@
  *
  *  @example
  *  ```js
- *  import { dot, euclidean } from 'numkong/wasm';
- *  console.log(dot(new Float32Array([1, 2, 3]), new Float32Array([4, 5, 6])));
+ *  import { dot, F32Array } from 'numkong/wasm';
+ *  console.log(dot(new F32Array([1, 2, 3]), new F32Array([4, 5, 6])));
  *  ```
  *
  *  @packageDocumentation
@@ -21,9 +21,10 @@ export {
     TensorBase, VectorBase, VectorView, Vector,
     MatrixBase, Matrix, DotsPackedShape,
     DType, TypedArray, KernelFamily, MissingKernelError,
-    dtypeToString, outputDType,
-    Float16Array, BFloat16Array, E4M3Array, E5M2Array, BinaryArray,
-    isFloat16Array, isBFloat16Array, isE4M3Array, isE5M2Array, isBinaryArray,
+    dtypeName, kernelOutputDType,
+    F64Array, F32Array, F16Array, BF16Array, E4M3Array, E5M2Array,
+    I32Array, I8Array, U32Array, U16Array, U8Array, U1x8Array,
+    isF16Array, isBF16Array, isE4M3Array, isE5M2Array, isU1x8Array,
 } from './types.js';
 
 import { initWASM } from './numkong-wasm.js';
@@ -31,19 +32,19 @@ export {
     dot, euclidean, sqeuclidean, angular,
     hamming, jaccard, kullbackleibler, jensenshannon,
     Device, Capability, Stream,
-    DotsPackedMatrix, dotsPack, dotsPackTransposed, dotsPackSize,
+    DotsPackedMatrix, dotsPackSize,
     dotsPacked, dotsPackedGradients, angularsPacked, euclideansPacked,
     dotsSymmetric, angularsSymmetric, euclideansSymmetric,
 } from './numkong-wasm.js';
 export type { DeviceKind } from './numkong-wasm.js';
-import { detectWASMTier, type WASMTier } from './wasm-probes.js';
+import { detectWASMCapability, type WASMCapability } from './wasm-probes.js';
 
 /** Literal subpaths, which bundlers and Node resolve through the package `exports`. */
-const modules: Record<WASMTier, () => Promise<{ default: () => Promise<any> }>> = {
+const modules: Record<WASMCapability, () => Promise<{ default: () => Promise<any> }>> = {
     v128relaxed: () => import('numkong/wasm32-v128relaxed'),
     v128: () => import('numkong/wasm32-v128'),
     serial: () => import('numkong/wasm32-serial'),
 };
 
-const { default: NumKongModule } = await modules[detectWASMTier()]();
+const { default: NumKongModule } = await modules[detectWASMCapability()]();
 initWASM(await NumKongModule());

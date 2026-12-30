@@ -34,49 +34,49 @@
  *  - nk_dot_u8x32 for 8-bit unsigned integer inputs using DPBUSD with algebraic transformation.
  *
  *  @code{.c}
- *  nk_dot_i8x32_state_alder_t state_first, state_second, state_third, state_fourth;
+ *  nk_dot_state_i8x32_alder_t state_first, state_second, state_third, state_fourth;
  *  nk_b256_vec_t query_i8x32, target_first_i8x32, target_second_i8x32, target_third_i8x32, target_fourth_i8x32;
- *  nk_dot_i8x32_init_alder(&state_first);
- *  nk_dot_i8x32_init_alder(&state_second);
- *  nk_dot_i8x32_init_alder(&state_third);
- *  nk_dot_i8x32_init_alder(&state_fourth);
+ *  nk_dot_init_i8x32_alder(&state_first);
+ *  nk_dot_init_i8x32_alder(&state_second);
+ *  nk_dot_init_i8x32_alder(&state_third);
+ *  nk_dot_init_i8x32_alder(&state_fourth);
  *  for (nk_size_t index = 0; index + 32 <= depth; index += 32) {
  *      query_i8x32.ymm = _mm256_loadu_si256(query_ptr + index);
  *      target_first_i8x32.ymm = _mm256_loadu_si256(target_first_ptr + index);
  *      target_second_i8x32.ymm = _mm256_loadu_si256(target_second_ptr + index);
  *      target_third_i8x32.ymm = _mm256_loadu_si256(target_third_ptr + index);
  *      target_fourth_i8x32.ymm = _mm256_loadu_si256(target_fourth_ptr + index);
- *      nk_dot_i8x32_update_alder(&state_first, query_i8x32, target_first_i8x32, index, 32);
- *      nk_dot_i8x32_update_alder(&state_second, query_i8x32, target_second_i8x32, index, 32);
- *      nk_dot_i8x32_update_alder(&state_third, query_i8x32, target_third_i8x32, index, 32);
- *      nk_dot_i8x32_update_alder(&state_fourth, query_i8x32, target_fourth_i8x32, index, 32);
+ *      nk_dot_update_i8x32_alder(&state_first, query_i8x32, target_first_i8x32, index, 32);
+ *      nk_dot_update_i8x32_alder(&state_second, query_i8x32, target_second_i8x32, index, 32);
+ *      nk_dot_update_i8x32_alder(&state_third, query_i8x32, target_third_i8x32, index, 32);
+ *      nk_dot_update_i8x32_alder(&state_fourth, query_i8x32, target_fourth_i8x32, index, 32);
  *  }
  *  nk_b128_vec_t results_i32x4;
- *  nk_dot_i8x32_finalize_alder(&state_first, &state_second, &state_third, &state_fourth, depth, &results_i32x4);
+ *  nk_dot_finalize_i8x32_alder(&state_first, &state_second, &state_third, &state_fourth, depth, &results_i32x4);
  *  @endcode
  *
  *  The unsigned variant follows the same pattern with appropriate type changes:
  *
  *  @code{.c}
- *  nk_dot_u8x32_state_alder_t state_first, state_second, state_third, state_fourth;
+ *  nk_dot_state_u8x32_alder_t state_first, state_second, state_third, state_fourth;
  *  nk_b256_vec_t query_u8x32, target_first_u8x32, target_second_u8x32, target_third_u8x32, target_fourth_u8x32;
- *  nk_dot_u8x32_init_alder(&state_first);
- *  nk_dot_u8x32_init_alder(&state_second);
- *  nk_dot_u8x32_init_alder(&state_third);
- *  nk_dot_u8x32_init_alder(&state_fourth);
+ *  nk_dot_init_u8x32_alder(&state_first);
+ *  nk_dot_init_u8x32_alder(&state_second);
+ *  nk_dot_init_u8x32_alder(&state_third);
+ *  nk_dot_init_u8x32_alder(&state_fourth);
  *  for (nk_size_t index = 0; index + 32 <= depth; index += 32) {
  *      query_u8x32.ymm = _mm256_loadu_si256(query_ptr + index);
  *      target_first_u8x32.ymm = _mm256_loadu_si256(target_first_ptr + index);
  *      target_second_u8x32.ymm = _mm256_loadu_si256(target_second_ptr + index);
  *      target_third_u8x32.ymm = _mm256_loadu_si256(target_third_ptr + index);
  *      target_fourth_u8x32.ymm = _mm256_loadu_si256(target_fourth_ptr + index);
- *      nk_dot_u8x32_update_alder(&state_first, query_u8x32, target_first_u8x32, index, 32);
- *      nk_dot_u8x32_update_alder(&state_second, query_u8x32, target_second_u8x32, index, 32);
- *      nk_dot_u8x32_update_alder(&state_third, query_u8x32, target_third_u8x32, index, 32);
- *      nk_dot_u8x32_update_alder(&state_fourth, query_u8x32, target_fourth_u8x32, index, 32);
+ *      nk_dot_update_u8x32_alder(&state_first, query_u8x32, target_first_u8x32, index, 32);
+ *      nk_dot_update_u8x32_alder(&state_second, query_u8x32, target_second_u8x32, index, 32);
+ *      nk_dot_update_u8x32_alder(&state_third, query_u8x32, target_third_u8x32, index, 32);
+ *      nk_dot_update_u8x32_alder(&state_fourth, query_u8x32, target_fourth_u8x32, index, 32);
  *  }
  *  nk_b128_vec_t results_u32x4;
- *  nk_dot_u8x32_finalize_alder(&state_first, &state_second, &state_third, &state_fourth, depth, &results_u32x4);
+ *  nk_dot_finalize_u8x32_alder(&state_first, &state_second, &state_third, &state_fourth, depth, &results_u32x4);
  *  @endcode
  */
 #ifndef NUMKONG_DOT_ALDER_H
@@ -107,17 +107,17 @@ extern "C" {
 #pragma GCC target("avx2", "f16c", "fma", "bmi", "bmi2", "avxvnni")
 #endif
 
-typedef struct nk_dot_i8x32_state_alder_t {
+typedef struct nk_dot_state_i8x32_alder_t {
 
     /** Single accumulator: (a+128) × b, correction applied at finalize. */
     __m256i biased_product_sum_i32x8;
-} nk_dot_i8x32_state_alder_t;
+} nk_dot_state_i8x32_alder_t;
 
-NUMKONG_INLINE void nk_dot_i8x32_init_alder(nk_dot_i8x32_state_alder_t *state) {
+NUMKONG_INLINE void nk_dot_init_i8x32_alder(nk_dot_state_i8x32_alder_t *state) {
     state->biased_product_sum_i32x8 = _mm256_setzero_si256();
 }
 
-NUMKONG_INLINE void nk_dot_i8x32_update_alder(nk_dot_i8x32_state_alder_t *state, nk_b256_vec_t a, nk_b256_vec_t b,
+NUMKONG_INLINE void nk_dot_update_i8x32_alder(nk_dot_state_i8x32_alder_t *state, nk_b256_vec_t a, nk_b256_vec_t b,
                                               nk_size_t depth_offset, nk_size_t active_dimensions) {
     nk_unused_(depth_offset);
     nk_unused_(active_dimensions);
@@ -125,9 +125,9 @@ NUMKONG_INLINE void nk_dot_i8x32_update_alder(nk_dot_i8x32_state_alder_t *state,
     state->biased_product_sum_i32x8 = _mm256_dpbusd_avx_epi32(state->biased_product_sum_i32x8, a_unsigned_u8x32, b.ymm);
 }
 
-NUMKONG_INLINE void nk_dot_i8x32_finalize_alder(                                          //
-    nk_dot_i8x32_state_alder_t const *state_a, nk_dot_i8x32_state_alder_t const *state_b, //
-    nk_dot_i8x32_state_alder_t const *state_c, nk_dot_i8x32_state_alder_t const *state_d, //
+NUMKONG_INLINE void nk_dot_finalize_i8x32_alder(                                          //
+    nk_dot_state_i8x32_alder_t const *state_a, nk_dot_state_i8x32_alder_t const *state_b, //
+    nk_dot_state_i8x32_alder_t const *state_c, nk_dot_state_i8x32_alder_t const *state_d, //
     nk_size_t total_dimensions,                                                           //
     nk_i32_t a_sum, /* A row sum (unused for i8) */                                       //
     nk_b128_vec_t const *b_sums_vec, /* 4 × i32 B column sums */                          //
@@ -160,17 +160,17 @@ NUMKONG_INLINE void nk_dot_i8x32_finalize_alder(                                
     result_vec->xmm = _mm_sub_epi32(biased_i32x4, correction_i32x4);
 }
 
-typedef struct nk_dot_u8x32_state_alder_t {
+typedef struct nk_dot_state_u8x32_alder_t {
 
     /** Single accumulator: DPBUSD(b, a^0x80), correction applied at finalize. */
     __m256i biased_product_sum_i32x8;
-} nk_dot_u8x32_state_alder_t;
+} nk_dot_state_u8x32_alder_t;
 
-NUMKONG_INLINE void nk_dot_u8x32_init_alder(nk_dot_u8x32_state_alder_t *state) {
+NUMKONG_INLINE void nk_dot_init_u8x32_alder(nk_dot_state_u8x32_alder_t *state) {
     state->biased_product_sum_i32x8 = _mm256_setzero_si256();
 }
 
-NUMKONG_INLINE void nk_dot_u8x32_update_alder(nk_dot_u8x32_state_alder_t *state, nk_b256_vec_t a, nk_b256_vec_t b,
+NUMKONG_INLINE void nk_dot_update_u8x32_alder(nk_dot_state_u8x32_alder_t *state, nk_b256_vec_t a, nk_b256_vec_t b,
                                               nk_size_t depth_offset, nk_size_t active_dimensions) {
     nk_unused_(depth_offset);
     nk_unused_(active_dimensions);
@@ -179,9 +179,9 @@ NUMKONG_INLINE void nk_dot_u8x32_update_alder(nk_dot_u8x32_state_alder_t *state,
     state->biased_product_sum_i32x8 = _mm256_dpbusd_avx_epi32(state->biased_product_sum_i32x8, b.ymm, a_signed_i8x32);
 }
 
-NUMKONG_INLINE void nk_dot_u8x32_finalize_alder(                                          //
-    nk_dot_u8x32_state_alder_t const *state_a, nk_dot_u8x32_state_alder_t const *state_b, //
-    nk_dot_u8x32_state_alder_t const *state_c, nk_dot_u8x32_state_alder_t const *state_d, //
+NUMKONG_INLINE void nk_dot_finalize_u8x32_alder(                                          //
+    nk_dot_state_u8x32_alder_t const *state_a, nk_dot_state_u8x32_alder_t const *state_b, //
+    nk_dot_state_u8x32_alder_t const *state_c, nk_dot_state_u8x32_alder_t const *state_d, //
     nk_size_t total_dimensions,                                                           //
     nk_i32_t a_sum, /* A row sum (unused for u8) */                                       //
     nk_b128_vec_t const *b_sums_vec, /* 4 × u32 B column sums */                          //
@@ -214,17 +214,17 @@ NUMKONG_INLINE void nk_dot_u8x32_finalize_alder(                                
     result_vec->xmm = _mm_add_epi32(biased_i32x4, correction_i32x4);
 }
 
-typedef struct nk_dot_e2m3x32_state_alder_t {
+typedef struct nk_dot_state_e2m3x32_alder_t {
 
     /** DPBUSD accumulator: u8_magnitude × i8_signed → i32. */
     __m256i sum_i32x8;
-} nk_dot_e2m3x32_state_alder_t;
+} nk_dot_state_e2m3x32_alder_t;
 
-NUMKONG_INLINE void nk_dot_e2m3x32_init_alder(nk_dot_e2m3x32_state_alder_t *state) {
+NUMKONG_INLINE void nk_dot_init_e2m3x32_alder(nk_dot_state_e2m3x32_alder_t *state) {
     state->sum_i32x8 = _mm256_setzero_si256();
 }
 
-NUMKONG_INLINE void nk_dot_e2m3x32_update_alder(nk_dot_e2m3x32_state_alder_t *state, nk_b256_vec_t a, nk_b256_vec_t b,
+NUMKONG_INLINE void nk_dot_update_e2m3x32_alder(nk_dot_state_e2m3x32_alder_t *state, nk_b256_vec_t a, nk_b256_vec_t b,
                                                 nk_size_t depth_offset, nk_size_t active_dimensions) {
     nk_unused_(depth_offset);
     nk_unused_(active_dimensions);
@@ -270,9 +270,9 @@ NUMKONG_INLINE void nk_dot_e2m3x32_update_alder(nk_dot_e2m3x32_state_alder_t *st
     state->sum_i32x8 = _mm256_dpbusd_avx_epi32(state->sum_i32x8, a_unsigned_u8x32, b_signed_i8x32);
 }
 
-NUMKONG_INLINE void nk_dot_e2m3x32_finalize_alder(                                            //
-    nk_dot_e2m3x32_state_alder_t const *state_a, nk_dot_e2m3x32_state_alder_t const *state_b, //
-    nk_dot_e2m3x32_state_alder_t const *state_c, nk_dot_e2m3x32_state_alder_t const *state_d, //
+NUMKONG_INLINE void nk_dot_finalize_e2m3x32_alder(                                            //
+    nk_dot_state_e2m3x32_alder_t const *state_a, nk_dot_state_e2m3x32_alder_t const *state_b, //
+    nk_dot_state_e2m3x32_alder_t const *state_c, nk_dot_state_e2m3x32_alder_t const *state_d, //
     nk_size_t total_dimensions, nk_b128_vec_t *results) {
     nk_unused_(total_dimensions);
 
@@ -304,16 +304,16 @@ NUMKONG_INLINE void nk_dot_e2m3x32_finalize_alder(                              
 
 /** Integer LUT batch state for e2m1 dot-products on Alder Lake (AVX-VNNI), 64 nibbles per
  *  update. */
-typedef struct nk_dot_e2m1x64_state_alder_t {
+typedef struct nk_dot_state_e2m1x64_alder_t {
     __m256i sum_i32x8;
-} nk_dot_e2m1x64_state_alder_t;
+} nk_dot_state_e2m1x64_alder_t;
 
-NUMKONG_INLINE void nk_dot_e2m1x64_init_alder(nk_dot_e2m1x64_state_alder_t *state) {
+NUMKONG_INLINE void nk_dot_init_e2m1x64_alder(nk_dot_state_e2m1x64_alder_t *state) {
     state->sum_i32x8 = _mm256_setzero_si256();
 }
 
 /** Looks up twice every E2M1 value by its full nibble, sign bit included. */
-NUMKONG_INLINE void nk_dot_e2m1x64_update_alder(nk_dot_e2m1x64_state_alder_t *state, nk_b256_vec_t a, nk_b256_vec_t b,
+NUMKONG_INLINE void nk_dot_update_e2m1x64_alder(nk_dot_state_e2m1x64_alder_t *state, nk_b256_vec_t a, nk_b256_vec_t b,
                                                 nk_size_t depth_offset, nk_size_t active_dimensions) {
     nk_unused_(depth_offset);
     nk_unused_(active_dimensions);
@@ -333,9 +333,9 @@ NUMKONG_INLINE void nk_dot_e2m1x64_update_alder(nk_dot_e2m1x64_state_alder_t *st
                                                _mm256_sign_epi8(b_high_i8x32, a_high_i8x32));
 }
 
-NUMKONG_INLINE void nk_dot_e2m1x64_finalize_alder(                                            //
-    nk_dot_e2m1x64_state_alder_t const *state_a, nk_dot_e2m1x64_state_alder_t const *state_b, //
-    nk_dot_e2m1x64_state_alder_t const *state_c, nk_dot_e2m1x64_state_alder_t const *state_d, //
+NUMKONG_INLINE void nk_dot_finalize_e2m1x64_alder(                                            //
+    nk_dot_state_e2m1x64_alder_t const *state_a, nk_dot_state_e2m1x64_alder_t const *state_b, //
+    nk_dot_state_e2m1x64_alder_t const *state_c, nk_dot_state_e2m1x64_alder_t const *state_d, //
     nk_size_t total_dimensions, nk_b128_vec_t *results) {
     nk_unused_(total_dimensions);
     __m128i sum_a_i32x4 = _mm_add_epi32(_mm256_castsi256_si128(state_a->sum_i32x8),
@@ -363,22 +363,22 @@ NUMKONG_INLINE void nk_dot_e2m1x64_finalize_alder(                              
  *  SAD runs on port 5 while DPBUSD runs on ports 0+1 — zero throughput cost when inlined. */
 
 /** Sums 32 I8 values as SADs of each XORed with 0x80, whose bias the finalizer removes. */
-typedef struct nk_sum_i8x32_state_alder_t {
+typedef struct nk_sum_state_i8x32_alder_t {
     __m256i biased_sum_u64x4;
-} nk_sum_i8x32_state_alder_t;
+} nk_sum_state_i8x32_alder_t;
 
-NUMKONG_INLINE void nk_sum_i8x32_init_alder(nk_sum_i8x32_state_alder_t *state) {
+NUMKONG_INLINE void nk_sum_init_i8x32_alder(nk_sum_state_i8x32_alder_t *state) {
     state->biased_sum_u64x4 = _mm256_setzero_si256();
 }
 
-NUMKONG_INLINE void nk_sum_i8x32_update_alder(nk_sum_i8x32_state_alder_t *state, nk_b256_vec_t vector) {
+NUMKONG_INLINE void nk_sum_update_i8x32_alder(nk_sum_state_i8x32_alder_t *state, nk_b256_vec_t vector) {
     // Convert signed → unsigned via XOR 0x80, then SAD against zero gives sum of unsigned values
     __m256i vector_unsigned_u8x32 = _mm256_xor_si256(vector.ymm, _mm256_set1_epi8((char)0x80));
     __m256i sad_result_u64x4 = _mm256_sad_epu8(vector_unsigned_u8x32, _mm256_setzero_si256());
     state->biased_sum_u64x4 = _mm256_add_epi64(state->biased_sum_u64x4, sad_result_u64x4);
 }
 
-NUMKONG_INLINE nk_i32_t nk_sum_i8x32_finalize_alder(nk_sum_i8x32_state_alder_t const *state, nk_size_t count) {
+NUMKONG_INLINE nk_i32_t nk_sum_finalize_i8x32_alder(nk_sum_state_i8x32_alder_t const *state, nk_size_t count) {
     // Horizontal reduce u64x4 → scalar
     __m128i low_u64x2 = _mm256_castsi256_si128(state->biased_sum_u64x4);
     __m128i high_u64x2 = _mm256_extracti128_si256(state->biased_sum_u64x4, 1);
@@ -391,20 +391,20 @@ NUMKONG_INLINE nk_i32_t nk_sum_i8x32_finalize_alder(nk_sum_i8x32_state_alder_t c
 }
 
 /** Sums 32 U8 values as SADs, with no bias to remove. */
-typedef struct nk_sum_u8x32_state_alder_t {
+typedef struct nk_sum_state_u8x32_alder_t {
     __m256i sum_u64x4;
-} nk_sum_u8x32_state_alder_t;
+} nk_sum_state_u8x32_alder_t;
 
-NUMKONG_INLINE void nk_sum_u8x32_init_alder(nk_sum_u8x32_state_alder_t *state) {
+NUMKONG_INLINE void nk_sum_init_u8x32_alder(nk_sum_state_u8x32_alder_t *state) {
     state->sum_u64x4 = _mm256_setzero_si256();
 }
 
-NUMKONG_INLINE void nk_sum_u8x32_update_alder(nk_sum_u8x32_state_alder_t *state, nk_b256_vec_t vector) {
+NUMKONG_INLINE void nk_sum_update_u8x32_alder(nk_sum_state_u8x32_alder_t *state, nk_b256_vec_t vector) {
     __m256i sad_result_u64x4 = _mm256_sad_epu8(vector.ymm, _mm256_setzero_si256());
     state->sum_u64x4 = _mm256_add_epi64(state->sum_u64x4, sad_result_u64x4);
 }
 
-NUMKONG_INLINE nk_u32_t nk_sum_u8x32_finalize_alder(nk_sum_u8x32_state_alder_t const *state, nk_size_t count) {
+NUMKONG_INLINE nk_u32_t nk_sum_finalize_u8x32_alder(nk_sum_state_u8x32_alder_t const *state, nk_size_t count) {
     nk_unused_(count);
     __m128i low_u64x2 = _mm256_castsi256_si128(state->sum_u64x4);
     __m128i high_u64x2 = _mm256_extracti128_si256(state->sum_u64x4, 1);
@@ -633,18 +633,18 @@ NUMKONG_API nk_status_t nk_dot_e2m1_alder(nk_e2m1x2_t const *a, nk_e2m1x2_t cons
                                           nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E2M1) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    nk_dot_e2m1x64_state_alder_t state;
-    nk_dot_e2m1x64_init_alder(&state);
+    nk_dot_state_e2m1x64_alder_t state;
+    nk_dot_init_e2m1x64_alder(&state);
     nk_b256_vec_t a_vec, b_vec;
     for (; n >= 64; n -= 64, a += 32, b += 32) {
         a_vec.ymm = _mm256_loadu_si256((__m256i const *)a);
         b_vec.ymm = _mm256_loadu_si256((__m256i const *)b);
-        nk_dot_e2m1x64_update_alder(&state, a_vec, b_vec, 0, 64);
+        nk_dot_update_e2m1x64_alder(&state, a_vec, b_vec, 0, 64);
     }
     if (n) {
         nk_partial_load_b4x64_haswell_(a, &a_vec, n);
         nk_partial_load_b4x64_haswell_(b, &b_vec, n);
-        nk_dot_e2m1x64_update_alder(&state, a_vec, b_vec, 0, n);
+        nk_dot_update_e2m1x64_alder(&state, a_vec, b_vec, 0, n);
     }
     *result = (nk_f32_t)nk_reduce_add_i32x8_haswell_(state.sum_i32x8) * 0.25f;
     return nk_success_k;

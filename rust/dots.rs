@@ -6,7 +6,7 @@
 //! - [`DotsPackedMatrix`]: Pre-packed right-hand operand reused across many multiplies
 //! - [`DotsPackedOps`] / `DotsPackedParallelOps`: `C = A × Bᵀ` for any [`ReadableTensor`]
 //! - [`DotsGradients`] / [`DotsPackedGradientsOps`]: the gradient of B, for training `C = A × Bᵀ`
-//! - [`SymmetricDotsOps`]: `C = A × Aᵀ`, upper triangle, for any [`ReadableTensor`]
+//! - [`DotsSymmetricOps`]: `C = A × Aᵀ`, upper triangle, for any [`ReadableTensor`]
 //!
 //! The `spatials` (angular/euclidean) and `sets` (hamming/jaccard) modules build on the
 //! `DotsPackedMatrix` and validators re-exported here.
@@ -1150,7 +1150,7 @@ mod private {
 /// many query rows against the __same__ matrix of database rows: pre-packing B once amortises
 /// layout-conversion cost across every subsequent query. The accumulator type is intentionally
 /// widened to avoid precision loss — `f32 × f32 → f64`, `f16 × f16 → f32`, `i8 × i8 → i32`, `u8 ×
-/// u8 → u32`, and so on; see each impl's [`Dots::Accumulator`]. On `u1x8` the multiply degenerates
+/// u8 → u32`, and so on; see each impl's [`Dots::DotsOutput`]. On `u1x8` the multiply degenerates
 /// to a bitwise AND and the accumulator counts set bits into a `u32`.
 ///
 /// # Errors
@@ -1158,8 +1158,8 @@ mod private {
 /// The kernel's [`Status`] when it refuses to run, like on a buffer of another
 /// shape.
 pub trait Dots: PlainDType + private::Sealed {
-    /// Accumulator type for the multiplication.
-    type Accumulator: PlainDType;
+    /// Output type of the multiplication.
+    type DotsOutput: PlainDType;
 
     #[doc(hidden)]
     const DOTS_PACKED_WORKSPACE: PackedWorkspaceKernel;
@@ -1212,11 +1212,11 @@ pub trait Dots: PlainDType + private::Sealed {
 
     /// Reads the packed B matrix's columns and depth from its header.
     /// # Safety
-    /// - `packed` must point to a buffer `dots_pack` produced under the same `capabilities`
+    /// - `b_packed` must point to a buffer `dots_pack` produced under the same `capabilities`
     /// - `stream` must be null or a live stream of the group `capabilities` name, null on the CPU,
     ///   and on a GPU everything above must stay alive and untouched until that stream joins
     unsafe fn dots_packed_shape(
-        packed: *const u8,
+        b_packed: *const u8,
         capabilities: Capabilities,
         stream: *mut c_void,
     ) -> Result<(usize, usize)>;
@@ -1226,15 +1226,15 @@ pub trait Dots: PlainDType + private::Sealed {
     ///
     /// # Safety
     /// - `b` must point to valid memory for `columns * depth` elements
-    /// - `packed` must point to at least `dots_pack_size(columns, depth, capabilities)` bytes
+    /// - `b_packed` must point to at least `dots_pack_size(columns, depth, capabilities)` bytes
     /// - `stream` must be null or a live stream of the group `capabilities` name, null on the CPU,
     ///   and on a GPU everything above must stay alive and untouched until that stream joins
     unsafe fn dots_pack(
-        matrix: *const Self,
+        b: *const Self,
         columns: usize,
         depth: usize,
-        matrix_stride: usize,
-        packed: *mut u8,
+        b_stride: usize,
+        b_packed: *mut u8,
         columns_begin: usize,
         columns_end: usize,
         capabilities: Capabilities,
@@ -1245,7 +1245,7 @@ pub trait Dots: PlainDType + private::Sealed {
     ///
     /// # Safety
     /// - `a` must point to valid memory for `rows * depth` elements with given stride
-    /// - `packed` must be a buffer filled by `dots_pack`
+    /// - `b_packed` must be a buffer filled by `dots_pack`
     /// - `c` must point to valid memory for `rows` × `columns` elements with given stride
     /// - `workspace` must point to `workspace_bytes` writable bytes on a `DEFAULT_ALIGNMENT`
     ///   boundary, a size the [`Workspace`] of
@@ -1253,14 +1253,14 @@ pub trait Dots: PlainDType + private::Sealed {
     /// - `stream` must be null or a live stream of the group `capabilities` name, null on the CPU,
     ///   and on a GPU everything above must stay alive and untouched until that stream joins
     unsafe fn dots_packed(
-        queries: *const Self,
-        packed: *const u8,
-        output: *mut Self::Accumulator,
+        a: *const Self,
+        b_packed: *const u8,
+        c: *mut Self::DotsOutput,
         rows: usize,
         columns: usize,
         depth: usize,
-        query_stride: usize,
-        output_stride: usize,
+        a_stride: usize,
+        c_stride: usize,
         workspace: *mut u8,
         workspace_bytes: usize,
         capabilities: Capabilities,
@@ -1287,7 +1287,7 @@ pub trait Dots: PlainDType + private::Sealed {
         vector_count: usize,
         depth: usize,
         stride: usize,
-        result: *mut Self::Accumulator,
+        result: *mut Self::DotsOutput,
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
@@ -1298,12 +1298,12 @@ pub trait Dots: PlainDType + private::Sealed {
     ) -> Result<()>;
 
     /// Packs B from its transpose, a __\[k,n\]__ matrix, into the bytes a pack of B itself holds,
-    /// for [`DotsPackedMatrix::new_transposed_in`]. It packs a contiguous copy of B, except for
+    /// for [`DotsPackedMatrix::assign_transposed`]. It packs a contiguous copy of B, except for
     /// `bf16`, `f16` and `f32`, whose kernels read the transpose in place.
-    fn dots_pack_transposed_in<Matrix, Alloc, const MAX_RANK: usize>(
+    fn dots_pack_transposed_into<Matrix, Alloc, const MAX_RANK: usize>(
         matrix: &Matrix,
-        alloc: Alloc,
-    ) -> Result<DotsPackedMatrix<Self, Alloc>>
+        packed: &mut DotsPackedMatrix<Self, Alloc>,
+    ) -> Result<()>
     where
         Matrix: ReadableTensor<Self, MAX_RANK> + ?Sized,
         Alloc: StreamAllocator,
@@ -1328,23 +1328,23 @@ pub trait Dots: PlainDType + private::Sealed {
                 &matrix_alloc,
             )
         }?;
-        DotsPackedMatrix::new_in(&scratch.to_owned()?, alloc)
+        packed.assign(&scratch.to_owned()?)
     }
 }
 
 impl Dots for f32 {
-    fn dots_pack_transposed_in<Matrix, Alloc, const MAX_RANK: usize>(
+    fn dots_pack_transposed_into<Matrix, Alloc, const MAX_RANK: usize>(
         matrix: &Matrix,
-        alloc: Alloc,
-    ) -> Result<DotsPackedMatrix<Self, Alloc>>
+        packed: &mut DotsPackedMatrix<Self, Alloc>,
+    ) -> Result<()>
     where
         Matrix: ReadableTensor<Self, MAX_RANK> + ?Sized,
         Alloc: StreamAllocator,
     {
-        DotsPackedMatrix::pack_transposed_in(matrix, alloc, dots_pack_transposed_f32)
+        packed.pack_transposed_rows(matrix, dots_pack_transposed_f32)
     }
 
-    type Accumulator = f64;
+    type DotsOutput = f64;
 
     const DOTS_PACKED_WORKSPACE: PackedWorkspaceKernel = nk_dots_packed_workspace_f32_best;
     const DOTS_SYMMETRIC_WORKSPACE: SymmetricWorkspaceKernel = nk_dots_symmetric_workspace_f32_best;
@@ -1355,23 +1355,23 @@ impl Dots for f32 {
         Ok(workspace.device.fastest_bytes)
     }
     unsafe fn dots_packed_shape(
-        packed: *const u8,
+        b_packed: *const u8,
         capabilities: Capabilities,
         stream: *mut c_void,
     ) -> Result<(usize, usize)> {
         unsafe {
             let (mut columns, mut depth) = (0usize, 0usize);
-            nk_dots_packed_shape_f32_best(packed, &mut columns, &mut depth, capabilities.bits(), stream).check()?;
+            nk_dots_packed_shape_f32_best(b_packed, &mut columns, &mut depth, capabilities.bits(), stream).check()?;
             Ok((columns, depth))
         }
     }
 
     unsafe fn dots_pack(
-        matrix: *const Self,
+        b: *const Self,
         columns: usize,
         depth: usize,
-        matrix_stride: usize,
-        packed: *mut u8,
+        b_stride: usize,
+        b_packed: *mut u8,
         columns_begin: usize,
         columns_end: usize,
         capabilities: Capabilities,
@@ -1379,11 +1379,11 @@ impl Dots for f32 {
     ) -> Result<()> {
         unsafe {
             nk_dots_pack_f32_best(
-                matrix,
+                b,
                 columns,
                 depth,
-                matrix_stride,
-                packed,
+                b_stride,
+                b_packed,
                 columns_begin,
                 columns_end,
                 capabilities.bits(),
@@ -1394,14 +1394,14 @@ impl Dots for f32 {
     }
 
     unsafe fn dots_packed(
-        queries: *const Self,
-        packed: *const u8,
-        output: *mut Self::Accumulator,
+        a: *const Self,
+        b_packed: *const u8,
+        c: *mut Self::DotsOutput,
         rows: usize,
         columns: usize,
         depth: usize,
-        query_stride: usize,
-        output_stride: usize,
+        a_stride: usize,
+        c_stride: usize,
         workspace: *mut u8,
         workspace_bytes: usize,
         capabilities: Capabilities,
@@ -1409,14 +1409,14 @@ impl Dots for f32 {
     ) -> Result<()> {
         unsafe {
             nk_dots_packed_f32_best(
-                queries,
-                packed,
-                output,
+                a,
+                b_packed,
+                c,
                 rows,
                 columns,
                 depth,
-                query_stride,
-                output_stride,
+                a_stride,
+                c_stride,
                 workspace,
                 workspace_bytes,
                 capabilities.bits(),
@@ -1431,7 +1431,7 @@ impl Dots for f32 {
         vector_count: usize,
         depth: usize,
         stride: usize,
-        result: *mut Self::Accumulator,
+        result: *mut Self::DotsOutput,
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
@@ -1461,7 +1461,7 @@ impl Dots for f32 {
 }
 
 impl Dots for f64 {
-    type Accumulator = f64;
+    type DotsOutput = f64;
 
     const DOTS_PACKED_WORKSPACE: PackedWorkspaceKernel = nk_dots_packed_workspace_f64_best;
     const DOTS_SYMMETRIC_WORKSPACE: SymmetricWorkspaceKernel = nk_dots_symmetric_workspace_f64_best;
@@ -1472,23 +1472,23 @@ impl Dots for f64 {
         Ok(workspace.device.fastest_bytes)
     }
     unsafe fn dots_packed_shape(
-        packed: *const u8,
+        b_packed: *const u8,
         capabilities: Capabilities,
         stream: *mut c_void,
     ) -> Result<(usize, usize)> {
         unsafe {
             let (mut columns, mut depth) = (0usize, 0usize);
-            nk_dots_packed_shape_f64_best(packed, &mut columns, &mut depth, capabilities.bits(), stream).check()?;
+            nk_dots_packed_shape_f64_best(b_packed, &mut columns, &mut depth, capabilities.bits(), stream).check()?;
             Ok((columns, depth))
         }
     }
 
     unsafe fn dots_pack(
-        matrix: *const Self,
+        b: *const Self,
         columns: usize,
         depth: usize,
-        matrix_stride: usize,
-        packed: *mut u8,
+        b_stride: usize,
+        b_packed: *mut u8,
         columns_begin: usize,
         columns_end: usize,
         capabilities: Capabilities,
@@ -1496,11 +1496,11 @@ impl Dots for f64 {
     ) -> Result<()> {
         unsafe {
             nk_dots_pack_f64_best(
-                matrix,
+                b,
                 columns,
                 depth,
-                matrix_stride,
-                packed,
+                b_stride,
+                b_packed,
                 columns_begin,
                 columns_end,
                 capabilities.bits(),
@@ -1511,14 +1511,14 @@ impl Dots for f64 {
     }
 
     unsafe fn dots_packed(
-        queries: *const Self,
-        packed: *const u8,
-        output: *mut Self::Accumulator,
+        a: *const Self,
+        b_packed: *const u8,
+        c: *mut Self::DotsOutput,
         rows: usize,
         columns: usize,
         depth: usize,
-        query_stride: usize,
-        output_stride: usize,
+        a_stride: usize,
+        c_stride: usize,
         workspace: *mut u8,
         workspace_bytes: usize,
         capabilities: Capabilities,
@@ -1526,14 +1526,14 @@ impl Dots for f64 {
     ) -> Result<()> {
         unsafe {
             nk_dots_packed_f64_best(
-                queries,
-                packed,
-                output,
+                a,
+                b_packed,
+                c,
                 rows,
                 columns,
                 depth,
-                query_stride,
-                output_stride,
+                a_stride,
+                c_stride,
                 workspace,
                 workspace_bytes,
                 capabilities.bits(),
@@ -1548,7 +1548,7 @@ impl Dots for f64 {
         vector_count: usize,
         depth: usize,
         stride: usize,
-        result: *mut Self::Accumulator,
+        result: *mut Self::DotsOutput,
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
@@ -1578,18 +1578,18 @@ impl Dots for f64 {
 }
 
 impl Dots for f16 {
-    fn dots_pack_transposed_in<Matrix, Alloc, const MAX_RANK: usize>(
+    fn dots_pack_transposed_into<Matrix, Alloc, const MAX_RANK: usize>(
         matrix: &Matrix,
-        alloc: Alloc,
-    ) -> Result<DotsPackedMatrix<Self, Alloc>>
+        packed: &mut DotsPackedMatrix<Self, Alloc>,
+    ) -> Result<()>
     where
         Matrix: ReadableTensor<Self, MAX_RANK> + ?Sized,
         Alloc: StreamAllocator,
     {
-        DotsPackedMatrix::pack_transposed_in(matrix, alloc, dots_pack_transposed_f16)
+        packed.pack_transposed_rows(matrix, dots_pack_transposed_f16)
     }
 
-    type Accumulator = f32;
+    type DotsOutput = f32;
 
     const DOTS_PACKED_WORKSPACE: PackedWorkspaceKernel = nk_dots_packed_workspace_f16_best;
     const DOTS_SYMMETRIC_WORKSPACE: SymmetricWorkspaceKernel = nk_dots_symmetric_workspace_f16_best;
@@ -1600,23 +1600,23 @@ impl Dots for f16 {
         Ok(workspace.device.fastest_bytes)
     }
     unsafe fn dots_packed_shape(
-        packed: *const u8,
+        b_packed: *const u8,
         capabilities: Capabilities,
         stream: *mut c_void,
     ) -> Result<(usize, usize)> {
         unsafe {
             let (mut columns, mut depth) = (0usize, 0usize);
-            nk_dots_packed_shape_f16_best(packed, &mut columns, &mut depth, capabilities.bits(), stream).check()?;
+            nk_dots_packed_shape_f16_best(b_packed, &mut columns, &mut depth, capabilities.bits(), stream).check()?;
             Ok((columns, depth))
         }
     }
 
     unsafe fn dots_pack(
-        matrix: *const Self,
+        b: *const Self,
         columns: usize,
         depth: usize,
-        matrix_stride: usize,
-        packed: *mut u8,
+        b_stride: usize,
+        b_packed: *mut u8,
         columns_begin: usize,
         columns_end: usize,
         capabilities: Capabilities,
@@ -1624,11 +1624,11 @@ impl Dots for f16 {
     ) -> Result<()> {
         unsafe {
             nk_dots_pack_f16_best(
-                matrix as *const u16,
+                b as *const u16,
                 columns,
                 depth,
-                matrix_stride,
-                packed,
+                b_stride,
+                b_packed,
                 columns_begin,
                 columns_end,
                 capabilities.bits(),
@@ -1639,14 +1639,14 @@ impl Dots for f16 {
     }
 
     unsafe fn dots_packed(
-        queries: *const Self,
-        packed: *const u8,
-        output: *mut Self::Accumulator,
+        a: *const Self,
+        b_packed: *const u8,
+        c: *mut Self::DotsOutput,
         rows: usize,
         columns: usize,
         depth: usize,
-        query_stride: usize,
-        output_stride: usize,
+        a_stride: usize,
+        c_stride: usize,
         workspace: *mut u8,
         workspace_bytes: usize,
         capabilities: Capabilities,
@@ -1654,14 +1654,14 @@ impl Dots for f16 {
     ) -> Result<()> {
         unsafe {
             nk_dots_packed_f16_best(
-                queries as *const u16,
-                packed,
-                output,
+                a as *const u16,
+                b_packed,
+                c,
                 rows,
                 columns,
                 depth,
-                query_stride,
-                output_stride,
+                a_stride,
+                c_stride,
                 workspace,
                 workspace_bytes,
                 capabilities.bits(),
@@ -1676,7 +1676,7 @@ impl Dots for f16 {
         vector_count: usize,
         depth: usize,
         stride: usize,
-        result: *mut Self::Accumulator,
+        result: *mut Self::DotsOutput,
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
@@ -1706,18 +1706,18 @@ impl Dots for f16 {
 }
 
 impl Dots for bf16 {
-    fn dots_pack_transposed_in<Matrix, Alloc, const MAX_RANK: usize>(
+    fn dots_pack_transposed_into<Matrix, Alloc, const MAX_RANK: usize>(
         matrix: &Matrix,
-        alloc: Alloc,
-    ) -> Result<DotsPackedMatrix<Self, Alloc>>
+        packed: &mut DotsPackedMatrix<Self, Alloc>,
+    ) -> Result<()>
     where
         Matrix: ReadableTensor<Self, MAX_RANK> + ?Sized,
         Alloc: StreamAllocator,
     {
-        DotsPackedMatrix::pack_transposed_in(matrix, alloc, dots_pack_transposed_bf16)
+        packed.pack_transposed_rows(matrix, dots_pack_transposed_bf16)
     }
 
-    type Accumulator = f32;
+    type DotsOutput = f32;
 
     const DOTS_PACKED_WORKSPACE: PackedWorkspaceKernel = nk_dots_packed_workspace_bf16_best;
     const DOTS_SYMMETRIC_WORKSPACE: SymmetricWorkspaceKernel = nk_dots_symmetric_workspace_bf16_best;
@@ -1728,23 +1728,23 @@ impl Dots for bf16 {
         Ok(workspace.device.fastest_bytes)
     }
     unsafe fn dots_packed_shape(
-        packed: *const u8,
+        b_packed: *const u8,
         capabilities: Capabilities,
         stream: *mut c_void,
     ) -> Result<(usize, usize)> {
         unsafe {
             let (mut columns, mut depth) = (0usize, 0usize);
-            nk_dots_packed_shape_bf16_best(packed, &mut columns, &mut depth, capabilities.bits(), stream).check()?;
+            nk_dots_packed_shape_bf16_best(b_packed, &mut columns, &mut depth, capabilities.bits(), stream).check()?;
             Ok((columns, depth))
         }
     }
 
     unsafe fn dots_pack(
-        matrix: *const Self,
+        b: *const Self,
         columns: usize,
         depth: usize,
-        matrix_stride: usize,
-        packed: *mut u8,
+        b_stride: usize,
+        b_packed: *mut u8,
         columns_begin: usize,
         columns_end: usize,
         capabilities: Capabilities,
@@ -1752,11 +1752,11 @@ impl Dots for bf16 {
     ) -> Result<()> {
         unsafe {
             nk_dots_pack_bf16_best(
-                matrix as *const u16,
+                b as *const u16,
                 columns,
                 depth,
-                matrix_stride,
-                packed,
+                b_stride,
+                b_packed,
                 columns_begin,
                 columns_end,
                 capabilities.bits(),
@@ -1767,14 +1767,14 @@ impl Dots for bf16 {
     }
 
     unsafe fn dots_packed(
-        queries: *const Self,
-        packed: *const u8,
-        output: *mut Self::Accumulator,
+        a: *const Self,
+        b_packed: *const u8,
+        c: *mut Self::DotsOutput,
         rows: usize,
         columns: usize,
         depth: usize,
-        query_stride: usize,
-        output_stride: usize,
+        a_stride: usize,
+        c_stride: usize,
         workspace: *mut u8,
         workspace_bytes: usize,
         capabilities: Capabilities,
@@ -1782,14 +1782,14 @@ impl Dots for bf16 {
     ) -> Result<()> {
         unsafe {
             nk_dots_packed_bf16_best(
-                queries as *const u16,
-                packed,
-                output,
+                a as *const u16,
+                b_packed,
+                c,
                 rows,
                 columns,
                 depth,
-                query_stride,
-                output_stride,
+                a_stride,
+                c_stride,
                 workspace,
                 workspace_bytes,
                 capabilities.bits(),
@@ -1804,7 +1804,7 @@ impl Dots for bf16 {
         vector_count: usize,
         depth: usize,
         stride: usize,
-        result: *mut Self::Accumulator,
+        result: *mut Self::DotsOutput,
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
@@ -1834,7 +1834,7 @@ impl Dots for bf16 {
 }
 
 impl Dots for i8 {
-    type Accumulator = i32;
+    type DotsOutput = i32;
 
     const DOTS_PACKED_WORKSPACE: PackedWorkspaceKernel = nk_dots_packed_workspace_i8_best;
     const DOTS_SYMMETRIC_WORKSPACE: SymmetricWorkspaceKernel = nk_dots_symmetric_workspace_i8_best;
@@ -1845,23 +1845,23 @@ impl Dots for i8 {
         Ok(workspace.device.fastest_bytes)
     }
     unsafe fn dots_packed_shape(
-        packed: *const u8,
+        b_packed: *const u8,
         capabilities: Capabilities,
         stream: *mut c_void,
     ) -> Result<(usize, usize)> {
         unsafe {
             let (mut columns, mut depth) = (0usize, 0usize);
-            nk_dots_packed_shape_i8_best(packed, &mut columns, &mut depth, capabilities.bits(), stream).check()?;
+            nk_dots_packed_shape_i8_best(b_packed, &mut columns, &mut depth, capabilities.bits(), stream).check()?;
             Ok((columns, depth))
         }
     }
 
     unsafe fn dots_pack(
-        matrix: *const Self,
+        b: *const Self,
         columns: usize,
         depth: usize,
-        matrix_stride: usize,
-        packed: *mut u8,
+        b_stride: usize,
+        b_packed: *mut u8,
         columns_begin: usize,
         columns_end: usize,
         capabilities: Capabilities,
@@ -1869,11 +1869,11 @@ impl Dots for i8 {
     ) -> Result<()> {
         unsafe {
             nk_dots_pack_i8_best(
-                matrix,
+                b,
                 columns,
                 depth,
-                matrix_stride,
-                packed,
+                b_stride,
+                b_packed,
                 columns_begin,
                 columns_end,
                 capabilities.bits(),
@@ -1884,14 +1884,14 @@ impl Dots for i8 {
     }
 
     unsafe fn dots_packed(
-        queries: *const Self,
-        packed: *const u8,
-        output: *mut Self::Accumulator,
+        a: *const Self,
+        b_packed: *const u8,
+        c: *mut Self::DotsOutput,
         rows: usize,
         columns: usize,
         depth: usize,
-        query_stride: usize,
-        output_stride: usize,
+        a_stride: usize,
+        c_stride: usize,
         workspace: *mut u8,
         workspace_bytes: usize,
         capabilities: Capabilities,
@@ -1899,14 +1899,14 @@ impl Dots for i8 {
     ) -> Result<()> {
         unsafe {
             nk_dots_packed_i8_best(
-                queries,
-                packed,
-                output,
+                a,
+                b_packed,
+                c,
                 rows,
                 columns,
                 depth,
-                query_stride,
-                output_stride,
+                a_stride,
+                c_stride,
                 workspace,
                 workspace_bytes,
                 capabilities.bits(),
@@ -1921,7 +1921,7 @@ impl Dots for i8 {
         vector_count: usize,
         depth: usize,
         stride: usize,
-        result: *mut Self::Accumulator,
+        result: *mut Self::DotsOutput,
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
@@ -1951,7 +1951,7 @@ impl Dots for i8 {
 }
 
 impl Dots for u8 {
-    type Accumulator = u32;
+    type DotsOutput = u32;
 
     const DOTS_PACKED_WORKSPACE: PackedWorkspaceKernel = nk_dots_packed_workspace_u8_best;
     const DOTS_SYMMETRIC_WORKSPACE: SymmetricWorkspaceKernel = nk_dots_symmetric_workspace_u8_best;
@@ -1962,23 +1962,23 @@ impl Dots for u8 {
         Ok(workspace.device.fastest_bytes)
     }
     unsafe fn dots_packed_shape(
-        packed: *const u8,
+        b_packed: *const u8,
         capabilities: Capabilities,
         stream: *mut c_void,
     ) -> Result<(usize, usize)> {
         unsafe {
             let (mut columns, mut depth) = (0usize, 0usize);
-            nk_dots_packed_shape_u8_best(packed, &mut columns, &mut depth, capabilities.bits(), stream).check()?;
+            nk_dots_packed_shape_u8_best(b_packed, &mut columns, &mut depth, capabilities.bits(), stream).check()?;
             Ok((columns, depth))
         }
     }
 
     unsafe fn dots_pack(
-        matrix: *const Self,
+        b: *const Self,
         columns: usize,
         depth: usize,
-        matrix_stride: usize,
-        packed: *mut u8,
+        b_stride: usize,
+        b_packed: *mut u8,
         columns_begin: usize,
         columns_end: usize,
         capabilities: Capabilities,
@@ -1986,11 +1986,11 @@ impl Dots for u8 {
     ) -> Result<()> {
         unsafe {
             nk_dots_pack_u8_best(
-                matrix,
+                b,
                 columns,
                 depth,
-                matrix_stride,
-                packed,
+                b_stride,
+                b_packed,
                 columns_begin,
                 columns_end,
                 capabilities.bits(),
@@ -2001,14 +2001,14 @@ impl Dots for u8 {
     }
 
     unsafe fn dots_packed(
-        queries: *const Self,
-        packed: *const u8,
-        output: *mut Self::Accumulator,
+        a: *const Self,
+        b_packed: *const u8,
+        c: *mut Self::DotsOutput,
         rows: usize,
         columns: usize,
         depth: usize,
-        query_stride: usize,
-        output_stride: usize,
+        a_stride: usize,
+        c_stride: usize,
         workspace: *mut u8,
         workspace_bytes: usize,
         capabilities: Capabilities,
@@ -2016,14 +2016,14 @@ impl Dots for u8 {
     ) -> Result<()> {
         unsafe {
             nk_dots_packed_u8_best(
-                queries,
-                packed,
-                output,
+                a,
+                b_packed,
+                c,
                 rows,
                 columns,
                 depth,
-                query_stride,
-                output_stride,
+                a_stride,
+                c_stride,
                 workspace,
                 workspace_bytes,
                 capabilities.bits(),
@@ -2038,7 +2038,7 @@ impl Dots for u8 {
         vector_count: usize,
         depth: usize,
         stride: usize,
-        result: *mut Self::Accumulator,
+        result: *mut Self::DotsOutput,
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
@@ -2068,7 +2068,7 @@ impl Dots for u8 {
 }
 
 impl Dots for e4m3 {
-    type Accumulator = f32;
+    type DotsOutput = f32;
 
     const DOTS_PACKED_WORKSPACE: PackedWorkspaceKernel = nk_dots_packed_workspace_e4m3_best;
     const DOTS_SYMMETRIC_WORKSPACE: SymmetricWorkspaceKernel = nk_dots_symmetric_workspace_e4m3_best;
@@ -2079,23 +2079,23 @@ impl Dots for e4m3 {
         Ok(workspace.device.fastest_bytes)
     }
     unsafe fn dots_packed_shape(
-        packed: *const u8,
+        b_packed: *const u8,
         capabilities: Capabilities,
         stream: *mut c_void,
     ) -> Result<(usize, usize)> {
         unsafe {
             let (mut columns, mut depth) = (0usize, 0usize);
-            nk_dots_packed_shape_e4m3_best(packed, &mut columns, &mut depth, capabilities.bits(), stream).check()?;
+            nk_dots_packed_shape_e4m3_best(b_packed, &mut columns, &mut depth, capabilities.bits(), stream).check()?;
             Ok((columns, depth))
         }
     }
 
     unsafe fn dots_pack(
-        matrix: *const Self,
+        b: *const Self,
         columns: usize,
         depth: usize,
-        matrix_stride: usize,
-        packed: *mut u8,
+        b_stride: usize,
+        b_packed: *mut u8,
         columns_begin: usize,
         columns_end: usize,
         capabilities: Capabilities,
@@ -2103,11 +2103,11 @@ impl Dots for e4m3 {
     ) -> Result<()> {
         unsafe {
             nk_dots_pack_e4m3_best(
-                matrix as *const u8,
+                b as *const u8,
                 columns,
                 depth,
-                matrix_stride,
-                packed,
+                b_stride,
+                b_packed,
                 columns_begin,
                 columns_end,
                 capabilities.bits(),
@@ -2118,14 +2118,14 @@ impl Dots for e4m3 {
     }
 
     unsafe fn dots_packed(
-        queries: *const Self,
-        packed: *const u8,
-        output: *mut Self::Accumulator,
+        a: *const Self,
+        b_packed: *const u8,
+        c: *mut Self::DotsOutput,
         rows: usize,
         columns: usize,
         depth: usize,
-        query_stride: usize,
-        output_stride: usize,
+        a_stride: usize,
+        c_stride: usize,
         workspace: *mut u8,
         workspace_bytes: usize,
         capabilities: Capabilities,
@@ -2133,14 +2133,14 @@ impl Dots for e4m3 {
     ) -> Result<()> {
         unsafe {
             nk_dots_packed_e4m3_best(
-                queries as *const u8,
-                packed,
-                output,
+                a as *const u8,
+                b_packed,
+                c,
                 rows,
                 columns,
                 depth,
-                query_stride,
-                output_stride,
+                a_stride,
+                c_stride,
                 workspace,
                 workspace_bytes,
                 capabilities.bits(),
@@ -2155,7 +2155,7 @@ impl Dots for e4m3 {
         vector_count: usize,
         depth: usize,
         stride: usize,
-        result: *mut Self::Accumulator,
+        result: *mut Self::DotsOutput,
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
@@ -2185,7 +2185,7 @@ impl Dots for e4m3 {
 }
 
 impl Dots for e5m2 {
-    type Accumulator = f32;
+    type DotsOutput = f32;
 
     const DOTS_PACKED_WORKSPACE: PackedWorkspaceKernel = nk_dots_packed_workspace_e5m2_best;
     const DOTS_SYMMETRIC_WORKSPACE: SymmetricWorkspaceKernel = nk_dots_symmetric_workspace_e5m2_best;
@@ -2196,23 +2196,23 @@ impl Dots for e5m2 {
         Ok(workspace.device.fastest_bytes)
     }
     unsafe fn dots_packed_shape(
-        packed: *const u8,
+        b_packed: *const u8,
         capabilities: Capabilities,
         stream: *mut c_void,
     ) -> Result<(usize, usize)> {
         unsafe {
             let (mut columns, mut depth) = (0usize, 0usize);
-            nk_dots_packed_shape_e5m2_best(packed, &mut columns, &mut depth, capabilities.bits(), stream).check()?;
+            nk_dots_packed_shape_e5m2_best(b_packed, &mut columns, &mut depth, capabilities.bits(), stream).check()?;
             Ok((columns, depth))
         }
     }
 
     unsafe fn dots_pack(
-        matrix: *const Self,
+        b: *const Self,
         columns: usize,
         depth: usize,
-        matrix_stride: usize,
-        packed: *mut u8,
+        b_stride: usize,
+        b_packed: *mut u8,
         columns_begin: usize,
         columns_end: usize,
         capabilities: Capabilities,
@@ -2220,11 +2220,11 @@ impl Dots for e5m2 {
     ) -> Result<()> {
         unsafe {
             nk_dots_pack_e5m2_best(
-                matrix as *const u8,
+                b as *const u8,
                 columns,
                 depth,
-                matrix_stride,
-                packed,
+                b_stride,
+                b_packed,
                 columns_begin,
                 columns_end,
                 capabilities.bits(),
@@ -2235,14 +2235,14 @@ impl Dots for e5m2 {
     }
 
     unsafe fn dots_packed(
-        queries: *const Self,
-        packed: *const u8,
-        output: *mut Self::Accumulator,
+        a: *const Self,
+        b_packed: *const u8,
+        c: *mut Self::DotsOutput,
         rows: usize,
         columns: usize,
         depth: usize,
-        query_stride: usize,
-        output_stride: usize,
+        a_stride: usize,
+        c_stride: usize,
         workspace: *mut u8,
         workspace_bytes: usize,
         capabilities: Capabilities,
@@ -2250,14 +2250,14 @@ impl Dots for e5m2 {
     ) -> Result<()> {
         unsafe {
             nk_dots_packed_e5m2_best(
-                queries as *const u8,
-                packed,
-                output,
+                a as *const u8,
+                b_packed,
+                c,
                 rows,
                 columns,
                 depth,
-                query_stride,
-                output_stride,
+                a_stride,
+                c_stride,
                 workspace,
                 workspace_bytes,
                 capabilities.bits(),
@@ -2272,7 +2272,7 @@ impl Dots for e5m2 {
         vector_count: usize,
         depth: usize,
         stride: usize,
-        result: *mut Self::Accumulator,
+        result: *mut Self::DotsOutput,
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
@@ -2302,7 +2302,7 @@ impl Dots for e5m2 {
 }
 
 impl Dots for e2m3 {
-    type Accumulator = f32;
+    type DotsOutput = f32;
 
     const DOTS_PACKED_WORKSPACE: PackedWorkspaceKernel = nk_dots_packed_workspace_e2m3_best;
     const DOTS_SYMMETRIC_WORKSPACE: SymmetricWorkspaceKernel = nk_dots_symmetric_workspace_e2m3_best;
@@ -2313,23 +2313,23 @@ impl Dots for e2m3 {
         Ok(workspace.device.fastest_bytes)
     }
     unsafe fn dots_packed_shape(
-        packed: *const u8,
+        b_packed: *const u8,
         capabilities: Capabilities,
         stream: *mut c_void,
     ) -> Result<(usize, usize)> {
         unsafe {
             let (mut columns, mut depth) = (0usize, 0usize);
-            nk_dots_packed_shape_e2m3_best(packed, &mut columns, &mut depth, capabilities.bits(), stream).check()?;
+            nk_dots_packed_shape_e2m3_best(b_packed, &mut columns, &mut depth, capabilities.bits(), stream).check()?;
             Ok((columns, depth))
         }
     }
 
     unsafe fn dots_pack(
-        matrix: *const Self,
+        b: *const Self,
         columns: usize,
         depth: usize,
-        matrix_stride: usize,
-        packed: *mut u8,
+        b_stride: usize,
+        b_packed: *mut u8,
         columns_begin: usize,
         columns_end: usize,
         capabilities: Capabilities,
@@ -2337,11 +2337,11 @@ impl Dots for e2m3 {
     ) -> Result<()> {
         unsafe {
             nk_dots_pack_e2m3_best(
-                matrix as *const u8,
+                b as *const u8,
                 columns,
                 depth,
-                matrix_stride,
-                packed,
+                b_stride,
+                b_packed,
                 columns_begin,
                 columns_end,
                 capabilities.bits(),
@@ -2352,14 +2352,14 @@ impl Dots for e2m3 {
     }
 
     unsafe fn dots_packed(
-        queries: *const Self,
-        packed: *const u8,
-        output: *mut Self::Accumulator,
+        a: *const Self,
+        b_packed: *const u8,
+        c: *mut Self::DotsOutput,
         rows: usize,
         columns: usize,
         depth: usize,
-        query_stride: usize,
-        output_stride: usize,
+        a_stride: usize,
+        c_stride: usize,
         workspace: *mut u8,
         workspace_bytes: usize,
         capabilities: Capabilities,
@@ -2367,14 +2367,14 @@ impl Dots for e2m3 {
     ) -> Result<()> {
         unsafe {
             nk_dots_packed_e2m3_best(
-                queries as *const u8,
-                packed,
-                output,
+                a as *const u8,
+                b_packed,
+                c,
                 rows,
                 columns,
                 depth,
-                query_stride,
-                output_stride,
+                a_stride,
+                c_stride,
                 workspace,
                 workspace_bytes,
                 capabilities.bits(),
@@ -2389,7 +2389,7 @@ impl Dots for e2m3 {
         vector_count: usize,
         depth: usize,
         stride: usize,
-        result: *mut Self::Accumulator,
+        result: *mut Self::DotsOutput,
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
@@ -2419,7 +2419,7 @@ impl Dots for e2m3 {
 }
 
 impl Dots for e2m1x2 {
-    type Accumulator = f32;
+    type DotsOutput = f32;
 
     const DOTS_PACKED_WORKSPACE: PackedWorkspaceKernel = nk_dots_packed_workspace_e2m1_best;
     const DOTS_SYMMETRIC_WORKSPACE: SymmetricWorkspaceKernel = nk_dots_symmetric_workspace_e2m1_best;
@@ -2430,23 +2430,23 @@ impl Dots for e2m1x2 {
         Ok(workspace.device.fastest_bytes)
     }
     unsafe fn dots_packed_shape(
-        packed: *const u8,
+        b_packed: *const u8,
         capabilities: Capabilities,
         stream: *mut c_void,
     ) -> Result<(usize, usize)> {
         unsafe {
             let (mut columns, mut depth) = (0usize, 0usize);
-            nk_dots_packed_shape_e2m1_best(packed, &mut columns, &mut depth, capabilities.bits(), stream).check()?;
+            nk_dots_packed_shape_e2m1_best(b_packed, &mut columns, &mut depth, capabilities.bits(), stream).check()?;
             Ok((columns, depth))
         }
     }
 
     unsafe fn dots_pack(
-        matrix: *const Self,
+        b: *const Self,
         columns: usize,
         depth: usize,
-        matrix_stride: usize,
-        packed: *mut u8,
+        b_stride: usize,
+        b_packed: *mut u8,
         columns_begin: usize,
         columns_end: usize,
         capabilities: Capabilities,
@@ -2454,11 +2454,11 @@ impl Dots for e2m1x2 {
     ) -> Result<()> {
         unsafe {
             nk_dots_pack_e2m1_best(
-                matrix as *const u8,
+                b as *const u8,
                 columns,
                 depth,
-                matrix_stride,
-                packed,
+                b_stride,
+                b_packed,
                 columns_begin,
                 columns_end,
                 capabilities.bits(),
@@ -2469,14 +2469,14 @@ impl Dots for e2m1x2 {
     }
 
     unsafe fn dots_packed(
-        queries: *const Self,
-        packed: *const u8,
-        output: *mut Self::Accumulator,
+        a: *const Self,
+        b_packed: *const u8,
+        c: *mut Self::DotsOutput,
         rows: usize,
         columns: usize,
         depth: usize,
-        query_stride: usize,
-        output_stride: usize,
+        a_stride: usize,
+        c_stride: usize,
         workspace: *mut u8,
         workspace_bytes: usize,
         capabilities: Capabilities,
@@ -2484,14 +2484,14 @@ impl Dots for e2m1x2 {
     ) -> Result<()> {
         unsafe {
             nk_dots_packed_e2m1_best(
-                queries as *const u8,
-                packed,
-                output,
+                a as *const u8,
+                b_packed,
+                c,
                 rows,
                 columns,
                 depth,
-                query_stride,
-                output_stride,
+                a_stride,
+                c_stride,
                 workspace,
                 workspace_bytes,
                 capabilities.bits(),
@@ -2506,7 +2506,7 @@ impl Dots for e2m1x2 {
         vector_count: usize,
         depth: usize,
         stride: usize,
-        result: *mut Self::Accumulator,
+        result: *mut Self::DotsOutput,
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
@@ -2536,7 +2536,7 @@ impl Dots for e2m1x2 {
 }
 
 impl Dots for e3m2 {
-    type Accumulator = f32;
+    type DotsOutput = f32;
 
     const DOTS_PACKED_WORKSPACE: PackedWorkspaceKernel = nk_dots_packed_workspace_e3m2_best;
     const DOTS_SYMMETRIC_WORKSPACE: SymmetricWorkspaceKernel = nk_dots_symmetric_workspace_e3m2_best;
@@ -2547,23 +2547,23 @@ impl Dots for e3m2 {
         Ok(workspace.device.fastest_bytes)
     }
     unsafe fn dots_packed_shape(
-        packed: *const u8,
+        b_packed: *const u8,
         capabilities: Capabilities,
         stream: *mut c_void,
     ) -> Result<(usize, usize)> {
         unsafe {
             let (mut columns, mut depth) = (0usize, 0usize);
-            nk_dots_packed_shape_e3m2_best(packed, &mut columns, &mut depth, capabilities.bits(), stream).check()?;
+            nk_dots_packed_shape_e3m2_best(b_packed, &mut columns, &mut depth, capabilities.bits(), stream).check()?;
             Ok((columns, depth))
         }
     }
 
     unsafe fn dots_pack(
-        matrix: *const Self,
+        b: *const Self,
         columns: usize,
         depth: usize,
-        matrix_stride: usize,
-        packed: *mut u8,
+        b_stride: usize,
+        b_packed: *mut u8,
         columns_begin: usize,
         columns_end: usize,
         capabilities: Capabilities,
@@ -2571,11 +2571,11 @@ impl Dots for e3m2 {
     ) -> Result<()> {
         unsafe {
             nk_dots_pack_e3m2_best(
-                matrix as *const u8,
+                b as *const u8,
                 columns,
                 depth,
-                matrix_stride,
-                packed,
+                b_stride,
+                b_packed,
                 columns_begin,
                 columns_end,
                 capabilities.bits(),
@@ -2586,14 +2586,14 @@ impl Dots for e3m2 {
     }
 
     unsafe fn dots_packed(
-        queries: *const Self,
-        packed: *const u8,
-        output: *mut Self::Accumulator,
+        a: *const Self,
+        b_packed: *const u8,
+        c: *mut Self::DotsOutput,
         rows: usize,
         columns: usize,
         depth: usize,
-        query_stride: usize,
-        output_stride: usize,
+        a_stride: usize,
+        c_stride: usize,
         workspace: *mut u8,
         workspace_bytes: usize,
         capabilities: Capabilities,
@@ -2601,14 +2601,14 @@ impl Dots for e3m2 {
     ) -> Result<()> {
         unsafe {
             nk_dots_packed_e3m2_best(
-                queries as *const u8,
-                packed,
-                output,
+                a as *const u8,
+                b_packed,
+                c,
                 rows,
                 columns,
                 depth,
-                query_stride,
-                output_stride,
+                a_stride,
+                c_stride,
                 workspace,
                 workspace_bytes,
                 capabilities.bits(),
@@ -2623,7 +2623,7 @@ impl Dots for e3m2 {
         vector_count: usize,
         depth: usize,
         stride: usize,
-        result: *mut Self::Accumulator,
+        result: *mut Self::DotsOutput,
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
@@ -2653,7 +2653,7 @@ impl Dots for e3m2 {
 }
 
 impl Dots for u4x2 {
-    type Accumulator = u32;
+    type DotsOutput = u32;
 
     const DOTS_PACKED_WORKSPACE: PackedWorkspaceKernel = nk_dots_packed_workspace_u4_best;
     const DOTS_SYMMETRIC_WORKSPACE: SymmetricWorkspaceKernel = nk_dots_symmetric_workspace_u4_best;
@@ -2664,23 +2664,23 @@ impl Dots for u4x2 {
         Ok(workspace.device.fastest_bytes)
     }
     unsafe fn dots_packed_shape(
-        packed: *const u8,
+        b_packed: *const u8,
         capabilities: Capabilities,
         stream: *mut c_void,
     ) -> Result<(usize, usize)> {
         unsafe {
             let (mut columns, mut depth) = (0usize, 0usize);
-            nk_dots_packed_shape_u4_best(packed, &mut columns, &mut depth, capabilities.bits(), stream).check()?;
+            nk_dots_packed_shape_u4_best(b_packed, &mut columns, &mut depth, capabilities.bits(), stream).check()?;
             Ok((columns, depth))
         }
     }
 
     unsafe fn dots_pack(
-        matrix: *const Self,
+        b: *const Self,
         columns: usize,
         depth: usize,
-        matrix_stride: usize,
-        packed: *mut u8,
+        b_stride: usize,
+        b_packed: *mut u8,
         columns_begin: usize,
         columns_end: usize,
         capabilities: Capabilities,
@@ -2688,11 +2688,11 @@ impl Dots for u4x2 {
     ) -> Result<()> {
         unsafe {
             nk_dots_pack_u4_best(
-                matrix as *const u8,
+                b as *const u8,
                 columns,
                 depth,
-                matrix_stride,
-                packed,
+                b_stride,
+                b_packed,
                 columns_begin,
                 columns_end,
                 capabilities.bits(),
@@ -2703,14 +2703,14 @@ impl Dots for u4x2 {
     }
 
     unsafe fn dots_packed(
-        queries: *const Self,
-        packed: *const u8,
-        output: *mut Self::Accumulator,
+        a: *const Self,
+        b_packed: *const u8,
+        c: *mut Self::DotsOutput,
         rows: usize,
         columns: usize,
         depth: usize,
-        query_stride: usize,
-        output_stride: usize,
+        a_stride: usize,
+        c_stride: usize,
         workspace: *mut u8,
         workspace_bytes: usize,
         capabilities: Capabilities,
@@ -2718,14 +2718,14 @@ impl Dots for u4x2 {
     ) -> Result<()> {
         unsafe {
             nk_dots_packed_u4_best(
-                queries as *const u8,
-                packed,
-                output,
+                a as *const u8,
+                b_packed,
+                c,
                 rows,
                 columns,
                 depth,
-                query_stride,
-                output_stride,
+                a_stride,
+                c_stride,
                 workspace,
                 workspace_bytes,
                 capabilities.bits(),
@@ -2740,7 +2740,7 @@ impl Dots for u4x2 {
         vector_count: usize,
         depth: usize,
         stride: usize,
-        result: *mut Self::Accumulator,
+        result: *mut Self::DotsOutput,
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
@@ -2770,7 +2770,7 @@ impl Dots for u4x2 {
 }
 
 impl Dots for i4x2 {
-    type Accumulator = i32;
+    type DotsOutput = i32;
 
     const DOTS_PACKED_WORKSPACE: PackedWorkspaceKernel = nk_dots_packed_workspace_i4_best;
     const DOTS_SYMMETRIC_WORKSPACE: SymmetricWorkspaceKernel = nk_dots_symmetric_workspace_i4_best;
@@ -2781,23 +2781,23 @@ impl Dots for i4x2 {
         Ok(workspace.device.fastest_bytes)
     }
     unsafe fn dots_packed_shape(
-        packed: *const u8,
+        b_packed: *const u8,
         capabilities: Capabilities,
         stream: *mut c_void,
     ) -> Result<(usize, usize)> {
         unsafe {
             let (mut columns, mut depth) = (0usize, 0usize);
-            nk_dots_packed_shape_i4_best(packed, &mut columns, &mut depth, capabilities.bits(), stream).check()?;
+            nk_dots_packed_shape_i4_best(b_packed, &mut columns, &mut depth, capabilities.bits(), stream).check()?;
             Ok((columns, depth))
         }
     }
 
     unsafe fn dots_pack(
-        matrix: *const Self,
+        b: *const Self,
         columns: usize,
         depth: usize,
-        matrix_stride: usize,
-        packed: *mut u8,
+        b_stride: usize,
+        b_packed: *mut u8,
         columns_begin: usize,
         columns_end: usize,
         capabilities: Capabilities,
@@ -2805,11 +2805,11 @@ impl Dots for i4x2 {
     ) -> Result<()> {
         unsafe {
             nk_dots_pack_i4_best(
-                matrix as *const u8,
+                b as *const u8,
                 columns,
                 depth,
-                matrix_stride,
-                packed,
+                b_stride,
+                b_packed,
                 columns_begin,
                 columns_end,
                 capabilities.bits(),
@@ -2820,14 +2820,14 @@ impl Dots for i4x2 {
     }
 
     unsafe fn dots_packed(
-        queries: *const Self,
-        packed: *const u8,
-        output: *mut Self::Accumulator,
+        a: *const Self,
+        b_packed: *const u8,
+        c: *mut Self::DotsOutput,
         rows: usize,
         columns: usize,
         depth: usize,
-        query_stride: usize,
-        output_stride: usize,
+        a_stride: usize,
+        c_stride: usize,
         workspace: *mut u8,
         workspace_bytes: usize,
         capabilities: Capabilities,
@@ -2835,14 +2835,14 @@ impl Dots for i4x2 {
     ) -> Result<()> {
         unsafe {
             nk_dots_packed_i4_best(
-                queries as *const u8,
-                packed,
-                output,
+                a as *const u8,
+                b_packed,
+                c,
                 rows,
                 columns,
                 depth,
-                query_stride,
-                output_stride,
+                a_stride,
+                c_stride,
                 workspace,
                 workspace_bytes,
                 capabilities.bits(),
@@ -2857,7 +2857,7 @@ impl Dots for i4x2 {
         vector_count: usize,
         depth: usize,
         stride: usize,
-        result: *mut Self::Accumulator,
+        result: *mut Self::DotsOutput,
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
@@ -2887,7 +2887,7 @@ impl Dots for i4x2 {
 }
 
 impl Dots for u1x8 {
-    type Accumulator = u32;
+    type DotsOutput = u32;
 
     const DOTS_PACKED_WORKSPACE: PackedWorkspaceKernel = nk_dots_packed_workspace_u1_best;
     const DOTS_SYMMETRIC_WORKSPACE: SymmetricWorkspaceKernel = nk_dots_symmetric_workspace_u1_best;
@@ -2898,23 +2898,23 @@ impl Dots for u1x8 {
         Ok(workspace.device.fastest_bytes)
     }
     unsafe fn dots_packed_shape(
-        packed: *const u8,
+        b_packed: *const u8,
         capabilities: Capabilities,
         stream: *mut c_void,
     ) -> Result<(usize, usize)> {
         unsafe {
             let (mut columns, mut depth) = (0usize, 0usize);
-            nk_dots_packed_shape_u1_best(packed, &mut columns, &mut depth, capabilities.bits(), stream).check()?;
+            nk_dots_packed_shape_u1_best(b_packed, &mut columns, &mut depth, capabilities.bits(), stream).check()?;
             Ok((columns, depth))
         }
     }
 
     unsafe fn dots_pack(
-        matrix: *const Self,
+        b: *const Self,
         columns: usize,
         depth: usize,
-        matrix_stride: usize,
-        packed: *mut u8,
+        b_stride: usize,
+        b_packed: *mut u8,
         columns_begin: usize,
         columns_end: usize,
         capabilities: Capabilities,
@@ -2922,11 +2922,11 @@ impl Dots for u1x8 {
     ) -> Result<()> {
         unsafe {
             nk_dots_pack_u1_best(
-                matrix as *const u8,
+                b as *const u8,
                 columns,
                 depth,
-                matrix_stride,
-                packed,
+                b_stride,
+                b_packed,
                 columns_begin,
                 columns_end,
                 capabilities.bits(),
@@ -2937,14 +2937,14 @@ impl Dots for u1x8 {
     }
 
     unsafe fn dots_packed(
-        queries: *const Self,
-        packed: *const u8,
-        output: *mut Self::Accumulator,
+        a: *const Self,
+        b_packed: *const u8,
+        c: *mut Self::DotsOutput,
         rows: usize,
         columns: usize,
         depth: usize,
-        query_stride: usize,
-        output_stride: usize,
+        a_stride: usize,
+        c_stride: usize,
         workspace: *mut u8,
         workspace_bytes: usize,
         capabilities: Capabilities,
@@ -2952,14 +2952,14 @@ impl Dots for u1x8 {
     ) -> Result<()> {
         unsafe {
             nk_dots_packed_u1_best(
-                queries as *const u8,
-                packed,
-                output,
+                a as *const u8,
+                b_packed,
+                c,
                 rows,
                 columns,
                 depth,
-                query_stride,
-                output_stride,
+                a_stride,
+                c_stride,
                 workspace,
                 workspace_bytes,
                 capabilities.bits(),
@@ -2974,7 +2974,7 @@ impl Dots for u1x8 {
         vector_count: usize,
         depth: usize,
         stride: usize,
-        result: *mut Self::Accumulator,
+        result: *mut Self::DotsOutput,
         result_stride: usize,
         rows_begin: usize,
         rows_end: usize,
@@ -3339,7 +3339,7 @@ impl<Scalar: Dots, Alloc: StreamAllocator + Clone> DotsPackedMatrix<Scalar, Allo
 impl<Scalar: Dots, Alloc: StreamAllocator> DotsPackedMatrix<Scalar, Alloc> {
     /// An empty packed matrix owning no allocation, using a custom allocator.
     ///
-    /// Fill it with [`pack_into`](Self::pack_into).
+    /// Fill it with [`assign`](Self::assign).
     pub fn empty_in(alloc: Alloc) -> Self {
         Self { buffer: PackedBuffer::empty_in(alloc), _marker: PhantomData }
     }
@@ -3352,7 +3352,7 @@ impl<Scalar: Dots, Alloc: StreamAllocator> DotsPackedMatrix<Scalar, Alloc> {
         Matrix: ReadableTensor<Scalar, MAX_RANK> + ?Sized,
     {
         let mut packed = Self::empty_in(alloc);
-        packed.pack_into(matrix)?;
+        packed.assign(matrix)?;
         Ok(packed)
     }
 
@@ -3360,7 +3360,7 @@ impl<Scalar: Dots, Alloc: StreamAllocator> DotsPackedMatrix<Scalar, Alloc> {
     /// the allocation when the packed size fits `capacity` and reallocating through the stored
     /// allocator only when it must grow. A steady-state loop over same-shaped operands then
     /// allocates at most once. `b` must be 2D with contiguous rows.
-    pub fn pack_into<Matrix, const MAX_RANK: usize>(&mut self, matrix: &Matrix) -> Result<()>
+    pub fn assign<Matrix, const MAX_RANK: usize>(&mut self, matrix: &Matrix) -> Result<()>
     where
         Matrix: ReadableTensor<Scalar, MAX_RANK> + ?Sized,
     {
@@ -3407,7 +3407,7 @@ impl<Scalar: Dots, Alloc: StreamAllocator> DotsPackedMatrix<Scalar, Alloc> {
         Ok(())
     }
 
-    /// Pre-grow the buffer to hold a columns-by-depth B matrix, so a later `pack_into` that fits
+    /// Pre-grow the buffer to hold a columns-by-depth B matrix, so a later `assign` that fits
     /// stays allocation-free with a stable pointer — hoist this out of a repeated-pack loop.
     pub fn reserve(&mut self, columns: usize, depth: usize) -> Result<()> {
         self.buffer.reserve(Self::pack_size(columns, depth, self.allocator().stream().capabilities())?)
@@ -3416,11 +3416,11 @@ impl<Scalar: Dots, Alloc: StreamAllocator> DotsPackedMatrix<Scalar, Alloc> {
     /// Repack `b` into this matrix's buffer in parallel, splitting the columns across a ForkUnion
     /// thread pool. Column ranges partition `[0, columns)` contiguously, so every packed tile is
     /// written exactly once and the range covering column 0 writes the shared header. Like
-    /// [`pack_into`](Self::pack_into), packing overwrites, so growing the buffer discards its old
+    /// [`assign`](Self::assign), packing overwrites, so growing the buffer discards its old
     /// contents.
     #[cfg(feature = "parallel")]
     #[cfg_attr(docsrs, doc(cfg(feature = "parallel")))]
-    pub fn pack_parallel_into<Matrix, const MAX_RANK: usize>(
+    pub fn assign_parallel<Matrix, const MAX_RANK: usize>(
         &mut self,
         matrix: &Matrix,
         pool: &mut fu::ThreadPool,
@@ -3477,7 +3477,7 @@ impl<Scalar: Dots, Alloc: StreamAllocator> DotsPackedMatrix<Scalar, Alloc> {
     }
 
     /// Pack Bᵀ where B is __\[k,n\]__ row-major, the standard GEMM layout, using a custom
-    /// allocator, through [`Dots::dots_pack_transposed_in`].
+    /// allocator, through [`assign_transposed`](Self::assign_transposed).
     /// Result computes: C = A × B
     ///
     /// Returns `Err` if:
@@ -3488,22 +3488,32 @@ impl<Scalar: Dots, Alloc: StreamAllocator> DotsPackedMatrix<Scalar, Alloc> {
     where
         Matrix: ReadableTensor<Scalar, MAX_RANK> + ?Sized,
     {
-        Scalar::dots_pack_transposed_in(matrix, alloc)
+        let mut packed = Self::empty_in(alloc);
+        packed.assign_transposed(matrix)?;
+        Ok(packed)
+    }
+
+    /// Repack Bᵀ into this matrix's existing buffer, as
+    /// [`new_transposed_in`](Self::new_transposed_in) packs, reusing the allocation as
+    /// [`assign`](Self::assign) does.
+    pub fn assign_transposed<Matrix, const MAX_RANK: usize>(&mut self, matrix: &Matrix) -> Result<()>
+    where
+        Matrix: ReadableTensor<Scalar, MAX_RANK> + ?Sized,
+    {
+        Scalar::dots_pack_transposed_into(matrix, self)
     }
 
     /// Packs B from its transpose `matrix`, with contiguous rows, through `pack`, without a copy.
-    fn pack_transposed_in<Matrix, const MAX_RANK: usize>(
+    fn pack_transposed_rows<Matrix, const MAX_RANK: usize>(
+        &mut self,
         matrix: &Matrix,
-        alloc: Alloc,
         pack: PackKernel<Scalar>,
-    ) -> Result<Self>
+    ) -> Result<()>
     where
         Matrix: ReadableTensor<Scalar, MAX_RANK> + ?Sized,
     {
         let (depth, columns) = validate_matrix_input(matrix)?;
-        let mut packed = Self::empty_in(alloc);
-        packed.pack_rows(matrix, columns, depth, pack)?;
-        Ok(packed)
+        self.pack_rows(matrix, columns, depth, pack)
     }
 
     /// Returns a reference to the allocator.
@@ -3556,7 +3566,7 @@ impl<Scalar: Dots, Alloc: StreamAllocator> DotsPackedMatrix<Scalar, Alloc> {
         self.buffer.capacity()
     }
 
-    /// Reset to logically empty, keeping the allocation so the next `pack_into` reuses it.
+    /// Reset to logically empty, keeping the allocation so the next `assign` reuses it.
     pub fn clear(&mut self) {
         self.buffer.clear();
     }
@@ -3598,7 +3608,7 @@ impl<Scalar: Dots> DotsPackedMatrix<Scalar, Global> {
     }
 
     /// Pack `b` in parallel using the global allocator. The allocating twin of
-    /// [`pack_parallel_into`](Self::pack_parallel_into).
+    /// [`assign_parallel`](Self::assign_parallel).
     #[cfg(feature = "parallel")]
     #[cfg_attr(docsrs, doc(cfg(feature = "parallel")))]
     pub fn new_parallel<Matrix, const MAX_RANK: usize>(matrix: &Matrix, pool: &mut fu::ThreadPool) -> Result<Self>
@@ -3606,7 +3616,7 @@ impl<Scalar: Dots> DotsPackedMatrix<Scalar, Global> {
         Matrix: ReadableTensor<Scalar, MAX_RANK> + ?Sized,
     {
         let mut packed = Self::empty_in(Global);
-        packed.pack_parallel_into(matrix, pool)?;
+        packed.assign_parallel(matrix, pool)?;
         Ok(packed)
     }
 }
@@ -3675,7 +3685,7 @@ where
 impl<Scalar: Dots, Alloc: Allocator + Clone, const MAX_RANK: usize> Tensor<Scalar, Alloc, MAX_RANK> {
     /// Dot-product multiply: C = self × packed_rightᵀ
     ///
-    /// self must be 2D __\[m,k\]__ with contiguous rows. packed_right contains B __\[n,k\]__
+    /// self must be 2D __\[m,k\]__ with contiguous rows. b_packed contains B __\[n,k\]__
     /// packed. Returns C __\[m,n\]__ using the same allocator as self.
     ///
     /// Returns `Err` if:
@@ -3683,12 +3693,12 @@ impl<Scalar: Dots, Alloc: Allocator + Clone, const MAX_RANK: usize> Tensor<Scala
     /// - self has non-contiguous rows
     /// - inner dimensions don't match
     /// - output allocation fails
-    /// - the kernel refuses `packed_right`, like one of another shape
+    /// - the kernel refuses `b_packed`, like one of another shape
     pub fn dots_packed<PackedAlloc: StreamAllocator<Vendor = CPU>>(
         &self,
-        packed_right: &DotsPackedMatrix<Scalar, PackedAlloc>,
-    ) -> Result<Tensor<Scalar::Accumulator, Alloc, MAX_RANK>> {
-        DotsPackedOps::dots_packed(self, packed_right)
+        b_packed: &DotsPackedMatrix<Scalar, PackedAlloc>,
+    ) -> Result<Tensor<Scalar::DotsOutput, Alloc, MAX_RANK>> {
+        DotsPackedOps::dots_packed(self, b_packed)
     }
 }
 
@@ -3701,7 +3711,7 @@ impl<Scalar: Dots, Alloc: Allocator + Clone, const MAX_RANK: usize> Tensor<Scala
 pub trait DotsPackedOps<Scalar: Dots, const MAX_RANK: usize>: ReadableTensor<Scalar, MAX_RANK> {
     /// Dot-product multiply: C = self × packed_rightᵀ
     ///
-    /// self must be 2D __\[m,k\]__ with contiguous rows. packed_right contains B __\[n,k\]__
+    /// self must be 2D __\[m,k\]__ with contiguous rows. b_packed contains B __\[n,k\]__
     /// packed. Returns C __\[m,n\]__, allocated like `self`.
     ///
     /// Returns `Err` if:
@@ -3709,19 +3719,19 @@ pub trait DotsPackedOps<Scalar: Dots, const MAX_RANK: usize>: ReadableTensor<Sca
     /// - self has non-contiguous rows
     /// - inner dimensions don't match
     /// - output allocation fails
-    /// - the kernel refuses `packed_right`, like one of another shape
+    /// - the kernel refuses `b_packed`, like one of another shape
     fn dots_packed<PackedAlloc: StreamAllocator<Vendor = CPU>>(
         &self,
-        packed_right: &DotsPackedMatrix<Scalar, PackedAlloc>,
-    ) -> Result<Tensor<Scalar::Accumulator, Self::Alloc, MAX_RANK>>
+        b_packed: &DotsPackedMatrix<Scalar, PackedAlloc>,
+    ) -> Result<Tensor<Scalar::DotsOutput, Self::Alloc, MAX_RANK>>
     where
         Self::Alloc: Clone,
     {
         let (rows, _) = validate_matrix_input(self)?;
-        let columns = packed_right.shape()?.columns;
-        let mut output = Tensor::full_in(&[rows, columns], Scalar::Accumulator::default(), self.allocator().clone())?;
-        self.dots_packed_into(packed_right, &mut output)?;
-        Ok(output)
+        let columns = b_packed.shape()?.columns;
+        let mut c = Tensor::full_in(&[rows, columns], Scalar::DotsOutput::default(), self.allocator().clone())?;
+        self.dots_packed_into(b_packed, &mut c)?;
+        Ok(c)
     }
 
     /// Dot-product multiply into an existing output, avoiding allocation.
@@ -3731,26 +3741,26 @@ pub trait DotsPackedOps<Scalar: Dots, const MAX_RANK: usize>: ReadableTensor<Sca
     /// every output element without reading its previous value.
     fn dots_packed_into<PackedAlloc, OutputTensor, const OUTPUT_MAX_RANK: usize>(
         &self,
-        packed_right: &DotsPackedMatrix<Scalar, PackedAlloc>,
-        output: &mut OutputTensor,
+        b_packed: &DotsPackedMatrix<Scalar, PackedAlloc>,
+        c: &mut OutputTensor,
     ) -> Result<()>
     where
         PackedAlloc: StreamAllocator<Vendor = CPU>,
-        OutputTensor: WritableTensor<Scalar::Accumulator, OUTPUT_MAX_RANK>,
+        OutputTensor: WritableTensor<Scalar::DotsOutput, OUTPUT_MAX_RANK>,
     {
-        CPUStream::default().scope(|scope| self.dots_packed_into_on(packed_right, output, &mut [], scope))
+        CPUStream::default().scope(|scope| self.dots_packed_into_on(b_packed, c, &mut [], scope))
     }
 
     /// Queue [`dots_packed_into`](Self::dots_packed_into) on the scoped stream.
     ///
-    /// The query rows must have the pack's depth, and `results` must have one row per query and one
+    /// The query rows must have the pack's depth, and `c` must have one row per query and one
     /// column per packed vector. A pack from a device of other capabilities returns
     /// [`Status::MissingKernel`](crate::Status), as this one takes another layout.
     /// The CPU kernels refuse a pack of another shape, but a GPU launch never checks the sizes
     /// against the pack and relies on the caller to match it.
     ///
-    /// On a GPU the queries, `packed_right` and `results` must all lie in memory the device
-    /// reaches, such as blocks from a [`CUDAUnifiedAllocator`](crate::CUDAUnifiedAllocator).
+    /// On a GPU the queries, `b_packed` and `c` must all lie in memory the device reaches, such as
+    /// blocks from a [`CUDAUnifiedAllocator`](crate::CUDAUnifiedAllocator).
     /// Otherwise the runtime reports [`Status::DeviceMemoryMismatch`](crate::Status). The scope
     /// holds every borrow until queued work completes.
     ///
@@ -3765,30 +3775,30 @@ pub trait DotsPackedOps<Scalar: Dots, const MAX_RANK: usize>: ReadableTensor<Sca
         const RESULTS_MAX_RANK: usize,
     >(
         &'scope self,
-        packed_right: &'scope DotsPackedMatrix<Scalar, PackedAlloc>,
-        results: &'scope mut Results,
+        b_packed: &'scope DotsPackedMatrix<Scalar, PackedAlloc>,
+        c: &'scope mut Results,
         workspace: &'scope mut [u8],
         scope: &'scope Scope<'scope, '_, V>,
     ) -> Result<()>
     where
-        Results: WritableTensor<Scalar::Accumulator, RESULTS_MAX_RANK>,
+        Results: WritableTensor<Scalar::DotsOutput, RESULTS_MAX_RANK>,
     {
         let (row_count, depth) = validate_matrix_input(self)?;
-        let &[_, columns] = results.shape() else {
-            return Err(fail(Status::UnexpectedDimensions, "the results must have 2 dimensions"));
+        let &[_, columns] = c.shape() else {
+            return Err(fail(Status::UnexpectedDimensions, "the c must have 2 dimensions"));
         };
-        validate_matrix_output::<Scalar::Accumulator, _, RESULTS_MAX_RANK>(results, row_count, columns)?;
+        validate_matrix_output::<Scalar::DotsOutput, _, RESULTS_MAX_RANK>(c, row_count, columns)?;
         let stream = scope.stream();
         unsafe {
             Scalar::dots_packed(
                 self.as_ptr(),
-                packed_right.packed_for(stream.capabilities())?,
-                results.as_mut_ptr(),
+                b_packed.packed_for(stream.capabilities())?,
+                c.as_mut_ptr(),
                 row_count,
                 columns,
                 depth,
                 self.stride_bytes(0) as usize,
-                results.stride_bytes(0) as usize,
+                c.stride_bytes(0) as usize,
                 workspace.as_mut_ptr(),
                 workspace.len(),
                 stream.capabilities(),
@@ -3932,7 +3942,7 @@ impl<Scalar: DotsGradients, const MAX_RANK: usize, A: ReadableTensor<Scalar, MAX
 pub trait DotsPackedParallelOps<Scalar, const MAX_RANK: usize>: ReadableTensor<Scalar, MAX_RANK>
 where
     Scalar: Dots + Clone + Send + Sync,
-    Scalar::Accumulator: Send + Sync,
+    Scalar::DotsOutput: Send + Sync,
 {
     /// Parallel dot-product multiply into pre-allocated output.
     ///
@@ -3940,7 +3950,7 @@ where
     /// This is a non-allocating interface - you provide the output tensor.
     ///
     /// # Arguments
-    /// - `packed_right` - Pre-packed B matrix from `DotsPackedMatrix::new[_transposed]`
+    /// - `b_packed` - Pre-packed B matrix from `DotsPackedMatrix::new[_transposed]`
     /// - `c` - Pre-allocated output tensor of shape [m, n]
     /// - `pool` - Pre-constructed thread pool
     ///
@@ -3969,25 +3979,25 @@ where
     /// ```
     fn dots_packed_parallel_into<PackedAlloc, OutputTensor, const OUTPUT_MAX_RANK: usize>(
         &self,
-        packed_right: &DotsPackedMatrix<Scalar, PackedAlloc>,
-        output: &mut OutputTensor,
+        b_packed: &DotsPackedMatrix<Scalar, PackedAlloc>,
+        c: &mut OutputTensor,
         pool: &mut fu::ThreadPool,
     ) -> Result<()>
     where
         PackedAlloc: StreamAllocator<Vendor = CPU>,
-        OutputTensor: WritableTensor<Scalar::Accumulator, OUTPUT_MAX_RANK>,
+        OutputTensor: WritableTensor<Scalar::DotsOutput, OUTPUT_MAX_RANK>,
     {
         let (rows, depth) = validate_matrix_input(self)?;
-        let &[_, columns] = output.shape() else {
-            return Err(fail(Status::UnexpectedDimensions, "the output must have 2 dimensions"));
+        let &[_, columns] = c.shape() else {
+            return Err(fail(Status::UnexpectedDimensions, "the c must have 2 dimensions"));
         };
-        validate_matrix_output::<Scalar::Accumulator, _, OUTPUT_MAX_RANK>(output, rows, columns)?;
+        validate_matrix_output::<Scalar::DotsOutput, _, OUTPUT_MAX_RANK>(c, rows, columns)?;
 
         let queries_ptr = fu::SyncConstPtr::new(self.as_ptr());
-        let output_ptr = fu::SyncMutPtr::new(output.as_mut_ptr());
-        let packed_ptr = fu::SyncConstPtr::new(packed_right.packed_for(Capabilities::CPUS)?);
+        let output_ptr = fu::SyncMutPtr::new(c.as_mut_ptr());
+        let packed_ptr = fu::SyncConstPtr::new(b_packed.packed_for(Capabilities::CPUS)?);
         let query_stride = self.stride_bytes(0) as usize;
-        let output_stride = output.stride_bytes(0) as usize;
+        let output_stride = c.stride_bytes(0) as usize;
 
         // Get actual thread count from pool
         let num_threads = pool.threads_count().max(1);
@@ -4013,7 +4023,7 @@ where
             unsafe {
                 // Byte arithmetic so sub-byte types such as u1x8 stride correctly.
                 let a_row = (queries_ptr.as_ptr() as *const u8).add(row_start * query_stride) as *const Scalar;
-                let c_row = (output_ptr.as_ptr() as *mut u8).add(row_start * output_stride) as *mut Scalar::Accumulator;
+                let c_row = (output_ptr.as_ptr() as *mut u8).add(row_start * output_stride) as *mut Scalar::DotsOutput;
                 failure.record(Scalar::dots_packed(
                     a_row,
                     packed_ptr.as_ptr(),
@@ -4039,16 +4049,16 @@ where
     /// Prefer `dots_packed_parallel_into` for performance-critical code.
     fn dots_packed_parallel<PackedAlloc: StreamAllocator<Vendor = CPU>>(
         &self,
-        packed_right: &DotsPackedMatrix<Scalar, PackedAlloc>,
+        b_packed: &DotsPackedMatrix<Scalar, PackedAlloc>,
         pool: &mut fu::ThreadPool,
-    ) -> Result<Tensor<Scalar::Accumulator, Self::Alloc, MAX_RANK>>
+    ) -> Result<Tensor<Scalar::DotsOutput, Self::Alloc, MAX_RANK>>
     where
         Self::Alloc: Clone,
     {
         let (rows, _) = validate_matrix_input(self)?;
-        let columns = packed_right.shape()?.columns;
-        let mut output = Tensor::full_in(&[rows, columns], Scalar::Accumulator::default(), self.allocator().clone())?;
-        self.dots_packed_parallel_into(packed_right, &mut output, pool)?;
+        let columns = b_packed.shape()?.columns;
+        let mut output = Tensor::full_in(&[rows, columns], Scalar::DotsOutput::default(), self.allocator().clone())?;
+        self.dots_packed_parallel_into(b_packed, &mut output, pool)?;
         Ok(output)
     }
 }
@@ -4058,7 +4068,7 @@ where
 impl<Scalar, const MAX_RANK: usize, A> DotsPackedParallelOps<Scalar, MAX_RANK> for A
 where
     Scalar: Dots + Clone + Send + Sync,
-    Scalar::Accumulator: Send + Sync,
+    Scalar::DotsOutput: Send + Sync,
     A: ReadableTensor<Scalar, MAX_RANK>,
 {
 }
@@ -4109,7 +4119,7 @@ pub(crate) fn compute_thread_rows(thread_index: usize, num_threads: usize, n: us
 impl<Scalar: Dots + Clone + Send + Sync, Alloc: Allocator + Clone, const MAX_RANK: usize>
     Tensor<Scalar, Alloc, MAX_RANK>
 where
-    Scalar::Accumulator: Send + Sync,
+    Scalar::DotsOutput: Send + Sync,
 {
     /// Parallel computation of symmetric Gram matrix C = A × Aᵀ.
     ///
@@ -4133,10 +4143,10 @@ where
     pub fn dots_symmetric_parallel(
         &self,
         pool: &mut fu::ThreadPool,
-    ) -> Result<Tensor<Scalar::Accumulator, Alloc, MAX_RANK>> {
+    ) -> Result<Tensor<Scalar::DotsOutput, Alloc, MAX_RANK>> {
         let (vector_count, _) = validate_matrix_input(self)?;
         let mut result =
-            Tensor::full_in(&[vector_count, vector_count], Scalar::Accumulator::default(), self.allocator().clone())?;
+            Tensor::full_in(&[vector_count, vector_count], Scalar::DotsOutput::default(), self.allocator().clone())?;
         self.dots_symmetric_parallel_into(&mut result, pool)?;
         Ok(result)
     }
@@ -4146,20 +4156,20 @@ where
     /// Only the upper triangle of `c` is written.
     pub fn dots_symmetric_parallel_into<OutputTensor, const OUTPUT_MAX_RANK: usize>(
         &self,
-        output: &mut OutputTensor,
+        result: &mut OutputTensor,
         pool: &mut fu::ThreadPool,
     ) -> Result<()>
     where
-        OutputTensor: WritableTensor<Scalar::Accumulator, OUTPUT_MAX_RANK>,
+        OutputTensor: WritableTensor<Scalar::DotsOutput, OUTPUT_MAX_RANK>,
     {
         let (vector_count, depth) = validate_matrix_input(self)?;
-        validate_matrix_output::<Scalar::Accumulator, _, OUTPUT_MAX_RANK>(output, vector_count, vector_count)?;
+        validate_matrix_output::<Scalar::DotsOutput, _, OUTPUT_MAX_RANK>(result, vector_count, vector_count)?;
 
         let num_threads = pool.threads_count().max(1);
         let vectors_ptr = fu::SyncConstPtr::new(self.as_ptr());
-        let result_ptr = fu::SyncMutPtr::new(output.as_mut_ptr());
+        let result_ptr = fu::SyncMutPtr::new(result.as_mut_ptr());
         let stride = self.stride_bytes(0) as usize;
-        let result_stride = output.stride_bytes(0) as usize;
+        let result_stride = result.stride_bytes(0) as usize;
 
         let failure = WorkerStatus::default();
         let failure = &failure;
@@ -4195,7 +4205,7 @@ where
 // region: TensorView
 impl<'queries, Scalar: Dots, const MAX_RANK: usize, Alloc: Allocator> TensorView<'queries, Scalar, MAX_RANK, Alloc>
 where
-    Scalar::Accumulator: 'static,
+    Scalar::DotsOutput: 'static,
 {
     /// Computes the symmetric dot-product matrix C = A × Aᵀ.
     ///
@@ -4213,13 +4223,13 @@ where
     /// let gram = vectors.view().dots_symmetric()?;
     /// assert_eq!(gram.shape(), &[100, 100]);
     /// ```
-    pub fn dots_symmetric(&self) -> Result<Tensor<Scalar::Accumulator, Alloc, MAX_RANK>>
+    pub fn dots_symmetric(&self) -> Result<Tensor<Scalar::DotsOutput, Alloc, MAX_RANK>>
     where
         Alloc: Clone,
     {
         let (vector_count, _) = validate_matrix_input(self)?;
         let mut result =
-            Tensor::full_in(&[vector_count, vector_count], Scalar::Accumulator::default(), self.allocator().clone())?;
+            Tensor::full_in(&[vector_count, vector_count], Scalar::DotsOutput::default(), self.allocator().clone())?;
         self.dots_symmetric_into(&mut result)?;
         Ok(result)
     }
@@ -4230,12 +4240,12 @@ where
     /// may be a `&mut Tensor<...>` or `&mut TensorSpan<...>`.
     pub fn dots_symmetric_into<OutputTensor, const OUTPUT_MAX_RANK: usize>(
         &self,
-        output: &mut OutputTensor,
+        result: &mut OutputTensor,
     ) -> Result<()>
     where
-        OutputTensor: WritableTensor<Scalar::Accumulator, OUTPUT_MAX_RANK>,
+        OutputTensor: WritableTensor<Scalar::DotsOutput, OUTPUT_MAX_RANK>,
     {
-        CPUStream::default().scope(|scope| self.dots_symmetric_into_on(output, &mut [], scope))
+        CPUStream::default().scope(|scope| self.dots_symmetric_into_on(result, &mut [], scope))
     }
 }
 
@@ -4253,12 +4263,12 @@ where
 /// Prefer this extension trait when you have a generic `ReadableTensor`; use the inherent
 /// [`TensorView::dots_symmetric`] form instead when you already hold a view and want to skip
 /// the extra trait import.
-pub trait SymmetricDotsOps<Scalar: Dots, const MAX_RANK: usize>: ReadableTensor<Scalar, MAX_RANK>
+pub trait DotsSymmetricOps<Scalar: Dots, const MAX_RANK: usize>: ReadableTensor<Scalar, MAX_RANK>
 where
-    Scalar::Accumulator: 'static,
+    Scalar::DotsOutput: 'static,
 {
     /// Computes the upper triangle of the symmetric dot-product matrix of the rows with themselves.
-    fn dots_symmetric(&self) -> Result<Tensor<Scalar::Accumulator, Self::Alloc, MAX_RANK>>
+    fn dots_symmetric(&self) -> Result<Tensor<Scalar::DotsOutput, Self::Alloc, MAX_RANK>>
     where
         Self::Alloc: Clone,
     {
@@ -4267,11 +4277,11 @@ where
 
     /// Writes the symmetric dot-product matrix into pre-allocated output, touching only the upper
     /// triangle of it.
-    fn dots_symmetric_into<Out, const OUTPUT_MAX_RANK: usize>(&self, output: &mut Out) -> Result<()>
+    fn dots_symmetric_into<Out, const OUTPUT_MAX_RANK: usize>(&self, result: &mut Out) -> Result<()>
     where
-        Out: WritableTensor<Scalar::Accumulator, OUTPUT_MAX_RANK>,
+        Out: WritableTensor<Scalar::DotsOutput, OUTPUT_MAX_RANK>,
     {
-        self.view().dots_symmetric_into(output)
+        self.view().dots_symmetric_into(result)
     }
 
     /// [`dots_symmetric_into`](Self::dots_symmetric_into) queued on the stream of `scope`, its
@@ -4280,15 +4290,15 @@ where
     /// Its `workspace` is one [`Dots::dots_symmetric_workspace`] accepts for every row.
     fn dots_symmetric_into_on<'scope, Out, const OUTPUT_MAX_RANK: usize>(
         &'scope self,
-        output: &'scope mut Out,
+        result: &'scope mut Out,
         workspace: &'scope mut [u8],
         scope: &'scope Scope<'scope, '_, impl Vendor>,
     ) -> Result<()>
     where
-        Out: WritableTensor<Scalar::Accumulator, OUTPUT_MAX_RANK>,
+        Out: WritableTensor<Scalar::DotsOutput, OUTPUT_MAX_RANK>,
     {
         let (vector_count, depth) = validate_matrix_input(self)?;
-        validate_matrix_output::<Scalar::Accumulator, _, OUTPUT_MAX_RANK>(output, vector_count, vector_count)?;
+        validate_matrix_output::<Scalar::DotsOutput, _, OUTPUT_MAX_RANK>(result, vector_count, vector_count)?;
         let stream = scope.stream();
         unsafe {
             Scalar::dots_symmetric(
@@ -4296,8 +4306,8 @@ where
                 vector_count,
                 depth,
                 self.stride_bytes(0) as usize,
-                output.as_mut_ptr(),
-                output.stride_bytes(0) as usize,
+                result.as_mut_ptr(),
+                result.stride_bytes(0) as usize,
                 0,
                 vector_count,
                 workspace.as_mut_ptr(),
@@ -4309,8 +4319,8 @@ where
     }
 }
 
-impl<Scalar: Dots, const R: usize, OutputTensor: ReadableTensor<Scalar, R>> SymmetricDotsOps<Scalar, R> for OutputTensor where
-    Scalar::Accumulator: 'static
+impl<Scalar: Dots, const R: usize, OutputTensor: ReadableTensor<Scalar, R>> DotsSymmetricOps<Scalar, R> for OutputTensor where
+    Scalar::DotsOutput: 'static
 {
 }
 
@@ -4329,7 +4339,7 @@ mod tests {
 
     fn check_dots_packed<Scalar: TestableType + Dots>()
     where
-        Scalar::Accumulator: TestableType,
+        Scalar::DotsOutput: TestableType,
     {
         init_thread();
         for &(rows, columns, depth) in DIMS {
@@ -4350,7 +4360,7 @@ mod tests {
             }
             // _into(&mut Tensor) and _into(&mut span) land within the output type's tolerance.
             let mut into_tensor =
-                Tensor::<Scalar::Accumulator>::full(&[rows, columns], Scalar::Accumulator::default()).unwrap();
+                Tensor::<Scalar::DotsOutput>::full(&[rows, columns], Scalar::DotsOutput::default()).unwrap();
             a.dots_packed_into(&b_packed, &mut into_tensor).unwrap();
             assert_slices_close(
                 into_tensor.as_slice(),
@@ -4358,7 +4368,7 @@ mod tests {
                 &format!("_into(Tensor) @ ({rows},{columns},{depth})"),
             );
             let mut into_span_buf =
-                Tensor::<Scalar::Accumulator>::full(&[rows, columns], Scalar::Accumulator::default()).unwrap();
+                Tensor::<Scalar::DotsOutput>::full(&[rows, columns], Scalar::DotsOutput::default()).unwrap();
             a.dots_packed_into(&b_packed, &mut into_span_buf.span()).unwrap();
             assert_slices_close(
                 into_span_buf.as_slice(),
@@ -4370,7 +4380,7 @@ mod tests {
 
     fn check_dots_packed_transposed<Scalar: TestableType + Dots>()
     where
-        Scalar::Accumulator: NumberLike,
+        Scalar::DotsOutput: NumberLike,
     {
         init_thread();
         for &(rows, columns, depth) in DIMS {
@@ -4396,7 +4406,7 @@ mod tests {
     #[cfg_attr(docsrs, doc(cfg(feature = "parallel")))]
     fn check_dots_packed_parallel<Scalar: TestableType + Dots + Send + Sync>()
     where
-        Scalar::Accumulator: TestableType + Send + Sync,
+        Scalar::DotsOutput: TestableType + Send + Sync,
     {
         init_thread();
         let topology = fu::Topology::new().unwrap();
@@ -4419,7 +4429,7 @@ mod tests {
     #[cfg_attr(docsrs, doc(cfg(feature = "parallel")))]
     fn check_dots_symmetric_parallel<Scalar: TestableType + Dots + Send + Sync>()
     where
-        Scalar::Accumulator: TestableType + Send + Sync + 'static,
+        Scalar::DotsOutput: TestableType + Send + Sync + 'static,
     {
         init_thread();
         let topology = fu::Topology::new().unwrap();
@@ -4433,8 +4443,7 @@ mod tests {
             let parallel = vectors.dots_symmetric_parallel(&mut pool).unwrap();
             assert_upper_triangle_close(parallel.as_slice(), serial.as_slice(), num_vectors, "dots_symmetric_parallel");
             let mut into_span =
-                Tensor::<Scalar::Accumulator>::full(&[num_vectors, num_vectors], Scalar::Accumulator::default())
-                    .unwrap();
+                Tensor::<Scalar::DotsOutput>::full(&[num_vectors, num_vectors], Scalar::DotsOutput::default()).unwrap();
             vectors.dots_symmetric_parallel_into(&mut into_span.span(), &mut pool).unwrap();
             assert_upper_triangle_close(
                 into_span.as_slice(),
@@ -4447,13 +4456,13 @@ mod tests {
 
     fn check_dots_symmetric<Scalar: TestableType + Dots>()
     where
-        Scalar::Accumulator: TestableType + 'static,
+        Scalar::DotsOutput: TestableType + 'static,
     {
         init_thread();
         for &(num_vectors, _num_targets, depth) in DIMS {
             let depth = align_depth::<Scalar>(depth);
             let vectors = Tensor::<Scalar>::full(&[num_vectors, depth], Scalar::one()).unwrap();
-            let mut gram_matrix = Tensor::<Scalar::Accumulator>::zeros(&[num_vectors, num_vectors]).unwrap();
+            let mut gram_matrix = Tensor::<Scalar::DotsOutput>::zeros(&[num_vectors, num_vectors]).unwrap();
             let stream = CPUStream::default();
             stream.scope(|scope| vectors.dots_symmetric_into_on(&mut gram_matrix, &mut [], scope)).unwrap();
             assert_eq!(gram_matrix.shape(), &[num_vectors, num_vectors], "shape @ ({num_vectors},{depth})");
@@ -4472,8 +4481,7 @@ mod tests {
             }
             // Verify _into on both &mut Tensor and &mut span via the extension trait.
             let mut into_tensor =
-                Tensor::<Scalar::Accumulator>::full(&[num_vectors, num_vectors], Scalar::Accumulator::default())
-                    .unwrap();
+                Tensor::<Scalar::DotsOutput>::full(&[num_vectors, num_vectors], Scalar::DotsOutput::default()).unwrap();
             vectors.dots_symmetric_into(&mut into_tensor).unwrap();
             assert_upper_triangle_close(
                 into_tensor.as_slice(),
@@ -4482,8 +4490,7 @@ mod tests {
                 "dots_symmetric_into(Tensor)",
             );
             let mut into_span_buf =
-                Tensor::<Scalar::Accumulator>::full(&[num_vectors, num_vectors], Scalar::Accumulator::default())
-                    .unwrap();
+                Tensor::<Scalar::DotsOutput>::full(&[num_vectors, num_vectors], Scalar::DotsOutput::default()).unwrap();
             vectors.view().dots_symmetric_into(&mut into_span_buf.span()).unwrap();
             assert_upper_triangle_close(
                 into_span_buf.as_slice(),
@@ -4609,8 +4616,12 @@ mod tests {
         }
         let packed_t = DotsPackedMatrix::new_transposed(&bt.view()).unwrap();
         close(&a.view().dots_packed(&packed_t).unwrap(), &expected_t, "transposed view");
-        let copied_t = DotsPackedMatrix::new(&bt.view().transpose().unwrap().to_owned().unwrap()).unwrap();
+        let mut copied_t = DotsPackedMatrix::new(&bt.view().transpose().unwrap().to_owned().unwrap()).unwrap();
         assert_eq!(packed_t.as_bytes(), copied_t.as_bytes(), "a transposed pack differs from a pack of the copy");
+        let copied_ptr = copied_t.as_ptr();
+        copied_t.assign_transposed(&bt.view()).unwrap();
+        assert_eq!(copied_t.as_ptr(), copied_ptr, "a refill of the same shape moved the pack");
+        assert_eq!(copied_t.as_bytes(), packed_t.as_bytes(), "a transposed refill differs from a transposed pack");
     }
 
     #[test]
@@ -4706,7 +4717,7 @@ mod tests {
     }
 
     #[test]
-    fn reserve_then_pack_into_is_allocation_free() {
+    fn reserve_then_assign_is_allocation_free() {
         init_thread();
         let (max_width, depth) = (48usize, 16usize);
         let mut packed = DotsPackedMatrix::<f32>::empty_in(Global);
@@ -4718,7 +4729,7 @@ mod tests {
         for columns in [4usize, 17, 48] {
             let b_data: Vec<f32> = (0..columns * depth).map(|i| i as f32 * 0.1).collect();
             let b = Tensor::<f32>::from_slice(&b_data, &[columns, depth]).unwrap();
-            packed.pack_into(&b).unwrap();
+            packed.assign(&b).unwrap();
             assert_eq!(packed.shape().unwrap(), DotsPackedShape { columns, depth });
             assert_eq!(packed.capacity(), reserved_capacity, "reserved capacity must not change");
             assert_eq!(packed.as_ptr(), reserved_ptr, "reserved pointer must stay stable");
@@ -4731,7 +4742,7 @@ mod tests {
     fn dots_verbs_on_a_stream_match() {
         fn check<Scalar: TestableType + Dots, V: GPU>(unified: UnifiedAllocator<'_, V>, depth: usize)
         where
-            Scalar::Accumulator: TestableType + 'static,
+            Scalar::DotsOutput: TestableType + 'static,
         {
             let stream = unified.stream();
             let on_device = DeviceAllocator::new(stream).unwrap();
@@ -4742,13 +4753,13 @@ mod tests {
                 Tensor::<Scalar, _>::from_slice_in(&values[..columns * depth], &[columns, depth], unified).unwrap();
             let mut packed = DotsPackedMatrix::new_in(&database, unified).unwrap();
             let first = packed.as_ptr();
-            packed.pack_into(&database).unwrap();
+            packed.assign(&database).unwrap();
             assert_eq!(packed.as_ptr(), first, "a same-shape repack keeps its buffer");
             let size = DotsPackedMatrix::<Scalar>::pack_size(columns, depth, stream.capabilities()).unwrap();
             assert_eq!(size, packed.as_bytes().len(), "pack_size sizes the stream's layout");
             let plain = DotsPackedMatrix::new(&database).unwrap();
             let zeros = |width: usize| {
-                Tensor::<Scalar::Accumulator, _>::full_in(&[rows, width], Scalar::Accumulator::default(), unified)
+                Tensor::<Scalar::DotsOutput, _>::full_in(&[rows, width], Scalar::DotsOutput::default(), unified)
                     .unwrap()
             };
             let packed_bytes =
@@ -4765,7 +4776,7 @@ mod tests {
                 "dots_packed_into_on",
             );
             let mut placed = unsafe { DotsPackedMatrix::from_packed_bytes_in(packed.as_bytes(), on_device) }.unwrap();
-            placed.pack_into(&database).unwrap();
+            placed.assign(&database).unwrap();
             placed.reserve(rows, depth).unwrap();
             let placed = placed.clone().unwrap();
             assert_eq!(placed.shape().unwrap(), DotsPackedShape { columns, depth });

@@ -108,8 +108,8 @@
  *    user being MLX, but not on an Intel-Mac dGPU.
  *
  *  Accepted as a GPU tensor, which keeps its device type and ordinal: @c kDLCUDA and @c kDLROCM
- *  device memory. Only the GPU paths of @c dots_pack, the dots, angulars and euclideans packed and
- *  symmetric functions, and @c attention_pack, @c attention_packed and
+ *  device memory. Only the GPU paths of @c DotsPackedMatrix, the dots, angulars and euclideans
+ *  packed and symmetric functions, and @c AttentionPackedMatrix, @c attention_packed and
  *  @c attention_packed_gradients take it, dispatching with that device's capabilities, and the
  *  shape functions take it for their outputs; everything that reads elements on the host raises
  *  @c BufferError. The import does not synchronize streams: the caller orders the producer's work
@@ -555,7 +555,7 @@ char const doc_from_dlpack[] =                                                  
     "  - kDLOneAPI     — Intel oneAPI USM (host / shared variants only).\n"                               //
     "  - kDLMetal      — Apple Silicon unified memory, as used by MLX.\n\n"                               //
     "Accepts kDLCUDA and kDLROCM device memory as a GPU tensor, which keeps its device. Only the\n"       //
-    "GPU paths of the dots, attention, elementwise, astype and shape functions take it; element\n"        //
+    "GPU paths of the dots, attention, elementwise, cast and shape functions take it; element\n"          //
     "access, NumPy conversion and every CPU kernel raise BufferError. No stream is synchronized:\n"       //
     "order the producer's work before the stream= passed to those functions.\n"                           //
     "Other device memory, such as kDLOpenCL, kDLVulkan, kDLWebGPU, kDLHexagon, kDLMAIA and kDLTrn,\n"     //

@@ -1069,7 +1069,7 @@ NUMKONG_API nk_status_t nk_each_scale_f64c_best(nk_f64c_t const *a, nk_size_t n,
     return kernel ? kernel(a, n, alpha, beta, result, stream) : nk_kernel_miss_(lists);
 }
 
-static nk_capability_kernels_t const *nk_each_sum_f64_capabilities(void) {
+static nk_capability_kernels_t const *nk_each_add_f64_capabilities(void) {
     enum {
         kept_k = NUMKONG_FAMILY_EACH && NUMKONG_DTYPE_F64,
         best_k = !kept_k                  ? nk_cap_end_index_k
@@ -1082,30 +1082,30 @@ static nk_capability_kernels_t const *nk_each_sum_f64_capabilities(void) {
     };
     static nk_kernel_punned_t const cpu[] = {
         NUMKONG_NULL,
-        best_k > nk_cap_serial_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_f64_serial,
+        best_k > nk_cap_serial_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_f64_serial,
 #if NUMKONG_TARGET_NEON
-        best_k > nk_cap_neon_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_f64_neon,
+        best_k > nk_cap_neon_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_f64_neon,
 #endif
 #if NUMKONG_TARGET_HASWELL
-        best_k > nk_cap_haswell_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_f64_haswell,
+        best_k > nk_cap_haswell_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_f64_haswell,
 #endif
 #if NUMKONG_TARGET_SKYLAKE
-        best_k > nk_cap_skylake_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_f64_skylake,
+        best_k > nk_cap_skylake_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_f64_skylake,
 #endif
 #if NUMKONG_TARGET_RVV
-        best_k > nk_cap_rvv_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_f64_rvv,
+        best_k > nk_cap_rvv_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_f64_rvv,
 #endif
     };
     static nk_kernel_punned_t const cuda[] = {
         NUMKONG_NULL,
 #if NUMKONG_TARGET_CUDA
-        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_f64_cuda,
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_f64_cuda,
 #endif
     };
     static nk_kernel_punned_t const rocm[] = {
         NUMKONG_NULL,
 #if NUMKONG_TARGET_ROCM
-        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_f64_rocm,
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_f64_rocm,
 #endif
     };
     static nk_capability_kernels_t const lists[nk_capability_groups_k] = {
@@ -1119,14 +1119,14 @@ static nk_capability_kernels_t const *nk_each_sum_f64_capabilities(void) {
     return kept_k ? lists : nk_left_out_kernels_;
 }
 
-NUMKONG_API nk_status_t nk_each_sum_f64_best(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n, nk_f64_t *result,
+NUMKONG_API nk_status_t nk_each_add_f64_best(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n, nk_f64_t *result,
                                              nk_capability_t capabilities, nk_stream_t stream) {
-    nk_capability_kernels_t const *lists = nk_each_sum_f64_capabilities();
-    nk_each_sum_punned_t const kernel = (nk_each_sum_punned_t)nk_kernel_pick_(capabilities, lists);
+    nk_capability_kernels_t const *lists = nk_each_add_f64_capabilities();
+    nk_each_add_punned_t const kernel = (nk_each_add_punned_t)nk_kernel_pick_(capabilities, lists);
     return kernel ? kernel(a, b, n, result, stream) : nk_kernel_miss_(lists);
 }
 
-static nk_capability_kernels_t const *nk_each_sum_f32_capabilities(void) {
+static nk_capability_kernels_t const *nk_each_add_f32_capabilities(void) {
     enum {
         kept_k = NUMKONG_FAMILY_EACH && NUMKONG_DTYPE_F32,
         best_k = !kept_k                  ? nk_cap_end_index_k
@@ -1140,39 +1140,39 @@ static nk_capability_kernels_t const *nk_each_sum_f32_capabilities(void) {
     };
     static nk_kernel_punned_t const cpu[] = {
         NUMKONG_NULL,
-        best_k > nk_cap_serial_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_f32_serial,
+        best_k > nk_cap_serial_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_f32_serial,
 #if NUMKONG_TARGET_NEON
-        best_k > nk_cap_neon_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_f32_neon,
+        best_k > nk_cap_neon_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_f32_neon,
 #endif
 #if NUMKONG_TARGET_HASWELL
-        best_k > nk_cap_haswell_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_f32_haswell,
+        best_k > nk_cap_haswell_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_f32_haswell,
 #endif
 #if NUMKONG_TARGET_SKYLAKE
-        best_k > nk_cap_skylake_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_f32_skylake,
+        best_k > nk_cap_skylake_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_f32_skylake,
 #endif
 #if NUMKONG_TARGET_RVV
-        best_k > nk_cap_rvv_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_f32_rvv,
+        best_k > nk_cap_rvv_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_f32_rvv,
 #endif
 #if NUMKONG_TARGET_V128
-        best_k > nk_cap_v128_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_f32_v128,
+        best_k > nk_cap_v128_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_f32_v128,
 #endif
     };
     static nk_kernel_punned_t const cuda[] = {
         NUMKONG_NULL,
 #if NUMKONG_TARGET_CUDA
-        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_f32_cuda,
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_f32_cuda,
 #endif
     };
     static nk_kernel_punned_t const rocm[] = {
         NUMKONG_NULL,
 #if NUMKONG_TARGET_ROCM
-        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_f32_rocm,
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_f32_rocm,
 #endif
     };
     static nk_kernel_punned_t const metal[] = {
         NUMKONG_NULL,
 #if NUMKONG_TARGET_METAL
-        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_f32_metal,
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_f32_metal,
 #endif
     };
     static nk_capability_kernels_t const lists[nk_capability_groups_k] = {
@@ -1187,14 +1187,14 @@ static nk_capability_kernels_t const *nk_each_sum_f32_capabilities(void) {
     return kept_k ? lists : nk_left_out_kernels_;
 }
 
-NUMKONG_API nk_status_t nk_each_sum_f32_best(nk_f32_t const *a, nk_f32_t const *b, nk_size_t n, nk_f32_t *result,
+NUMKONG_API nk_status_t nk_each_add_f32_best(nk_f32_t const *a, nk_f32_t const *b, nk_size_t n, nk_f32_t *result,
                                              nk_capability_t capabilities, nk_stream_t stream) {
-    nk_capability_kernels_t const *lists = nk_each_sum_f32_capabilities();
-    nk_each_sum_punned_t const kernel = (nk_each_sum_punned_t)nk_kernel_pick_(capabilities, lists);
+    nk_capability_kernels_t const *lists = nk_each_add_f32_capabilities();
+    nk_each_add_punned_t const kernel = (nk_each_add_punned_t)nk_kernel_pick_(capabilities, lists);
     return kernel ? kernel(a, b, n, result, stream) : nk_kernel_miss_(lists);
 }
 
-static nk_capability_kernels_t const *nk_each_sum_f16_capabilities(void) {
+static nk_capability_kernels_t const *nk_each_add_f16_capabilities(void) {
     enum {
         kept_k = NUMKONG_FAMILY_EACH && NUMKONG_DTYPE_F16,
         best_k = !kept_k                      ? nk_cap_end_index_k
@@ -1208,39 +1208,39 @@ static nk_capability_kernels_t const *nk_each_sum_f16_capabilities(void) {
     };
     static nk_kernel_punned_t const cpu[] = {
         NUMKONG_NULL,
-        best_k > nk_cap_serial_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_f16_serial,
+        best_k > nk_cap_serial_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_f16_serial,
 #if NUMKONG_TARGET_NEONHALF
-        best_k > nk_cap_neonhalf_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_f16_neonhalf,
+        best_k > nk_cap_neonhalf_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_f16_neonhalf,
 #endif
 #if NUMKONG_TARGET_HASWELL
-        best_k > nk_cap_haswell_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_f16_haswell,
+        best_k > nk_cap_haswell_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_f16_haswell,
 #endif
 #if NUMKONG_TARGET_SAPPHIRE
-        best_k > nk_cap_sapphire_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_f16_sapphire,
+        best_k > nk_cap_sapphire_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_f16_sapphire,
 #endif
 #if NUMKONG_TARGET_RVV
-        best_k > nk_cap_rvv_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_f16_rvv,
+        best_k > nk_cap_rvv_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_f16_rvv,
 #endif
 #if NUMKONG_TARGET_V128RELAXED
-        best_k > nk_cap_v128relaxed_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_f16_v128relaxed,
+        best_k > nk_cap_v128relaxed_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_f16_v128relaxed,
 #endif
     };
     static nk_kernel_punned_t const cuda[] = {
         NUMKONG_NULL,
 #if NUMKONG_TARGET_CUDA
-        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_f16_cuda,
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_f16_cuda,
 #endif
     };
     static nk_kernel_punned_t const rocm[] = {
         NUMKONG_NULL,
 #if NUMKONG_TARGET_ROCM
-        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_f16_rocm,
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_f16_rocm,
 #endif
     };
     static nk_kernel_punned_t const metal[] = {
         NUMKONG_NULL,
 #if NUMKONG_TARGET_METAL
-        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_f16_metal,
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_f16_metal,
 #endif
     };
     static nk_capability_kernels_t const lists[nk_capability_groups_k] = {
@@ -1255,14 +1255,14 @@ static nk_capability_kernels_t const *nk_each_sum_f16_capabilities(void) {
     return kept_k ? lists : nk_left_out_kernels_;
 }
 
-NUMKONG_API nk_status_t nk_each_sum_f16_best(nk_f16_t const *a, nk_f16_t const *b, nk_size_t n, nk_f16_t *result,
+NUMKONG_API nk_status_t nk_each_add_f16_best(nk_f16_t const *a, nk_f16_t const *b, nk_size_t n, nk_f16_t *result,
                                              nk_capability_t capabilities, nk_stream_t stream) {
-    nk_capability_kernels_t const *lists = nk_each_sum_f16_capabilities();
-    nk_each_sum_punned_t const kernel = (nk_each_sum_punned_t)nk_kernel_pick_(capabilities, lists);
+    nk_capability_kernels_t const *lists = nk_each_add_f16_capabilities();
+    nk_each_add_punned_t const kernel = (nk_each_add_punned_t)nk_kernel_pick_(capabilities, lists);
     return kernel ? kernel(a, b, n, result, stream) : nk_kernel_miss_(lists);
 }
 
-static nk_capability_kernels_t const *nk_each_sum_bf16_capabilities(void) {
+static nk_capability_kernels_t const *nk_each_add_bf16_capabilities(void) {
     enum {
         kept_k = NUMKONG_FAMILY_EACH && NUMKONG_DTYPE_BF16,
         best_k = !kept_k                    ? nk_cap_end_index_k
@@ -1276,21 +1276,21 @@ static nk_capability_kernels_t const *nk_each_sum_bf16_capabilities(void) {
     };
     static nk_kernel_punned_t const cpu[] = {
         NUMKONG_NULL,
-        best_k > nk_cap_serial_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_bf16_serial,
+        best_k > nk_cap_serial_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_bf16_serial,
 #if NUMKONG_TARGET_NEONBFDOT
-        best_k > nk_cap_neonbfdot_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_bf16_neonbfdot,
+        best_k > nk_cap_neonbfdot_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_bf16_neonbfdot,
 #endif
 #if NUMKONG_TARGET_HASWELL
-        best_k > nk_cap_haswell_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_bf16_haswell,
+        best_k > nk_cap_haswell_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_bf16_haswell,
 #endif
 #if NUMKONG_TARGET_SKYLAKE
-        best_k > nk_cap_skylake_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_bf16_skylake,
+        best_k > nk_cap_skylake_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_bf16_skylake,
 #endif
 #if NUMKONG_TARGET_RVV
-        best_k > nk_cap_rvv_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_bf16_rvv,
+        best_k > nk_cap_rvv_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_bf16_rvv,
 #endif
 #if NUMKONG_TARGET_V128
-        best_k > nk_cap_v128_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_bf16_v128,
+        best_k > nk_cap_v128_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_bf16_v128,
 #endif
     };
     enum {
@@ -1303,22 +1303,22 @@ static nk_capability_kernels_t const *nk_each_sum_bf16_capabilities(void) {
     static nk_kernel_punned_t const cuda[] = {
         NUMKONG_NULL,
 #if NUMKONG_TARGET_CUDA
-        cuda_best_k > nk_cap_cuda_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_bf16_cuda,
+        cuda_best_k > nk_cap_cuda_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_bf16_cuda,
 #endif
 #if NUMKONG_TARGET_AMPERE
-        cuda_best_k > nk_cap_ampere_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_bf16_ampere,
+        cuda_best_k > nk_cap_ampere_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_bf16_ampere,
 #endif
     };
     static nk_kernel_punned_t const rocm[] = {
         NUMKONG_NULL,
 #if NUMKONG_TARGET_ROCM
-        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_bf16_rocm,
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_bf16_rocm,
 #endif
     };
     static nk_kernel_punned_t const metal[] = {
         NUMKONG_NULL,
 #if NUMKONG_TARGET_METAL
-        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_bf16_metal,
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_bf16_metal,
 #endif
     };
     static nk_capability_kernels_t const lists[nk_capability_groups_k] = {
@@ -1333,14 +1333,14 @@ static nk_capability_kernels_t const *nk_each_sum_bf16_capabilities(void) {
     return kept_k ? lists : nk_left_out_kernels_;
 }
 
-NUMKONG_API nk_status_t nk_each_sum_bf16_best(nk_bf16_t const *a, nk_bf16_t const *b, nk_size_t n, nk_bf16_t *result,
+NUMKONG_API nk_status_t nk_each_add_bf16_best(nk_bf16_t const *a, nk_bf16_t const *b, nk_size_t n, nk_bf16_t *result,
                                               nk_capability_t capabilities, nk_stream_t stream) {
-    nk_capability_kernels_t const *lists = nk_each_sum_bf16_capabilities();
-    nk_each_sum_punned_t const kernel = (nk_each_sum_punned_t)nk_kernel_pick_(capabilities, lists);
+    nk_capability_kernels_t const *lists = nk_each_add_bf16_capabilities();
+    nk_each_add_punned_t const kernel = (nk_each_add_punned_t)nk_kernel_pick_(capabilities, lists);
     return kernel ? kernel(a, b, n, result, stream) : nk_kernel_miss_(lists);
 }
 
-static nk_capability_kernels_t const *nk_each_sum_i8_capabilities(void) {
+static nk_capability_kernels_t const *nk_each_add_i8_capabilities(void) {
     enum {
         kept_k = NUMKONG_FAMILY_EACH && NUMKONG_DTYPE_I8,
         best_k = !kept_k                  ? nk_cap_end_index_k
@@ -1354,33 +1354,33 @@ static nk_capability_kernels_t const *nk_each_sum_i8_capabilities(void) {
     };
     static nk_kernel_punned_t const cpu[] = {
         NUMKONG_NULL,
-        best_k > nk_cap_serial_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_i8_serial,
+        best_k > nk_cap_serial_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_i8_serial,
 #if NUMKONG_TARGET_NEON
-        best_k > nk_cap_neon_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_i8_neon,
+        best_k > nk_cap_neon_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_i8_neon,
 #endif
 #if NUMKONG_TARGET_HASWELL
-        best_k > nk_cap_haswell_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_i8_haswell,
+        best_k > nk_cap_haswell_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_i8_haswell,
 #endif
 #if NUMKONG_TARGET_ICELAKE
-        best_k > nk_cap_icelake_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_i8_icelake,
+        best_k > nk_cap_icelake_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_i8_icelake,
 #endif
 #if NUMKONG_TARGET_RVV
-        best_k > nk_cap_rvv_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_i8_rvv,
+        best_k > nk_cap_rvv_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_i8_rvv,
 #endif
 #if NUMKONG_TARGET_V128
-        best_k > nk_cap_v128_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_i8_v128,
+        best_k > nk_cap_v128_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_i8_v128,
 #endif
     };
     static nk_kernel_punned_t const cuda[] = {
         NUMKONG_NULL,
 #if NUMKONG_TARGET_CUDA
-        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_i8_cuda,
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_i8_cuda,
 #endif
     };
     static nk_kernel_punned_t const rocm[] = {
         NUMKONG_NULL,
 #if NUMKONG_TARGET_ROCM
-        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_i8_rocm,
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_i8_rocm,
 #endif
     };
     static nk_capability_kernels_t const lists[nk_capability_groups_k] = {
@@ -1395,14 +1395,14 @@ static nk_capability_kernels_t const *nk_each_sum_i8_capabilities(void) {
     return kept_k ? lists : nk_left_out_kernels_;
 }
 
-NUMKONG_API nk_status_t nk_each_sum_i8_best(nk_i8_t const *a, nk_i8_t const *b, nk_size_t n, nk_i8_t *result,
+NUMKONG_API nk_status_t nk_each_add_i8_best(nk_i8_t const *a, nk_i8_t const *b, nk_size_t n, nk_i8_t *result,
                                             nk_capability_t capabilities, nk_stream_t stream) {
-    nk_capability_kernels_t const *lists = nk_each_sum_i8_capabilities();
-    nk_each_sum_punned_t const kernel = (nk_each_sum_punned_t)nk_kernel_pick_(capabilities, lists);
+    nk_capability_kernels_t const *lists = nk_each_add_i8_capabilities();
+    nk_each_add_punned_t const kernel = (nk_each_add_punned_t)nk_kernel_pick_(capabilities, lists);
     return kernel ? kernel(a, b, n, result, stream) : nk_kernel_miss_(lists);
 }
 
-static nk_capability_kernels_t const *nk_each_sum_u8_capabilities(void) {
+static nk_capability_kernels_t const *nk_each_add_u8_capabilities(void) {
     enum {
         kept_k = NUMKONG_FAMILY_EACH && NUMKONG_DTYPE_U8,
         best_k = !kept_k                  ? nk_cap_end_index_k
@@ -1416,33 +1416,33 @@ static nk_capability_kernels_t const *nk_each_sum_u8_capabilities(void) {
     };
     static nk_kernel_punned_t const cpu[] = {
         NUMKONG_NULL,
-        best_k > nk_cap_serial_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_u8_serial,
+        best_k > nk_cap_serial_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_u8_serial,
 #if NUMKONG_TARGET_NEON
-        best_k > nk_cap_neon_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_u8_neon,
+        best_k > nk_cap_neon_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_u8_neon,
 #endif
 #if NUMKONG_TARGET_HASWELL
-        best_k > nk_cap_haswell_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_u8_haswell,
+        best_k > nk_cap_haswell_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_u8_haswell,
 #endif
 #if NUMKONG_TARGET_ICELAKE
-        best_k > nk_cap_icelake_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_u8_icelake,
+        best_k > nk_cap_icelake_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_u8_icelake,
 #endif
 #if NUMKONG_TARGET_RVV
-        best_k > nk_cap_rvv_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_u8_rvv,
+        best_k > nk_cap_rvv_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_u8_rvv,
 #endif
 #if NUMKONG_TARGET_V128
-        best_k > nk_cap_v128_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_u8_v128,
+        best_k > nk_cap_v128_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_u8_v128,
 #endif
     };
     static nk_kernel_punned_t const cuda[] = {
         NUMKONG_NULL,
 #if NUMKONG_TARGET_CUDA
-        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_u8_cuda,
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_u8_cuda,
 #endif
     };
     static nk_kernel_punned_t const rocm[] = {
         NUMKONG_NULL,
 #if NUMKONG_TARGET_ROCM
-        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_u8_rocm,
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_u8_rocm,
 #endif
     };
     static nk_capability_kernels_t const lists[nk_capability_groups_k] = {
@@ -1457,14 +1457,14 @@ static nk_capability_kernels_t const *nk_each_sum_u8_capabilities(void) {
     return kept_k ? lists : nk_left_out_kernels_;
 }
 
-NUMKONG_API nk_status_t nk_each_sum_u8_best(nk_u8_t const *a, nk_u8_t const *b, nk_size_t n, nk_u8_t *result,
+NUMKONG_API nk_status_t nk_each_add_u8_best(nk_u8_t const *a, nk_u8_t const *b, nk_size_t n, nk_u8_t *result,
                                             nk_capability_t capabilities, nk_stream_t stream) {
-    nk_capability_kernels_t const *lists = nk_each_sum_u8_capabilities();
-    nk_each_sum_punned_t const kernel = (nk_each_sum_punned_t)nk_kernel_pick_(capabilities, lists);
+    nk_capability_kernels_t const *lists = nk_each_add_u8_capabilities();
+    nk_each_add_punned_t const kernel = (nk_each_add_punned_t)nk_kernel_pick_(capabilities, lists);
     return kernel ? kernel(a, b, n, result, stream) : nk_kernel_miss_(lists);
 }
 
-static nk_capability_kernels_t const *nk_each_sum_i16_capabilities(void) {
+static nk_capability_kernels_t const *nk_each_add_i16_capabilities(void) {
     enum {
         kept_k = NUMKONG_FAMILY_EACH && NUMKONG_DTYPE_I16,
         best_k = !kept_k                  ? nk_cap_end_index_k
@@ -1477,30 +1477,30 @@ static nk_capability_kernels_t const *nk_each_sum_i16_capabilities(void) {
     };
     static nk_kernel_punned_t const cpu[] = {
         NUMKONG_NULL,
-        best_k > nk_cap_serial_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_i16_serial,
+        best_k > nk_cap_serial_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_i16_serial,
 #if NUMKONG_TARGET_NEON
-        best_k > nk_cap_neon_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_i16_neon,
+        best_k > nk_cap_neon_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_i16_neon,
 #endif
 #if NUMKONG_TARGET_HASWELL
-        best_k > nk_cap_haswell_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_i16_haswell,
+        best_k > nk_cap_haswell_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_i16_haswell,
 #endif
 #if NUMKONG_TARGET_ICELAKE
-        best_k > nk_cap_icelake_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_i16_icelake,
+        best_k > nk_cap_icelake_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_i16_icelake,
 #endif
 #if NUMKONG_TARGET_RVV
-        best_k > nk_cap_rvv_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_i16_rvv,
+        best_k > nk_cap_rvv_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_i16_rvv,
 #endif
     };
     static nk_kernel_punned_t const cuda[] = {
         NUMKONG_NULL,
 #if NUMKONG_TARGET_CUDA
-        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_i16_cuda,
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_i16_cuda,
 #endif
     };
     static nk_kernel_punned_t const rocm[] = {
         NUMKONG_NULL,
 #if NUMKONG_TARGET_ROCM
-        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_i16_rocm,
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_i16_rocm,
 #endif
     };
     static nk_capability_kernels_t const lists[nk_capability_groups_k] = {
@@ -1514,14 +1514,14 @@ static nk_capability_kernels_t const *nk_each_sum_i16_capabilities(void) {
     return kept_k ? lists : nk_left_out_kernels_;
 }
 
-NUMKONG_API nk_status_t nk_each_sum_i16_best(nk_i16_t const *a, nk_i16_t const *b, nk_size_t n, nk_i16_t *result,
+NUMKONG_API nk_status_t nk_each_add_i16_best(nk_i16_t const *a, nk_i16_t const *b, nk_size_t n, nk_i16_t *result,
                                              nk_capability_t capabilities, nk_stream_t stream) {
-    nk_capability_kernels_t const *lists = nk_each_sum_i16_capabilities();
-    nk_each_sum_punned_t const kernel = (nk_each_sum_punned_t)nk_kernel_pick_(capabilities, lists);
+    nk_capability_kernels_t const *lists = nk_each_add_i16_capabilities();
+    nk_each_add_punned_t const kernel = (nk_each_add_punned_t)nk_kernel_pick_(capabilities, lists);
     return kernel ? kernel(a, b, n, result, stream) : nk_kernel_miss_(lists);
 }
 
-static nk_capability_kernels_t const *nk_each_sum_u16_capabilities(void) {
+static nk_capability_kernels_t const *nk_each_add_u16_capabilities(void) {
     enum {
         kept_k = NUMKONG_FAMILY_EACH && NUMKONG_DTYPE_U16,
         best_k = !kept_k                  ? nk_cap_end_index_k
@@ -1534,30 +1534,30 @@ static nk_capability_kernels_t const *nk_each_sum_u16_capabilities(void) {
     };
     static nk_kernel_punned_t const cpu[] = {
         NUMKONG_NULL,
-        best_k > nk_cap_serial_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_u16_serial,
+        best_k > nk_cap_serial_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_u16_serial,
 #if NUMKONG_TARGET_NEON
-        best_k > nk_cap_neon_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_u16_neon,
+        best_k > nk_cap_neon_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_u16_neon,
 #endif
 #if NUMKONG_TARGET_HASWELL
-        best_k > nk_cap_haswell_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_u16_haswell,
+        best_k > nk_cap_haswell_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_u16_haswell,
 #endif
 #if NUMKONG_TARGET_ICELAKE
-        best_k > nk_cap_icelake_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_u16_icelake,
+        best_k > nk_cap_icelake_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_u16_icelake,
 #endif
 #if NUMKONG_TARGET_RVV
-        best_k > nk_cap_rvv_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_u16_rvv,
+        best_k > nk_cap_rvv_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_u16_rvv,
 #endif
     };
     static nk_kernel_punned_t const cuda[] = {
         NUMKONG_NULL,
 #if NUMKONG_TARGET_CUDA
-        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_u16_cuda,
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_u16_cuda,
 #endif
     };
     static nk_kernel_punned_t const rocm[] = {
         NUMKONG_NULL,
 #if NUMKONG_TARGET_ROCM
-        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_u16_rocm,
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_u16_rocm,
 #endif
     };
     static nk_capability_kernels_t const lists[nk_capability_groups_k] = {
@@ -1571,14 +1571,14 @@ static nk_capability_kernels_t const *nk_each_sum_u16_capabilities(void) {
     return kept_k ? lists : nk_left_out_kernels_;
 }
 
-NUMKONG_API nk_status_t nk_each_sum_u16_best(nk_u16_t const *a, nk_u16_t const *b, nk_size_t n, nk_u16_t *result,
+NUMKONG_API nk_status_t nk_each_add_u16_best(nk_u16_t const *a, nk_u16_t const *b, nk_size_t n, nk_u16_t *result,
                                              nk_capability_t capabilities, nk_stream_t stream) {
-    nk_capability_kernels_t const *lists = nk_each_sum_u16_capabilities();
-    nk_each_sum_punned_t const kernel = (nk_each_sum_punned_t)nk_kernel_pick_(capabilities, lists);
+    nk_capability_kernels_t const *lists = nk_each_add_u16_capabilities();
+    nk_each_add_punned_t const kernel = (nk_each_add_punned_t)nk_kernel_pick_(capabilities, lists);
     return kernel ? kernel(a, b, n, result, stream) : nk_kernel_miss_(lists);
 }
 
-static nk_capability_kernels_t const *nk_each_sum_i32_capabilities(void) {
+static nk_capability_kernels_t const *nk_each_add_i32_capabilities(void) {
     enum {
         kept_k = NUMKONG_FAMILY_EACH && NUMKONG_DTYPE_I32,
         best_k = !kept_k                  ? nk_cap_end_index_k
@@ -1591,30 +1591,30 @@ static nk_capability_kernels_t const *nk_each_sum_i32_capabilities(void) {
     };
     static nk_kernel_punned_t const cpu[] = {
         NUMKONG_NULL,
-        best_k > nk_cap_serial_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_i32_serial,
+        best_k > nk_cap_serial_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_i32_serial,
 #if NUMKONG_TARGET_NEON
-        best_k > nk_cap_neon_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_i32_neon,
+        best_k > nk_cap_neon_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_i32_neon,
 #endif
 #if NUMKONG_TARGET_HASWELL
-        best_k > nk_cap_haswell_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_i32_haswell,
+        best_k > nk_cap_haswell_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_i32_haswell,
 #endif
 #if NUMKONG_TARGET_ICELAKE
-        best_k > nk_cap_icelake_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_i32_icelake,
+        best_k > nk_cap_icelake_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_i32_icelake,
 #endif
 #if NUMKONG_TARGET_RVV
-        best_k > nk_cap_rvv_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_i32_rvv,
+        best_k > nk_cap_rvv_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_i32_rvv,
 #endif
     };
     static nk_kernel_punned_t const cuda[] = {
         NUMKONG_NULL,
 #if NUMKONG_TARGET_CUDA
-        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_i32_cuda,
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_i32_cuda,
 #endif
     };
     static nk_kernel_punned_t const rocm[] = {
         NUMKONG_NULL,
 #if NUMKONG_TARGET_ROCM
-        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_i32_rocm,
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_i32_rocm,
 #endif
     };
     static nk_capability_kernels_t const lists[nk_capability_groups_k] = {
@@ -1628,14 +1628,14 @@ static nk_capability_kernels_t const *nk_each_sum_i32_capabilities(void) {
     return kept_k ? lists : nk_left_out_kernels_;
 }
 
-NUMKONG_API nk_status_t nk_each_sum_i32_best(nk_i32_t const *a, nk_i32_t const *b, nk_size_t n, nk_i32_t *result,
+NUMKONG_API nk_status_t nk_each_add_i32_best(nk_i32_t const *a, nk_i32_t const *b, nk_size_t n, nk_i32_t *result,
                                              nk_capability_t capabilities, nk_stream_t stream) {
-    nk_capability_kernels_t const *lists = nk_each_sum_i32_capabilities();
-    nk_each_sum_punned_t const kernel = (nk_each_sum_punned_t)nk_kernel_pick_(capabilities, lists);
+    nk_capability_kernels_t const *lists = nk_each_add_i32_capabilities();
+    nk_each_add_punned_t const kernel = (nk_each_add_punned_t)nk_kernel_pick_(capabilities, lists);
     return kernel ? kernel(a, b, n, result, stream) : nk_kernel_miss_(lists);
 }
 
-static nk_capability_kernels_t const *nk_each_sum_u32_capabilities(void) {
+static nk_capability_kernels_t const *nk_each_add_u32_capabilities(void) {
     enum {
         kept_k = NUMKONG_FAMILY_EACH && NUMKONG_DTYPE_U32,
         best_k = !kept_k                  ? nk_cap_end_index_k
@@ -1648,30 +1648,30 @@ static nk_capability_kernels_t const *nk_each_sum_u32_capabilities(void) {
     };
     static nk_kernel_punned_t const cpu[] = {
         NUMKONG_NULL,
-        best_k > nk_cap_serial_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_u32_serial,
+        best_k > nk_cap_serial_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_u32_serial,
 #if NUMKONG_TARGET_NEON
-        best_k > nk_cap_neon_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_u32_neon,
+        best_k > nk_cap_neon_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_u32_neon,
 #endif
 #if NUMKONG_TARGET_HASWELL
-        best_k > nk_cap_haswell_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_u32_haswell,
+        best_k > nk_cap_haswell_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_u32_haswell,
 #endif
 #if NUMKONG_TARGET_ICELAKE
-        best_k > nk_cap_icelake_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_u32_icelake,
+        best_k > nk_cap_icelake_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_u32_icelake,
 #endif
 #if NUMKONG_TARGET_RVV
-        best_k > nk_cap_rvv_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_u32_rvv,
+        best_k > nk_cap_rvv_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_u32_rvv,
 #endif
     };
     static nk_kernel_punned_t const cuda[] = {
         NUMKONG_NULL,
 #if NUMKONG_TARGET_CUDA
-        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_u32_cuda,
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_u32_cuda,
 #endif
     };
     static nk_kernel_punned_t const rocm[] = {
         NUMKONG_NULL,
 #if NUMKONG_TARGET_ROCM
-        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_u32_rocm,
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_u32_rocm,
 #endif
     };
     static nk_capability_kernels_t const lists[nk_capability_groups_k] = {
@@ -1685,14 +1685,14 @@ static nk_capability_kernels_t const *nk_each_sum_u32_capabilities(void) {
     return kept_k ? lists : nk_left_out_kernels_;
 }
 
-NUMKONG_API nk_status_t nk_each_sum_u32_best(nk_u32_t const *a, nk_u32_t const *b, nk_size_t n, nk_u32_t *result,
+NUMKONG_API nk_status_t nk_each_add_u32_best(nk_u32_t const *a, nk_u32_t const *b, nk_size_t n, nk_u32_t *result,
                                              nk_capability_t capabilities, nk_stream_t stream) {
-    nk_capability_kernels_t const *lists = nk_each_sum_u32_capabilities();
-    nk_each_sum_punned_t const kernel = (nk_each_sum_punned_t)nk_kernel_pick_(capabilities, lists);
+    nk_capability_kernels_t const *lists = nk_each_add_u32_capabilities();
+    nk_each_add_punned_t const kernel = (nk_each_add_punned_t)nk_kernel_pick_(capabilities, lists);
     return kernel ? kernel(a, b, n, result, stream) : nk_kernel_miss_(lists);
 }
 
-static nk_capability_kernels_t const *nk_each_sum_i64_capabilities(void) {
+static nk_capability_kernels_t const *nk_each_add_i64_capabilities(void) {
     enum {
         kept_k = NUMKONG_FAMILY_EACH && NUMKONG_DTYPE_I64,
         best_k = !kept_k                  ? nk_cap_end_index_k
@@ -1704,27 +1704,27 @@ static nk_capability_kernels_t const *nk_each_sum_i64_capabilities(void) {
     };
     static nk_kernel_punned_t const cpu[] = {
         NUMKONG_NULL,
-        best_k > nk_cap_serial_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_i64_serial,
+        best_k > nk_cap_serial_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_i64_serial,
 #if NUMKONG_TARGET_NEON
-        best_k > nk_cap_neon_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_i64_neon,
+        best_k > nk_cap_neon_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_i64_neon,
 #endif
 #if NUMKONG_TARGET_ICELAKE
-        best_k > nk_cap_icelake_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_i64_icelake,
+        best_k > nk_cap_icelake_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_i64_icelake,
 #endif
 #if NUMKONG_TARGET_RVV
-        best_k > nk_cap_rvv_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_i64_rvv,
+        best_k > nk_cap_rvv_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_i64_rvv,
 #endif
     };
     static nk_kernel_punned_t const cuda[] = {
         NUMKONG_NULL,
 #if NUMKONG_TARGET_CUDA
-        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_i64_cuda,
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_i64_cuda,
 #endif
     };
     static nk_kernel_punned_t const rocm[] = {
         NUMKONG_NULL,
 #if NUMKONG_TARGET_ROCM
-        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_i64_rocm,
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_i64_rocm,
 #endif
     };
     static nk_capability_kernels_t const lists[nk_capability_groups_k] = {
@@ -1738,14 +1738,14 @@ static nk_capability_kernels_t const *nk_each_sum_i64_capabilities(void) {
     return kept_k ? lists : nk_left_out_kernels_;
 }
 
-NUMKONG_API nk_status_t nk_each_sum_i64_best(nk_i64_t const *a, nk_i64_t const *b, nk_size_t n, nk_i64_t *result,
+NUMKONG_API nk_status_t nk_each_add_i64_best(nk_i64_t const *a, nk_i64_t const *b, nk_size_t n, nk_i64_t *result,
                                              nk_capability_t capabilities, nk_stream_t stream) {
-    nk_capability_kernels_t const *lists = nk_each_sum_i64_capabilities();
-    nk_each_sum_punned_t const kernel = (nk_each_sum_punned_t)nk_kernel_pick_(capabilities, lists);
+    nk_capability_kernels_t const *lists = nk_each_add_i64_capabilities();
+    nk_each_add_punned_t const kernel = (nk_each_add_punned_t)nk_kernel_pick_(capabilities, lists);
     return kernel ? kernel(a, b, n, result, stream) : nk_kernel_miss_(lists);
 }
 
-static nk_capability_kernels_t const *nk_each_sum_u64_capabilities(void) {
+static nk_capability_kernels_t const *nk_each_add_u64_capabilities(void) {
     enum {
         kept_k = NUMKONG_FAMILY_EACH && NUMKONG_DTYPE_U64,
         best_k = !kept_k                  ? nk_cap_end_index_k
@@ -1757,27 +1757,27 @@ static nk_capability_kernels_t const *nk_each_sum_u64_capabilities(void) {
     };
     static nk_kernel_punned_t const cpu[] = {
         NUMKONG_NULL,
-        best_k > nk_cap_serial_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_u64_serial,
+        best_k > nk_cap_serial_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_u64_serial,
 #if NUMKONG_TARGET_NEON
-        best_k > nk_cap_neon_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_u64_neon,
+        best_k > nk_cap_neon_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_u64_neon,
 #endif
 #if NUMKONG_TARGET_ICELAKE
-        best_k > nk_cap_icelake_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_u64_icelake,
+        best_k > nk_cap_icelake_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_u64_icelake,
 #endif
 #if NUMKONG_TARGET_RVV
-        best_k > nk_cap_rvv_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_u64_rvv,
+        best_k > nk_cap_rvv_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_u64_rvv,
 #endif
     };
     static nk_kernel_punned_t const cuda[] = {
         NUMKONG_NULL,
 #if NUMKONG_TARGET_CUDA
-        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_u64_cuda,
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_u64_cuda,
 #endif
     };
     static nk_kernel_punned_t const rocm[] = {
         NUMKONG_NULL,
 #if NUMKONG_TARGET_ROCM
-        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_u64_rocm,
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_u64_rocm,
 #endif
     };
     static nk_capability_kernels_t const lists[nk_capability_groups_k] = {
@@ -1791,14 +1791,14 @@ static nk_capability_kernels_t const *nk_each_sum_u64_capabilities(void) {
     return kept_k ? lists : nk_left_out_kernels_;
 }
 
-NUMKONG_API nk_status_t nk_each_sum_u64_best(nk_u64_t const *a, nk_u64_t const *b, nk_size_t n, nk_u64_t *result,
+NUMKONG_API nk_status_t nk_each_add_u64_best(nk_u64_t const *a, nk_u64_t const *b, nk_size_t n, nk_u64_t *result,
                                              nk_capability_t capabilities, nk_stream_t stream) {
-    nk_capability_kernels_t const *lists = nk_each_sum_u64_capabilities();
-    nk_each_sum_punned_t const kernel = (nk_each_sum_punned_t)nk_kernel_pick_(capabilities, lists);
+    nk_capability_kernels_t const *lists = nk_each_add_u64_capabilities();
+    nk_each_add_punned_t const kernel = (nk_each_add_punned_t)nk_kernel_pick_(capabilities, lists);
     return kernel ? kernel(a, b, n, result, stream) : nk_kernel_miss_(lists);
 }
 
-static nk_capability_kernels_t const *nk_each_sum_e4m3_capabilities(void) {
+static nk_capability_kernels_t const *nk_each_add_e4m3_capabilities(void) {
     enum {
         kept_k = NUMKONG_FAMILY_EACH && NUMKONG_DTYPE_E4M3,
         best_k = !kept_k                   ? nk_cap_end_index_k
@@ -1813,24 +1813,24 @@ static nk_capability_kernels_t const *nk_each_sum_e4m3_capabilities(void) {
     };
     static nk_kernel_punned_t const cpu[] = {
         NUMKONG_NULL,
-        best_k > nk_cap_serial_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_e4m3_serial,
+        best_k > nk_cap_serial_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_e4m3_serial,
 #if NUMKONG_TARGET_NEON
-        best_k > nk_cap_neon_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_e4m3_neon,
+        best_k > nk_cap_neon_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_e4m3_neon,
 #endif
 #if NUMKONG_TARGET_NEONFHM
-        best_k > nk_cap_neonfhm_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_e4m3_neonfhm,
+        best_k > nk_cap_neonfhm_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_e4m3_neonfhm,
 #endif
 #if NUMKONG_TARGET_HASWELL
-        best_k > nk_cap_haswell_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_e4m3_haswell,
+        best_k > nk_cap_haswell_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_e4m3_haswell,
 #endif
 #if NUMKONG_TARGET_SKYLAKE
-        best_k > nk_cap_skylake_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_e4m3_skylake,
+        best_k > nk_cap_skylake_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_e4m3_skylake,
 #endif
 #if NUMKONG_TARGET_SAPPHIRE
-        best_k > nk_cap_sapphire_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_e4m3_sapphire,
+        best_k > nk_cap_sapphire_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_e4m3_sapphire,
 #endif
 #if NUMKONG_TARGET_RVV
-        best_k > nk_cap_rvv_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_e4m3_rvv,
+        best_k > nk_cap_rvv_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_e4m3_rvv,
 #endif
     };
     enum {
@@ -1843,16 +1843,16 @@ static nk_capability_kernels_t const *nk_each_sum_e4m3_capabilities(void) {
     static nk_kernel_punned_t const cuda[] = {
         NUMKONG_NULL,
 #if NUMKONG_TARGET_CUDA
-        cuda_best_k > nk_cap_cuda_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_e4m3_cuda,
+        cuda_best_k > nk_cap_cuda_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_e4m3_cuda,
 #endif
 #if NUMKONG_TARGET_ADA
-        cuda_best_k > nk_cap_ada_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_e4m3_ada,
+        cuda_best_k > nk_cap_ada_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_e4m3_ada,
 #endif
     };
     static nk_kernel_punned_t const rocm[] = {
         NUMKONG_NULL,
 #if NUMKONG_TARGET_ROCM
-        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_e4m3_rocm,
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_e4m3_rocm,
 #endif
     };
     static nk_capability_kernels_t const lists[nk_capability_groups_k] = {
@@ -1867,14 +1867,14 @@ static nk_capability_kernels_t const *nk_each_sum_e4m3_capabilities(void) {
     return kept_k ? lists : nk_left_out_kernels_;
 }
 
-NUMKONG_API nk_status_t nk_each_sum_e4m3_best(nk_e4m3_t const *a, nk_e4m3_t const *b, nk_size_t n, nk_e4m3_t *result,
+NUMKONG_API nk_status_t nk_each_add_e4m3_best(nk_e4m3_t const *a, nk_e4m3_t const *b, nk_size_t n, nk_e4m3_t *result,
                                               nk_capability_t capabilities, nk_stream_t stream) {
-    nk_capability_kernels_t const *lists = nk_each_sum_e4m3_capabilities();
-    nk_each_sum_punned_t const kernel = (nk_each_sum_punned_t)nk_kernel_pick_(capabilities, lists);
+    nk_capability_kernels_t const *lists = nk_each_add_e4m3_capabilities();
+    nk_each_add_punned_t const kernel = (nk_each_add_punned_t)nk_kernel_pick_(capabilities, lists);
     return kernel ? kernel(a, b, n, result, stream) : nk_kernel_miss_(lists);
 }
 
-static nk_capability_kernels_t const *nk_each_sum_e5m2_capabilities(void) {
+static nk_capability_kernels_t const *nk_each_add_e5m2_capabilities(void) {
     enum {
         kept_k = NUMKONG_FAMILY_EACH && NUMKONG_DTYPE_E5M2,
         best_k = !kept_k                  ? nk_cap_end_index_k
@@ -1888,21 +1888,21 @@ static nk_capability_kernels_t const *nk_each_sum_e5m2_capabilities(void) {
     };
     static nk_kernel_punned_t const cpu[] = {
         NUMKONG_NULL,
-        best_k > nk_cap_serial_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_e5m2_serial,
+        best_k > nk_cap_serial_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_e5m2_serial,
 #if NUMKONG_TARGET_NEON
-        best_k > nk_cap_neon_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_e5m2_neon,
+        best_k > nk_cap_neon_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_e5m2_neon,
 #endif
 #if NUMKONG_TARGET_NEONFHM
-        best_k > nk_cap_neonfhm_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_e5m2_neonfhm,
+        best_k > nk_cap_neonfhm_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_e5m2_neonfhm,
 #endif
 #if NUMKONG_TARGET_HASWELL
-        best_k > nk_cap_haswell_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_e5m2_haswell,
+        best_k > nk_cap_haswell_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_e5m2_haswell,
 #endif
 #if NUMKONG_TARGET_SKYLAKE
-        best_k > nk_cap_skylake_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_e5m2_skylake,
+        best_k > nk_cap_skylake_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_e5m2_skylake,
 #endif
 #if NUMKONG_TARGET_RVV
-        best_k > nk_cap_rvv_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_e5m2_rvv,
+        best_k > nk_cap_rvv_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_e5m2_rvv,
 #endif
     };
     enum {
@@ -1915,16 +1915,16 @@ static nk_capability_kernels_t const *nk_each_sum_e5m2_capabilities(void) {
     static nk_kernel_punned_t const cuda[] = {
         NUMKONG_NULL,
 #if NUMKONG_TARGET_CUDA
-        cuda_best_k > nk_cap_cuda_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_e5m2_cuda,
+        cuda_best_k > nk_cap_cuda_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_e5m2_cuda,
 #endif
 #if NUMKONG_TARGET_ADA
-        cuda_best_k > nk_cap_ada_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_e5m2_ada,
+        cuda_best_k > nk_cap_ada_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_e5m2_ada,
 #endif
     };
     static nk_kernel_punned_t const rocm[] = {
         NUMKONG_NULL,
 #if NUMKONG_TARGET_ROCM
-        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_e5m2_rocm,
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_e5m2_rocm,
 #endif
     };
     static nk_capability_kernels_t const lists[nk_capability_groups_k] = {
@@ -1939,14 +1939,14 @@ static nk_capability_kernels_t const *nk_each_sum_e5m2_capabilities(void) {
     return kept_k ? lists : nk_left_out_kernels_;
 }
 
-NUMKONG_API nk_status_t nk_each_sum_e5m2_best(nk_e5m2_t const *a, nk_e5m2_t const *b, nk_size_t n, nk_e5m2_t *result,
+NUMKONG_API nk_status_t nk_each_add_e5m2_best(nk_e5m2_t const *a, nk_e5m2_t const *b, nk_size_t n, nk_e5m2_t *result,
                                               nk_capability_t capabilities, nk_stream_t stream) {
-    nk_capability_kernels_t const *lists = nk_each_sum_e5m2_capabilities();
-    nk_each_sum_punned_t const kernel = (nk_each_sum_punned_t)nk_kernel_pick_(capabilities, lists);
+    nk_capability_kernels_t const *lists = nk_each_add_e5m2_capabilities();
+    nk_each_add_punned_t const kernel = (nk_each_add_punned_t)nk_kernel_pick_(capabilities, lists);
     return kernel ? kernel(a, b, n, result, stream) : nk_kernel_miss_(lists);
 }
 
-static nk_capability_kernels_t const *nk_each_sum_e2m3_capabilities(void) {
+static nk_capability_kernels_t const *nk_each_add_e2m3_capabilities(void) {
     enum {
         kept_k = NUMKONG_FAMILY_EACH && NUMKONG_DTYPE_E2M3,
         best_k = !kept_k                  ? nk_cap_end_index_k
@@ -1956,21 +1956,21 @@ static nk_capability_kernels_t const *nk_each_sum_e2m3_capabilities(void) {
     };
     static nk_kernel_punned_t const cpu[] = {
         NUMKONG_NULL,
-        best_k > nk_cap_serial_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_e2m3_serial,
+        best_k > nk_cap_serial_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_e2m3_serial,
 #if NUMKONG_TARGET_NEON
-        best_k > nk_cap_neon_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_e2m3_neon,
+        best_k > nk_cap_neon_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_e2m3_neon,
 #endif
     };
     static nk_kernel_punned_t const cuda[] = {
         NUMKONG_NULL,
 #if NUMKONG_TARGET_CUDA
-        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_e2m3_cuda,
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_e2m3_cuda,
 #endif
     };
     static nk_kernel_punned_t const rocm[] = {
         NUMKONG_NULL,
 #if NUMKONG_TARGET_ROCM
-        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_e2m3_rocm,
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_e2m3_rocm,
 #endif
     };
     static nk_capability_kernels_t const lists[nk_capability_groups_k] = {
@@ -1982,14 +1982,14 @@ static nk_capability_kernels_t const *nk_each_sum_e2m3_capabilities(void) {
     return kept_k ? lists : nk_left_out_kernels_;
 }
 
-NUMKONG_API nk_status_t nk_each_sum_e2m3_best(nk_e2m3_t const *a, nk_e2m3_t const *b, nk_size_t n, nk_e2m3_t *result,
+NUMKONG_API nk_status_t nk_each_add_e2m3_best(nk_e2m3_t const *a, nk_e2m3_t const *b, nk_size_t n, nk_e2m3_t *result,
                                               nk_capability_t capabilities, nk_stream_t stream) {
-    nk_capability_kernels_t const *lists = nk_each_sum_e2m3_capabilities();
-    nk_each_sum_punned_t const kernel = (nk_each_sum_punned_t)nk_kernel_pick_(capabilities, lists);
+    nk_capability_kernels_t const *lists = nk_each_add_e2m3_capabilities();
+    nk_each_add_punned_t const kernel = (nk_each_add_punned_t)nk_kernel_pick_(capabilities, lists);
     return kernel ? kernel(a, b, n, result, stream) : nk_kernel_miss_(lists);
 }
 
-static nk_capability_kernels_t const *nk_each_sum_e3m2_capabilities(void) {
+static nk_capability_kernels_t const *nk_each_add_e3m2_capabilities(void) {
     enum {
         kept_k = NUMKONG_FAMILY_EACH && NUMKONG_DTYPE_E3M2,
         best_k = !kept_k                  ? nk_cap_end_index_k
@@ -1999,21 +1999,21 @@ static nk_capability_kernels_t const *nk_each_sum_e3m2_capabilities(void) {
     };
     static nk_kernel_punned_t const cpu[] = {
         NUMKONG_NULL,
-        best_k > nk_cap_serial_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_e3m2_serial,
+        best_k > nk_cap_serial_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_e3m2_serial,
 #if NUMKONG_TARGET_NEON
-        best_k > nk_cap_neon_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_e3m2_neon,
+        best_k > nk_cap_neon_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_e3m2_neon,
 #endif
     };
     static nk_kernel_punned_t const cuda[] = {
         NUMKONG_NULL,
 #if NUMKONG_TARGET_CUDA
-        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_e3m2_cuda,
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_e3m2_cuda,
 #endif
     };
     static nk_kernel_punned_t const rocm[] = {
         NUMKONG_NULL,
 #if NUMKONG_TARGET_ROCM
-        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_e3m2_rocm,
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_e3m2_rocm,
 #endif
     };
     static nk_capability_kernels_t const lists[nk_capability_groups_k] = {
@@ -2025,29 +2025,29 @@ static nk_capability_kernels_t const *nk_each_sum_e3m2_capabilities(void) {
     return kept_k ? lists : nk_left_out_kernels_;
 }
 
-NUMKONG_API nk_status_t nk_each_sum_e3m2_best(nk_e3m2_t const *a, nk_e3m2_t const *b, nk_size_t n, nk_e3m2_t *result,
+NUMKONG_API nk_status_t nk_each_add_e3m2_best(nk_e3m2_t const *a, nk_e3m2_t const *b, nk_size_t n, nk_e3m2_t *result,
                                               nk_capability_t capabilities, nk_stream_t stream) {
-    nk_capability_kernels_t const *lists = nk_each_sum_e3m2_capabilities();
-    nk_each_sum_punned_t const kernel = (nk_each_sum_punned_t)nk_kernel_pick_(capabilities, lists);
+    nk_capability_kernels_t const *lists = nk_each_add_e3m2_capabilities();
+    nk_each_add_punned_t const kernel = (nk_each_add_punned_t)nk_kernel_pick_(capabilities, lists);
     return kernel ? kernel(a, b, n, result, stream) : nk_kernel_miss_(lists);
 }
 
-static nk_capability_kernels_t const *nk_each_sum_f32c_capabilities(void) {
+static nk_capability_kernels_t const *nk_each_add_f32c_capabilities(void) {
     enum { kept_k = NUMKONG_FAMILY_EACH && NUMKONG_DTYPE_F32C };
     static nk_kernel_punned_t const cpu[] = {
         NUMKONG_NULL,
-        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_f32c_serial,
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_f32c_serial,
     };
     static nk_kernel_punned_t const cuda[] = {
         NUMKONG_NULL,
 #if NUMKONG_TARGET_CUDA
-        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_f32c_cuda,
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_f32c_cuda,
 #endif
     };
     static nk_kernel_punned_t const rocm[] = {
         NUMKONG_NULL,
 #if NUMKONG_TARGET_ROCM
-        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_f32c_rocm,
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_f32c_rocm,
 #endif
     };
     static nk_capability_kernels_t const lists[nk_capability_groups_k] = {
@@ -2059,29 +2059,29 @@ static nk_capability_kernels_t const *nk_each_sum_f32c_capabilities(void) {
     return kept_k ? lists : nk_left_out_kernels_;
 }
 
-NUMKONG_API nk_status_t nk_each_sum_f32c_best(nk_f32c_t const *a, nk_f32c_t const *b, nk_size_t n, nk_f32c_t *result,
+NUMKONG_API nk_status_t nk_each_add_f32c_best(nk_f32c_t const *a, nk_f32c_t const *b, nk_size_t n, nk_f32c_t *result,
                                               nk_capability_t capabilities, nk_stream_t stream) {
-    nk_capability_kernels_t const *lists = nk_each_sum_f32c_capabilities();
-    nk_each_sum_punned_t const kernel = (nk_each_sum_punned_t)nk_kernel_pick_(capabilities, lists);
+    nk_capability_kernels_t const *lists = nk_each_add_f32c_capabilities();
+    nk_each_add_punned_t const kernel = (nk_each_add_punned_t)nk_kernel_pick_(capabilities, lists);
     return kernel ? kernel(a, b, n, result, stream) : nk_kernel_miss_(lists);
 }
 
-static nk_capability_kernels_t const *nk_each_sum_f64c_capabilities(void) {
+static nk_capability_kernels_t const *nk_each_add_f64c_capabilities(void) {
     enum { kept_k = NUMKONG_FAMILY_EACH && NUMKONG_DTYPE_F64C };
     static nk_kernel_punned_t const cpu[] = {
         NUMKONG_NULL,
-        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_f64c_serial,
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_f64c_serial,
     };
     static nk_kernel_punned_t const cuda[] = {
         NUMKONG_NULL,
 #if NUMKONG_TARGET_CUDA
-        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_f64c_cuda,
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_f64c_cuda,
 #endif
     };
     static nk_kernel_punned_t const rocm[] = {
         NUMKONG_NULL,
 #if NUMKONG_TARGET_ROCM
-        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_sum_f64c_rocm,
+        !kept_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_each_add_f64c_rocm,
 #endif
     };
     static nk_capability_kernels_t const lists[nk_capability_groups_k] = {
@@ -2093,10 +2093,10 @@ static nk_capability_kernels_t const *nk_each_sum_f64c_capabilities(void) {
     return kept_k ? lists : nk_left_out_kernels_;
 }
 
-NUMKONG_API nk_status_t nk_each_sum_f64c_best(nk_f64c_t const *a, nk_f64c_t const *b, nk_size_t n, nk_f64c_t *result,
+NUMKONG_API nk_status_t nk_each_add_f64c_best(nk_f64c_t const *a, nk_f64c_t const *b, nk_size_t n, nk_f64c_t *result,
                                               nk_capability_t capabilities, nk_stream_t stream) {
-    nk_capability_kernels_t const *lists = nk_each_sum_f64c_capabilities();
-    nk_each_sum_punned_t const kernel = (nk_each_sum_punned_t)nk_kernel_pick_(capabilities, lists);
+    nk_capability_kernels_t const *lists = nk_each_add_f64c_capabilities();
+    nk_each_add_punned_t const kernel = (nk_each_add_punned_t)nk_kernel_pick_(capabilities, lists);
     return kernel ? kernel(a, b, n, result, stream) : nk_kernel_miss_(lists);
 }
 
@@ -5831,7 +5831,7 @@ NUMKONG_API nk_status_t nk_each_find_kernel(nk_kernel_kind_t kind, nk_dtype_t dt
     case nk_f64c_k:
         switch (kind) {
         case nk_kernel_each_scale_k: lists = nk_each_scale_f64c_capabilities(); break;
-        case nk_kernel_each_sum_k: lists = nk_each_sum_f64c_capabilities(); break;
+        case nk_kernel_each_add_k: lists = nk_each_add_f64c_capabilities(); break;
         case nk_kernel_each_blend_k: lists = nk_each_blend_f64c_capabilities(); break;
         case nk_kernel_each_fma_k: lists = nk_each_fma_f64c_capabilities(); break;
         default: break;
@@ -5840,7 +5840,7 @@ NUMKONG_API nk_status_t nk_each_find_kernel(nk_kernel_kind_t kind, nk_dtype_t dt
     case nk_f32c_k:
         switch (kind) {
         case nk_kernel_each_scale_k: lists = nk_each_scale_f32c_capabilities(); break;
-        case nk_kernel_each_sum_k: lists = nk_each_sum_f32c_capabilities(); break;
+        case nk_kernel_each_add_k: lists = nk_each_add_f32c_capabilities(); break;
         case nk_kernel_each_blend_k: lists = nk_each_blend_f32c_capabilities(); break;
         case nk_kernel_each_fma_k: lists = nk_each_fma_f32c_capabilities(); break;
         default: break;
@@ -5849,7 +5849,7 @@ NUMKONG_API nk_status_t nk_each_find_kernel(nk_kernel_kind_t kind, nk_dtype_t dt
     case nk_f64_k:
         switch (kind) {
         case nk_kernel_each_scale_k: lists = nk_each_scale_f64_capabilities(); break;
-        case nk_kernel_each_sum_k: lists = nk_each_sum_f64_capabilities(); break;
+        case nk_kernel_each_add_k: lists = nk_each_add_f64_capabilities(); break;
         case nk_kernel_each_blend_k: lists = nk_each_blend_f64_capabilities(); break;
         case nk_kernel_each_fma_k: lists = nk_each_fma_f64_capabilities(); break;
         default: break;
@@ -5858,7 +5858,7 @@ NUMKONG_API nk_status_t nk_each_find_kernel(nk_kernel_kind_t kind, nk_dtype_t dt
     case nk_f32_k:
         switch (kind) {
         case nk_kernel_each_scale_k: lists = nk_each_scale_f32_capabilities(); break;
-        case nk_kernel_each_sum_k: lists = nk_each_sum_f32_capabilities(); break;
+        case nk_kernel_each_add_k: lists = nk_each_add_f32_capabilities(); break;
         case nk_kernel_each_blend_k: lists = nk_each_blend_f32_capabilities(); break;
         case nk_kernel_each_fma_k: lists = nk_each_fma_f32_capabilities(); break;
         case nk_kernel_each_swiglu_k: lists = nk_each_swiglu_f32_capabilities(); break;
@@ -5873,7 +5873,7 @@ NUMKONG_API nk_status_t nk_each_find_kernel(nk_kernel_kind_t kind, nk_dtype_t dt
     case nk_bf16_k:
         switch (kind) {
         case nk_kernel_each_scale_k: lists = nk_each_scale_bf16_capabilities(); break;
-        case nk_kernel_each_sum_k: lists = nk_each_sum_bf16_capabilities(); break;
+        case nk_kernel_each_add_k: lists = nk_each_add_bf16_capabilities(); break;
         case nk_kernel_each_blend_k: lists = nk_each_blend_bf16_capabilities(); break;
         case nk_kernel_each_fma_k: lists = nk_each_fma_bf16_capabilities(); break;
         case nk_kernel_each_swiglu_k: lists = nk_each_swiglu_bf16_capabilities(); break;
@@ -5888,7 +5888,7 @@ NUMKONG_API nk_status_t nk_each_find_kernel(nk_kernel_kind_t kind, nk_dtype_t dt
     case nk_f16_k:
         switch (kind) {
         case nk_kernel_each_scale_k: lists = nk_each_scale_f16_capabilities(); break;
-        case nk_kernel_each_sum_k: lists = nk_each_sum_f16_capabilities(); break;
+        case nk_kernel_each_add_k: lists = nk_each_add_f16_capabilities(); break;
         case nk_kernel_each_blend_k: lists = nk_each_blend_f16_capabilities(); break;
         case nk_kernel_each_fma_k: lists = nk_each_fma_f16_capabilities(); break;
         case nk_kernel_each_rmsnorm_k: lists = nk_each_rmsnorm_f16_capabilities(); break;
@@ -5902,7 +5902,7 @@ NUMKONG_API nk_status_t nk_each_find_kernel(nk_kernel_kind_t kind, nk_dtype_t dt
     case nk_e5m2_k:
         switch (kind) {
         case nk_kernel_each_scale_k: lists = nk_each_scale_e5m2_capabilities(); break;
-        case nk_kernel_each_sum_k: lists = nk_each_sum_e5m2_capabilities(); break;
+        case nk_kernel_each_add_k: lists = nk_each_add_e5m2_capabilities(); break;
         case nk_kernel_each_blend_k: lists = nk_each_blend_e5m2_capabilities(); break;
         case nk_kernel_each_fma_k: lists = nk_each_fma_e5m2_capabilities(); break;
         case nk_kernel_each_rmscast_k: lists = nk_each_rmscast_e5m2_capabilities(); break;
@@ -5912,7 +5912,7 @@ NUMKONG_API nk_status_t nk_each_find_kernel(nk_kernel_kind_t kind, nk_dtype_t dt
     case nk_e4m3_k:
         switch (kind) {
         case nk_kernel_each_scale_k: lists = nk_each_scale_e4m3_capabilities(); break;
-        case nk_kernel_each_sum_k: lists = nk_each_sum_e4m3_capabilities(); break;
+        case nk_kernel_each_add_k: lists = nk_each_add_e4m3_capabilities(); break;
         case nk_kernel_each_blend_k: lists = nk_each_blend_e4m3_capabilities(); break;
         case nk_kernel_each_fma_k: lists = nk_each_fma_e4m3_capabilities(); break;
         case nk_kernel_each_swiglu_k: lists = nk_each_swiglu_e4m3_capabilities(); break;
@@ -5924,7 +5924,7 @@ NUMKONG_API nk_status_t nk_each_find_kernel(nk_kernel_kind_t kind, nk_dtype_t dt
     case nk_e3m2_k:
         switch (kind) {
         case nk_kernel_each_scale_k: lists = nk_each_scale_e3m2_capabilities(); break;
-        case nk_kernel_each_sum_k: lists = nk_each_sum_e3m2_capabilities(); break;
+        case nk_kernel_each_add_k: lists = nk_each_add_e3m2_capabilities(); break;
         case nk_kernel_each_blend_k: lists = nk_each_blend_e3m2_capabilities(); break;
         case nk_kernel_each_fma_k: lists = nk_each_fma_e3m2_capabilities(); break;
         case nk_kernel_each_rmscast_k: lists = nk_each_rmscast_e3m2_capabilities(); break;
@@ -5934,7 +5934,7 @@ NUMKONG_API nk_status_t nk_each_find_kernel(nk_kernel_kind_t kind, nk_dtype_t dt
     case nk_e2m3_k:
         switch (kind) {
         case nk_kernel_each_scale_k: lists = nk_each_scale_e2m3_capabilities(); break;
-        case nk_kernel_each_sum_k: lists = nk_each_sum_e2m3_capabilities(); break;
+        case nk_kernel_each_add_k: lists = nk_each_add_e2m3_capabilities(); break;
         case nk_kernel_each_blend_k: lists = nk_each_blend_e2m3_capabilities(); break;
         case nk_kernel_each_fma_k: lists = nk_each_fma_e2m3_capabilities(); break;
         case nk_kernel_each_rmscast_k: lists = nk_each_rmscast_e2m3_capabilities(); break;
@@ -5944,7 +5944,7 @@ NUMKONG_API nk_status_t nk_each_find_kernel(nk_kernel_kind_t kind, nk_dtype_t dt
     case nk_i64_k:
         switch (kind) {
         case nk_kernel_each_scale_k: lists = nk_each_scale_i64_capabilities(); break;
-        case nk_kernel_each_sum_k: lists = nk_each_sum_i64_capabilities(); break;
+        case nk_kernel_each_add_k: lists = nk_each_add_i64_capabilities(); break;
         case nk_kernel_each_blend_k: lists = nk_each_blend_i64_capabilities(); break;
         case nk_kernel_each_fma_k: lists = nk_each_fma_i64_capabilities(); break;
         default: break;
@@ -5953,7 +5953,7 @@ NUMKONG_API nk_status_t nk_each_find_kernel(nk_kernel_kind_t kind, nk_dtype_t dt
     case nk_i32_k:
         switch (kind) {
         case nk_kernel_each_scale_k: lists = nk_each_scale_i32_capabilities(); break;
-        case nk_kernel_each_sum_k: lists = nk_each_sum_i32_capabilities(); break;
+        case nk_kernel_each_add_k: lists = nk_each_add_i32_capabilities(); break;
         case nk_kernel_each_blend_k: lists = nk_each_blend_i32_capabilities(); break;
         case nk_kernel_each_fma_k: lists = nk_each_fma_i32_capabilities(); break;
         default: break;
@@ -5962,7 +5962,7 @@ NUMKONG_API nk_status_t nk_each_find_kernel(nk_kernel_kind_t kind, nk_dtype_t dt
     case nk_i16_k:
         switch (kind) {
         case nk_kernel_each_scale_k: lists = nk_each_scale_i16_capabilities(); break;
-        case nk_kernel_each_sum_k: lists = nk_each_sum_i16_capabilities(); break;
+        case nk_kernel_each_add_k: lists = nk_each_add_i16_capabilities(); break;
         case nk_kernel_each_blend_k: lists = nk_each_blend_i16_capabilities(); break;
         case nk_kernel_each_fma_k: lists = nk_each_fma_i16_capabilities(); break;
         default: break;
@@ -5971,7 +5971,7 @@ NUMKONG_API nk_status_t nk_each_find_kernel(nk_kernel_kind_t kind, nk_dtype_t dt
     case nk_i8_k:
         switch (kind) {
         case nk_kernel_each_scale_k: lists = nk_each_scale_i8_capabilities(); break;
-        case nk_kernel_each_sum_k: lists = nk_each_sum_i8_capabilities(); break;
+        case nk_kernel_each_add_k: lists = nk_each_add_i8_capabilities(); break;
         case nk_kernel_each_blend_k: lists = nk_each_blend_i8_capabilities(); break;
         case nk_kernel_each_fma_k: lists = nk_each_fma_i8_capabilities(); break;
         case nk_kernel_each_rmscast_k: lists = nk_each_rmscast_i8_capabilities(); break;
@@ -5981,7 +5981,7 @@ NUMKONG_API nk_status_t nk_each_find_kernel(nk_kernel_kind_t kind, nk_dtype_t dt
     case nk_u64_k:
         switch (kind) {
         case nk_kernel_each_scale_k: lists = nk_each_scale_u64_capabilities(); break;
-        case nk_kernel_each_sum_k: lists = nk_each_sum_u64_capabilities(); break;
+        case nk_kernel_each_add_k: lists = nk_each_add_u64_capabilities(); break;
         case nk_kernel_each_blend_k: lists = nk_each_blend_u64_capabilities(); break;
         case nk_kernel_each_fma_k: lists = nk_each_fma_u64_capabilities(); break;
         default: break;
@@ -5990,7 +5990,7 @@ NUMKONG_API nk_status_t nk_each_find_kernel(nk_kernel_kind_t kind, nk_dtype_t dt
     case nk_u32_k:
         switch (kind) {
         case nk_kernel_each_scale_k: lists = nk_each_scale_u32_capabilities(); break;
-        case nk_kernel_each_sum_k: lists = nk_each_sum_u32_capabilities(); break;
+        case nk_kernel_each_add_k: lists = nk_each_add_u32_capabilities(); break;
         case nk_kernel_each_blend_k: lists = nk_each_blend_u32_capabilities(); break;
         case nk_kernel_each_fma_k: lists = nk_each_fma_u32_capabilities(); break;
         default: break;
@@ -5999,7 +5999,7 @@ NUMKONG_API nk_status_t nk_each_find_kernel(nk_kernel_kind_t kind, nk_dtype_t dt
     case nk_u16_k:
         switch (kind) {
         case nk_kernel_each_scale_k: lists = nk_each_scale_u16_capabilities(); break;
-        case nk_kernel_each_sum_k: lists = nk_each_sum_u16_capabilities(); break;
+        case nk_kernel_each_add_k: lists = nk_each_add_u16_capabilities(); break;
         case nk_kernel_each_blend_k: lists = nk_each_blend_u16_capabilities(); break;
         case nk_kernel_each_fma_k: lists = nk_each_fma_u16_capabilities(); break;
         default: break;
@@ -6008,7 +6008,7 @@ NUMKONG_API nk_status_t nk_each_find_kernel(nk_kernel_kind_t kind, nk_dtype_t dt
     case nk_u8_k:
         switch (kind) {
         case nk_kernel_each_scale_k: lists = nk_each_scale_u8_capabilities(); break;
-        case nk_kernel_each_sum_k: lists = nk_each_sum_u8_capabilities(); break;
+        case nk_kernel_each_add_k: lists = nk_each_add_u8_capabilities(); break;
         case nk_kernel_each_blend_k: lists = nk_each_blend_u8_capabilities(); break;
         case nk_kernel_each_fma_k: lists = nk_each_fma_u8_capabilities(); break;
         case nk_kernel_each_rmscast_k: lists = nk_each_rmscast_u8_capabilities(); break;

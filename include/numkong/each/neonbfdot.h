@@ -106,7 +106,7 @@ NUMKONG_INLINE void nk_scale_bf16_neonbfdot_(nk_bf16_t const *a, nk_size_t n, nk
 
 #if NUMKONG_TARGET_NEONBFDOT
 #if NUMKONG_FAMILY_EACH
-NUMKONG_API nk_status_t nk_each_sum_bf16_neonbfdot(nk_bf16_t const *a, nk_bf16_t const *b, nk_size_t n,
+NUMKONG_API nk_status_t nk_each_add_bf16_neonbfdot(nk_bf16_t const *a, nk_bf16_t const *b, nk_size_t n,
                                                    nk_bf16_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;

@@ -14,22 +14,22 @@ import (
 )
 
 func TestHammingU8(t *testing.T) {
-	a := []uint8{1, 2, 3, 4}
-	b := []uint8{1, 0, 3, 5}
+	a := []numkong.U8{1, 2, 3, 4}
+	b := []numkong.U8{1, 0, 3, 5}
 	result, err := numkong.HammingU8(a, b)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// Positions 1 and 3 differ (values 2!=0 and 4!=5)
-	expected := uint32(2)
+	expected := numkong.U32(2)
 	if result != expected {
 		t.Errorf("Expected %v, got %v", expected, result)
 	}
 }
 
 func TestHammingU8Identical(t *testing.T) {
-	a := []uint8{10, 20, 30}
-	b := []uint8{10, 20, 30}
+	a := []numkong.U8{10, 20, 30}
+	b := []numkong.U8{10, 20, 30}
 	result, err := numkong.HammingU8(a, b)
 	if err != nil {
 		t.Fatal(err)
@@ -41,8 +41,8 @@ func TestHammingU8Identical(t *testing.T) {
 
 func TestHammingU1(t *testing.T) {
 	// 0xFF = 11111111, 0x0F = 00001111 → 4 bits differ
-	a := []byte{0xFF}
-	b := []byte{0x0F}
+	a := []numkong.U1x8{0xFF}
+	b := []numkong.U1x8{0x0F}
 	result, err := numkong.HammingU1(a, b, 8)
 	if err != nil {
 		t.Fatal(err)
@@ -61,7 +61,7 @@ func TestHammingU1(t *testing.T) {
 	}
 
 	// All different → 8
-	c := []byte{0x00}
+	c := []numkong.U1x8{0x00}
 	result, err = numkong.HammingU1(a, c, 8)
 	if err != nil {
 		t.Fatal(err)
@@ -73,13 +73,13 @@ func TestHammingU1(t *testing.T) {
 
 func TestJaccardU1(t *testing.T) {
 	// 0xFF vs 0x0F: intersection=4, union=8 → Jaccard distance = 1 - 4/8 = 0.5
-	a := []byte{0xFF}
-	b := []byte{0x0F}
+	a := []numkong.U1x8{0xFF}
+	b := []numkong.U1x8{0x0F}
 	result, err := numkong.JaccardU1(a, b, 8)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if math.Abs(float64(result)-0.5) > 0.01 {
+	if math.Abs(numkong.F64(result)-0.5) > 0.01 {
 		t.Errorf("Expected ~0.5, got %v", result)
 	}
 
@@ -88,61 +88,61 @@ func TestJaccardU1(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if math.Abs(float64(result)) > 0.01 {
+	if math.Abs(numkong.F64(result)) > 0.01 {
 		t.Errorf("Expected ~0 for identical, got %v", result)
 	}
 
 	// 0xFF vs 0x00: intersection=0, union=8 → Jaccard distance = 1
-	c := []byte{0x00}
+	c := []numkong.U1x8{0x00}
 	result, err = numkong.JaccardU1(a, c, 8)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if math.Abs(float64(result)-1.0) > 0.01 {
+	if math.Abs(numkong.F64(result)-1.0) > 0.01 {
 		t.Errorf("Expected ~1, got %v", result)
 	}
 }
 
 func TestJaccardU16(t *testing.T) {
 	// Identical vectors → Jaccard distance = 0
-	a := []uint16{1, 2, 3, 4}
+	a := []numkong.U16{1, 2, 3, 4}
 	result, err := numkong.JaccardU16(a, a)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if math.Abs(float64(result)) > 0.01 {
+	if math.Abs(numkong.F64(result)) > 0.01 {
 		t.Errorf("Expected ~0 for identical, got %v", result)
 	}
 
 	// Completely different → Jaccard distance = 1
-	b := []uint16{5, 6, 7, 8}
+	b := []numkong.U16{5, 6, 7, 8}
 	result, err = numkong.JaccardU16(a, b)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if math.Abs(float64(result)-1.0) > 0.01 {
+	if math.Abs(numkong.F64(result)-1.0) > 0.01 {
 		t.Errorf("Expected ~1, got %v", result)
 	}
 }
 
 func TestJaccardU32(t *testing.T) {
 	// Identical vectors → Jaccard distance = 0
-	a := []uint32{10, 20, 30, 40}
+	a := []numkong.U32{10, 20, 30, 40}
 	result, err := numkong.JaccardU32(a, a)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if math.Abs(float64(result)) > 0.01 {
+	if math.Abs(numkong.F64(result)) > 0.01 {
 		t.Errorf("Expected ~0 for identical, got %v", result)
 	}
 
 	// Completely different → Jaccard distance = 1
-	b := []uint32{50, 60, 70, 80}
+	b := []numkong.U32{50, 60, 70, 80}
 	result, err = numkong.JaccardU32(a, b)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if math.Abs(float64(result)-1.0) > 0.01 {
+	if math.Abs(numkong.F64(result)-1.0) > 0.01 {
 		t.Errorf("Expected ~1, got %v", result)
 	}
 }

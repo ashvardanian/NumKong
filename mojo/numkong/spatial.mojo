@@ -14,7 +14,7 @@ from numkong.types import (
     Error,
     BlockScaledMatrixView,
     ScalarKind,
-    widened,
+    widened_output,
     _check,
     _input,
     _is_signed_integer,
@@ -93,7 +93,7 @@ comptime SQEUCLIDEAN_KERNELS: List[KernelName] = [
 """`nk_sqeuclidean_*_best`."""
 
 
-def sqeuclidean_result(kind: ScalarKind) -> DType:
+def sqeuclidean_output(kind: ScalarKind) -> DType:
     """What squared distances of `kind` add up in: exact `UInt32` for integers.
 
     Args:
@@ -104,13 +104,13 @@ def sqeuclidean_result(kind: ScalarKind) -> DType:
     """
     if _is_signed_integer(kind) or _is_unsigned_integer(kind):
         return DType.uint32
-    return widened(kind)
+    return widened_output(kind)
 
 
 def angular[
     dtype: DType, a_origin: ImmOrigin, b_origin: ImmOrigin, //, kind: ScalarKind = ScalarKind.of[dtype]()
 ](a: Span[Scalar[dtype], a_origin], b: Span[Scalar[dtype], b_origin], stream: CPUStream) raises Error -> Scalar[
-    widened(kind)
+    widened_output(kind)
 ]:
     """Measures one minus the cosine of two vectors. Calls `nk_angular_*_best`.
 
@@ -133,7 +133,7 @@ def angular[
     """
     comptime assert _is_plain(kind), "complex and block-scaled vectors have overloads of their own"
     _require(len(a) == len(b), "nk_angular")
-    var result = Scalar[widened(kind)](0)
+    var result = Scalar[widened_output(kind)](0)
     _check(
         stream.library()
         .symbols()
@@ -194,7 +194,7 @@ def angular[
 def euclidean[
     dtype: DType, a_origin: ImmOrigin, b_origin: ImmOrigin, //, kind: ScalarKind = ScalarKind.of[dtype]()
 ](a: Span[Scalar[dtype], a_origin], b: Span[Scalar[dtype], b_origin], stream: CPUStream) raises Error -> Scalar[
-    widened(kind)
+    widened_output(kind)
 ]:
     """Measures the distance between two points. Calls `nk_euclidean_*_best`.
 
@@ -217,7 +217,7 @@ def euclidean[
     """
     comptime assert _is_plain(kind), "complex and block-scaled vectors have overloads of their own"
     _require(len(a) == len(b), "nk_euclidean")
-    var result = Scalar[widened(kind)](0)
+    var result = Scalar[widened_output(kind)](0)
     _check(
         stream.library()
         .symbols()
@@ -278,7 +278,7 @@ def euclidean[
 def sqeuclidean[
     dtype: DType, a_origin: ImmOrigin, b_origin: ImmOrigin, //, kind: ScalarKind = ScalarKind.of[dtype]()
 ](a: Span[Scalar[dtype], a_origin], b: Span[Scalar[dtype], b_origin], stream: CPUStream) raises Error -> Scalar[
-    sqeuclidean_result(kind)
+    sqeuclidean_output(kind)
 ]:
     """Measures the squared distance between two points. Calls `nk_sqeuclidean_*_best`.
 
@@ -301,7 +301,7 @@ def sqeuclidean[
     """
     comptime assert _is_plain(kind), "complex and block-scaled vectors have overloads of their own"
     _require(len(a) == len(b), "nk_sqeuclidean")
-    var result = Scalar[sqeuclidean_result(kind)](0)
+    var result = Scalar[sqeuclidean_output(kind)](0)
     _check(
         stream.library()
         .symbols()

@@ -70,7 +70,7 @@ template <typename scalar_type_>
 error_stats_t test_bilinear(typename scalar_type_::curved_kernel_t kernel) {
     using scalar_t = scalar_type_;
     using raw_t = typename scalar_t::raw_t;
-    using result_t = typename scalar_t::curved_result_t;
+    using result_t = typename scalar_t::curved_output_t;
     std::size_t const dimensions = test_run.settings.curved_dimensions;
 
     error_stats_t stats(nk_bilinear_error_bound(scalar_t::dtype(), dimensions));
@@ -109,7 +109,7 @@ template <typename scalar_type_>
 error_stats_t test_mahalanobis(typename scalar_type_::curved_kernel_t kernel) {
     using scalar_t = scalar_type_;
     using raw_t = typename scalar_t::raw_t;
-    using result_t = typename scalar_t::curved_result_t;
+    using result_t = typename scalar_t::curved_output_t;
     std::size_t const dimensions = test_run.settings.curved_dimensions;
 
     error_stats_t stats(nk_mahalanobis_error_bound(scalar_t::dtype(), dimensions));

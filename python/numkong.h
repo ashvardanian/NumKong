@@ -169,7 +169,7 @@ nk_dtype_t py_string_to_nk_dtype(char const *name, Py_ssize_t len);
 /**
  *  @brief Convert a Python object (type object or string) to logical dtype.
  *
- *  Accepts NumKong scalar type objects, e.g. nk.bfloat16, for O(1) pointer comparison, or falls
+ *  Accepts NumKong scalar type objects, e.g. nk.bf16, for O(1) pointer comparison, or falls
  *  back to string parsing via py_string_to_nk_dtype().
  *
  *  @param[in] obj Python type object or string.
@@ -414,6 +414,13 @@ int check_status(nk_status_t status);
  *  they do not. */
 int check_pack_capability(nk_kernel_kind_t pack_kind, nk_dtype_t dtype, nk_capability_t pack_capabilities,
                           nk_capability_t capabilities);
+
+/** A @c METH_FASTCALL | @c METH_KEYWORDS function. */
+typedef PyObject *(*fastcall_function_t)(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
+
+/** Calls @p function on @p type with the tuple and dictionary a @c tp_new receives, as the stable
+ *  ABI has no @c tp_vectorcall before Python 3.14 and packs construct through FASTCALL bodies. */
+PyObject *new_through_fastcall(fastcall_function_t function, PyTypeObject *type, PyObject *args, PyObject *kwds);
 
 #ifdef __cplusplus
 }

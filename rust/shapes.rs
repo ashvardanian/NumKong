@@ -4,17 +4,18 @@
 //! its principal axes, so a pack is the same on every machine. Its methods then score every packed
 //! cloud of one set, the rows, against every packed cloud of another, the columns:
 //!
-//! - [`ShapesPackedMatrix::rmsds_into`]: the root mean square deviation of matched frames after the
-//!   best rotation
-//! - [`ShapesPackedMatrix::hausdorffs_into`]: the worst nearest-partner distance either way
-//! - [`ShapesPackedMatrix::chamfers_into`]: the mean nearest-partner distance both ways, halved
-//! - [`ShapesPackedMatrix::wassersteinprocrustes_into`]: the exact transport RMSD after the best
-//!   rotation or reflection, on equal sizes at most the Kabsch RMSD of a known correspondence, and
-//!   equal to it when that correspondence is an optimal plan
-//! - [`ShapesPackedMatrix::gromovwassersteins_into`]: the transport distance between the clouds'
-//!   own distance matrices
-//! - [`ShapesPackedMatrix::warpingprocrustes_into`]: the residual along the best warping path of
-//!   two ordered chains after the best proper rigid fit
+//! - [`ShapesPackedMatrix::rmsds_packed_into`]: the root mean square deviation of matched frames
+//!   after the best rotation
+//! - [`ShapesPackedMatrix::hausdorffs_packed_into`]: the worst nearest-partner distance either way
+//! - [`ShapesPackedMatrix::chamfers_packed_into`]: the mean nearest-partner distance both ways,
+//!   halved
+//! - [`ShapesPackedMatrix::wassersteinprocrustes_packed_into`]: the exact transport RMSD after the
+//!   best rotation or reflection, on equal sizes at most the Kabsch RMSD of a known correspondence,
+//!   and equal to it when that correspondence is an optimal plan
+//! - [`ShapesPackedMatrix::gromovwassersteins_packed_into`]: the transport distance between the
+//!   clouds' own distance matrices
+//! - [`ShapesPackedMatrix::warpingprocrustes_packed_into`]: the residual along the best warping
+//!   path of two ordered chains after the best proper rigid fit
 //!
 //! RMSD matches frames one to one. Hausdorff, Chamfer and the two transport kinds need no
 //! correspondence between points, and the two sides may differ in size; Warping-Procrustes finds
@@ -29,8 +30,8 @@
 //! The pack layout is private: the accessors report each cloud's pose and bounds, and
 //! [`ShapesPackedMatrix::unpack`] writes a cloud back in its original pose and scale.
 //!
-//! Each kind has an `_into_on` method, like [`ShapesPackedMatrix::chamfers_into_on`], which runs
-//! the capabilities of a [`Stream::scope`](crate::Stream::scope), reading packs built with
+//! Each kind has an `_into_on` method, like [`ShapesPackedMatrix::chamfers_packed_into_on`], which
+//! runs the capabilities of a [`Stream::scope`](crate::Stream::scope), reading packs built with
 //! [`new_on`](ShapesPackedMatrix::new_on) and a
 //! [`CUDAUnifiedAllocator`](crate::CUDAUnifiedAllocator).
 //!
@@ -46,7 +47,7 @@
 //! let both = [&tetrahedron[..], &triangle[..]].concat(); // clouds end to end, cut by offsets
 //! let columns = ShapesPackedMatrix::new(&both, &[0, 4, 7]).unwrap();
 //! let mut distances = [0.0_f64; 2];
-//! rows.wassersteinprocrustes_into(&columns, &mut distances, None).unwrap();
+//! rows.wassersteinprocrustes_packed_into(&columns, &mut distances, None).unwrap();
 //! assert!(distances[0] < 1e-6);
 //! ```
 //!
@@ -590,8 +591,8 @@ mod private {
 ///
 /// The kernel's [`Status`] when it refuses to run, like on a misaligned workspace.
 pub trait Shapes: private::Sealed + PlainDType {
-    /// Distance type and pose type: `f32` for `f16` clouds, `f64` for the others.
-    type Distance: Copy + Default + Send + Sync;
+    /// Output type and pose type: `f32` for `f16` clouds, `f64` for the others.
+    type ShapesOutput: Copy + Default + Send + Sync;
 
     /// Returns the bytes of the host and device blocks of a pack of the clouds `offsets` bounds, in
     /// the layout of `capabilities`.
@@ -649,11 +650,11 @@ pub trait Shapes: private::Sealed + PlainDType {
     unsafe fn shapes_packed_poses(
         packed_host: *const u8,
         points: *mut usize,
-        centroids: *mut Self::Distance,
-        frames: *mut Self::Distance,
-        scales: *mut Self::Distance,
-        spreads: *mut Self::Distance,
-        max_radii: *mut Self::Distance,
+        centroids: *mut Self::ShapesOutput,
+        frames: *mut Self::ShapesOutput,
+        scales: *mut Self::ShapesOutput,
+        spreads: *mut Self::ShapesOutput,
+        max_radii: *mut Self::ShapesOutput,
         clouds: Range<usize>,
     ) -> Result<()>;
 
@@ -674,7 +675,7 @@ pub trait Shapes: private::Sealed + PlainDType {
     ) -> Result<()>;
 
     /// The limit that scores every pair exactly.
-    const UNBOUNDED: Self::Distance;
+    const UNBOUNDED: Self::ShapesOutput;
 
     /// Superposed RMSDs between the `rows` of the row clouds and every column cloud of equally many
     /// points, written where those rows sit in the full `results`.
@@ -690,7 +691,7 @@ pub trait Shapes: private::Sealed + PlainDType {
         a_device: *const u8,
         b_host: *const u8,
         b_device: *const u8,
-        results: *mut Self::Distance,
+        results: *mut Self::ShapesOutput,
         results_stride: usize,
         rows: Range<usize>,
         capabilities: Capabilities,
@@ -707,11 +708,11 @@ pub trait Shapes: private::Sealed + PlainDType {
         a_device: *const u8,
         b_host: *const u8,
         b_device: *const u8,
-        results: *mut Self::Distance,
+        results: *mut Self::ShapesOutput,
         results_stride: usize,
         rows: Range<usize>,
         rotations: *mut f32,
-        limit: Self::Distance,
+        limit: Self::ShapesOutput,
         capabilities: Capabilities,
         stream: *mut c_void,
     ) -> Result<()>;
@@ -727,11 +728,11 @@ pub trait Shapes: private::Sealed + PlainDType {
         a_device: *const u8,
         b_host: *const u8,
         b_device: *const u8,
-        results: *mut Self::Distance,
+        results: *mut Self::ShapesOutput,
         results_stride: usize,
         rows: Range<usize>,
         rotations: *mut f32,
-        limit: Self::Distance,
+        limit: Self::ShapesOutput,
         workspace: *mut u8,
         workspace_bytes: usize,
         capabilities: Capabilities,
@@ -764,7 +765,7 @@ pub trait Shapes: private::Sealed + PlainDType {
         a_device: *const u8,
         b_host: *const u8,
         b_device: *const u8,
-        results: *mut Self::Distance,
+        results: *mut Self::ShapesOutput,
         results_stride: usize,
         rows: Range<usize>,
         rotations: *mut f32,
@@ -791,7 +792,7 @@ pub trait Shapes: private::Sealed + PlainDType {
         a_device: *const u8,
         b_host: *const u8,
         b_device: *const u8,
-        results: *mut Self::Distance,
+        results: *mut Self::ShapesOutput,
         results_stride: usize,
         rows: Range<usize>,
         rotations: *mut f32,
@@ -818,7 +819,7 @@ pub trait Shapes: private::Sealed + PlainDType {
         a_device: *const u8,
         b_host: *const u8,
         b_device: *const u8,
-        results: *mut Self::Distance,
+        results: *mut Self::ShapesOutput,
         results_stride: usize,
         rows: Range<usize>,
         rotations: *mut f32,
@@ -838,7 +839,7 @@ type PackClouds<Scalar> =
 // region: Shapes impls
 
 impl Shapes for f16 {
-    type Distance = f32;
+    type ShapesOutput = f32;
 
     unsafe fn shapes_pack_size(offsets: &[u32], capabilities: Capabilities) -> Result<(usize, usize)> {
         let mut workspace = Workspace::default();
@@ -1217,7 +1218,7 @@ impl Shapes for f16 {
 }
 
 impl Shapes for f32 {
-    type Distance = f64;
+    type ShapesOutput = f64;
 
     unsafe fn shapes_pack_size(offsets: &[u32], capabilities: Capabilities) -> Result<(usize, usize)> {
         let mut workspace = Workspace::default();
@@ -1596,7 +1597,7 @@ impl Shapes for f32 {
 }
 
 impl Shapes for f64 {
-    type Distance = f64;
+    type ShapesOutput = f64;
 
     unsafe fn shapes_pack_size(offsets: &[u32], capabilities: Capabilities) -> Result<(usize, usize)> {
         let mut workspace = Workspace::default();
@@ -1993,20 +1994,20 @@ pub struct ShapesPackedMatrix<Scalar: Shapes, Alloc: Allocator = Global> {
 
 /// One packed cloud's pose and bounds, copied from its pack.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ShapesPackedPose<Distance> {
+pub struct ShapesPackedPose<Output> {
     /// Points in the cloud.
     pub points: usize,
     /// Mean input point.
-    pub centroid: [Distance; 3],
+    pub centroid: [Output; 3],
     /// Unit quaternion (x, y, z, w) rotating the centered cloud onto its principal axes.
-    pub frame: [Distance; 4],
+    pub frame: [Output; 4],
     /// What the rotated cloud was divided by: its RMS distance from the centroid for normalized
     /// packs, and 1 otherwise.
-    pub scale: Distance,
+    pub scale: Output,
     /// Descending eigenvalues of the second moments of the packed points.
-    pub spreads: [Distance; 3],
+    pub spreads: [Output; 3],
     /// Largest packed point norm.
-    pub max_radius: Distance,
+    pub max_radius: Output,
 }
 
 // Safety: both blocks are owned by this value and read through shared references only
@@ -2016,7 +2017,7 @@ unsafe impl<Scalar: Shapes + Sync, Alloc: Allocator + Sync> Sync for ShapesPacke
 impl<Scalar: Shapes, Alloc: Allocator + Clone> ShapesPackedMatrix<Scalar, Alloc> {
     /// An empty set of packs owning no allocation, using a custom allocator for both blocks.
     ///
-    /// Fill it with [`pack_into`](Self::pack_into).
+    /// Fill it with [`assign`](Self::assign).
     pub fn empty_in(alloc: Alloc) -> Self {
         Self {
             host: PackedBuffer::empty_in(alloc.clone()),
@@ -2025,28 +2026,28 @@ impl<Scalar: Shapes, Alloc: Allocator + Clone> ShapesPackedMatrix<Scalar, Alloc>
         }
     }
 
-    /// Packs every cloud of `points`, as [`pack_into`](Self::pack_into) does, into a buffer
+    /// Packs every cloud of `points`, as [`assign`](Self::assign) does, into a buffer
     /// allocated by `alloc`.
     pub fn new_in(points: &[[Scalar; 3]], offsets: &[u32], alloc: Alloc) -> Result<Self> {
         let mut packed = Self::empty_in(alloc);
-        packed.pack_into(points, offsets)?;
+        packed.assign(points, offsets)?;
         Ok(packed)
     }
 
-    /// Packs every cloud of `points`, as [`pack_normalized_into`](Self::pack_normalized_into)
+    /// Packs every cloud of `points`, as [`assign_normalized`](Self::assign_normalized)
     /// does, into a buffer allocated by `alloc`.
     pub fn new_normalized_in(points: &[[Scalar; 3]], offsets: &[u32], alloc: Alloc) -> Result<Self> {
         let mut packed = Self::empty_in(alloc);
-        packed.pack_normalized_into(points, offsets)?;
+        packed.assign_normalized(points, offsets)?;
         Ok(packed)
     }
 
     /// Packs every cloud of `points` in the layout of the device of `stream`, as
-    /// [`pack_into_on`](Self::pack_into_on) does, into two blocks of `alloc`, which must reach that
+    /// [`assign_on`](Self::assign_on) does, into two blocks of `alloc`, which must reach that
     /// device, like a [`CUDAUnifiedAllocator`](crate::CUDAUnifiedAllocator) of `stream`.
     pub fn new_on(points: &[[Scalar; 3]], offsets: &[u32], alloc: Alloc, stream: &Stream<impl Vendor>) -> Result<Self> {
         let mut packed = Self::empty_in(alloc);
-        packed.pack_into_on(points, offsets, stream)?;
+        packed.assign_on(points, offsets, stream)?;
         Ok(packed)
     }
 
@@ -2059,7 +2060,7 @@ impl<Scalar: Shapes, Alloc: Allocator + Clone> ShapesPackedMatrix<Scalar, Alloc>
         stream: &Stream<impl Vendor>,
     ) -> Result<Self> {
         let mut packed = Self::empty_in(alloc);
-        packed.pack_normalized_into_on(points, offsets, stream)?;
+        packed.assign_normalized_on(points, offsets, stream)?;
         Ok(packed)
     }
 }
@@ -2069,31 +2070,26 @@ impl<Scalar: Shapes, Alloc: Allocator> ShapesPackedMatrix<Scalar, Alloc> {
     /// allocations when they fit and reallocating only when they must grow. The clouds are
     /// concatenated, and cloud `i` spans the rows from `offsets[i]` to the next offset, so
     /// `offsets` holds one more entry than there are clouds, rising from 0 to the number of points.
-    pub fn pack_into(&mut self, points: &[[Scalar; 3]], offsets: &[u32]) -> Result<()> {
-        self.pack_into_on(points, offsets, &CPUStream::default())
+    pub fn assign(&mut self, points: &[[Scalar; 3]], offsets: &[u32]) -> Result<()> {
+        self.assign_on(points, offsets, &CPUStream::default())
     }
 
-    /// [`pack_into`](Self::pack_into) with each cloud divided by its RMS distance from the
+    /// [`assign`](Self::assign) with each cloud divided by its RMS distance from the
     /// centroid, so every kind compares shapes regardless of size.
-    pub fn pack_normalized_into(&mut self, points: &[[Scalar; 3]], offsets: &[u32]) -> Result<()> {
-        self.pack_normalized_into_on(points, offsets, &CPUStream::default())
+    pub fn assign_normalized(&mut self, points: &[[Scalar; 3]], offsets: &[u32]) -> Result<()> {
+        self.assign_normalized_on(points, offsets, &CPUStream::default())
     }
 
-    /// [`pack_into`](Self::pack_into) in the layout of the device of `stream`, queued there and
+    /// [`assign`](Self::assign) in the layout of the device of `stream`, queued there and
     /// waited for. On a GPU, `points` and both blocks must be reachable by the device, like the
     /// blocks of a [`CUDAUnifiedAllocator`](crate::CUDAUnifiedAllocator).
-    pub fn pack_into_on(
-        &mut self,
-        points: &[[Scalar; 3]],
-        offsets: &[u32],
-        stream: &Stream<impl Vendor>,
-    ) -> Result<()> {
+    pub fn assign_on(&mut self, points: &[[Scalar; 3]], offsets: &[u32], stream: &Stream<impl Vendor>) -> Result<()> {
         self.pack_on(points, offsets, stream, Scalar::shapes_pack)
     }
 
-    /// [`pack_normalized_into`](Self::pack_normalized_into) on the device of `stream`, with the
-    /// operands of [`pack_into_on`](Self::pack_into_on).
-    pub fn pack_normalized_into_on(
+    /// [`assign_normalized`](Self::assign_normalized) on the device of `stream`, with the
+    /// operands of [`assign_on`](Self::assign_on).
+    pub fn assign_normalized_on(
         &mut self,
         points: &[[Scalar; 3]],
         offsets: &[u32],
@@ -2165,11 +2161,11 @@ impl<Scalar: Shapes, Alloc: Allocator> ShapesPackedMatrix<Scalar, Alloc> {
     }
 
     /// Reads the pose and bounds of cloud `index` from the host block once the pack's stream joins.
-    pub fn pose(&self, index: usize) -> Result<ShapesPackedPose<Scalar::Distance>> {
+    pub fn pose(&self, index: usize) -> Result<ShapesPackedPose<Scalar::ShapesOutput>> {
         if index >= self.clouds() {
             return Err(fail(Status::UnexpectedDimensions, "the cloud index is past the pack"));
         }
-        let zero = Scalar::Distance::default();
+        let zero = Scalar::ShapesOutput::default();
         let mut pose = ShapesPackedPose {
             points: 0,
             centroid: [zero; 3],
@@ -2193,68 +2189,76 @@ impl<Scalar: Shapes, Alloc: Allocator> ShapesPackedMatrix<Scalar, Alloc> {
         Ok(pose)
     }
 
-    /// Writes CPU-packed cloud `index` into `out` as it was packed: interleaved, in its original
+    /// Writes CPU-packed cloud `index` into `points` as it was packed: interleaved, in its original
     /// pose and scale, within one rounding to `Scalar`.
     ///
-    /// Returns `Err` if `index` is out of range or `out` does not hold the cloud's points.
-    pub fn unpack(&self, index: usize, out: &mut [[Scalar; 3]]) -> Result<()> {
-        check_len(self.pose(index)?.points, out.len())?;
+    /// Returns `Err` if `index` is out of range or `points` does not hold the cloud's points.
+    pub fn unpack(&self, index: usize, points: &mut [[Scalar; 3]]) -> Result<()> {
+        check_len(self.pose(index)?.points, points.len())?;
         unsafe {
-            Scalar::shapes_unpack(self.host(), self.device(), index, out.as_mut_ptr(), Capabilities::CPUS, null_mut())
+            Scalar::shapes_unpack(
+                self.host(),
+                self.device(),
+                index,
+                points.as_mut_ptr(),
+                Capabilities::CPUS,
+                null_mut(),
+            )
         }
     }
 
-    /// The scratch [`chamfers_into_on`](Self::chamfers_into_on) accepts between these clouds and
-    /// `columns` on the device of `stream`, all zero when it never takes any.
-    pub fn chamfers_workspace<OtherAlloc: Allocator>(
+    /// The scratch [`chamfers_packed_into_on`](Self::chamfers_packed_into_on) accepts between these
+    /// clouds and `b` on the device of `stream`, all zero when it never takes any.
+    pub fn chamfers_packed_workspace<OtherAlloc: Allocator>(
         &self,
-        columns: &ShapesPackedMatrix<Scalar, OtherAlloc>,
+        b: &ShapesPackedMatrix<Scalar, OtherAlloc>,
         stream: &Stream<impl Vendor>,
     ) -> Result<Workspace> {
-        Scalar::chamfers_packed_workspace(self.packed_clouds().1, columns.packed_clouds().1, stream)
+        Scalar::chamfers_packed_workspace(self.packed_clouds().1, b.packed_clouds().1, stream)
     }
 
-    /// The scratch [`wassersteinprocrustes_into_on`](Self::wassersteinprocrustes_into_on) accepts
-    /// between these clouds and `columns` on the device of `stream`.
-    pub fn wassersteinprocrustes_workspace<OtherAlloc: Allocator>(
+    /// The scratch
+    /// [`wassersteinprocrustes_packed_into_on`](Self::wassersteinprocrustes_packed_into_on) accepts
+    /// between these clouds and `b` on the device of `stream`.
+    pub fn wassersteinprocrustes_packed_workspace<OtherAlloc: Allocator>(
         &self,
-        columns: &ShapesPackedMatrix<Scalar, OtherAlloc>,
+        b: &ShapesPackedMatrix<Scalar, OtherAlloc>,
         stream: &Stream<impl Vendor>,
     ) -> Result<Workspace> {
-        Scalar::wassersteinprocrustes_packed_workspace(self.packed_clouds().1, columns.packed_clouds().1, stream)
+        Scalar::wassersteinprocrustes_packed_workspace(self.packed_clouds().1, b.packed_clouds().1, stream)
     }
 
-    /// The scratch [`gromovwassersteins_into_on`](Self::gromovwassersteins_into_on) accepts between
-    /// these clouds and `columns` on the device of `stream`.
-    pub fn gromovwassersteins_workspace<OtherAlloc: Allocator>(
+    /// The scratch [`gromovwassersteins_packed_into_on`](Self::gromovwassersteins_packed_into_on)
+    /// accepts between these clouds and `b` on the device of `stream`.
+    pub fn gromovwassersteins_packed_workspace<OtherAlloc: Allocator>(
         &self,
-        columns: &ShapesPackedMatrix<Scalar, OtherAlloc>,
+        b: &ShapesPackedMatrix<Scalar, OtherAlloc>,
         stream: &Stream<impl Vendor>,
     ) -> Result<Workspace> {
-        Scalar::gromovwassersteins_packed_workspace(self.packed_clouds().1, columns.packed_clouds().1, stream)
+        Scalar::gromovwassersteins_packed_workspace(self.packed_clouds().1, b.packed_clouds().1, stream)
     }
 
-    /// The scratch [`warpingprocrustes_into_on`](Self::warpingprocrustes_into_on) accepts between
-    /// these chains and `columns` on the device of `stream`.
-    pub fn warpingprocrustes_workspace<OtherAlloc: Allocator>(
+    /// The scratch [`warpingprocrustes_packed_into_on`](Self::warpingprocrustes_packed_into_on)
+    /// accepts between these chains and `b` on the device of `stream`.
+    pub fn warpingprocrustes_packed_workspace<OtherAlloc: Allocator>(
         &self,
-        columns: &ShapesPackedMatrix<Scalar, OtherAlloc>,
+        b: &ShapesPackedMatrix<Scalar, OtherAlloc>,
         stream: &Stream<impl Vendor>,
     ) -> Result<Workspace> {
-        Scalar::warpingprocrustes_packed_workspace(self.packed_clouds().1, columns.packed_clouds().1, stream)
+        Scalar::warpingprocrustes_packed_workspace(self.packed_clouds().1, b.packed_clouds().1, stream)
     }
 
     /// Checks that both sides hold packs and that `results` and `rotations` hold an entry per pair,
     /// returning the bytes between rows of `results` and the rotations pointer, null without them.
     fn check_outputs<OtherAlloc: Allocator>(
         &self,
-        columns: &ShapesPackedMatrix<Scalar, OtherAlloc>,
-        results: &[Scalar::Distance],
+        b: &ShapesPackedMatrix<Scalar, OtherAlloc>,
+        results: &[Scalar::ShapesOutput],
         rotations: Option<&mut [[f32; 9]]>,
     ) -> Result<(usize, *mut f32)> {
         self.host.packed()?;
-        columns.host.packed()?;
-        let pairs = self.clouds().saturating_mul(columns.clouds());
+        b.host.packed()?;
+        let pairs = self.clouds().saturating_mul(b.clouds());
         check_len(pairs, results.len())?;
         let rotations = match rotations {
             Some(rotations) => {
@@ -2263,22 +2267,22 @@ impl<Scalar: Shapes, Alloc: Allocator> ShapesPackedMatrix<Scalar, Alloc> {
             }
             None => null_mut(),
         };
-        Ok((columns.clouds() * core::mem::size_of::<Scalar::Distance>(), rotations))
+        Ok((b.clouds() * core::mem::size_of::<Scalar::ShapesOutput>(), rotations))
     }
 
-    /// Superposed RMSDs from every cloud of `self` to every cloud of `columns`, each holding the
+    /// Superposed RMSDs from every cloud of `self` to every cloud of `b`, each holding the
     /// same number of points, point i matching point i under the best rotation.
-    pub fn rmsds_into<OtherAlloc: Allocator>(
+    pub fn rmsds_packed_into<OtherAlloc: Allocator>(
         &self,
-        columns: &ShapesPackedMatrix<Scalar, OtherAlloc>,
-        results: &mut [Scalar::Distance],
+        b: &ShapesPackedMatrix<Scalar, OtherAlloc>,
+        results: &mut [Scalar::ShapesOutput],
     ) -> Result<()> {
-        CPUStream::default().scope(|scope| self.rmsds_into_on(columns, results, scope))
+        CPUStream::default().scope(|scope| self.rmsds_packed_into_on(b, results, scope))
     }
 
-    /// Hausdorff distances from every cloud of `self` to every cloud of `columns`, the best of the
-    /// 8 sign flips of the principal axes, zero between two empty clouds and infinite between an
-    /// empty and a non-empty one.
+    /// Hausdorff distances from every cloud of `self` to every cloud of `b`, the best of the 8 sign
+    /// flips of the principal axes, zero between two empty clouds and infinite between an empty and
+    /// a non-empty one.
     ///
     /// Fills `results` with __\[rows,columns\]__ distances and, when given, `rotations` with
     /// as many matrices taking each column cloud onto each row cloud.
@@ -2288,109 +2292,110 @@ impl<Scalar: Shapes, Alloc: Allocator> ShapesPackedMatrix<Scalar, Alloc> {
     /// [`Shapes::UNBOUNDED`] scores every pair exactly.
     ///
     /// Returns `Err` if `results` or `rotations` does not hold __rows × columns__ entries.
-    pub fn hausdorffs_into<OtherAlloc: Allocator>(
+    pub fn hausdorffs_packed_into<OtherAlloc: Allocator>(
         &self,
-        columns: &ShapesPackedMatrix<Scalar, OtherAlloc>,
-        results: &mut [Scalar::Distance],
+        b: &ShapesPackedMatrix<Scalar, OtherAlloc>,
+        results: &mut [Scalar::ShapesOutput],
         rotations: Option<&mut [[f32; 9]]>,
-        limit: Scalar::Distance,
+        limit: Scalar::ShapesOutput,
     ) -> Result<()> {
-        CPUStream::default().scope(|scope| self.hausdorffs_into_on(columns, results, rotations, limit, scope))
+        CPUStream::default().scope(|scope| self.hausdorffs_packed_into_on(b, results, rotations, limit, scope))
     }
 
-    /// Chamfer distances from every cloud of `self` to every cloud of `columns`, the best of the 8
+    /// Chamfer distances from every cloud of `self` to every cloud of `b`, the best of the 8
     /// sign flips of the principal axes, with the outputs and conventions of
-    /// [`hausdorffs_into`](Self::hausdorffs_into).
-    pub fn chamfers_into<OtherAlloc: Allocator>(
+    /// [`hausdorffs_packed_into`](Self::hausdorffs_packed_into).
+    pub fn chamfers_packed_into<OtherAlloc: Allocator>(
         &self,
-        columns: &ShapesPackedMatrix<Scalar, OtherAlloc>,
-        results: &mut [Scalar::Distance],
+        b: &ShapesPackedMatrix<Scalar, OtherAlloc>,
+        results: &mut [Scalar::ShapesOutput],
         rotations: Option<&mut [[f32; 9]]>,
-        limit: Scalar::Distance,
+        limit: Scalar::ShapesOutput,
     ) -> Result<()> {
         let cpu = CPUStream::default();
-        let bytes = self.chamfers_workspace(columns, &cpu)?.device.fastest_bytes;
+        let bytes = self.chamfers_packed_workspace(b, &cpu)?.device.fastest_bytes;
         with_workspace_slice(self.allocator(), bytes, |workspace| {
-            cpu.scope(|scope| self.chamfers_into_on(columns, results, rotations, limit, workspace, scope))
+            cpu.scope(|scope| self.chamfers_packed_into_on(b, results, rotations, limit, workspace, scope))
         })
     }
 
-    /// Wasserstein-Procrustes distances from every cloud of `self` to every cloud of `columns`:
+    /// Wasserstein-Procrustes distances from every cloud of `self` to every cloud of `b`:
     /// the RMSD of the exact optimal transport plan between uniform weights, after the rotation or
     /// reflection minimizing it.
     ///
     /// The workspace comes from `self`'s allocator for the call. Outputs and conventions match
-    /// [`hausdorffs_into`](Self::hausdorffs_into).
-    pub fn wassersteinprocrustes_into<OtherAlloc: Allocator>(
+    /// [`hausdorffs_packed_into`](Self::hausdorffs_packed_into).
+    pub fn wassersteinprocrustes_packed_into<OtherAlloc: Allocator>(
         &self,
-        columns: &ShapesPackedMatrix<Scalar, OtherAlloc>,
-        results: &mut [Scalar::Distance],
+        b: &ShapesPackedMatrix<Scalar, OtherAlloc>,
+        results: &mut [Scalar::ShapesOutput],
         rotations: Option<&mut [[f32; 9]]>,
     ) -> Result<()> {
         let cpu = CPUStream::default();
-        let bytes = self.wassersteinprocrustes_workspace(columns, &cpu)?.device.fastest_bytes;
+        let bytes = self.wassersteinprocrustes_packed_workspace(b, &cpu)?.device.fastest_bytes;
         with_workspace_slice(self.allocator(), bytes, |workspace| {
-            cpu.scope(|scope| self.wassersteinprocrustes_into_on(columns, results, rotations, workspace, scope))
+            cpu.scope(|scope| self.wassersteinprocrustes_packed_into_on(b, results, rotations, workspace, scope))
         })
     }
 
-    /// Gromov-Wasserstein distances from every cloud of `self` to every cloud of `columns`: the
-    /// transport distance between the clouds' own distance matrices, under the best plan found from
-    /// the Wasserstein-Procrustes plans and the product plan.
+    /// Gromov-Wasserstein distances from every cloud of `self` to every cloud of `b`: the transport
+    /// distance between the clouds' own distance matrices, under the best plan found from the
+    /// Wasserstein-Procrustes plans and the product plan.
     ///
     /// The workspace comes from `self`'s allocator for the call. Outputs and conventions match
-    /// [`hausdorffs_into`](Self::hausdorffs_into).
-    pub fn gromovwassersteins_into<OtherAlloc: Allocator>(
+    /// [`hausdorffs_packed_into`](Self::hausdorffs_packed_into).
+    pub fn gromovwassersteins_packed_into<OtherAlloc: Allocator>(
         &self,
-        columns: &ShapesPackedMatrix<Scalar, OtherAlloc>,
-        results: &mut [Scalar::Distance],
+        b: &ShapesPackedMatrix<Scalar, OtherAlloc>,
+        results: &mut [Scalar::ShapesOutput],
         rotations: Option<&mut [[f32; 9]]>,
     ) -> Result<()> {
         let cpu = CPUStream::default();
-        let bytes = self.gromovwassersteins_workspace(columns, &cpu)?.device.fastest_bytes;
+        let bytes = self.gromovwassersteins_packed_workspace(b, &cpu)?.device.fastest_bytes;
         with_workspace_slice(self.allocator(), bytes, |workspace| {
-            cpu.scope(|scope| self.gromovwassersteins_into_on(columns, results, rotations, workspace, scope))
+            cpu.scope(|scope| self.gromovwassersteins_packed_into_on(b, results, rotations, workspace, scope))
         })
     }
 
-    /// Warping-Procrustes distances from every chain of `self` to every chain of `columns`: the
-    /// root of the least squared residual along an anchored warping path after the best proper
-    /// rigid fit, symmetric in its sides.
+    /// Warping-Procrustes distances from every chain of `self` to every chain of `b`: the root of
+    /// the least squared residual along an anchored warping path after the best proper rigid fit,
+    /// symmetric in its sides.
     ///
     /// The workspace comes from `self`'s allocator for the call. Outputs and conventions match
-    /// [`hausdorffs_into`](Self::hausdorffs_into).
-    pub fn warpingprocrustes_into<OtherAlloc: Allocator>(
+    /// [`hausdorffs_packed_into`](Self::hausdorffs_packed_into).
+    pub fn warpingprocrustes_packed_into<OtherAlloc: Allocator>(
         &self,
-        columns: &ShapesPackedMatrix<Scalar, OtherAlloc>,
-        results: &mut [Scalar::Distance],
+        b: &ShapesPackedMatrix<Scalar, OtherAlloc>,
+        results: &mut [Scalar::ShapesOutput],
         rotations: Option<&mut [[f32; 9]]>,
     ) -> Result<()> {
         let cpu = CPUStream::default();
-        let bytes = self.warpingprocrustes_workspace(columns, &cpu)?.device.fastest_bytes;
+        let bytes = self.warpingprocrustes_packed_workspace(b, &cpu)?.device.fastest_bytes;
         with_workspace_slice(self.allocator(), bytes, |workspace| {
-            cpu.scope(|scope| self.warpingprocrustes_into_on(columns, results, rotations, workspace, scope))
+            cpu.scope(|scope| self.warpingprocrustes_packed_into_on(b, results, rotations, workspace, scope))
         })
     }
 
-    /// [`rmsds_into`](Self::rmsds_into) queued on the stream of `scope`, with its capabilities.
+    /// [`rmsds_packed_into`](Self::rmsds_packed_into) queued on the stream of `scope`, with its
+    /// capabilities.
     ///
     /// On a GPU the packs of both sets, `results`, `rotations` and `workspace` must lie in memory
     /// the device reaches, like blocks of a [`CUDAUnifiedAllocator`](crate::CUDAUnifiedAllocator),
     /// or the runtime's check refuses them with [`Status::DeviceMemoryMismatch`](crate::Status).
-    pub fn rmsds_into_on<'scope, OtherAlloc: Allocator>(
+    pub fn rmsds_packed_into_on<'scope, OtherAlloc: Allocator>(
         &'scope self,
-        columns: &'scope ShapesPackedMatrix<Scalar, OtherAlloc>,
-        results: &'scope mut [Scalar::Distance],
+        b: &'scope ShapesPackedMatrix<Scalar, OtherAlloc>,
+        results: &'scope mut [Scalar::ShapesOutput],
         scope: &'scope Scope<'scope, '_, impl Vendor>,
     ) -> Result<()> {
-        let (results_stride, _) = self.check_outputs(columns, results, None)?;
+        let (results_stride, _) = self.check_outputs(b, results, None)?;
         let stream = scope.stream();
         unsafe {
             Scalar::rmsds_packed(
                 self.host(),
                 self.device(),
-                columns.host(),
-                columns.device(),
+                b.host(),
+                b.device(),
                 results.as_mut_ptr(),
                 results_stride,
                 0..self.clouds(),
@@ -2400,24 +2405,24 @@ impl<Scalar: Shapes, Alloc: Allocator> ShapesPackedMatrix<Scalar, Alloc> {
         }
     }
 
-    /// [`hausdorffs_into`](Self::hausdorffs_into) queued on the stream of `scope`, as in
-    /// [`rmsds_into_on`](Self::rmsds_into_on).
-    pub fn hausdorffs_into_on<'scope, OtherAlloc: Allocator>(
+    /// [`hausdorffs_packed_into`](Self::hausdorffs_packed_into) queued on the stream of `scope`, as
+    /// in [`rmsds_packed_into_on`](Self::rmsds_packed_into_on).
+    pub fn hausdorffs_packed_into_on<'scope, OtherAlloc: Allocator>(
         &'scope self,
-        columns: &'scope ShapesPackedMatrix<Scalar, OtherAlloc>,
-        results: &'scope mut [Scalar::Distance],
+        b: &'scope ShapesPackedMatrix<Scalar, OtherAlloc>,
+        results: &'scope mut [Scalar::ShapesOutput],
         rotations: Option<&'scope mut [[f32; 9]]>,
-        limit: Scalar::Distance,
+        limit: Scalar::ShapesOutput,
         scope: &'scope Scope<'scope, '_, impl Vendor>,
     ) -> Result<()> {
-        let (results_stride, rotations) = self.check_outputs(columns, results, rotations)?;
+        let (results_stride, rotations) = self.check_outputs(b, results, rotations)?;
         let stream = scope.stream();
         unsafe {
             Scalar::hausdorffs_packed(
                 self.host(),
                 self.device(),
-                columns.host(),
-                columns.device(),
+                b.host(),
+                b.device(),
                 results.as_mut_ptr(),
                 results_stride,
                 0..self.clouds(),
@@ -2429,26 +2434,26 @@ impl<Scalar: Shapes, Alloc: Allocator> ShapesPackedMatrix<Scalar, Alloc> {
         }
     }
 
-    /// [`chamfers_into`](Self::chamfers_into) queued on the stream of `scope`, as in
-    /// [`rmsds_into_on`](Self::rmsds_into_on), in the caller's `workspace` of a size the
-    /// [`Workspace`] of [`Shapes::chamfers_packed_workspace`] accepts on that stream.
-    pub fn chamfers_into_on<'scope, OtherAlloc: Allocator>(
+    /// [`chamfers_packed_into`](Self::chamfers_packed_into) queued on the stream of `scope`, as in
+    /// [`rmsds_packed_into_on`](Self::rmsds_packed_into_on), in the caller's `workspace` of a size
+    /// the [`Workspace`] of [`Shapes::chamfers_packed_workspace`] accepts on that stream.
+    pub fn chamfers_packed_into_on<'scope, OtherAlloc: Allocator>(
         &'scope self,
-        columns: &'scope ShapesPackedMatrix<Scalar, OtherAlloc>,
-        results: &'scope mut [Scalar::Distance],
+        b: &'scope ShapesPackedMatrix<Scalar, OtherAlloc>,
+        results: &'scope mut [Scalar::ShapesOutput],
         rotations: Option<&'scope mut [[f32; 9]]>,
-        limit: Scalar::Distance,
+        limit: Scalar::ShapesOutput,
         workspace: &'scope mut [u8],
         scope: &'scope Scope<'scope, '_, impl Vendor>,
     ) -> Result<()> {
-        let (results_stride, rotations) = self.check_outputs(columns, results, rotations)?;
+        let (results_stride, rotations) = self.check_outputs(b, results, rotations)?;
         let stream = scope.stream();
         unsafe {
             Scalar::chamfers_packed(
                 self.host(),
                 self.device(),
-                columns.host(),
-                columns.device(),
+                b.host(),
+                b.device(),
                 results.as_mut_ptr(),
                 results_stride,
                 0..self.clouds(),
@@ -2462,26 +2467,26 @@ impl<Scalar: Shapes, Alloc: Allocator> ShapesPackedMatrix<Scalar, Alloc> {
         }
     }
 
-    /// [`wassersteinprocrustes_into`](Self::wassersteinprocrustes_into) queued on the stream of
-    /// `scope`, as in [`chamfers_into_on`](Self::chamfers_into_on), with a `workspace` on an
-    /// `nk_default_alignment_k` boundary of a size
+    /// [`wassersteinprocrustes_packed_into`](Self::wassersteinprocrustes_packed_into) queued on the
+    /// stream of `scope`, as in [`chamfers_packed_into_on`](Self::chamfers_packed_into_on), with a
+    /// `workspace` on an `nk_default_alignment_k` boundary of a size
     /// [`Shapes::wassersteinprocrustes_packed_workspace`] accepts.
-    pub fn wassersteinprocrustes_into_on<'scope, OtherAlloc: Allocator>(
+    pub fn wassersteinprocrustes_packed_into_on<'scope, OtherAlloc: Allocator>(
         &'scope self,
-        columns: &'scope ShapesPackedMatrix<Scalar, OtherAlloc>,
-        results: &'scope mut [Scalar::Distance],
+        b: &'scope ShapesPackedMatrix<Scalar, OtherAlloc>,
+        results: &'scope mut [Scalar::ShapesOutput],
         rotations: Option<&'scope mut [[f32; 9]]>,
         workspace: &'scope mut [u8],
         scope: &'scope Scope<'scope, '_, impl Vendor>,
     ) -> Result<()> {
-        let (results_stride, rotations) = self.check_outputs(columns, results, rotations)?;
+        let (results_stride, rotations) = self.check_outputs(b, results, rotations)?;
         let stream = scope.stream();
         unsafe {
             Scalar::wassersteinprocrustes_packed(
                 self.host(),
                 self.device(),
-                columns.host(),
-                columns.device(),
+                b.host(),
+                b.device(),
                 results.as_mut_ptr(),
                 results_stride,
                 0..self.clouds(),
@@ -2494,25 +2499,26 @@ impl<Scalar: Shapes, Alloc: Allocator> ShapesPackedMatrix<Scalar, Alloc> {
         }
     }
 
-    /// [`gromovwassersteins_into`](Self::gromovwassersteins_into) queued on the stream of `scope`,
-    /// as in [`wassersteinprocrustes_into_on`](Self::wassersteinprocrustes_into_on), with a
+    /// [`gromovwassersteins_packed_into`](Self::gromovwassersteins_packed_into) queued on the
+    /// stream of `scope`, as in
+    /// [`wassersteinprocrustes_packed_into_on`](Self::wassersteinprocrustes_packed_into_on), with a
     /// `workspace` of a size [`Shapes::gromovwassersteins_packed_workspace`] accepts.
-    pub fn gromovwassersteins_into_on<'scope, OtherAlloc: Allocator>(
+    pub fn gromovwassersteins_packed_into_on<'scope, OtherAlloc: Allocator>(
         &'scope self,
-        columns: &'scope ShapesPackedMatrix<Scalar, OtherAlloc>,
-        results: &'scope mut [Scalar::Distance],
+        b: &'scope ShapesPackedMatrix<Scalar, OtherAlloc>,
+        results: &'scope mut [Scalar::ShapesOutput],
         rotations: Option<&'scope mut [[f32; 9]]>,
         workspace: &'scope mut [u8],
         scope: &'scope Scope<'scope, '_, impl Vendor>,
     ) -> Result<()> {
-        let (results_stride, rotations) = self.check_outputs(columns, results, rotations)?;
+        let (results_stride, rotations) = self.check_outputs(b, results, rotations)?;
         let stream = scope.stream();
         unsafe {
             Scalar::gromovwassersteins_packed(
                 self.host(),
                 self.device(),
-                columns.host(),
-                columns.device(),
+                b.host(),
+                b.device(),
                 results.as_mut_ptr(),
                 results_stride,
                 0..self.clouds(),
@@ -2525,25 +2531,26 @@ impl<Scalar: Shapes, Alloc: Allocator> ShapesPackedMatrix<Scalar, Alloc> {
         }
     }
 
-    /// [`warpingprocrustes_into`](Self::warpingprocrustes_into) queued on the stream of `scope`, as
-    /// in [`wassersteinprocrustes_into_on`](Self::wassersteinprocrustes_into_on), with a
+    /// [`warpingprocrustes_packed_into`](Self::warpingprocrustes_packed_into) queued on the stream
+    /// of `scope`, as in
+    /// [`wassersteinprocrustes_packed_into_on`](Self::wassersteinprocrustes_packed_into_on), with a
     /// `workspace` of a size [`Shapes::warpingprocrustes_packed_workspace`] accepts.
-    pub fn warpingprocrustes_into_on<'scope, OtherAlloc: Allocator>(
+    pub fn warpingprocrustes_packed_into_on<'scope, OtherAlloc: Allocator>(
         &'scope self,
-        columns: &'scope ShapesPackedMatrix<Scalar, OtherAlloc>,
-        results: &'scope mut [Scalar::Distance],
+        b: &'scope ShapesPackedMatrix<Scalar, OtherAlloc>,
+        results: &'scope mut [Scalar::ShapesOutput],
         rotations: Option<&'scope mut [[f32; 9]]>,
         workspace: &'scope mut [u8],
         scope: &'scope Scope<'scope, '_, impl Vendor>,
     ) -> Result<()> {
-        let (results_stride, rotations) = self.check_outputs(columns, results, rotations)?;
+        let (results_stride, rotations) = self.check_outputs(b, results, rotations)?;
         let stream = scope.stream();
         unsafe {
             Scalar::warpingprocrustes_packed(
                 self.host(),
                 self.device(),
-                columns.host(),
-                columns.device(),
+                b.host(),
+                b.device(),
                 results.as_mut_ptr(),
                 results_stride,
                 0..self.clouds(),
@@ -2558,14 +2565,14 @@ impl<Scalar: Shapes, Alloc: Allocator> ShapesPackedMatrix<Scalar, Alloc> {
 }
 
 impl<Scalar: Shapes> ShapesPackedMatrix<Scalar, Global> {
-    /// Packs every cloud of `points`, as [`pack_into`](Self::pack_into) does, using the global
+    /// Packs every cloud of `points`, as [`assign`](Self::assign) does, using the global
     /// allocator.
     pub fn new(points: &[[Scalar; 3]], offsets: &[u32]) -> Result<Self> {
         Self::new_in(points, offsets, Global)
     }
 
     /// Packs every cloud of `points` normalized, as
-    /// [`pack_normalized_into`](Self::pack_normalized_into) does, using the global allocator.
+    /// [`assign_normalized`](Self::assign_normalized) does, using the global allocator.
     pub fn new_normalized(points: &[[Scalar; 3]], offsets: &[u32]) -> Result<Self> {
         Self::new_normalized_in(points, offsets, Global)
     }
@@ -2574,9 +2581,9 @@ impl<Scalar: Shapes> ShapesPackedMatrix<Scalar, Global> {
 #[cfg(feature = "parallel")]
 #[cfg_attr(docsrs, doc(cfg(feature = "parallel")))]
 impl<Scalar: Shapes + Sync, Alloc: Allocator> ShapesPackedMatrix<Scalar, Alloc> {
-    /// Repacks every cloud of `points` like [`pack_into`](Self::pack_into), the clouds split
+    /// Repacks every cloud of `points` like [`assign`](Self::assign), the clouds split
     /// across `pool`.
-    pub fn pack_parallel_into(
+    pub fn assign_parallel(
         &mut self,
         points: &[[Scalar; 3]],
         offsets: &[u32],
@@ -2586,7 +2593,7 @@ impl<Scalar: Shapes + Sync, Alloc: Allocator> ShapesPackedMatrix<Scalar, Alloc> 
     }
 
     /// Repacks every cloud of `points` like
-    /// [`pack_normalized_into`](Self::pack_normalized_into), the clouds split across `pool`.
+    /// [`assign_normalized`](Self::assign_normalized), the clouds split across `pool`.
     pub fn pack_normalized_parallel_into(
         &mut self,
         points: &[[Scalar; 3]],
@@ -2626,15 +2633,15 @@ impl<Scalar: Shapes + Sync, Alloc: Allocator> ShapesPackedMatrix<Scalar, Alloc> 
         })
     }
 
-    /// [`rmsds_into`](Self::rmsds_into) with the row clouds split across `pool`.
-    pub fn rmsds_parallel_into<OtherAlloc: Allocator>(
+    /// [`rmsds_packed_into`](Self::rmsds_packed_into) with the row clouds split across `pool`.
+    pub fn rmsds_packed_parallel_into<OtherAlloc: Allocator>(
         &self,
-        columns: &ShapesPackedMatrix<Scalar, OtherAlloc>,
-        results: &mut [Scalar::Distance],
+        b: &ShapesPackedMatrix<Scalar, OtherAlloc>,
+        results: &mut [Scalar::ShapesOutput],
         pool: &mut fu::ThreadPool,
     ) -> Result<()> {
         self.rows_parallel(
-            columns,
+            b,
             results,
             None,
             0,
@@ -2655,17 +2662,18 @@ impl<Scalar: Shapes + Sync, Alloc: Allocator> ShapesPackedMatrix<Scalar, Alloc> 
         )
     }
 
-    /// [`hausdorffs_into`](Self::hausdorffs_into) with the row clouds split across `pool`.
-    pub fn hausdorffs_parallel_into<OtherAlloc: Allocator>(
+    /// [`hausdorffs_packed_into`](Self::hausdorffs_packed_into) with the row clouds split across
+    /// `pool`.
+    pub fn hausdorffs_packed_parallel_into<OtherAlloc: Allocator>(
         &self,
-        columns: &ShapesPackedMatrix<Scalar, OtherAlloc>,
-        results: &mut [Scalar::Distance],
+        b: &ShapesPackedMatrix<Scalar, OtherAlloc>,
+        results: &mut [Scalar::ShapesOutput],
         rotations: Option<&mut [[f32; 9]]>,
-        limit: Scalar::Distance,
+        limit: Scalar::ShapesOutput,
         pool: &mut fu::ThreadPool,
     ) -> Result<()> {
         self.rows_parallel(
-            columns,
+            b,
             results,
             rotations,
             0,
@@ -2688,18 +2696,19 @@ impl<Scalar: Shapes + Sync, Alloc: Allocator> ShapesPackedMatrix<Scalar, Alloc> 
         )
     }
 
-    /// [`chamfers_into`](Self::chamfers_into) with the row clouds split across `pool`.
-    pub fn chamfers_parallel_into<OtherAlloc: Allocator>(
+    /// [`chamfers_packed_into`](Self::chamfers_packed_into) with the row clouds split across
+    /// `pool`.
+    pub fn chamfers_packed_parallel_into<OtherAlloc: Allocator>(
         &self,
-        columns: &ShapesPackedMatrix<Scalar, OtherAlloc>,
-        results: &mut [Scalar::Distance],
+        b: &ShapesPackedMatrix<Scalar, OtherAlloc>,
+        results: &mut [Scalar::ShapesOutput],
         rotations: Option<&mut [[f32; 9]]>,
-        limit: Scalar::Distance,
+        limit: Scalar::ShapesOutput,
         pool: &mut fu::ThreadPool,
     ) -> Result<()> {
-        let workspace_bytes = self.chamfers_workspace(columns, &CPUStream::default())?.device.fastest_bytes;
+        let workspace_bytes = self.chamfers_packed_workspace(b, &CPUStream::default())?.device.fastest_bytes;
         self.rows_parallel(
-            columns,
+            b,
             results,
             rotations,
             workspace_bytes,
@@ -2724,19 +2733,19 @@ impl<Scalar: Shapes + Sync, Alloc: Allocator> ShapesPackedMatrix<Scalar, Alloc> 
         )
     }
 
-    /// [`wassersteinprocrustes_into`](Self::wassersteinprocrustes_into) with the row clouds split
-    /// across `pool`, each thread on its own workspace from `self`'s allocator.
-    pub fn wassersteinprocrustes_parallel_into<OtherAlloc: Allocator>(
+    /// [`wassersteinprocrustes_packed_into`](Self::wassersteinprocrustes_packed_into) with the row
+    /// clouds split across `pool`, each thread on its own workspace from `self`'s allocator.
+    pub fn wassersteinprocrustes_packed_parallel_into<OtherAlloc: Allocator>(
         &self,
-        columns: &ShapesPackedMatrix<Scalar, OtherAlloc>,
-        results: &mut [Scalar::Distance],
+        b: &ShapesPackedMatrix<Scalar, OtherAlloc>,
+        results: &mut [Scalar::ShapesOutput],
         rotations: Option<&mut [[f32; 9]]>,
         pool: &mut fu::ThreadPool,
     ) -> Result<()> {
         let workspace_bytes =
-            self.wassersteinprocrustes_workspace(columns, &CPUStream::default())?.device.fastest_bytes;
+            self.wassersteinprocrustes_packed_workspace(b, &CPUStream::default())?.device.fastest_bytes;
         self.rows_parallel(
-            columns,
+            b,
             results,
             rotations,
             workspace_bytes,
@@ -2760,18 +2769,18 @@ impl<Scalar: Shapes + Sync, Alloc: Allocator> ShapesPackedMatrix<Scalar, Alloc> 
         )
     }
 
-    /// [`gromovwassersteins_into`](Self::gromovwassersteins_into) with the row clouds split across
-    /// `pool`, each thread on its own workspace from `self`'s allocator.
-    pub fn gromovwassersteins_parallel_into<OtherAlloc: Allocator>(
+    /// [`gromovwassersteins_packed_into`](Self::gromovwassersteins_packed_into) with the row clouds
+    /// split across `pool`, each thread on its own workspace from `self`'s allocator.
+    pub fn gromovwassersteins_packed_parallel_into<OtherAlloc: Allocator>(
         &self,
-        columns: &ShapesPackedMatrix<Scalar, OtherAlloc>,
-        results: &mut [Scalar::Distance],
+        b: &ShapesPackedMatrix<Scalar, OtherAlloc>,
+        results: &mut [Scalar::ShapesOutput],
         rotations: Option<&mut [[f32; 9]]>,
         pool: &mut fu::ThreadPool,
     ) -> Result<()> {
-        let workspace_bytes = self.gromovwassersteins_workspace(columns, &CPUStream::default())?.device.fastest_bytes;
+        let workspace_bytes = self.gromovwassersteins_packed_workspace(b, &CPUStream::default())?.device.fastest_bytes;
         self.rows_parallel(
-            columns,
+            b,
             results,
             rotations,
             workspace_bytes,
@@ -2795,18 +2804,18 @@ impl<Scalar: Shapes + Sync, Alloc: Allocator> ShapesPackedMatrix<Scalar, Alloc> 
         )
     }
 
-    /// [`warpingprocrustes_into`](Self::warpingprocrustes_into) with the row chains split across
-    /// `pool`, each thread on its own workspace from `self`'s allocator.
-    pub fn warpingprocrustes_parallel_into<OtherAlloc: Allocator>(
+    /// [`warpingprocrustes_packed_into`](Self::warpingprocrustes_packed_into) with the row chains
+    /// split across `pool`, each thread on its own workspace from `self`'s allocator.
+    pub fn warpingprocrustes_packed_parallel_into<OtherAlloc: Allocator>(
         &self,
-        columns: &ShapesPackedMatrix<Scalar, OtherAlloc>,
-        results: &mut [Scalar::Distance],
+        b: &ShapesPackedMatrix<Scalar, OtherAlloc>,
+        results: &mut [Scalar::ShapesOutput],
         rotations: Option<&mut [[f32; 9]]>,
         pool: &mut fu::ThreadPool,
     ) -> Result<()> {
-        let workspace_bytes = self.warpingprocrustes_workspace(columns, &CPUStream::default())?.device.fastest_bytes;
+        let workspace_bytes = self.warpingprocrustes_packed_workspace(b, &CPUStream::default())?.device.fastest_bytes;
         self.rows_parallel(
-            columns,
+            b,
             results,
             rotations,
             workspace_bytes,
@@ -2830,23 +2839,23 @@ impl<Scalar: Shapes + Sync, Alloc: Allocator> ShapesPackedMatrix<Scalar, Alloc> 
         )
     }
 
-    /// Runs `kernel` on one row cloud of `self` against every cloud of `columns` per task, each
-    /// thread on its own `workspace_bytes` from `self`'s allocator. Every task passes both sides'
-    /// blocks and the full outputs, and only its row differs.
+    /// Runs `kernel` on one row cloud of `self` against every cloud of `b` per task, each thread on
+    /// its own `workspace_bytes` from `self`'s allocator. Every task passes both sides' blocks and
+    /// the full outputs, and only its row differs.
     fn rows_parallel<OtherAlloc: Allocator, Kernel>(
         &self,
-        columns: &ShapesPackedMatrix<Scalar, OtherAlloc>,
-        results: &mut [Scalar::Distance],
+        b: &ShapesPackedMatrix<Scalar, OtherAlloc>,
+        results: &mut [Scalar::ShapesOutput],
         rotations: Option<&mut [[f32; 9]]>,
         workspace_bytes: usize,
         pool: &mut fu::ThreadPool,
         kernel: Kernel,
     ) -> Result<()>
     where
-        Kernel: Fn([*const u8; 4], *mut Scalar::Distance, usize, usize, *mut f32, *mut u8) -> Result<()> + Sync,
+        Kernel: Fn([*const u8; 4], *mut Scalar::ShapesOutput, usize, usize, *mut f32, *mut u8) -> Result<()> + Sync,
     {
-        let (results_stride, rotations) = self.check_outputs(columns, results, rotations)?;
-        let blocks = [self.host(), self.device(), columns.host(), columns.device()].map(fu::SyncConstPtr::new);
+        let (results_stride, rotations) = self.check_outputs(b, results, rotations)?;
+        let blocks = [self.host(), self.device(), b.host(), b.device()].map(fu::SyncConstPtr::new);
         let results = fu::SyncMutPtr::new(results.as_mut_ptr());
         let rotations = fu::SyncMutPtr::new(rotations);
         let workspace_stride = workspace_bytes.next_multiple_of(DEFAULT_ALIGNMENT);
@@ -2879,10 +2888,10 @@ impl<Scalar: Shapes + Sync, Alloc: Allocator> ShapesPackedMatrix<Scalar, Alloc> 
 #[cfg_attr(docsrs, doc(cfg(feature = "parallel")))]
 impl<Scalar: Shapes + Sync> ShapesPackedMatrix<Scalar, Global> {
     /// Packs every cloud of `points` across `pool` using the global allocator, the allocating
-    /// twin of [`pack_parallel_into`](Self::pack_parallel_into).
+    /// twin of [`assign_parallel`](Self::assign_parallel).
     pub fn new_parallel(points: &[[Scalar; 3]], offsets: &[u32], pool: &mut fu::ThreadPool) -> Result<Self> {
         let mut packed = Self::empty_in(Global);
-        packed.pack_parallel_into(points, offsets, pool)?;
+        packed.assign_parallel(points, offsets, pool)?;
         Ok(packed)
     }
 
@@ -2988,7 +2997,7 @@ mod tests {
     fn check_poses<Scalar>(tolerance: f64)
     where
         Scalar: Shapes + NumberLike,
-        Scalar::Distance: NumberLike,
+        Scalar::ShapesOutput: NumberLike,
     {
         let shifted = convert_cloud::<Scalar>(&moved_cloud([10.0, -4.0, 2.5]));
         let packed = ShapesPackedMatrix::new(&shifted, &[0, 7, 7]).unwrap();
@@ -3020,7 +3029,7 @@ mod tests {
         let mut single = ShapesPackedMatrix::new(&CLOUD, &[0, 7]).unwrap();
         assert_eq!((single.clouds(), single.pose(0).unwrap().points), (1, CLOUD.len()));
         // Repacking replaces every cloud in the buffer the matrix already owns
-        single.pack_into(&CLOUD, &[0, 3, 7]).unwrap();
+        single.assign(&CLOUD, &[0, 3, 7]).unwrap();
         assert_eq!((single.clouds(), single.pose(1).unwrap().points), (2, 4));
         // Offsets must hold one more entry than there are clouds, rising from 0 to the points
         let malformed: [&[u32]; 4] = [&[], &[1, 7], &[0, 6], &[0, 5, 3, 7]];
@@ -3052,7 +3061,7 @@ mod tests {
         let mut packed = ShapesPackedMatrix::new_in(&CLOUD, &[0, 7], &allocations).unwrap();
         let mut before = [[0.0; 3]; 7];
         packed.unpack(0, &mut before).unwrap();
-        let refused = packed.pack_into(&CLOUD, &[0, 1, 2, 3, 4, 5, 6, 7]);
+        let refused = packed.assign(&CLOUD, &[0, 1, 2, 3, 4, 5, 6, 7]);
         assert_eq!(status_of(refused), Some(Status::BadAlloc));
         let mut after = [[0.0; 3]; 7];
         packed.unpack(0, &mut after).unwrap();
@@ -3093,7 +3102,7 @@ mod tests {
     fn check_rigid_copies<Scalar>(tolerance: f64)
     where
         Scalar: Shapes + NumberLike,
-        Scalar::Distance: NumberLike,
+        Scalar::ShapesOutput: NumberLike,
     {
         let shift = [1.0_f32, -2.0, 0.5];
         let cloud = convert_cloud::<Scalar>(&CLOUD);
@@ -3101,19 +3110,19 @@ mod tests {
         let rows = ShapesPackedMatrix::new(&cloud, &[0, 7]).unwrap();
         let columns = ShapesPackedMatrix::new(&moved, &[0, 7]).unwrap();
         let name = core::any::type_name::<Scalar>();
-        let mut distances = [Scalar::Distance::default(); 1];
+        let mut distances = [Scalar::ShapesOutput::default(); 1];
         let mut rotations = [[0.0_f32; 9]; 1];
 
-        rows.rmsds_into(&rows, &mut distances).unwrap();
-        assert_close(distances[0].to_f64(), 0.0, tolerance, 0.0, &format!("rmsds_into<{name}>"));
-        rows.chamfers_into(&columns, &mut distances, None, Scalar::UNBOUNDED).unwrap();
-        assert_close(distances[0].to_f64(), 0.0, tolerance, 0.0, &format!("chamfers_into<{name}>"));
-        rows.hausdorffs_into(&columns, &mut distances, None, Scalar::UNBOUNDED).unwrap();
-        assert_close(distances[0].to_f64(), 0.0, tolerance, 0.0, &format!("hausdorffs_into<{name}>"));
-        rows.gromovwassersteins_into(&columns, &mut distances, None).unwrap();
-        assert_close(distances[0].to_f64(), 0.0, tolerance, 0.0, &format!("gromovwassersteins_into<{name}>"));
-        rows.wassersteinprocrustes_into(&columns, &mut distances, Some(&mut rotations)).unwrap();
-        assert_close(distances[0].to_f64(), 0.0, tolerance, 0.0, &format!("wassersteinprocrustes_into<{name}>"));
+        rows.rmsds_packed_into(&rows, &mut distances).unwrap();
+        assert_close(distances[0].to_f64(), 0.0, tolerance, 0.0, &format!("rmsds_packed_into<{name}>"));
+        rows.chamfers_packed_into(&columns, &mut distances, None, Scalar::UNBOUNDED).unwrap();
+        assert_close(distances[0].to_f64(), 0.0, tolerance, 0.0, &format!("chamfers_packed_into<{name}>"));
+        rows.hausdorffs_packed_into(&columns, &mut distances, None, Scalar::UNBOUNDED).unwrap();
+        assert_close(distances[0].to_f64(), 0.0, tolerance, 0.0, &format!("hausdorffs_packed_into<{name}>"));
+        rows.gromovwassersteins_packed_into(&columns, &mut distances, None).unwrap();
+        assert_close(distances[0].to_f64(), 0.0, tolerance, 0.0, &format!("gromovwassersteins_packed_into<{name}>"));
+        rows.wassersteinprocrustes_packed_into(&columns, &mut distances, Some(&mut rotations)).unwrap();
+        assert_close(distances[0].to_f64(), 0.0, tolerance, 0.0, &format!("wassersteinprocrustes_packed_into<{name}>"));
 
         // `CLOUD` was reversed, so row point `i` pairs with column point `6 - i`
         let (row_centroid, column_centroid) = (rows.pose(0).unwrap().centroid, columns.pose(0).unwrap().centroid);
@@ -3145,7 +3154,7 @@ mod tests {
         let rows = ShapesPackedMatrix::new(&CLOUD, &[0, 7]).unwrap();
         let columns = ShapesPackedMatrix::new(&[&in_order[..], &reversed[..]].concat(), &[0, 7, 14]).unwrap();
         let mut distances = [0.0_f64; 2];
-        rows.warpingprocrustes_into(&columns, &mut distances, None).unwrap();
+        rows.warpingprocrustes_packed_into(&columns, &mut distances, None).unwrap();
         assert!(distances[0] <= 1e-5, "a rigid copy in order scores {}", distances[0]);
         assert!(distances[1] > 0.1, "the reversed copy scores {}", distances[1]);
     }
@@ -3169,10 +3178,10 @@ mod tests {
         assert_eq!(plain_rows.pose(0).unwrap().scale, 1.0);
         type Kind = fn(&ShapesPackedMatrix<f32>, &ShapesPackedMatrix<f32>, &mut [f64]) -> Result<()>;
         let kinds: [Kind; 4] = [
-            |a, b, results| a.chamfers_into(b, results, None, f64::INFINITY),
-            |a, b, results| a.hausdorffs_into(b, results, None, f64::INFINITY),
-            |a, b, results| a.wassersteinprocrustes_into(b, results, None),
-            |a, b, results| a.gromovwassersteins_into(b, results, None),
+            |a, b, results| a.chamfers_packed_into(b, results, None, f64::INFINITY),
+            |a, b, results| a.hausdorffs_packed_into(b, results, None, f64::INFINITY),
+            |a, b, results| a.wassersteinprocrustes_packed_into(b, results, None),
+            |a, b, results| a.gromovwassersteins_packed_into(b, results, None),
         ];
         let tolerance = 1e-5;
         for kind in kinds {
@@ -3195,11 +3204,11 @@ mod tests {
         let columns = ShapesPackedMatrix::new(&[&large[..], small].concat(), &[0, 7, 12, 12]).unwrap();
         type Kind = fn(&ShapesPackedMatrix<f32>, &ShapesPackedMatrix<f32>, &mut [f64]) -> Result<()>;
         let kinds: [Kind; 5] = [
-            |a, b, results| a.chamfers_into(b, results, None, f64::INFINITY),
-            |a, b, results| a.hausdorffs_into(b, results, None, f64::INFINITY),
-            |a, b, results| a.wassersteinprocrustes_into(b, results, None),
-            |a, b, results| a.gromovwassersteins_into(b, results, None),
-            |a, b, results| a.warpingprocrustes_into(b, results, None),
+            |a, b, results| a.chamfers_packed_into(b, results, None, f64::INFINITY),
+            |a, b, results| a.hausdorffs_packed_into(b, results, None, f64::INFINITY),
+            |a, b, results| a.wassersteinprocrustes_packed_into(b, results, None),
+            |a, b, results| a.gromovwassersteins_packed_into(b, results, None),
+            |a, b, results| a.warpingprocrustes_packed_into(b, results, None),
         ];
         for kind in kinds {
             let (mut forward, mut backward) = ([0.0_f64; 9], [0.0_f64; 9]);
@@ -3219,7 +3228,7 @@ mod tests {
     fn check_parallel_dtype<Scalar>()
     where
         Scalar: Shapes + NumberLike + Sync,
-        Scalar::Distance: TestableType,
+        Scalar::ShapesOutput: TestableType,
     {
         let topology = fu::Topology::new().unwrap();
         let mut pool = fu::ThreadPool::spawn(&topology, 4).unwrap();
@@ -3227,13 +3236,14 @@ mod tests {
         let points = [&cloud[..], &moved[..]].concat();
         let packed = ShapesPackedMatrix::new(&points, &[0, 7, 14]).unwrap();
         let parallel = ShapesPackedMatrix::new_parallel(&points, &[0, 7, 14], &mut pool).unwrap();
-        let (mut expected, mut found) = ([Scalar::Distance::default(); 4], [Scalar::Distance::from_f32(f32::NAN); 4]);
-        packed.rmsds_into(&packed, &mut expected).unwrap();
-        parallel.rmsds_parallel_into(&parallel, &mut found, &mut pool).unwrap();
-        assert_slices_close(&found, &expected, "parallel rmsds_into");
-        packed.chamfers_into(&packed, &mut expected, None, Scalar::UNBOUNDED).unwrap();
-        parallel.chamfers_parallel_into(&parallel, &mut found, None, Scalar::UNBOUNDED, &mut pool).unwrap();
-        assert_slices_close(&found, &expected, "parallel chamfers_into");
+        let (mut expected, mut found) =
+            ([Scalar::ShapesOutput::default(); 4], [Scalar::ShapesOutput::from_f32(f32::NAN); 4]);
+        packed.rmsds_packed_into(&packed, &mut expected).unwrap();
+        parallel.rmsds_packed_parallel_into(&parallel, &mut found, &mut pool).unwrap();
+        assert_slices_close(&found, &expected, "parallel rmsds_packed_into");
+        packed.chamfers_packed_into(&packed, &mut expected, None, Scalar::UNBOUNDED).unwrap();
+        parallel.chamfers_packed_parallel_into(&parallel, &mut found, None, Scalar::UNBOUNDED, &mut pool).unwrap();
+        assert_slices_close(&found, &expected, "parallel chamfers_packed_into");
     }
 
     #[cfg(feature = "parallel")]
@@ -3258,7 +3268,7 @@ mod tests {
             ShapesPackedMatrix::new_normalized_parallel(&[], &[0], &mut pool).unwrap(),
         ] {
             assert_eq!(parallel.packed_clouds(), (0, 0));
-            parallel.rmsds_into(&parallel, &mut []).unwrap();
+            parallel.rmsds_packed_into(&parallel, &mut []).unwrap();
         }
         let (rows, columns) = (
             ShapesPackedMatrix::new(&points, &offsets).unwrap(),
@@ -3279,24 +3289,37 @@ mod tests {
         ) -> Result<()>;
         let kinds: [(Serial, Parallel); 7] = [
             (
-                |a, b, results, rotations| a.chamfers_into(b, results, rotations, f64::INFINITY),
-                |a, b, results, rotations, pool| a.chamfers_parallel_into(b, results, rotations, f64::INFINITY, pool),
+                |a, b, results, rotations| a.chamfers_packed_into(b, results, rotations, f64::INFINITY),
+                |a, b, results, rotations, pool| {
+                    a.chamfers_packed_parallel_into(b, results, rotations, f64::INFINITY, pool)
+                },
             ),
             (
-                |a, b, results, rotations| a.hausdorffs_into(b, results, rotations, f64::INFINITY),
-                |a, b, results, rotations, pool| a.hausdorffs_parallel_into(b, results, rotations, f64::INFINITY, pool),
+                |a, b, results, rotations| a.hausdorffs_packed_into(b, results, rotations, f64::INFINITY),
+                |a, b, results, rotations, pool| {
+                    a.hausdorffs_packed_parallel_into(b, results, rotations, f64::INFINITY, pool)
+                },
             ),
             (
-                |a, b, results, rotations| a.chamfers_into(b, results, rotations, 0.75),
-                |a, b, results, rotations, pool| a.chamfers_parallel_into(b, results, rotations, 0.75, pool),
+                |a, b, results, rotations| a.chamfers_packed_into(b, results, rotations, 0.75),
+                |a, b, results, rotations, pool| a.chamfers_packed_parallel_into(b, results, rotations, 0.75, pool),
             ),
             (
-                |a, b, results, rotations| a.hausdorffs_into(b, results, rotations, 0.75),
-                |a, b, results, rotations, pool| a.hausdorffs_parallel_into(b, results, rotations, 0.75, pool),
+                |a, b, results, rotations| a.hausdorffs_packed_into(b, results, rotations, 0.75),
+                |a, b, results, rotations, pool| a.hausdorffs_packed_parallel_into(b, results, rotations, 0.75, pool),
             ),
-            (ShapesPackedMatrix::wassersteinprocrustes_into, ShapesPackedMatrix::wassersteinprocrustes_parallel_into),
-            (ShapesPackedMatrix::gromovwassersteins_into, ShapesPackedMatrix::gromovwassersteins_parallel_into),
-            (ShapesPackedMatrix::warpingprocrustes_into, ShapesPackedMatrix::warpingprocrustes_parallel_into),
+            (
+                ShapesPackedMatrix::wassersteinprocrustes_packed_into,
+                ShapesPackedMatrix::wassersteinprocrustes_packed_parallel_into,
+            ),
+            (
+                ShapesPackedMatrix::gromovwassersteins_packed_into,
+                ShapesPackedMatrix::gromovwassersteins_packed_parallel_into,
+            ),
+            (
+                ShapesPackedMatrix::warpingprocrustes_packed_into,
+                ShapesPackedMatrix::warpingprocrustes_packed_parallel_into,
+            ),
         ];
         for (serial, parallel) in kinds {
             let (mut expected, mut found) = ([0.0_f64; 20], [f64::NAN; 20]);
@@ -3324,34 +3347,41 @@ mod tests {
         let (mut found, mut expected) = (Vec::new_in(allocator), [0.0_f64; 4]);
         found.resize(4, f64::NAN);
         assert_eq!(packs.clouds(), 2);
-        let chamfers_bytes = packs.chamfers_workspace(&packs, &stream).unwrap().device.fastest_bytes;
-        let wasserstein_bytes = packs.wassersteinprocrustes_workspace(&packs, &stream).unwrap().device.fastest_bytes;
-        let gromov_bytes = packs.gromovwassersteins_workspace(&packs, &stream).unwrap().device.fastest_bytes;
-        let warping_bytes = packs.warpingprocrustes_workspace(&packs, &stream).unwrap().device.fastest_bytes;
+        let chamfers_bytes = packs.chamfers_packed_workspace(&packs, &stream).unwrap().device.fastest_bytes;
+        let wasserstein_bytes =
+            packs.wassersteinprocrustes_packed_workspace(&packs, &stream).unwrap().device.fastest_bytes;
+        let gromov_bytes = packs.gromovwassersteins_packed_workspace(&packs, &stream).unwrap().device.fastest_bytes;
+        let warping_bytes = packs.warpingprocrustes_packed_workspace(&packs, &stream).unwrap().device.fastest_bytes;
         let workspace_bytes = chamfers_bytes.max(wasserstein_bytes).max(gromov_bytes).max(warping_bytes);
         let mut workspace = crate::Tensor::<u8>::zeros(&[workspace_bytes]).unwrap();
         let workspace = workspace.as_mut_slice();
 
         stream
-            .scope(|scope| packs.chamfers_into_on(&packs, &mut found, None, f64::INFINITY, workspace, scope))
+            .scope(|scope| packs.chamfers_packed_into_on(&packs, &mut found, None, f64::INFINITY, workspace, scope))
             .unwrap();
-        plain.chamfers_into(&plain, &mut expected, None, f64::INFINITY).unwrap();
-        assert_slices_close(&found, &expected, "chamfers_into_on");
-        stream.scope(|scope| packs.hausdorffs_into_on(&packs, &mut found, None, f64::INFINITY, scope)).unwrap();
-        plain.hausdorffs_into(&plain, &mut expected, None, f64::INFINITY).unwrap();
-        assert_slices_close(&found, &expected, "hausdorffs_into_on");
-        stream.scope(|scope| packs.rmsds_into_on(&packs, &mut found, scope)).unwrap();
-        plain.rmsds_into(&plain, &mut expected).unwrap();
-        assert_slices_close(&found, &expected, "rmsds_into_on");
-        stream.scope(|scope| packs.wassersteinprocrustes_into_on(&packs, &mut found, None, workspace, scope)).unwrap();
-        plain.wassersteinprocrustes_into(&plain, &mut expected, None).unwrap();
-        assert_slices_close(&found, &expected, "wassersteinprocrustes_into_on");
-        stream.scope(|scope| packs.gromovwassersteins_into_on(&packs, &mut found, None, workspace, scope)).unwrap();
-        plain.gromovwassersteins_into(&plain, &mut expected, None).unwrap();
-        assert_slices_close(&found, &expected, "gromovwassersteins_into_on");
-        stream.scope(|scope| packs.warpingprocrustes_into_on(&packs, &mut found, None, workspace, scope)).unwrap();
-        plain.warpingprocrustes_into(&plain, &mut expected, None).unwrap();
-        assert_slices_close(&found, &expected, "warpingprocrustes_into_on");
+        plain.chamfers_packed_into(&plain, &mut expected, None, f64::INFINITY).unwrap();
+        assert_slices_close(&found, &expected, "chamfers_packed_into_on");
+        stream.scope(|scope| packs.hausdorffs_packed_into_on(&packs, &mut found, None, f64::INFINITY, scope)).unwrap();
+        plain.hausdorffs_packed_into(&plain, &mut expected, None, f64::INFINITY).unwrap();
+        assert_slices_close(&found, &expected, "hausdorffs_packed_into_on");
+        stream.scope(|scope| packs.rmsds_packed_into_on(&packs, &mut found, scope)).unwrap();
+        plain.rmsds_packed_into(&plain, &mut expected).unwrap();
+        assert_slices_close(&found, &expected, "rmsds_packed_into_on");
+        stream
+            .scope(|scope| packs.wassersteinprocrustes_packed_into_on(&packs, &mut found, None, workspace, scope))
+            .unwrap();
+        plain.wassersteinprocrustes_packed_into(&plain, &mut expected, None).unwrap();
+        assert_slices_close(&found, &expected, "wassersteinprocrustes_packed_into_on");
+        stream
+            .scope(|scope| packs.gromovwassersteins_packed_into_on(&packs, &mut found, None, workspace, scope))
+            .unwrap();
+        plain.gromovwassersteins_packed_into(&plain, &mut expected, None).unwrap();
+        assert_slices_close(&found, &expected, "gromovwassersteins_packed_into_on");
+        stream
+            .scope(|scope| packs.warpingprocrustes_packed_into_on(&packs, &mut found, None, workspace, scope))
+            .unwrap();
+        plain.warpingprocrustes_packed_into(&plain, &mut expected, None).unwrap();
+        assert_slices_close(&found, &expected, "warpingprocrustes_packed_into_on");
     }
 
     /// A short workspace and short outputs refuse before any kernel writes.
@@ -3362,11 +3392,11 @@ mod tests {
         let mut results = [0.0_f64; 1];
         let mut short = crate::Tensor::<u8>::zeros(&[1]).unwrap();
         let refused = stream.scope(|scope| {
-            packs.wassersteinprocrustes_into_on(&packs, &mut results, None, short.as_mut_slice(), scope)
+            packs.wassersteinprocrustes_packed_into_on(&packs, &mut results, None, short.as_mut_slice(), scope)
         });
         assert_eq!(status_of(refused), Some(Status::UnexpectedDimensions));
         let mut empty = [0.0_f64; 0];
-        let refused = stream.scope(|scope| packs.rmsds_into_on(&packs, &mut empty, scope));
+        let refused = stream.scope(|scope| packs.rmsds_packed_into_on(&packs, &mut empty, scope));
         assert_eq!(status_of(refused), Some(Status::UnexpectedDimensions));
     }
 
@@ -3389,13 +3419,13 @@ mod tests {
                 assert!(shape.centroid.iter().zip(expected.centroid).all(|(a, b)| (a - b).abs() < 1e-3));
                 return;
             }
-            assert_eq!(status_of(Stream::<V>::new(0)), Some(Status::MissingGpu));
+            assert_eq!(status_of(Stream::<V>::new(0)), Some(Status::MissingGPU));
             let stream = unsafe { Stream::<V>::from_raw(V::CAPABILITY.into(), null_mut()) };
-            assert_eq!(status_of(stream.synchronize()), Some(Status::MissingGpu));
+            assert_eq!(status_of(stream.synchronize()), Some(Status::MissingGPU));
             // A build without the vendor refuses the allocator, one without a device its memory
             let refused = UnifiedAllocator::new(&stream)
                 .and_then(|unified| ShapesPackedMatrix::<f32, _>::new_in(&CLOUD, &[0, 7], unified));
-            assert!(matches!(status_of(refused), Some(Status::MissingGpu | Status::BadAlloc)));
+            assert!(matches!(status_of(refused), Some(Status::MissingGPU | Status::BadAlloc)));
         }
         check::<CUDA>(Capabilities::count_devices_cuda());
         check::<HIP>(Capabilities::count_devices_rocm());
@@ -3406,11 +3436,11 @@ mod tests {
     fn shapes_reject_short_outputs() {
         let packed = ShapesPackedMatrix::new(&[&CLOUD[..], &CLOUD[..3]].concat(), &[0, 7, 10]).unwrap();
         let mut results = [0.0_f64; 3];
-        let refused = packed.chamfers_into(&packed, &mut results, None, f64::INFINITY);
+        let refused = packed.chamfers_packed_into(&packed, &mut results, None, f64::INFINITY);
         assert_eq!(status_of(refused), Some(Status::UnexpectedDimensions));
         let mut results = [0.0_f64; 4];
         let mut rotations = [[0.0_f32; 9]; 3];
-        let refused = packed.hausdorffs_into(&packed, &mut results, Some(&mut rotations), f64::INFINITY);
+        let refused = packed.hausdorffs_packed_into(&packed, &mut results, Some(&mut rotations), f64::INFINITY);
         assert_eq!(status_of(refused), Some(Status::UnexpectedDimensions));
     }
 }

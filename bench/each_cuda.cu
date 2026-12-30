@@ -16,35 +16,35 @@ namespace ashvardanian::numkong::bench {
 
 void bench_each_cuda([[maybe_unused]] bench_settings_t const &env, [[maybe_unused]] cuda_backend_t const &backend,
                      [[maybe_unused]] nk_capability_t enabled) {
-    [[maybe_unused]] constexpr nk_kernel_kind_t sum_k = nk_kernel_each_sum_k, scale_k = nk_kernel_each_scale_k;
+    [[maybe_unused]] constexpr nk_kernel_kind_t add_k = nk_kernel_each_add_k, scale_k = nk_kernel_each_scale_k;
     [[maybe_unused]] constexpr nk_kernel_kind_t blend_k = nk_kernel_each_blend_k, fma_k = nk_kernel_each_fma_k;
 #if NUMKONG_TARGET_CUDA
     if (enabled & nk_cap_cuda_k) {
-        run_each<nk_f64_k, sum_k>(env, "each_sum_f64_cuda", nk_each_sum_f64_cuda, backend);
+        run_each<nk_f64_k, add_k>(env, "each_add_f64_cuda", nk_each_add_f64_cuda, backend);
         run_each<nk_f64_k, scale_k>(env, "each_scale_f64_cuda", nk_each_scale_f64_cuda, backend);
         run_each<nk_f64_k, blend_k>(env, "each_blend_f64_cuda", nk_each_blend_f64_cuda, backend);
         run_each<nk_f64_k, fma_k>(env, "each_fma_f64_cuda", nk_each_fma_f64_cuda, backend);
-        run_each<nk_f32_k, sum_k>(env, "each_sum_f32_cuda", nk_each_sum_f32_cuda, backend);
+        run_each<nk_f32_k, add_k>(env, "each_add_f32_cuda", nk_each_add_f32_cuda, backend);
         run_each<nk_f32_k, scale_k>(env, "each_scale_f32_cuda", nk_each_scale_f32_cuda, backend);
         run_each<nk_f32_k, blend_k>(env, "each_blend_f32_cuda", nk_each_blend_f32_cuda, backend);
         run_each<nk_f32_k, fma_k>(env, "each_fma_f32_cuda", nk_each_fma_f32_cuda, backend);
-        run_each<nk_bf16_k, sum_k>(env, "each_sum_bf16_cuda", nk_each_sum_bf16_cuda, backend);
+        run_each<nk_bf16_k, add_k>(env, "each_add_bf16_cuda", nk_each_add_bf16_cuda, backend);
         run_each<nk_bf16_k, scale_k>(env, "each_scale_bf16_cuda", nk_each_scale_bf16_cuda, backend);
         run_each<nk_bf16_k, blend_k>(env, "each_blend_bf16_cuda", nk_each_blend_bf16_cuda, backend);
         run_each<nk_bf16_k, fma_k>(env, "each_fma_bf16_cuda", nk_each_fma_bf16_cuda, backend);
-        run_each<nk_e4m3_k, sum_k>(env, "each_sum_e4m3_cuda", nk_each_sum_e4m3_cuda, backend);
+        run_each<nk_e4m3_k, add_k>(env, "each_add_e4m3_cuda", nk_each_add_e4m3_cuda, backend);
         run_each<nk_e4m3_k, scale_k>(env, "each_scale_e4m3_cuda", nk_each_scale_e4m3_cuda, backend);
         run_each<nk_e4m3_k, blend_k>(env, "each_blend_e4m3_cuda", nk_each_blend_e4m3_cuda, backend);
         run_each<nk_e4m3_k, fma_k>(env, "each_fma_e4m3_cuda", nk_each_fma_e4m3_cuda, backend);
-        run_each<nk_i8_k, sum_k>(env, "each_sum_i8_cuda", nk_each_sum_i8_cuda, backend);
+        run_each<nk_i8_k, add_k>(env, "each_add_i8_cuda", nk_each_add_i8_cuda, backend);
         run_each<nk_i8_k, scale_k>(env, "each_scale_i8_cuda", nk_each_scale_i8_cuda, backend);
         run_each<nk_i8_k, blend_k>(env, "each_blend_i8_cuda", nk_each_blend_i8_cuda, backend);
         run_each<nk_i8_k, fma_k>(env, "each_fma_i8_cuda", nk_each_fma_i8_cuda, backend);
-        run_each<nk_u8_k, sum_k>(env, "each_sum_u8_cuda", nk_each_sum_u8_cuda, backend);
+        run_each<nk_u8_k, add_k>(env, "each_add_u8_cuda", nk_each_add_u8_cuda, backend);
         run_each<nk_u8_k, scale_k>(env, "each_scale_u8_cuda", nk_each_scale_u8_cuda, backend);
         run_each<nk_u8_k, blend_k>(env, "each_blend_u8_cuda", nk_each_blend_u8_cuda, backend);
         run_each<nk_u8_k, fma_k>(env, "each_fma_u8_cuda", nk_each_fma_u8_cuda, backend);
-        run_each<nk_i32_k, sum_k>(env, "each_sum_i32_cuda", nk_each_sum_i32_cuda, backend);
+        run_each<nk_i32_k, add_k>(env, "each_add_i32_cuda", nk_each_add_i32_cuda, backend);
         run_each<nk_i32_k, scale_k>(env, "each_scale_i32_cuda", nk_each_scale_i32_cuda, backend);
         run_each<nk_i32_k, blend_k>(env, "each_blend_i32_cuda", nk_each_blend_i32_cuda, backend);
         run_each<nk_i32_k, fma_k>(env, "each_fma_i32_cuda", nk_each_fma_i32_cuda, backend);
@@ -66,7 +66,7 @@ void bench_each_cuda([[maybe_unused]] bench_settings_t const &env, [[maybe_unuse
 #endif // NUMKONG_TARGET_CUDA
 #if NUMKONG_TARGET_AMPERE
     if (enabled & nk_cap_ampere_k) {
-        run_each<nk_bf16_k, sum_k>(env, "each_sum_bf16_ampere", nk_each_sum_bf16_ampere, backend);
+        run_each<nk_bf16_k, add_k>(env, "each_add_bf16_ampere", nk_each_add_bf16_ampere, backend);
         run_each<nk_bf16_k, scale_k>(env, "each_scale_bf16_ampere", nk_each_scale_bf16_ampere, backend);
         run_each<nk_bf16_k, blend_k>(env, "each_blend_bf16_ampere", nk_each_blend_bf16_ampere, backend);
         run_each<nk_bf16_k, fma_k>(env, "each_fma_bf16_ampere", nk_each_fma_bf16_ampere, backend);
@@ -77,7 +77,7 @@ void bench_each_cuda([[maybe_unused]] bench_settings_t const &env, [[maybe_unuse
 #endif // NUMKONG_TARGET_AMPERE
 #if NUMKONG_TARGET_ADA
     if (enabled & nk_cap_ada_k) {
-        run_each<nk_e4m3_k, sum_k>(env, "each_sum_e4m3_ada", nk_each_sum_e4m3_ada, backend);
+        run_each<nk_e4m3_k, add_k>(env, "each_add_e4m3_ada", nk_each_add_e4m3_ada, backend);
         run_each<nk_e4m3_k, scale_k>(env, "each_scale_e4m3_ada", nk_each_scale_e4m3_ada, backend);
         run_each<nk_e4m3_k, blend_k>(env, "each_blend_e4m3_ada", nk_each_blend_e4m3_ada, backend);
         run_each<nk_e4m3_k, fma_k>(env, "each_fma_e4m3_ada", nk_each_fma_e4m3_ada, backend);

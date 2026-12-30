@@ -7,7 +7,7 @@
 
 #include <fmt/format.h> // `fmt::format`
 
-#include "numkong/geospatial.hpp" // `nk::haversines_pack`, `nk::terrain_pack`
+#include "numkong/geospatial.hpp" // `nk::haversines_packed_matrix`, `nk::terrain_packed_matrix`
 
 #include "harness.hpp" // `bench_settings_t`
 
@@ -59,17 +59,8 @@ void measure_geodesics(loop_t &loop, bench_settings_t const &env, geodesics_pack
         nk::failed(status))
         return loop.skip(nk::status_name(status));
     packed_t a_packed, b_packed;
-    nk::status_t status = nk::status_t::success_k;
-    if constexpr (spherical) {
-        status = nk::haversines_pack({a_latitudes.data(), rows}, {a_longitudes.data(), rows}, a_packed);
-        if (nk::succeeded(status))
-            status = nk::haversines_pack({b_latitudes.data(), columns}, {b_longitudes.data(), columns}, b_packed);
-    }
-    else {
-        status = nk::vincentys_pack({a_latitudes.data(), rows}, {a_longitudes.data(), rows}, a_packed);
-        if (nk::succeeded(status))
-            status = nk::vincentys_pack({b_latitudes.data(), columns}, {b_longitudes.data(), columns}, b_packed);
-    }
+    nk::status_t status = a_packed.assign({a_latitudes.data(), rows}, {a_longitudes.data(), rows});
+    if (nk::succeeded(status)) status = b_packed.assign({b_latitudes.data(), columns}, {b_longitudes.data(), columns});
     if (!nk::succeeded(status)) return loop.skip(nk::status_name(status));
     std::vector<nk_f64_t> results(rows * columns);
     for (std::size_t call : loop) {
@@ -98,7 +89,7 @@ void measure_clearances(loop_t &loop, bench_settings_t const &env, clearances_pa
             terrain[row * cells + column] = (north + west) / 2 + step(generator);
         }
     nk::terrain_packed_matrix<> packed;
-    nk::status_t const pack_status = nk::terrain_pack({heights.values_data(), cells, cells}, 30.0, 30.0, packed);
+    nk::status_t const pack_status = packed.assign({heights.values_data(), cells, cells}, 30.0, 30.0);
     if (!nk::succeeded(pack_status)) return loop.skip(nk::status_name(pack_status));
     auto place = [&](std::vector<nk_f32_t> &points, std::size_t count) {
         points.resize(count * 3);

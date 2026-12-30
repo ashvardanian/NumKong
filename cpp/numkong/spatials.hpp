@@ -176,8 +176,8 @@ expected<nk_workspace_t> euclideans_packed_workspace(std::size_t rows, std::size
 
 /**
  *  @brief Symmetric angular distances: C[i,j] = angular(A[i], A[j]).
- *  @param[in] input Matrix A of shape @b [vectors,depth], with contiguous rows.
- *  @param[out] output Square matrix C over the rows of @p input.
+ *  @param[in] vectors Matrix A of shape @b [vectors,depth], with contiguous rows.
+ *  @param[out] result Square matrix C over the rows of @p vectors.
  *  @param[in] rows_begin First row of C to compute.
  *  @param[in] rows_end Row of C after the last to compute, clamped to the row count.
  *  @param[in] workspace Scratch aligned to @c nk_default_alignment_k, of a size the
@@ -186,27 +186,28 @@ expected<nk_workspace_t> euclideans_packed_workspace(std::size_t rows, std::size
  *  @return @c unexpected_dimensions_k unless the output is square over the input rows.
  *
  *  Writes the upper triangle of rows from @p rows_begin up to @p rows_end, leaving other cells as
- *  they are. Block-scaled inputs use a @c block_scaled_tensor_view as for @c dots_pack.
+ *  they are. Block-scaled inputs use a @c block_scaled_tensor_view as for
+ *  @c dots_packed_matrix::assign.
  *
  *  @tparam dtype_ The input type, when the storage is raw.
  */
 template <typename dtype_ = void, typename input_matrix_, a_dtype value_type_ = dtype_of<input_matrix_, dtype_>,
-          a_writable_tensor_of<typename value_type_::angular_result_t> output_matrix_,
+          a_writable_tensor_of<typename value_type_::angular_output_t> output_matrix_,
           nk_capability_t vendor_ = nk_cap_cpus_k>
     requires a_readable_tensor_of<input_matrix_, value_type_>
-status_t angulars_symmetric(input_matrix_ const &input_operand, output_matrix_ &&output, std::size_t rows_begin,
+status_t angulars_symmetric(input_matrix_ const &vectors, output_matrix_ &&result, std::size_t rows_begin,
                             std::size_t rows_end, std::span<byte_t> workspace,
                             stream<vendor_> const &stream = {}) noexcept {
-    auto const [input, input_status] = view_of<value_type_, 2>(input_operand);
-    if (failed(input_status)) return input_status;
-    if (input.rank() != 2 || !input.is_packed() || !is_row_major(output) || output.extent(0) != input.extent(0) ||
-        output.extent(1) != input.extent(0))
+    auto const [vectors_view, vectors_status] = view_of<value_type_, 2>(vectors);
+    if (failed(vectors_status)) return vectors_status;
+    if (vectors_view.rank() != 2 || !vectors_view.is_packed() || !is_row_major(result) ||
+        result.extent(0) != vectors_view.extent(0) || result.extent(1) != vectors_view.extent(0))
         return status_t::unexpected_dimensions_k;
-    auto const call = [&input, &output, rows_begin, rows_end, &workspace, &stream](auto kernel) {
-        return static_cast<status_t>(kernel(input.raw_values_data(), input.extent(0), input.extent(1),
-                                            input.stride_bytes(0), output.raw_values_data(), output.stride_bytes(0),
-                                            rows_begin, rows_end, workspace.data(), workspace.size(),
-                                            stream.capabilities(), stream.get()));
+    auto const call = [&vectors_view, &result, rows_begin, rows_end, &workspace, &stream](auto kernel) {
+        return static_cast<status_t>(kernel(vectors_view.raw_values_data(), vectors_view.extent(0),
+                                            vectors_view.extent(1), vectors_view.stride_bytes(0),
+                                            result.raw_values_data(), result.stride_bytes(0), rows_begin, rows_end,
+                                            workspace.data(), workspace.size(), stream.capabilities(), stream.get()));
     };
     if constexpr (std::is_same_v<value_type_, f64_t>) return call(nk_angulars_symmetric_f64_best);
     else if constexpr (std::is_same_v<value_type_, f32_t>) return call(nk_angulars_symmetric_f32_best);
@@ -232,8 +233,8 @@ status_t angulars_symmetric(input_matrix_ const &input_operand, output_matrix_ &
 
 /**
  *  @brief Symmetric Euclidean distances: C[i,j] = euclidean(A[i], A[j]).
- *  @param[in] input Matrix A of shape @b [vectors,depth], with contiguous rows.
- *  @param[out] output Square matrix C over the rows of @p input.
+ *  @param[in] vectors Matrix A of shape @b [vectors,depth], with contiguous rows.
+ *  @param[out] result Square matrix C over the rows of @p vectors.
  *  @param[in] rows_begin First row of C to compute.
  *  @param[in] rows_end Row of C after the last to compute, clamped to the row count.
  *  @param[in] workspace Scratch aligned to @c nk_default_alignment_k, of a size the
@@ -242,27 +243,28 @@ status_t angulars_symmetric(input_matrix_ const &input_operand, output_matrix_ &
  *  @return @c unexpected_dimensions_k unless the output is square over the input rows.
  *
  *  Writes the upper triangle of rows from @p rows_begin up to @p rows_end, leaving other cells as
- *  they are. Block-scaled inputs use a @c block_scaled_tensor_view as for @c dots_pack.
+ *  they are. Block-scaled inputs use a @c block_scaled_tensor_view as for
+ *  @c dots_packed_matrix::assign.
  *
  *  @tparam dtype_ The input type, when the storage is raw.
  */
 template <typename dtype_ = void, typename input_matrix_, a_dtype value_type_ = dtype_of<input_matrix_, dtype_>,
-          a_writable_tensor_of<typename value_type_::euclidean_result_t> output_matrix_,
+          a_writable_tensor_of<typename value_type_::euclidean_output_t> output_matrix_,
           nk_capability_t vendor_ = nk_cap_cpus_k>
     requires a_readable_tensor_of<input_matrix_, value_type_>
-status_t euclideans_symmetric(input_matrix_ const &input_operand, output_matrix_ &&output, std::size_t rows_begin,
+status_t euclideans_symmetric(input_matrix_ const &vectors, output_matrix_ &&result, std::size_t rows_begin,
                               std::size_t rows_end, std::span<byte_t> workspace,
                               stream<vendor_> const &stream = {}) noexcept {
-    auto const [input, input_status] = view_of<value_type_, 2>(input_operand);
-    if (failed(input_status)) return input_status;
-    if (input.rank() != 2 || !input.is_packed() || !is_row_major(output) || output.extent(0) != input.extent(0) ||
-        output.extent(1) != input.extent(0))
+    auto const [vectors_view, vectors_status] = view_of<value_type_, 2>(vectors);
+    if (failed(vectors_status)) return vectors_status;
+    if (vectors_view.rank() != 2 || !vectors_view.is_packed() || !is_row_major(result) ||
+        result.extent(0) != vectors_view.extent(0) || result.extent(1) != vectors_view.extent(0))
         return status_t::unexpected_dimensions_k;
-    auto const call = [&input, &output, rows_begin, rows_end, &workspace, &stream](auto kernel) {
-        return static_cast<status_t>(kernel(input.raw_values_data(), input.extent(0), input.extent(1),
-                                            input.stride_bytes(0), output.raw_values_data(), output.stride_bytes(0),
-                                            rows_begin, rows_end, workspace.data(), workspace.size(),
-                                            stream.capabilities(), stream.get()));
+    auto const call = [&vectors_view, &result, rows_begin, rows_end, &workspace, &stream](auto kernel) {
+        return static_cast<status_t>(kernel(vectors_view.raw_values_data(), vectors_view.extent(0),
+                                            vectors_view.extent(1), vectors_view.stride_bytes(0),
+                                            result.raw_values_data(), result.stride_bytes(0), rows_begin, rows_end,
+                                            workspace.data(), workspace.size(), stream.capabilities(), stream.get()));
     };
     if constexpr (std::is_same_v<value_type_, f64_t>) return call(nk_euclideans_symmetric_f64_best);
     else if constexpr (std::is_same_v<value_type_, f32_t>) return call(nk_euclideans_symmetric_f32_best);
@@ -293,7 +295,7 @@ status_t euclideans_symmetric(input_matrix_ const &input_operand, output_matrix_
 /**
  *  @brief Packed angular distances: C[i,j] = angular(A[i], B[j]), with B packed.
  *  @param[in] a Matrix A of shape @b [rows,depth], with contiguous rows.
- *  @param[in] packed_b The right operand, packed by @c dots_pack for the device of @p stream.
+ *  @param[in] b_packed The right operand, a @c dots_packed_matrix for the device of @p stream.
  *  @param[out] c Output matrix C of shape @b [rows,columns].
  *  @param[in] workspace Scratch aligned to @c nk_default_alignment_k, of a size the
  *      @c angulars_packed_workspace record accepts.
@@ -303,22 +305,24 @@ status_t euclideans_symmetric(input_matrix_ const &input_operand, output_matrix_
  *      GPU launch trusts it.
  */
 template <a_dtype value_type_, typename packed_allocator_type_, a_readable_tensor_of<value_type_> input_matrix_,
-          a_writable_tensor_of<typename value_type_::angular_result_t> output_matrix_,
+          a_writable_tensor_of<typename value_type_::angular_output_t> output_matrix_,
           nk_capability_t vendor_ = nk_cap_cpus_k>
     requires(vendor_ == allocator_vendor_<packed_allocator_type_>())
-status_t angulars_packed(input_matrix_ const &a_operand,
-                         dots_packed_matrix<value_type_, packed_allocator_type_> const &packed_b, output_matrix_ &&c,
+status_t angulars_packed(input_matrix_ const &a,
+                         dots_packed_matrix<value_type_, packed_allocator_type_> const &b_packed, output_matrix_ &&c,
                          std::span<byte_t> workspace, stream<vendor_> const &stream = {}) noexcept {
-    auto const [a, a_status] = view_of<value_type_, 2>(a_operand);
+    auto const [a_view, a_status] = view_of<value_type_, 2>(a);
     if (failed(a_status)) return a_status;
-    if (packed_b.empty() || a.rank() != 2 || !a.is_packed() || !is_row_major(c) || c.extent(0) != a.extent(0))
+    if (b_packed.empty() || a_view.rank() != 2 || !a_view.is_packed() || !is_row_major(c) ||
+        c.extent(0) != a_view.extent(0))
         return status_t::unexpected_dimensions_k;
-    if (stream.capabilities() != allocator_stream_(packed_b.get_allocator()).capabilities())
+    if (stream.capabilities() != allocator_stream_(b_packed.get_allocator()).capabilities())
         return status_t::missing_kernel_k;
-    auto const call = [&a, &packed_b, &c, &workspace, &stream](auto kernel) {
-        return static_cast<status_t>(kernel(a.raw_values_data(), packed_b.data(), c.raw_values_data(), a.extent(0),
-                                            c.extent(1), a.extent(1), a.stride_bytes(0), c.stride_bytes(0),
-                                            workspace.data(), workspace.size(), stream.capabilities(), stream.get()));
+    auto const call = [&a_view, &b_packed, &c, &workspace, &stream](auto kernel) {
+        return static_cast<status_t>(kernel(a_view.raw_values_data(), b_packed.data(), c.raw_values_data(),
+                                            a_view.extent(0), c.extent(1), a_view.extent(1), a_view.stride_bytes(0),
+                                            c.stride_bytes(0), workspace.data(), workspace.size(),
+                                            stream.capabilities(), stream.get()));
     };
     if constexpr (std::is_same_v<value_type_, f64_t>) return call(nk_angulars_packed_f64_best);
     else if constexpr (std::is_same_v<value_type_, f32_t>) return call(nk_angulars_packed_f32_best);
@@ -345,7 +349,7 @@ status_t angulars_packed(input_matrix_ const &a_operand,
 /**
  *  @brief Packed Euclidean distances: C[i,j] = euclidean(A[i], B[j]), with B packed.
  *  @param[in] a Matrix A of shape @b [rows,depth], with contiguous rows.
- *  @param[in] packed_b The right operand, packed by @c dots_pack for the device of @p stream.
+ *  @param[in] b_packed The right operand, a @c dots_packed_matrix for the device of @p stream.
  *  @param[out] c Output matrix C of shape @b [rows,columns].
  *  @param[in] workspace Scratch aligned to @c nk_default_alignment_k, of a size the
  *      @c euclideans_packed_workspace record accepts.
@@ -355,22 +359,24 @@ status_t angulars_packed(input_matrix_ const &a_operand,
  *      GPU launch trusts it.
  */
 template <a_dtype value_type_, typename packed_allocator_type_, a_readable_tensor_of<value_type_> input_matrix_,
-          a_writable_tensor_of<typename value_type_::euclidean_result_t> output_matrix_,
+          a_writable_tensor_of<typename value_type_::euclidean_output_t> output_matrix_,
           nk_capability_t vendor_ = nk_cap_cpus_k>
     requires(vendor_ == allocator_vendor_<packed_allocator_type_>())
-status_t euclideans_packed(input_matrix_ const &a_operand,
-                           dots_packed_matrix<value_type_, packed_allocator_type_> const &packed_b, output_matrix_ &&c,
+status_t euclideans_packed(input_matrix_ const &a,
+                           dots_packed_matrix<value_type_, packed_allocator_type_> const &b_packed, output_matrix_ &&c,
                            std::span<byte_t> workspace, stream<vendor_> const &stream = {}) noexcept {
-    auto const [a, a_status] = view_of<value_type_, 2>(a_operand);
+    auto const [a_view, a_status] = view_of<value_type_, 2>(a);
     if (failed(a_status)) return a_status;
-    if (packed_b.empty() || a.rank() != 2 || !a.is_packed() || !is_row_major(c) || c.extent(0) != a.extent(0))
+    if (b_packed.empty() || a_view.rank() != 2 || !a_view.is_packed() || !is_row_major(c) ||
+        c.extent(0) != a_view.extent(0))
         return status_t::unexpected_dimensions_k;
-    if (stream.capabilities() != allocator_stream_(packed_b.get_allocator()).capabilities())
+    if (stream.capabilities() != allocator_stream_(b_packed.get_allocator()).capabilities())
         return status_t::missing_kernel_k;
-    auto const call = [&a, &packed_b, &c, &workspace, &stream](auto kernel) {
-        return static_cast<status_t>(kernel(a.raw_values_data(), packed_b.data(), c.raw_values_data(), a.extent(0),
-                                            c.extent(1), a.extent(1), a.stride_bytes(0), c.stride_bytes(0),
-                                            workspace.data(), workspace.size(), stream.capabilities(), stream.get()));
+    auto const call = [&a_view, &b_packed, &c, &workspace, &stream](auto kernel) {
+        return static_cast<status_t>(kernel(a_view.raw_values_data(), b_packed.data(), c.raw_values_data(),
+                                            a_view.extent(0), c.extent(1), a_view.extent(1), a_view.stride_bytes(0),
+                                            c.stride_bytes(0), workspace.data(), workspace.size(),
+                                            stream.capabilities(), stream.get()));
     };
     if constexpr (std::is_same_v<value_type_, f64_t>) return call(nk_euclideans_packed_f64_best);
     else if constexpr (std::is_same_v<value_type_, f32_t>) return call(nk_euclideans_packed_f32_best);

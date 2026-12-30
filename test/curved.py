@@ -122,7 +122,7 @@ def test_curved_operands_match_the_metric():
     with pytest.raises(ValueError, match="C-contiguous"):
         nk.bilinear(vector, vector, wider[:2, :2])
     with pytest.raises(TypeError, match="element sizes"):
-        nk.mahalanobis(vector, vector, matrix, dtype="float64")
+        nk.mahalanobis(vector, vector, matrix, dtype="f64")
 
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")

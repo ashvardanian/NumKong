@@ -1287,9 +1287,9 @@ using bounded_reference_for =
 /** ⟨a,b⟩ tracked in the reference of @p scalar_type_, exact for integers, the oracle of the dot
  *  kernels. */
 template <typename scalar_type_>
-bounded_reference_for<scalar_type_, typename scalar_type_::dot_result_t> dot_reference(
+bounded_reference_for<scalar_type_, typename scalar_type_::dot_output_t> dot_reference(
     nk::vector_view<scalar_type_> a, nk::vector_view<scalar_type_> b) noexcept {
-    bounded_reference_for<scalar_type_, typename scalar_type_::dot_result_t> sum {};
+    bounded_reference_for<scalar_type_, typename scalar_type_::dot_output_t> sum {};
     for (std::size_t i = 0; i < a.size(); ++i) sum = fma_reference(a[i], b[i], sum);
     return sum;
 }
@@ -1297,9 +1297,9 @@ bounded_reference_for<scalar_type_, typename scalar_type_::dot_result_t> dot_ref
 /** Conjugated ⟨a,b⟩, Σᵢ conj(aᵢ) · bᵢ, tracked in the reference of @p scalar_type_, the oracle of
  *  the vdot kernels. */
 template <typename scalar_type_>
-bounded_reference_for<scalar_type_, typename scalar_type_::vdot_result_t> vdot_reference(
+bounded_reference_for<scalar_type_, typename scalar_type_::vdot_output_t> vdot_reference(
     nk::vector_view<scalar_type_> a, nk::vector_view<scalar_type_> b) noexcept {
-    bounded_reference_for<scalar_type_, typename scalar_type_::vdot_result_t> sum {};
+    bounded_reference_for<scalar_type_, typename scalar_type_::vdot_output_t> sum {};
     for (std::size_t i = 0; i < a.size(); ++i) sum = fcma_reference(a[i], b[i], sum);
     return sum;
 }

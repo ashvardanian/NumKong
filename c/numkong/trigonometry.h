@@ -142,188 +142,188 @@ extern "C" {
 /**
  *  @brief Element-wise sine over f64 inputs in radians.
  *
- *  @param[in] ins Input array of angles in radians.
+ *  @param[in] a Input array of angles in radians.
  *  @param[in] n Number of elements in the input/output arrays.
- *  @param[out] outs Output array of sine values.
+ *  @param[out] result Output array of sine values.
  *  @param[in] capabilities One device's capabilities, like @c nk_capabilities_enabled_cpu reports.
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *
  *  @par Statuses:
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
  */
-NUMKONG_API nk_status_t nk_trig_sin_f64_best(nk_f64_t const *ins, nk_size_t n, nk_f64_t *outs,
+NUMKONG_API nk_status_t nk_trig_sin_f64_best(nk_f64_t const *a, nk_size_t n, nk_f64_t *result,
                                              nk_capability_t capabilities, nk_stream_t stream);
 
 /**
  *  @brief Element-wise cosine over f64 inputs in radians.
  *
- *  @param[in] ins Input array of angles in radians.
+ *  @param[in] a Input array of angles in radians.
  *  @param[in] n Number of elements in the input/output arrays.
- *  @param[out] outs Output array of cosine values.
+ *  @param[out] result Output array of cosine values.
  *  @param[in] capabilities One device's capabilities, like @c nk_capabilities_enabled_cpu reports.
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *
  *  @par Statuses:
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
  */
-NUMKONG_API nk_status_t nk_trig_cos_f64_best(nk_f64_t const *ins, nk_size_t n, nk_f64_t *outs,
+NUMKONG_API nk_status_t nk_trig_cos_f64_best(nk_f64_t const *a, nk_size_t n, nk_f64_t *result,
                                              nk_capability_t capabilities, nk_stream_t stream);
 
 /**
  *  @brief Element-wise arc-tangent over f64 inputs.
  *
- *  @param[in] ins Input array of input values.
+ *  @param[in] a Input array of input values.
  *  @param[in] n Number of elements in the input/output arrays.
- *  @param[out] outs Output array of arc-tangent values.
+ *  @param[out] result Output array of arc-tangent values.
  *  @param[in] capabilities One device's capabilities, like @c nk_capabilities_enabled_cpu reports.
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *
  *  @par Statuses:
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
  */
-NUMKONG_API nk_status_t nk_trig_atan_f64_best(nk_f64_t const *ins, nk_size_t n, nk_f64_t *outs,
+NUMKONG_API nk_status_t nk_trig_atan_f64_best(nk_f64_t const *a, nk_size_t n, nk_f64_t *result,
                                               nk_capability_t capabilities, nk_stream_t stream);
 
 /**
  *  @brief Element-wise sine over f32 inputs in radians.
  *
- *  @param[in] ins Input array of angles in radians.
+ *  @param[in] a Input array of angles in radians.
  *  @param[in] n Number of elements in the input/output arrays.
- *  @param[out] outs Output array of sine values.
+ *  @param[out] result Output array of sine values.
  *  @param[in] capabilities One device's capabilities, like @c nk_capabilities_enabled_cpu reports.
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *
  *  @par Statuses:
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
  */
-NUMKONG_API nk_status_t nk_trig_sin_f32_best(nk_f32_t const *ins, nk_size_t n, nk_f32_t *outs,
+NUMKONG_API nk_status_t nk_trig_sin_f32_best(nk_f32_t const *a, nk_size_t n, nk_f32_t *result,
                                              nk_capability_t capabilities, nk_stream_t stream);
 
 /**
  *  @brief Element-wise cosine over f32 inputs in radians.
  *
- *  @param[in] ins Input array of angles in radians.
+ *  @param[in] a Input array of angles in radians.
  *  @param[in] n Number of elements in the input/output arrays.
- *  @param[out] outs Output array of cosine values.
+ *  @param[out] result Output array of cosine values.
  *  @param[in] capabilities One device's capabilities, like @c nk_capabilities_enabled_cpu reports.
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *
  *  @par Statuses:
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
  */
-NUMKONG_API nk_status_t nk_trig_cos_f32_best(nk_f32_t const *ins, nk_size_t n, nk_f32_t *outs,
+NUMKONG_API nk_status_t nk_trig_cos_f32_best(nk_f32_t const *a, nk_size_t n, nk_f32_t *result,
                                              nk_capability_t capabilities, nk_stream_t stream);
 
 /**
  *  @brief Element-wise arc-tangent over f32 inputs.
  *
- *  @param[in] ins Input array of input values.
+ *  @param[in] a Input array of input values.
  *  @param[in] n Number of elements in the input/output arrays.
- *  @param[out] outs Output array of arc-tangent values.
+ *  @param[out] result Output array of arc-tangent values.
  *  @param[in] capabilities One device's capabilities, like @c nk_capabilities_enabled_cpu reports.
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *
  *  @par Statuses:
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
  */
-NUMKONG_API nk_status_t nk_trig_atan_f32_best(nk_f32_t const *ins, nk_size_t n, nk_f32_t *outs,
+NUMKONG_API nk_status_t nk_trig_atan_f32_best(nk_f32_t const *a, nk_size_t n, nk_f32_t *result,
                                               nk_capability_t capabilities, nk_stream_t stream);
 
 /**
  *  @brief Element-wise sine over f16 inputs in radians.
  *
- *  @param[in] ins Input array of angles in radians.
+ *  @param[in] a Input array of angles in radians.
  *  @param[in] n Number of elements in the input/output arrays.
- *  @param[out] outs Output array of sine values.
+ *  @param[out] result Output array of sine values.
  *  @param[in] capabilities One device's capabilities, like @c nk_capabilities_enabled_cpu reports.
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *
  *  @par Statuses:
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
  */
-NUMKONG_API nk_status_t nk_trig_sin_f16_best(nk_f16_t const *ins, nk_size_t n, nk_f16_t *outs,
+NUMKONG_API nk_status_t nk_trig_sin_f16_best(nk_f16_t const *a, nk_size_t n, nk_f16_t *result,
                                              nk_capability_t capabilities, nk_stream_t stream);
 
 /**
  *  @brief Element-wise cosine over f16 inputs in radians.
  *
- *  @param[in] ins Input array of angles in radians.
+ *  @param[in] a Input array of angles in radians.
  *  @param[in] n Number of elements in the input/output arrays.
- *  @param[out] outs Output array of cosine values.
+ *  @param[out] result Output array of cosine values.
  *  @param[in] capabilities One device's capabilities, like @c nk_capabilities_enabled_cpu reports.
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *
  *  @par Statuses:
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
  */
-NUMKONG_API nk_status_t nk_trig_cos_f16_best(nk_f16_t const *ins, nk_size_t n, nk_f16_t *outs,
+NUMKONG_API nk_status_t nk_trig_cos_f16_best(nk_f16_t const *a, nk_size_t n, nk_f16_t *result,
                                              nk_capability_t capabilities, nk_stream_t stream);
 
 /**
  *  @brief Element-wise arc-tangent over f16 inputs.
  *
- *  @param[in] ins Input array of input values.
+ *  @param[in] a Input array of input values.
  *  @param[in] n Number of elements in the input/output arrays.
- *  @param[out] outs Output array of arc-tangent values.
+ *  @param[out] result Output array of arc-tangent values.
  *  @param[in] capabilities One device's capabilities, like @c nk_capabilities_enabled_cpu reports.
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *
  *  @par Statuses:
  *  - @c nk_missing_kernel_k No capability in @p capabilities has it.
  */
-NUMKONG_API nk_status_t nk_trig_atan_f16_best(nk_f16_t const *ins, nk_size_t n, nk_f16_t *outs,
+NUMKONG_API nk_status_t nk_trig_atan_f16_best(nk_f16_t const *a, nk_size_t n, nk_f16_t *result,
                                               nk_capability_t capabilities, nk_stream_t stream);
 
 /** @copydoc nk_trig_sin_f64_best */
-NUMKONG_API nk_status_t nk_trig_sin_f64_serial(nk_f64_t const *ins, nk_size_t n, nk_f64_t *outs, nk_stream_t stream);
+NUMKONG_API nk_status_t nk_trig_sin_f64_serial(nk_f64_t const *a, nk_size_t n, nk_f64_t *result, nk_stream_t stream);
 /** @copydoc nk_trig_cos_f64_best */
-NUMKONG_API nk_status_t nk_trig_cos_f64_serial(nk_f64_t const *ins, nk_size_t n, nk_f64_t *outs, nk_stream_t stream);
+NUMKONG_API nk_status_t nk_trig_cos_f64_serial(nk_f64_t const *a, nk_size_t n, nk_f64_t *result, nk_stream_t stream);
 /** @copydoc nk_trig_atan_f64_best */
-NUMKONG_API nk_status_t nk_trig_atan_f64_serial(nk_f64_t const *ins, nk_size_t n, nk_f64_t *outs, nk_stream_t stream);
+NUMKONG_API nk_status_t nk_trig_atan_f64_serial(nk_f64_t const *a, nk_size_t n, nk_f64_t *result, nk_stream_t stream);
 /** @copydoc nk_trig_sin_f32_best */
-NUMKONG_API nk_status_t nk_trig_sin_f32_serial(nk_f32_t const *ins, nk_size_t n, nk_f32_t *outs, nk_stream_t stream);
+NUMKONG_API nk_status_t nk_trig_sin_f32_serial(nk_f32_t const *a, nk_size_t n, nk_f32_t *result, nk_stream_t stream);
 /** @copydoc nk_trig_cos_f32_best */
-NUMKONG_API nk_status_t nk_trig_cos_f32_serial(nk_f32_t const *ins, nk_size_t n, nk_f32_t *outs, nk_stream_t stream);
+NUMKONG_API nk_status_t nk_trig_cos_f32_serial(nk_f32_t const *a, nk_size_t n, nk_f32_t *result, nk_stream_t stream);
 /** @copydoc nk_trig_atan_f32_best */
-NUMKONG_API nk_status_t nk_trig_atan_f32_serial(nk_f32_t const *ins, nk_size_t n, nk_f32_t *outs, nk_stream_t stream);
+NUMKONG_API nk_status_t nk_trig_atan_f32_serial(nk_f32_t const *a, nk_size_t n, nk_f32_t *result, nk_stream_t stream);
 /** @copydoc nk_trig_sin_f16_best */
-NUMKONG_API nk_status_t nk_trig_sin_f16_serial(nk_f16_t const *ins, nk_size_t n, nk_f16_t *outs, nk_stream_t stream);
+NUMKONG_API nk_status_t nk_trig_sin_f16_serial(nk_f16_t const *a, nk_size_t n, nk_f16_t *result, nk_stream_t stream);
 /** @copydoc nk_trig_cos_f16_best */
-NUMKONG_API nk_status_t nk_trig_cos_f16_serial(nk_f16_t const *ins, nk_size_t n, nk_f16_t *outs, nk_stream_t stream);
+NUMKONG_API nk_status_t nk_trig_cos_f16_serial(nk_f16_t const *a, nk_size_t n, nk_f16_t *result, nk_stream_t stream);
 /** @copydoc nk_trig_atan_f16_best */
-NUMKONG_API nk_status_t nk_trig_atan_f16_serial(nk_f16_t const *ins, nk_size_t n, nk_f16_t *outs, nk_stream_t stream);
+NUMKONG_API nk_status_t nk_trig_atan_f16_serial(nk_f16_t const *a, nk_size_t n, nk_f16_t *result, nk_stream_t stream);
 
 #if NUMKONG_TARGET_NEON
 /** @copydoc nk_trig_sin_f64_best */
-NUMKONG_API nk_status_t nk_trig_sin_f64_neon(nk_f64_t const *ins, nk_size_t n, nk_f64_t *outs, nk_stream_t stream);
+NUMKONG_API nk_status_t nk_trig_sin_f64_neon(nk_f64_t const *a, nk_size_t n, nk_f64_t *result, nk_stream_t stream);
 /** @copydoc nk_trig_cos_f64_best */
-NUMKONG_API nk_status_t nk_trig_cos_f64_neon(nk_f64_t const *ins, nk_size_t n, nk_f64_t *outs, nk_stream_t stream);
+NUMKONG_API nk_status_t nk_trig_cos_f64_neon(nk_f64_t const *a, nk_size_t n, nk_f64_t *result, nk_stream_t stream);
 /** @copydoc nk_trig_atan_f64_best */
-NUMKONG_API nk_status_t nk_trig_atan_f64_neon(nk_f64_t const *ins, nk_size_t n, nk_f64_t *outs, nk_stream_t stream);
+NUMKONG_API nk_status_t nk_trig_atan_f64_neon(nk_f64_t const *a, nk_size_t n, nk_f64_t *result, nk_stream_t stream);
 /** @copydoc nk_trig_sin_f32_best */
-NUMKONG_API nk_status_t nk_trig_sin_f32_neon(nk_f32_t const *ins, nk_size_t n, nk_f32_t *outs, nk_stream_t stream);
+NUMKONG_API nk_status_t nk_trig_sin_f32_neon(nk_f32_t const *a, nk_size_t n, nk_f32_t *result, nk_stream_t stream);
 /** @copydoc nk_trig_cos_f32_best */
-NUMKONG_API nk_status_t nk_trig_cos_f32_neon(nk_f32_t const *ins, nk_size_t n, nk_f32_t *outs, nk_stream_t stream);
+NUMKONG_API nk_status_t nk_trig_cos_f32_neon(nk_f32_t const *a, nk_size_t n, nk_f32_t *result, nk_stream_t stream);
 /** @copydoc nk_trig_atan_f32_best */
-NUMKONG_API nk_status_t nk_trig_atan_f32_neon(nk_f32_t const *ins, nk_size_t n, nk_f32_t *outs, nk_stream_t stream);
+NUMKONG_API nk_status_t nk_trig_atan_f32_neon(nk_f32_t const *a, nk_size_t n, nk_f32_t *result, nk_stream_t stream);
 #endif // NUMKONG_TARGET_NEON
 
 #if NUMKONG_TARGET_NEONHALF
 /** @copydoc nk_trig_sin_f16_best */
-NUMKONG_API nk_status_t nk_trig_sin_f16_neonhalf(nk_f16_t const *ins, nk_size_t n, nk_f16_t *outs, nk_stream_t stream);
+NUMKONG_API nk_status_t nk_trig_sin_f16_neonhalf(nk_f16_t const *a, nk_size_t n, nk_f16_t *result, nk_stream_t stream);
 /** @copydoc nk_trig_cos_f16_best */
-NUMKONG_API nk_status_t nk_trig_cos_f16_neonhalf(nk_f16_t const *ins, nk_size_t n, nk_f16_t *outs, nk_stream_t stream);
+NUMKONG_API nk_status_t nk_trig_cos_f16_neonhalf(nk_f16_t const *a, nk_size_t n, nk_f16_t *result, nk_stream_t stream);
 /** @copydoc nk_trig_atan_f16_best */
-NUMKONG_API nk_status_t nk_trig_atan_f16_neonhalf(nk_f16_t const *ins, nk_size_t n, nk_f16_t *outs, nk_stream_t stream);
+NUMKONG_API nk_status_t nk_trig_atan_f16_neonhalf(nk_f16_t const *a, nk_size_t n, nk_f16_t *result, nk_stream_t stream);
 #endif // NUMKONG_TARGET_NEONHALF
 
 #if NUMKONG_TARGET_SVEHALF
 /** @copydoc nk_trig_sin_f16_best */
-NUMKONG_API nk_status_t nk_trig_sin_f16_svehalf(nk_f16_t const *ins, nk_size_t n, nk_f16_t *outs, nk_stream_t stream);
+NUMKONG_API nk_status_t nk_trig_sin_f16_svehalf(nk_f16_t const *a, nk_size_t n, nk_f16_t *result, nk_stream_t stream);
 /** @copydoc nk_trig_cos_f16_best */
-NUMKONG_API nk_status_t nk_trig_cos_f16_svehalf(nk_f16_t const *ins, nk_size_t n, nk_f16_t *outs, nk_stream_t stream);
+NUMKONG_API nk_status_t nk_trig_cos_f16_svehalf(nk_f16_t const *a, nk_size_t n, nk_f16_t *result, nk_stream_t stream);
 /** @copydoc nk_trig_atan_f16_best */
-NUMKONG_API nk_status_t nk_trig_atan_f16_svehalf(nk_f16_t const *ins, nk_size_t n, nk_f16_t *outs, nk_stream_t stream);
+NUMKONG_API nk_status_t nk_trig_atan_f16_svehalf(nk_f16_t const *a, nk_size_t n, nk_f16_t *result, nk_stream_t stream);
 #endif // NUMKONG_TARGET_SVEHALF
 
 /*  SIMD-powered backends for AVX2 CPUs of Haswell generation and newer, using 32-bit arithmetic
@@ -333,91 +333,91 @@ NUMKONG_API nk_status_t nk_trig_atan_f16_svehalf(nk_f16_t const *ins, nk_size_t 
 
 #if NUMKONG_TARGET_HASWELL
 /** @copydoc nk_trig_sin_f64_best */
-NUMKONG_API nk_status_t nk_trig_sin_f64_haswell(nk_f64_t const *ins, nk_size_t n, nk_f64_t *outs, nk_stream_t stream);
+NUMKONG_API nk_status_t nk_trig_sin_f64_haswell(nk_f64_t const *a, nk_size_t n, nk_f64_t *result, nk_stream_t stream);
 /** @copydoc nk_trig_cos_f64_best */
-NUMKONG_API nk_status_t nk_trig_cos_f64_haswell(nk_f64_t const *ins, nk_size_t n, nk_f64_t *outs, nk_stream_t stream);
+NUMKONG_API nk_status_t nk_trig_cos_f64_haswell(nk_f64_t const *a, nk_size_t n, nk_f64_t *result, nk_stream_t stream);
 /** @copydoc nk_trig_atan_f64_best */
-NUMKONG_API nk_status_t nk_trig_atan_f64_haswell(nk_f64_t const *ins, nk_size_t n, nk_f64_t *outs, nk_stream_t stream);
+NUMKONG_API nk_status_t nk_trig_atan_f64_haswell(nk_f64_t const *a, nk_size_t n, nk_f64_t *result, nk_stream_t stream);
 /** @copydoc nk_trig_sin_f32_best */
-NUMKONG_API nk_status_t nk_trig_sin_f32_haswell(nk_f32_t const *ins, nk_size_t n, nk_f32_t *outs, nk_stream_t stream);
+NUMKONG_API nk_status_t nk_trig_sin_f32_haswell(nk_f32_t const *a, nk_size_t n, nk_f32_t *result, nk_stream_t stream);
 /** @copydoc nk_trig_cos_f32_best */
-NUMKONG_API nk_status_t nk_trig_cos_f32_haswell(nk_f32_t const *ins, nk_size_t n, nk_f32_t *outs, nk_stream_t stream);
+NUMKONG_API nk_status_t nk_trig_cos_f32_haswell(nk_f32_t const *a, nk_size_t n, nk_f32_t *result, nk_stream_t stream);
 /** @copydoc nk_trig_atan_f32_best */
-NUMKONG_API nk_status_t nk_trig_atan_f32_haswell(nk_f32_t const *ins, nk_size_t n, nk_f32_t *outs, nk_stream_t stream);
+NUMKONG_API nk_status_t nk_trig_atan_f32_haswell(nk_f32_t const *a, nk_size_t n, nk_f32_t *result, nk_stream_t stream);
 #endif // NUMKONG_TARGET_HASWELL
 
 /*  SIMD-powered backends for various generations of AVX512 CPUs. Skylake is handy, as it supports
  *  masked loads and other operations, avoiding the need for the tail loop. */
 #if NUMKONG_TARGET_SKYLAKE
 /** @copydoc nk_trig_sin_f64_best */
-NUMKONG_API nk_status_t nk_trig_sin_f64_skylake(nk_f64_t const *ins, nk_size_t n, nk_f64_t *outs, nk_stream_t stream);
+NUMKONG_API nk_status_t nk_trig_sin_f64_skylake(nk_f64_t const *a, nk_size_t n, nk_f64_t *result, nk_stream_t stream);
 /** @copydoc nk_trig_cos_f64_best */
-NUMKONG_API nk_status_t nk_trig_cos_f64_skylake(nk_f64_t const *ins, nk_size_t n, nk_f64_t *outs, nk_stream_t stream);
+NUMKONG_API nk_status_t nk_trig_cos_f64_skylake(nk_f64_t const *a, nk_size_t n, nk_f64_t *result, nk_stream_t stream);
 /** @copydoc nk_trig_atan_f64_best */
-NUMKONG_API nk_status_t nk_trig_atan_f64_skylake(nk_f64_t const *ins, nk_size_t n, nk_f64_t *outs, nk_stream_t stream);
+NUMKONG_API nk_status_t nk_trig_atan_f64_skylake(nk_f64_t const *a, nk_size_t n, nk_f64_t *result, nk_stream_t stream);
 /** @copydoc nk_trig_sin_f32_best */
-NUMKONG_API nk_status_t nk_trig_sin_f32_skylake(nk_f32_t const *ins, nk_size_t n, nk_f32_t *outs, nk_stream_t stream);
+NUMKONG_API nk_status_t nk_trig_sin_f32_skylake(nk_f32_t const *a, nk_size_t n, nk_f32_t *result, nk_stream_t stream);
 /** @copydoc nk_trig_cos_f32_best */
-NUMKONG_API nk_status_t nk_trig_cos_f32_skylake(nk_f32_t const *ins, nk_size_t n, nk_f32_t *outs, nk_stream_t stream);
+NUMKONG_API nk_status_t nk_trig_cos_f32_skylake(nk_f32_t const *a, nk_size_t n, nk_f32_t *result, nk_stream_t stream);
 /** @copydoc nk_trig_atan_f32_best */
-NUMKONG_API nk_status_t nk_trig_atan_f32_skylake(nk_f32_t const *ins, nk_size_t n, nk_f32_t *outs, nk_stream_t stream);
+NUMKONG_API nk_status_t nk_trig_atan_f32_skylake(nk_f32_t const *a, nk_size_t n, nk_f32_t *result, nk_stream_t stream);
 /** @copydoc nk_trig_sin_f16_best */
-NUMKONG_API nk_status_t nk_trig_sin_f16_skylake(nk_f16_t const *ins, nk_size_t n, nk_f16_t *outs, nk_stream_t stream);
+NUMKONG_API nk_status_t nk_trig_sin_f16_skylake(nk_f16_t const *a, nk_size_t n, nk_f16_t *result, nk_stream_t stream);
 /** @copydoc nk_trig_cos_f16_best */
-NUMKONG_API nk_status_t nk_trig_cos_f16_skylake(nk_f16_t const *ins, nk_size_t n, nk_f16_t *outs, nk_stream_t stream);
+NUMKONG_API nk_status_t nk_trig_cos_f16_skylake(nk_f16_t const *a, nk_size_t n, nk_f16_t *result, nk_stream_t stream);
 /** @copydoc nk_trig_atan_f16_best */
-NUMKONG_API nk_status_t nk_trig_atan_f16_skylake(nk_f16_t const *ins, nk_size_t n, nk_f16_t *outs, nk_stream_t stream);
+NUMKONG_API nk_status_t nk_trig_atan_f16_skylake(nk_f16_t const *a, nk_size_t n, nk_f16_t *result, nk_stream_t stream);
 #endif // NUMKONG_TARGET_SKYLAKE
 
 #if NUMKONG_TARGET_SAPPHIRE
 /** @copydoc nk_trig_sin_f16_best */
-NUMKONG_API nk_status_t nk_trig_sin_f16_sapphire(nk_f16_t const *ins, nk_size_t n, nk_f16_t *outs, nk_stream_t stream);
+NUMKONG_API nk_status_t nk_trig_sin_f16_sapphire(nk_f16_t const *a, nk_size_t n, nk_f16_t *result, nk_stream_t stream);
 /** @copydoc nk_trig_cos_f16_best */
-NUMKONG_API nk_status_t nk_trig_cos_f16_sapphire(nk_f16_t const *ins, nk_size_t n, nk_f16_t *outs, nk_stream_t stream);
+NUMKONG_API nk_status_t nk_trig_cos_f16_sapphire(nk_f16_t const *a, nk_size_t n, nk_f16_t *result, nk_stream_t stream);
 /** @copydoc nk_trig_atan_f16_best */
-NUMKONG_API nk_status_t nk_trig_atan_f16_sapphire(nk_f16_t const *ins, nk_size_t n, nk_f16_t *outs, nk_stream_t stream);
+NUMKONG_API nk_status_t nk_trig_atan_f16_sapphire(nk_f16_t const *a, nk_size_t n, nk_f16_t *result, nk_stream_t stream);
 #endif // NUMKONG_TARGET_SAPPHIRE
 
 #if NUMKONG_TARGET_V128RELAXED
 /** @copydoc nk_trig_sin_f64_best */
-NUMKONG_API nk_status_t nk_trig_sin_f64_v128relaxed(nk_f64_t const *ins, nk_size_t n, nk_f64_t *outs,
+NUMKONG_API nk_status_t nk_trig_sin_f64_v128relaxed(nk_f64_t const *a, nk_size_t n, nk_f64_t *result,
                                                     nk_stream_t stream);
 /** @copydoc nk_trig_cos_f64_best */
-NUMKONG_API nk_status_t nk_trig_cos_f64_v128relaxed(nk_f64_t const *ins, nk_size_t n, nk_f64_t *outs,
+NUMKONG_API nk_status_t nk_trig_cos_f64_v128relaxed(nk_f64_t const *a, nk_size_t n, nk_f64_t *result,
                                                     nk_stream_t stream);
 /** @copydoc nk_trig_atan_f64_best */
-NUMKONG_API nk_status_t nk_trig_atan_f64_v128relaxed(nk_f64_t const *ins, nk_size_t n, nk_f64_t *outs,
+NUMKONG_API nk_status_t nk_trig_atan_f64_v128relaxed(nk_f64_t const *a, nk_size_t n, nk_f64_t *result,
                                                      nk_stream_t stream);
 /** @copydoc nk_trig_sin_f32_best */
-NUMKONG_API nk_status_t nk_trig_sin_f32_v128relaxed(nk_f32_t const *ins, nk_size_t n, nk_f32_t *outs,
+NUMKONG_API nk_status_t nk_trig_sin_f32_v128relaxed(nk_f32_t const *a, nk_size_t n, nk_f32_t *result,
                                                     nk_stream_t stream);
 /** @copydoc nk_trig_cos_f32_best */
-NUMKONG_API nk_status_t nk_trig_cos_f32_v128relaxed(nk_f32_t const *ins, nk_size_t n, nk_f32_t *outs,
+NUMKONG_API nk_status_t nk_trig_cos_f32_v128relaxed(nk_f32_t const *a, nk_size_t n, nk_f32_t *result,
                                                     nk_stream_t stream);
 /** @copydoc nk_trig_atan_f32_best */
-NUMKONG_API nk_status_t nk_trig_atan_f32_v128relaxed(nk_f32_t const *ins, nk_size_t n, nk_f32_t *outs,
+NUMKONG_API nk_status_t nk_trig_atan_f32_v128relaxed(nk_f32_t const *a, nk_size_t n, nk_f32_t *result,
                                                      nk_stream_t stream);
 #endif // NUMKONG_TARGET_V128RELAXED
 
 #if NUMKONG_TARGET_RVV
 /** @copydoc nk_trig_sin_f64_best */
-NUMKONG_API nk_status_t nk_trig_sin_f64_rvv(nk_f64_t const *ins, nk_size_t n, nk_f64_t *outs, nk_stream_t stream);
+NUMKONG_API nk_status_t nk_trig_sin_f64_rvv(nk_f64_t const *a, nk_size_t n, nk_f64_t *result, nk_stream_t stream);
 /** @copydoc nk_trig_cos_f64_best */
-NUMKONG_API nk_status_t nk_trig_cos_f64_rvv(nk_f64_t const *ins, nk_size_t n, nk_f64_t *outs, nk_stream_t stream);
+NUMKONG_API nk_status_t nk_trig_cos_f64_rvv(nk_f64_t const *a, nk_size_t n, nk_f64_t *result, nk_stream_t stream);
 /** @copydoc nk_trig_atan_f64_best */
-NUMKONG_API nk_status_t nk_trig_atan_f64_rvv(nk_f64_t const *ins, nk_size_t n, nk_f64_t *outs, nk_stream_t stream);
+NUMKONG_API nk_status_t nk_trig_atan_f64_rvv(nk_f64_t const *a, nk_size_t n, nk_f64_t *result, nk_stream_t stream);
 /** @copydoc nk_trig_sin_f32_best */
-NUMKONG_API nk_status_t nk_trig_sin_f32_rvv(nk_f32_t const *ins, nk_size_t n, nk_f32_t *outs, nk_stream_t stream);
+NUMKONG_API nk_status_t nk_trig_sin_f32_rvv(nk_f32_t const *a, nk_size_t n, nk_f32_t *result, nk_stream_t stream);
 /** @copydoc nk_trig_cos_f32_best */
-NUMKONG_API nk_status_t nk_trig_cos_f32_rvv(nk_f32_t const *ins, nk_size_t n, nk_f32_t *outs, nk_stream_t stream);
+NUMKONG_API nk_status_t nk_trig_cos_f32_rvv(nk_f32_t const *a, nk_size_t n, nk_f32_t *result, nk_stream_t stream);
 /** @copydoc nk_trig_atan_f32_best */
-NUMKONG_API nk_status_t nk_trig_atan_f32_rvv(nk_f32_t const *ins, nk_size_t n, nk_f32_t *outs, nk_stream_t stream);
+NUMKONG_API nk_status_t nk_trig_atan_f32_rvv(nk_f32_t const *a, nk_size_t n, nk_f32_t *result, nk_stream_t stream);
 /** @copydoc nk_trig_sin_f16_best */
-NUMKONG_API nk_status_t nk_trig_sin_f16_rvv(nk_f16_t const *ins, nk_size_t n, nk_f16_t *outs, nk_stream_t stream);
+NUMKONG_API nk_status_t nk_trig_sin_f16_rvv(nk_f16_t const *a, nk_size_t n, nk_f16_t *result, nk_stream_t stream);
 /** @copydoc nk_trig_cos_f16_best */
-NUMKONG_API nk_status_t nk_trig_cos_f16_rvv(nk_f16_t const *ins, nk_size_t n, nk_f16_t *outs, nk_stream_t stream);
+NUMKONG_API nk_status_t nk_trig_cos_f16_rvv(nk_f16_t const *a, nk_size_t n, nk_f16_t *result, nk_stream_t stream);
 /** @copydoc nk_trig_atan_f16_best */
-NUMKONG_API nk_status_t nk_trig_atan_f16_rvv(nk_f16_t const *ins, nk_size_t n, nk_f16_t *outs, nk_stream_t stream);
+NUMKONG_API nk_status_t nk_trig_atan_f16_rvv(nk_f16_t const *a, nk_size_t n, nk_f16_t *result, nk_stream_t stream);
 #endif // NUMKONG_TARGET_RVV
 
 /**

@@ -32,18 +32,18 @@ func TestWorkerPoolDefault(t *testing.T) {
 
 func TestPackedDotsF32WithPool(t *testing.T) {
 	rows, columns, depth := 8, 3, 3
-	a := make([]float32, rows*depth)
+	a := make([]numkong.F32, rows*depth)
 	for i := range a {
-		a[i] = float32(i%7) + 1
+		a[i] = numkong.F32(i%7) + 1
 	}
-	b := []float32{7, 8, 9, 10, 11, 12, 1, 0, 1}
+	b := []numkong.F32{7, 8, 9, 10, 11, 12, 1, 0, 1}
 	bPacked, err := numkong.NewDotsPackedMatrixF32(b, columns, depth)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	// Single-threaded reference
-	ref := make([]float64, rows*columns)
+	ref := make([]numkong.F64, rows*columns)
 	if err := numkong.DotsPackedF32(a, bPacked, ref, rows); err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +51,7 @@ func TestPackedDotsF32WithPool(t *testing.T) {
 	// Pool-based
 	pool := numkong.NewWorkerPool(4)
 	defer pool.Close()
-	got := make([]float64, rows*columns)
+	got := make([]numkong.F64, rows*columns)
 	if err := bPacked.DotsF32WithPool(a, got, rows, pool); err != nil {
 		t.Fatal(err)
 	}
@@ -65,24 +65,24 @@ func TestPackedDotsF32WithPool(t *testing.T) {
 
 func TestPackedAngularsF32WithPool(t *testing.T) {
 	rows, columns, depth := 6, 2, 3
-	a := make([]float32, rows*depth)
+	a := make([]numkong.F32, rows*depth)
 	for i := range a {
-		a[i] = float32(i%5) + 1
+		a[i] = numkong.F32(i%5) + 1
 	}
-	b := []float32{1, 0, 0, 0, 1, 0}
+	b := []numkong.F32{1, 0, 0, 0, 1, 0}
 	bPacked, err := numkong.NewDotsPackedMatrixF32(b, columns, depth)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	ref := make([]float64, rows*columns)
+	ref := make([]numkong.F64, rows*columns)
 	if err := numkong.AngularsPackedF32(a, bPacked, ref, rows); err != nil {
 		t.Fatal(err)
 	}
 
 	pool := numkong.NewWorkerPool(3)
 	defer pool.Close()
-	got := make([]float64, rows*columns)
+	got := make([]numkong.F64, rows*columns)
 	if err := bPacked.AngularsF32WithPool(a, got, rows, pool); err != nil {
 		t.Fatal(err)
 	}
@@ -96,19 +96,19 @@ func TestPackedAngularsF32WithPool(t *testing.T) {
 
 func TestSymmetricDotsF32WithPool(t *testing.T) {
 	n, depth := 6, 3
-	vectors := make([]float32, n*depth)
+	vectors := make([]numkong.F32, n*depth)
 	for i := range vectors {
-		vectors[i] = float32(i%7) + 1
+		vectors[i] = numkong.F32(i%7) + 1
 	}
 
-	ref := make([]float64, n*n)
+	ref := make([]numkong.F64, n*n)
 	if err := numkong.DotsSymmetricF32(vectors, n, depth, ref); err != nil {
 		t.Fatal(err)
 	}
 
 	pool := numkong.NewWorkerPool(3)
 	defer pool.Close()
-	got := make([]float64, n*n)
+	got := make([]numkong.F64, n*n)
 	if err := numkong.DotsSymmetricF32WithPool(vectors, n, depth, got, pool); err != nil {
 		t.Fatal(err)
 	}
@@ -126,16 +126,16 @@ func TestSymmetricDotsF32WithPool(t *testing.T) {
 
 func TestSymmetricAngularsF64WithPool(t *testing.T) {
 	n, depth := 4, 3
-	vectors := []float64{1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1, 1}
+	vectors := []numkong.F64{1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1, 1}
 
-	ref := make([]float64, n*n)
+	ref := make([]numkong.F64, n*n)
 	if err := numkong.AngularsSymmetricF64(vectors, n, depth, ref); err != nil {
 		t.Fatal(err)
 	}
 
 	pool := numkong.NewWorkerPool(2)
 	defer pool.Close()
-	got := make([]float64, n*n)
+	got := make([]numkong.F64, n*n)
 	if err := numkong.AngularsSymmetricF64WithPool(vectors, n, depth, got, pool); err != nil {
 		t.Fatal(err)
 	}
@@ -156,19 +156,19 @@ func TestPoolEdgeCases(t *testing.T) {
 		pool := numkong.NewWorkerPool(8)
 		defer pool.Close()
 		rows, columns, depth := 2, 2, 3
-		a := []float32{1, 2, 3, 4, 5, 6}
-		b := []float32{7, 8, 9, 10, 11, 12}
+		a := []numkong.F32{1, 2, 3, 4, 5, 6}
+		b := []numkong.F32{7, 8, 9, 10, 11, 12}
 		bPacked, err := numkong.NewDotsPackedMatrixF32(b, columns, depth)
 		if err != nil {
 			t.Fatal(err)
 		}
 
-		ref := make([]float64, rows*columns)
+		ref := make([]numkong.F64, rows*columns)
 		if err := numkong.DotsPackedF32(a, bPacked, ref, rows); err != nil {
 			t.Fatal(err)
 		}
 
-		got := make([]float64, rows*columns)
+		got := make([]numkong.F64, rows*columns)
 		if err := bPacked.DotsF32WithPool(a, got, rows, pool); err != nil {
 			t.Fatal(err)
 		}
@@ -184,19 +184,19 @@ func TestPoolEdgeCases(t *testing.T) {
 		pool := numkong.NewWorkerPool(4)
 		defer pool.Close()
 		rows, columns, depth := 1, 2, 3
-		a := []float32{1, 2, 3}
-		b := []float32{7, 8, 9, 10, 11, 12}
+		a := []numkong.F32{1, 2, 3}
+		b := []numkong.F32{7, 8, 9, 10, 11, 12}
 		bPacked, err := numkong.NewDotsPackedMatrixF32(b, columns, depth)
 		if err != nil {
 			t.Fatal(err)
 		}
 
-		ref := make([]float64, rows*columns)
+		ref := make([]numkong.F64, rows*columns)
 		if err := numkong.DotsPackedF32(a, bPacked, ref, rows); err != nil {
 			t.Fatal(err)
 		}
 
-		got := make([]float64, rows*columns)
+		got := make([]numkong.F64, rows*columns)
 		if err := bPacked.DotsF32WithPool(a, got, rows, pool); err != nil {
 			t.Fatal(err)
 		}

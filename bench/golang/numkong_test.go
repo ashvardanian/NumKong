@@ -1,7 +1,8 @@
-// Benchmarks the angular distance of float32 vectors against a pure Go cosine distance.
+// Benchmarks the angular distance of F32 vectors against a pure Go cosine distance.
 //
 // File: bench/golang/numkong_test.go
 // Author: Ash Vardanian
+// Date: September 23, 2026
 
 package numkong_test
 
@@ -13,20 +14,20 @@ import (
 	numkong "github.com/ashvardanian/NumKong/golang"
 )
 
-func cosineDistance(a, b []float32) float32 {
-	var dotProduct float32
-	var normA, normB float32
+func cosineDistance(a, b []numkong.F32) numkong.F32 {
+	var dotProduct numkong.F32
+	var normA, normB numkong.F32
 	for i := range a {
 		dotProduct += a[i] * b[i]
 		normA += a[i] * a[i]
 		normB += b[i] * b[i]
 	}
-	sim := dotProduct / (float32(math.Sqrt(float64(normA))) * float32(math.Sqrt(float64(normB))))
+	sim := dotProduct / (numkong.F32(math.Sqrt(numkong.F64(normA))) * numkong.F32(math.Sqrt(numkong.F64(normB))))
 	return 1 - sim
 }
 
-func generateRandomVector(dim int) []float32 {
-	vec := make([]float32, dim)
+func generateRandomVector(dim int) []numkong.F32 {
+	vec := make([]numkong.F32, dim)
 	for i := range vec {
 		vec[i] = rand.Float32()
 	}

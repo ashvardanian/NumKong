@@ -8,8 +8,8 @@
  *
  *  @code{.cpp}
  *  std::uint32_t const offsets[] = {0, 4, 9}; // two clouds over the 9 rows of `points`
- *  nk::shapes_packed_matrix<nk::f32_t> packs;
- *  if (auto status = nk::shapes_pack(points, {offsets, 3u}, packs); nk::failed(status)) return status;
+ *  auto [packs, status] = nk::shapes_packed_matrix<nk::f32_t>::make(points, {offsets, 3u});
+ *  if (nk::failed(status)) return status;
  *  nk::f64_t distances[4];
  *  return nk::hausdorffs_packed(packs, packs, {distances, 2, 2}, {}, nk::f64_t::positive_infinity());
  *  @endcode
@@ -28,6 +28,7 @@
 #include <memory>      // `std::allocator_traits`
 #include <span>        // `std::span`
 #include <type_traits> // `std::conditional_t`
+#include <utility>     // `std::move`
 
 #include "numkong/shapes.h"    // `nk_shapes_pack_size_f64_best`
 #include "numkong/vector.hpp"  // `vector`
@@ -44,6 +45,61 @@ struct shapes_packed_pose {
     distance_type_ centroid[3], frame[4], scale, spreads[3], max_radius;
 };
 
+/** Sizes both blocks of a @c shapes_packed_matrix for the clouds of @p offsets and has @p kernel
+ *  fill them. */
+template <a_shapes_dtype value_type_, typename byte_allocator_type_, typename kernel_type_, nk_capability_t vendor_>
+status_t shapes_repack_(vector<byte_t, byte_allocator_type_> &host, vector<byte_t, byte_allocator_type_> &device,
+                        matrix_view<value_type_> points, vector_view<std::uint32_t> offsets, kernel_type_ kernel,
+                        stream<vendor_> const &stream) noexcept {
+    // C reads the offsets as one run, so a strided view would be misread
+    if (points.rank() != 2 || points.extent(1) != 3 || !points.is_contiguous() || offsets.empty() ||
+        !offsets.is_contiguous() || offsets[offsets.size() - 1] != points.extent(0))
+        return status_t::unexpected_dimensions_k;
+    std::size_t const clouds = offsets.size() - 1;
+    nk_workspace_t workspace {};
+    auto const size = [&](auto size_kernel) {
+        return static_cast<status_t>(size_kernel(offsets.data(), clouds, &workspace, stream.capabilities()));
+    };
+    status_t status;
+    if constexpr (std::is_same_v<value_type_, f64_t>) status = size(nk_shapes_pack_size_f64_best);
+    else if constexpr (std::is_same_v<value_type_, f32_t>) status = size(nk_shapes_pack_size_f32_best);
+    else status = size(nk_shapes_pack_size_f16_best);
+    if (failed(status)) return status;
+    std::size_t const host_bytes = workspace.host.fastest_bytes, device_bytes = workspace.device.fastest_bytes;
+    if (status = device.reserve(device_bytes); failed(status)) return status;
+    if (status = host.reserve(host_bytes); failed(status)) return status;
+    if (status = device.resize(device_bytes); failed(status)) return status;
+    if (status = host.resize(host_bytes); failed(status)) return status;
+    status = static_cast<status_t>(kernel(points.raw_values_data(), offsets.data(), clouds, host.data(), device.data(),
+                                          0, clouds, stream.capabilities(), stream.get()));
+    if (failed(status)) host.clear(), device.clear();
+    return status;
+}
+
+/** Selects the kernel of @c shapes_packed_matrix::assign for the dtype. */
+template <a_shapes_dtype value_type_, typename byte_allocator_type_, nk_capability_t vendor_>
+status_t shapes_pack_(vector<byte_t, byte_allocator_type_> &host, vector<byte_t, byte_allocator_type_> &device,
+                      matrix_view<value_type_> points, vector_view<std::uint32_t> offsets,
+                      stream<vendor_> const &stream) noexcept {
+    if constexpr (std::is_same_v<value_type_, f64_t>)
+        return shapes_repack_(host, device, points, offsets, nk_shapes_pack_f64_best, stream);
+    else if constexpr (std::is_same_v<value_type_, f32_t>)
+        return shapes_repack_(host, device, points, offsets, nk_shapes_pack_f32_best, stream);
+    else return shapes_repack_(host, device, points, offsets, nk_shapes_pack_f16_best, stream);
+}
+
+/** Selects the kernel of @c shapes_packed_matrix::assign_normalized for the dtype. */
+template <a_shapes_dtype value_type_, typename byte_allocator_type_, nk_capability_t vendor_>
+status_t shapes_pack_normalized_(vector<byte_t, byte_allocator_type_> &host,
+                                 vector<byte_t, byte_allocator_type_> &device, matrix_view<value_type_> points,
+                                 vector_view<std::uint32_t> offsets, stream<vendor_> const &stream) noexcept {
+    if constexpr (std::is_same_v<value_type_, f64_t>)
+        return shapes_repack_(host, device, points, offsets, nk_shapes_pack_normalized_f64_best, stream);
+    else if constexpr (std::is_same_v<value_type_, f32_t>)
+        return shapes_repack_(host, device, points, offsets, nk_shapes_pack_normalized_f32_best, stream);
+    else return shapes_repack_(host, device, points, offsets, nk_shapes_pack_normalized_f16_best, stream);
+}
+
 /**
  *  @brief Move-only set of packed point clouds for many-to-many shape distances.
  *  @tparam value_type_ The point type, @c f64_t, @c f32_t or @c f16_t.
@@ -58,12 +114,6 @@ class shapes_packed_matrix {
     using byte_allocator_t = typename std::allocator_traits<allocator_type_>::template rebind_alloc<byte_t>;
     vector<byte_t, byte_allocator_t> host_;
     vector<byte_t, byte_allocator_t> device_;
-
-    template <a_shapes_dtype pack_value_type_, typename pack_allocator_type_, typename kernel_type_,
-              nk_capability_t vendor_>
-    friend status_t shapes_pack_(matrix_view<pack_value_type_>, vector_view<std::uint32_t>,
-                                 shapes_packed_matrix<pack_value_type_, pack_allocator_type_> &, kernel_type_,
-                                 stream<vendor_> const &) noexcept;
 
   public:
     using value_type = value_type_;
@@ -99,6 +149,62 @@ class shapes_packed_matrix {
 
     /** The allocator for packing a replacement in the same memory. */
     allocator_type get_allocator() const noexcept { return allocator_type(device_.get_allocator()); }
+
+    /** Packs every cloud of @p points, as @c assign does, into a new owner over @p allocator. */
+    template <nk_capability_t vendor_ = nk_cap_cpus_k>
+    static expected<shapes_packed_matrix> make(matrix_view<value_type_> points, vector_view<std::uint32_t> offsets,
+                                               allocator_type_ allocator = {},
+                                               stream<vendor_> const &stream = {}) noexcept {
+        shapes_packed_matrix made(allocator);
+        status_t const status = made.assign(points, offsets, stream);
+        return {std::move(made), status};
+    }
+
+    /** Packs every cloud of @p points, as @c assign_normalized does, into a new owner over
+     *  @p allocator. */
+    template <nk_capability_t vendor_ = nk_cap_cpus_k>
+    static expected<shapes_packed_matrix> make_normalized(matrix_view<value_type_> points,
+                                                          vector_view<std::uint32_t> offsets,
+                                                          allocator_type_ allocator = {},
+                                                          stream<vendor_> const &stream = {}) noexcept {
+        shapes_packed_matrix made(allocator);
+        status_t const status = made.assign_normalized(points, offsets, stream);
+        return {std::move(made), status};
+    }
+
+    /**
+     *  @brief Packs every cloud of @p points, as @p offsets bounds them, growing the
+     *      blocks as needed.
+     *  @param[in] points A contiguous @b [points,3] matrix of every cloud's points back to back.
+     *  @param[in] offsets Nondecreasing first rows of each cloud from 0, one more than the cloud
+     *      count, ending at the number of rows of @p points.
+     *  @param[in] stream The CPU by default, or the stream of the GPU to run on.
+     *
+     *  Each cloud is centered, rotated onto its principal axes, and keeps its constants. The
+     *  packs follow input order, and the source clouds may be released once @p stream is done. A
+     *  sizing or allocation failure preserves the previous pack. A pack kernel failure leaves
+     *  the owner empty.
+     *
+     *  @par Statuses:
+     *  - @c unexpected_dimensions_k Strided or non-triple @p points, or malformed @p offsets.
+     *  - The first failure of the size query, an allocation or the pack kernel.
+     */
+    template <nk_capability_t vendor_ = nk_cap_cpus_k>
+    status_t assign(matrix_view<value_type_> points, vector_view<std::uint32_t> offsets,
+                    stream<vendor_> const &stream = {}) noexcept {
+        return shapes_pack_(host_, device_, points, offsets, stream);
+    }
+
+    /**
+     *  @brief Packs clouds like @c assign, each divided by its RMS distance from the centroid.
+     *
+     *  The pack keeps that RMS distance as its scale, or 1 when the cloud has no spread.
+     */
+    template <nk_capability_t vendor_ = nk_cap_cpus_k>
+    status_t assign_normalized(matrix_view<value_type_> points, vector_view<std::uint32_t> offsets,
+                               stream<vendor_> const &stream = {}) noexcept {
+        return shapes_pack_normalized_(host_, device_, points, offsets, stream);
+    }
 };
 
 /** How many clouds a pack holds, the most points in any of them and their points together. */
@@ -174,78 +280,6 @@ status_t shapes_unpack(shapes_packed_matrix<value_type_, allocator_type_> const 
     else if constexpr (std::is_same_v<value_type_, f32_t>) return call(nk_shapes_unpack_f32_best);
     else if constexpr (std::is_same_v<value_type_, f16_t>) return call(nk_shapes_unpack_f16_best);
     else static_assert(false, "nk_shapes_unpack has no kernel for this dtype");
-}
-
-template <a_shapes_dtype value_type_, typename allocator_type_, typename kernel_type_, nk_capability_t vendor_>
-status_t shapes_pack_(matrix_view<value_type_> points, vector_view<std::uint32_t> offsets,
-                      shapes_packed_matrix<value_type_, allocator_type_> &packed, kernel_type_ kernel,
-                      stream<vendor_> const &stream) noexcept {
-    // C reads the offsets as one run, so a strided view would be misread
-    if (points.rank() != 2 || points.extent(1) != 3 || !points.is_contiguous() || offsets.empty() ||
-        !offsets.is_contiguous() || offsets[offsets.size() - 1] != points.extent(0))
-        return status_t::unexpected_dimensions_k;
-    std::size_t const clouds = offsets.size() - 1;
-    nk_workspace_t workspace {};
-    auto const size = [&](auto size_kernel) {
-        return static_cast<status_t>(size_kernel(offsets.data(), clouds, &workspace, stream.capabilities()));
-    };
-    status_t status;
-    if constexpr (std::is_same_v<value_type_, f64_t>) status = size(nk_shapes_pack_size_f64_best);
-    else if constexpr (std::is_same_v<value_type_, f32_t>) status = size(nk_shapes_pack_size_f32_best);
-    else status = size(nk_shapes_pack_size_f16_best);
-    if (failed(status)) return status;
-    std::size_t const host_bytes = workspace.host.fastest_bytes, device_bytes = workspace.device.fastest_bytes;
-    if (status = packed.device_.reserve(device_bytes); failed(status)) return status;
-    if (status = packed.host_.reserve(host_bytes); failed(status)) return status;
-    if (status = packed.device_.resize(device_bytes); failed(status)) return status;
-    if (status = packed.host_.resize(host_bytes); failed(status)) return status;
-    status = static_cast<status_t>(kernel(points.raw_values_data(), offsets.data(), clouds, packed.host_.data(),
-                                          packed.device_.data(), 0, clouds, stream.capabilities(), stream.get()));
-    if (failed(status)) packed.host_.clear(), packed.device_.clear();
-    return status;
-}
-
-/**
- *  @brief Packs every cloud of @p points, as @p offsets bounds them, into one owner.
- *  @param[in] points A contiguous @b [points,3] matrix of every cloud's points back to back.
- *  @param[in] offsets Nondecreasing first rows of each cloud from 0, one more than the cloud
- *      count, ending at the number of rows of @p points.
- *  @param[out] packed The owner, its blocks grown as needed.
- *  @param[in] stream The CPU by default, or the stream of the GPU to run on.
- *
- *  Each cloud is centered, rotated onto its principal axes, and keeps its constants. The packs
- *  follow input order, and the source clouds may be released once @p stream is done. A sizing or
- *  allocation failure preserves the previous pack. A pack kernel failure leaves the owner empty.
- *
- *  @par Statuses:
- *  - @c unexpected_dimensions_k Strided or non-triple @p points, or malformed @p offsets.
- *  - The first failure of the size query, an allocation or the pack kernel.
- */
-template <a_shapes_dtype value_type_, typename allocator_type_, nk_capability_t vendor_ = nk_cap_cpus_k>
-status_t shapes_pack(matrix_view<value_type_> points, vector_view<std::uint32_t> offsets,
-                     shapes_packed_matrix<value_type_, allocator_type_> &packed,
-                     stream<vendor_> const &stream = {}) noexcept {
-    if constexpr (std::is_same_v<value_type_, f64_t>)
-        return shapes_pack_(points, offsets, packed, nk_shapes_pack_f64_best, stream);
-    else if constexpr (std::is_same_v<value_type_, f32_t>)
-        return shapes_pack_(points, offsets, packed, nk_shapes_pack_f32_best, stream);
-    else return shapes_pack_(points, offsets, packed, nk_shapes_pack_f16_best, stream);
-}
-
-/**
- *  @brief Packs clouds like @c shapes_pack, each divided by its RMS distance from the centroid.
- *
- *  The pack keeps that RMS distance as its scale, or 1 when the cloud has no spread.
- */
-template <a_shapes_dtype value_type_, typename allocator_type_, nk_capability_t vendor_ = nk_cap_cpus_k>
-status_t shapes_pack_normalized(matrix_view<value_type_> points, vector_view<std::uint32_t> offsets,
-                                shapes_packed_matrix<value_type_, allocator_type_> &packed,
-                                stream<vendor_> const &stream = {}) noexcept {
-    if constexpr (std::is_same_v<value_type_, f64_t>)
-        return shapes_pack_(points, offsets, packed, nk_shapes_pack_normalized_f64_best, stream);
-    else if constexpr (std::is_same_v<value_type_, f32_t>)
-        return shapes_pack_(points, offsets, packed, nk_shapes_pack_normalized_f32_best, stream);
-    else return shapes_pack_(points, offsets, packed, nk_shapes_pack_normalized_f16_best, stream);
 }
 
 /** One distance and optionally one contiguous 3 × 3 rotation per cloud pair. */

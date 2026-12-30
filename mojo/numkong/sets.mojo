@@ -1,4 +1,4 @@
-"""Distances between every set of one matrix and every set of another, packed once by `dots_pack`.
+"""Distances between every set of one matrix and every set of another, packed once by `assign`.
 
 File: mojo/numkong/sets.mojo
 Author: Ash Vardanian
@@ -117,7 +117,7 @@ def hammings_packed[
 
     Args:
         a: The rows, of the pack's depth.
-        packed: The columns, packed by `dots_pack`.
+        packed: The columns, packed by `assign`.
         results: One row per row of `a`, and one column per packed row.
         workspace: Scratch as `hammings_packed_workspace` sizes it, aligned as every allocator here aligns.
         stream: Where to compute.
@@ -284,7 +284,7 @@ def jaccards_packed[
 
     Args:
         a: The rows, of the pack's depth.
-        packed: The columns, packed by `dots_pack`.
+        packed: The columns, packed by `assign`.
         results: One row per row of `a`, and one column per packed row.
         workspace: Scratch as `jaccards_packed_workspace` sizes it, aligned as every allocator here aligns.
         stream: Where to compute.

@@ -10,7 +10,7 @@ from std.ffi import c_int
 from numkong.devices import Stream
 from numkong.library import KernelName
 from numkong.types import (
-    Capabilities,
+    Capability,
     Error,
     Input,
     MatrixView,
@@ -31,7 +31,7 @@ from numkong.types import (
 # region Signatures
 
 comptime AlignmentWorkspaceKernel = def(
-    Size, Size, Pointer[Workspace, MutAnyOrigin], Capabilities, StreamHandle
+    Size, Size, Pointer[Workspace, MutAnyOrigin], Capability, StreamHandle
 ) thin abi("C") -> c_int
 """The rows, the columns, and the scratch they take."""
 
@@ -51,7 +51,7 @@ comptime AlignmentKernel = def(
     Pointer[Float64, MutAnyOrigin],
     Output,
     Size,
-    Capabilities,
+    Capability,
     StreamHandle,
 ) thin abi("C") -> c_int
 """The similarities, their rows, columns and stride, the bands, the gap costs, the path with its room and count, the
@@ -71,7 +71,7 @@ comptime WarpingKernel = def(
     Pointer[Float64, MutAnyOrigin],
     Output,
     Size,
-    Capabilities,
+    Capability,
     StreamHandle,
 ) thin abi("C") -> c_int
 """The costs, their rows, columns and stride, the bands, the path with its room and count, the cost, and the scratch."""
@@ -87,7 +87,7 @@ comptime SuperpositionKernel = def(
     Output,
     Output,
     Pointer[Float64, MutAnyOrigin],
-    Capabilities,
+    Capability,
     StreamHandle,
 ) thin abi("C") -> c_int
 """Both chains and their counts, the pairs and their count, the rotation, the translation, and the distance."""

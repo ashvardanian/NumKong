@@ -38,17 +38,17 @@ inline status_t scalar_status_(cpu_stream_t const &stream) noexcept {
 }
 
 /**
- *  @brief The square root of @p value, from @c nk_f32_sqrt_best and its @c f64 and @c f16 twins.
- *  @param[in] value The operand.
+ *  @brief The square root of @p x, from @c nk_f32_sqrt_best and its @c f64 and @c f16 twins.
+ *  @param[in] x The operand.
  *  @param[in] stream The CPU's, its capabilities narrowing the choice of kernels.
  *  @return The result, or @c missing_kernel_k for a @p stream without CPU capabilities.
  */
 template <a_dtype scalar_type_>
-expected<scalar_type_> sqrt(scalar_type_ value, cpu_stream_t const &stream) noexcept {
+expected<scalar_type_> sqrt(scalar_type_ x, cpu_stream_t const &stream) noexcept {
     status_t const status = scalar_status_(stream);
     if (failed(status)) return {scalar_type_ {}, status};
-    auto const call = [&value, &stream, status](auto kernel) {
-        return expected<scalar_type_> {scalar_type_::from_raw(kernel(value.raw_, stream.capabilities())), status};
+    auto const call = [&x, &stream, status](auto kernel) {
+        return expected<scalar_type_> {scalar_type_::from_raw(kernel(x.raw_, stream.capabilities())), status};
     };
     if constexpr (std::is_same_v<scalar_type_, f32_t>) return call(nk_f32_sqrt_best);
     else if constexpr (std::is_same_v<scalar_type_, f64_t>) return call(nk_f64_sqrt_best);
@@ -56,25 +56,25 @@ expected<scalar_type_> sqrt(scalar_type_ value, cpu_stream_t const &stream) noex
     else static_assert(false, "nk_*_sqrt has no kernel for this dtype");
 }
 
-/** The square root of @p value with the best kernels, never refused on a CPU. */
+/** The square root of @p x with the best kernels, never refused on a CPU. */
 template <a_dtype scalar_type_>
-scalar_type_ sqrt(scalar_type_ value) noexcept {
-    auto const [root, status] = sqrt(value, cpu_stream_t {});
+scalar_type_ sqrt(scalar_type_ x) noexcept {
+    auto const [root, status] = sqrt(x, cpu_stream_t {});
     return root;
 }
 
 /**
- *  @brief The reciprocal square root of @p value, from @c nk_f32_rsqrt_best and its twins.
- *  @param[in] value The operand.
+ *  @brief The reciprocal square root of @p x, from @c nk_f32_rsqrt_best and its twins.
+ *  @param[in] x The operand.
  *  @param[in] stream The CPU's, its capabilities narrowing the choice of kernels.
  *  @return The result, or @c missing_kernel_k for a @p stream without CPU capabilities.
  */
 template <a_dtype scalar_type_>
-expected<scalar_type_> rsqrt(scalar_type_ value, cpu_stream_t const &stream) noexcept {
+expected<scalar_type_> rsqrt(scalar_type_ x, cpu_stream_t const &stream) noexcept {
     status_t const status = scalar_status_(stream);
     if (failed(status)) return {scalar_type_ {}, status};
-    auto const call = [&value, &stream, status](auto kernel) {
-        return expected<scalar_type_> {scalar_type_::from_raw(kernel(value.raw_, stream.capabilities())), status};
+    auto const call = [&x, &stream, status](auto kernel) {
+        return expected<scalar_type_> {scalar_type_::from_raw(kernel(x.raw_, stream.capabilities())), status};
     };
     if constexpr (std::is_same_v<scalar_type_, f32_t>) return call(nk_f32_rsqrt_best);
     else if constexpr (std::is_same_v<scalar_type_, f64_t>) return call(nk_f64_rsqrt_best);
@@ -82,10 +82,10 @@ expected<scalar_type_> rsqrt(scalar_type_ value, cpu_stream_t const &stream) noe
     else static_assert(false, "nk_*_rsqrt has no kernel for this dtype");
 }
 
-/** The reciprocal square root of @p value with the best kernels, never refused on a CPU. */
+/** The reciprocal square root of @p x with the best kernels, never refused on a CPU. */
 template <a_dtype scalar_type_>
-scalar_type_ rsqrt(scalar_type_ value) noexcept {
-    auto const [inverse_root, status] = rsqrt(value, cpu_stream_t {});
+scalar_type_ rsqrt(scalar_type_ x) noexcept {
+    auto const [inverse_root, status] = rsqrt(x, cpu_stream_t {});
     return inverse_root;
 }
 

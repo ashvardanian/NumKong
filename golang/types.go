@@ -9,11 +9,24 @@ package numkong
 // #include "numkong/numkong.h"
 import "C"
 
-// BFloat16 holds the bits of a brain floating-point value: the upper half of a float32.
-type BFloat16 uint16
+// C's short names for Go's own scalars, so one list reads F64, F32, F16, BF16, I8, U8 and U1x8.
+type (
+	F64 = float64
+	F32 = float32
+	I8  = int8
+	I32 = int32
+	U8  = uint8
+	U16 = uint16
+	U32 = uint32
+	// U1x8 holds 8 binary dimensions in one byte, least significant bit first.
+	U1x8 = uint8
+)
 
-// Float16 holds the bits of an IEEE 754 half-precision value.
-type Float16 uint16
+// BF16 holds the bits of a brain floating-point value: the upper half of an F32.
+type BF16 uint16
+
+// F16 holds the bits of an IEEE 754 half-precision value.
+type F16 uint16
 
 // nativeDType maps a [DotsPackedMatrix.DType] name such as "u1" onto the C enumeration.
 func nativeDType(dtype string) C.nk_dtype_t {

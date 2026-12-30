@@ -79,15 +79,15 @@ unsafe extern "C" {
     ) -> nk_status_t;
 }
 
-// region: TrigSin
+// region: Sin
 
 /// Computes __element-wise sine__ of a vector.
 ///
 /// Fails with [`crate::Status::UnexpectedDimensions`] if lengths differ, or with the kernel's
 /// status.
-pub trait TrigSin: Sized + PlainDType {
+pub trait Sin: Sized + PlainDType {
     /// Writes the sine of every input element, in radians, into the output slice.
-    fn sin(inputs: &[Self], outputs: &mut [Self]) -> Result<()>;
+    fn sin(a: &[Self], result: &mut [Self]) -> Result<()>;
 
     /// In-place sine: `data[i] = sin(data[i])`.
     ///
@@ -96,19 +96,11 @@ pub trait TrigSin: Sized + PlainDType {
     fn sin_inplace(data: &mut [Self]) -> Result<()>;
 }
 
-impl TrigSin for f64 {
-    fn sin(inputs: &[Self], outputs: &mut [Self]) -> Result<()> {
-        check_len(inputs.len(), outputs.len())?;
-        unsafe {
-            nk_trig_sin_f64_best(
-                inputs.as_ptr(),
-                inputs.len(),
-                outputs.as_mut_ptr(),
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
+impl Sin for f64 {
+    fn sin(a: &[Self], result: &mut [Self]) -> Result<()> {
+        check_len(a.len(), result.len())?;
+        unsafe { nk_trig_sin_f64_best(a.as_ptr(), a.len(), result.as_mut_ptr(), Capabilities::CPUS.bits(), null_mut()) }
+            .check()
     }
 
     fn sin_inplace(data: &mut [Self]) -> Result<()> {
@@ -118,19 +110,11 @@ impl TrigSin for f64 {
     }
 }
 
-impl TrigSin for f32 {
-    fn sin(inputs: &[Self], outputs: &mut [Self]) -> Result<()> {
-        check_len(inputs.len(), outputs.len())?;
-        unsafe {
-            nk_trig_sin_f32_best(
-                inputs.as_ptr(),
-                inputs.len(),
-                outputs.as_mut_ptr(),
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
+impl Sin for f32 {
+    fn sin(a: &[Self], result: &mut [Self]) -> Result<()> {
+        check_len(a.len(), result.len())?;
+        unsafe { nk_trig_sin_f32_best(a.as_ptr(), a.len(), result.as_mut_ptr(), Capabilities::CPUS.bits(), null_mut()) }
+            .check()
     }
 
     fn sin_inplace(data: &mut [Self]) -> Result<()> {
@@ -140,14 +124,14 @@ impl TrigSin for f32 {
     }
 }
 
-impl TrigSin for f16 {
-    fn sin(inputs: &[Self], outputs: &mut [Self]) -> Result<()> {
-        check_len(inputs.len(), outputs.len())?;
+impl Sin for f16 {
+    fn sin(a: &[Self], result: &mut [Self]) -> Result<()> {
+        check_len(a.len(), result.len())?;
         unsafe {
             nk_trig_sin_f16_best(
-                inputs.as_ptr() as *const u16,
-                inputs.len(),
-                outputs.as_mut_ptr() as *mut u16,
+                a.as_ptr() as *const u16,
+                a.len(),
+                result.as_mut_ptr() as *mut u16,
                 Capabilities::CPUS.bits(),
                 null_mut(),
             )
@@ -163,17 +147,17 @@ impl TrigSin for f16 {
     }
 }
 
-// endregion: TrigSin
+// endregion: Sin
 
-// region: TrigCos
+// region: Cos
 
 /// Computes __element-wise cosine__ of a vector.
 ///
 /// Fails with [`crate::Status::UnexpectedDimensions`] if lengths differ, or with the kernel's
 /// status.
-pub trait TrigCos: Sized + PlainDType {
+pub trait Cos: Sized + PlainDType {
     /// Writes the cosine of every input element, in radians, into the output slice.
-    fn cos(inputs: &[Self], outputs: &mut [Self]) -> Result<()>;
+    fn cos(a: &[Self], result: &mut [Self]) -> Result<()>;
 
     /// In-place cosine: `data[i] = cos(data[i])`.
     ///
@@ -182,19 +166,11 @@ pub trait TrigCos: Sized + PlainDType {
     fn cos_inplace(data: &mut [Self]) -> Result<()>;
 }
 
-impl TrigCos for f64 {
-    fn cos(inputs: &[Self], outputs: &mut [Self]) -> Result<()> {
-        check_len(inputs.len(), outputs.len())?;
-        unsafe {
-            nk_trig_cos_f64_best(
-                inputs.as_ptr(),
-                inputs.len(),
-                outputs.as_mut_ptr(),
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
+impl Cos for f64 {
+    fn cos(a: &[Self], result: &mut [Self]) -> Result<()> {
+        check_len(a.len(), result.len())?;
+        unsafe { nk_trig_cos_f64_best(a.as_ptr(), a.len(), result.as_mut_ptr(), Capabilities::CPUS.bits(), null_mut()) }
+            .check()
     }
 
     fn cos_inplace(data: &mut [Self]) -> Result<()> {
@@ -204,19 +180,11 @@ impl TrigCos for f64 {
     }
 }
 
-impl TrigCos for f32 {
-    fn cos(inputs: &[Self], outputs: &mut [Self]) -> Result<()> {
-        check_len(inputs.len(), outputs.len())?;
-        unsafe {
-            nk_trig_cos_f32_best(
-                inputs.as_ptr(),
-                inputs.len(),
-                outputs.as_mut_ptr(),
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
-        }
-        .check()
+impl Cos for f32 {
+    fn cos(a: &[Self], result: &mut [Self]) -> Result<()> {
+        check_len(a.len(), result.len())?;
+        unsafe { nk_trig_cos_f32_best(a.as_ptr(), a.len(), result.as_mut_ptr(), Capabilities::CPUS.bits(), null_mut()) }
+            .check()
     }
 
     fn cos_inplace(data: &mut [Self]) -> Result<()> {
@@ -226,14 +194,14 @@ impl TrigCos for f32 {
     }
 }
 
-impl TrigCos for f16 {
-    fn cos(inputs: &[Self], outputs: &mut [Self]) -> Result<()> {
-        check_len(inputs.len(), outputs.len())?;
+impl Cos for f16 {
+    fn cos(a: &[Self], result: &mut [Self]) -> Result<()> {
+        check_len(a.len(), result.len())?;
         unsafe {
             nk_trig_cos_f16_best(
-                inputs.as_ptr() as *const u16,
-                inputs.len(),
-                outputs.as_mut_ptr() as *mut u16,
+                a.as_ptr() as *const u16,
+                a.len(),
+                result.as_mut_ptr() as *mut u16,
                 Capabilities::CPUS.bits(),
                 null_mut(),
             )
@@ -249,17 +217,17 @@ impl TrigCos for f16 {
     }
 }
 
-// endregion: TrigCos
+// endregion: Cos
 
-// region: TrigAtan
+// region: Atan
 
 /// Computes __element-wise arctangent__ of a vector.
 ///
 /// Fails with [`crate::Status::UnexpectedDimensions`] if lengths differ, or with the kernel's
 /// status.
-pub trait TrigAtan: Sized + PlainDType {
+pub trait Atan: Sized + PlainDType {
     /// Writes the arctangent of every input element, in radians, into the output slice.
-    fn atan(inputs: &[Self], outputs: &mut [Self]) -> Result<()>;
+    fn atan(a: &[Self], result: &mut [Self]) -> Result<()>;
 
     /// In-place arctangent: `data[i] = atan(data[i])`.
     ///
@@ -268,17 +236,11 @@ pub trait TrigAtan: Sized + PlainDType {
     fn atan_inplace(data: &mut [Self]) -> Result<()>;
 }
 
-impl TrigAtan for f64 {
-    fn atan(inputs: &[Self], outputs: &mut [Self]) -> Result<()> {
-        check_len(inputs.len(), outputs.len())?;
+impl Atan for f64 {
+    fn atan(a: &[Self], result: &mut [Self]) -> Result<()> {
+        check_len(a.len(), result.len())?;
         unsafe {
-            nk_trig_atan_f64_best(
-                inputs.as_ptr(),
-                inputs.len(),
-                outputs.as_mut_ptr(),
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
+            nk_trig_atan_f64_best(a.as_ptr(), a.len(), result.as_mut_ptr(), Capabilities::CPUS.bits(), null_mut())
         }
         .check()
     }
@@ -290,17 +252,11 @@ impl TrigAtan for f64 {
     }
 }
 
-impl TrigAtan for f32 {
-    fn atan(inputs: &[Self], outputs: &mut [Self]) -> Result<()> {
-        check_len(inputs.len(), outputs.len())?;
+impl Atan for f32 {
+    fn atan(a: &[Self], result: &mut [Self]) -> Result<()> {
+        check_len(a.len(), result.len())?;
         unsafe {
-            nk_trig_atan_f32_best(
-                inputs.as_ptr(),
-                inputs.len(),
-                outputs.as_mut_ptr(),
-                Capabilities::CPUS.bits(),
-                null_mut(),
-            )
+            nk_trig_atan_f32_best(a.as_ptr(), a.len(), result.as_mut_ptr(), Capabilities::CPUS.bits(), null_mut())
         }
         .check()
     }
@@ -312,14 +268,14 @@ impl TrigAtan for f32 {
     }
 }
 
-impl TrigAtan for f16 {
-    fn atan(inputs: &[Self], outputs: &mut [Self]) -> Result<()> {
-        check_len(inputs.len(), outputs.len())?;
+impl Atan for f16 {
+    fn atan(a: &[Self], result: &mut [Self]) -> Result<()> {
+        check_len(a.len(), result.len())?;
         unsafe {
             nk_trig_atan_f16_best(
-                inputs.as_ptr() as *const u16,
-                inputs.len(),
-                outputs.as_mut_ptr() as *mut u16,
+                a.as_ptr() as *const u16,
+                a.len(),
+                result.as_mut_ptr() as *mut u16,
                 Capabilities::CPUS.bits(),
                 null_mut(),
             )
@@ -335,16 +291,16 @@ impl TrigAtan for f16 {
     }
 }
 
-// endregion: TrigAtan
+// endregion: Atan
 
-/// `Trigonometry` bundles trigonometric functions: TrigSin, TrigCos, and TrigAtan.
-pub trait Trigonometry: TrigSin + TrigCos + TrigAtan {}
-impl<Scalar: TrigSin + TrigCos + TrigAtan> Trigonometry for Scalar {}
+/// `Trigonometry` bundles trigonometric functions: Sin, Cos, and Atan.
+pub trait Trigonometry: Sin + Cos + Atan {}
+impl<Scalar: Sin + Cos + Atan> Trigonometry for Scalar {}
 
 // region: Tensor-shaped trigonometry
 
 /// Extension trait: element-wise sine for any [`ReadableTensor`] implementor.
-pub trait TrigSinOps<Scalar: Clone + TrigSin, const MAX_RANK: usize>: ReadableTensor<Scalar, MAX_RANK> {
+pub trait SinOps<Scalar: Clone + Sin, const MAX_RANK: usize>: ReadableTensor<Scalar, MAX_RANK> {
     /// Element-wise sine into a new tensor.
     fn sin(&self) -> Result<Tensor<Scalar, Self::Alloc, MAX_RANK>>
     where
@@ -354,15 +310,18 @@ pub trait TrigSinOps<Scalar: Clone + TrigSin, const MAX_RANK: usize>: ReadableTe
     }
 
     /// Element-wise sine into the output tensor.
-    fn sin_into<OutputTensor: WritableTensor<Scalar, MAX_RANK> + ?Sized>(&self, out: &mut OutputTensor) -> Result<()> {
-        self.view().sin_into(out)
+    fn sin_into<OutputTensor: WritableTensor<Scalar, MAX_RANK> + ?Sized>(
+        &self,
+        result: &mut OutputTensor,
+    ) -> Result<()> {
+        self.view().sin_into(result)
     }
 }
 
-impl<Scalar: Clone + TrigSin, const R: usize, C: ReadableTensor<Scalar, R> + ?Sized> TrigSinOps<Scalar, R> for C {}
+impl<Scalar: Clone + Sin, const R: usize, C: ReadableTensor<Scalar, R> + ?Sized> SinOps<Scalar, R> for C {}
 
 /// Extension trait: element-wise cosine for any [`ReadableTensor`] implementor.
-pub trait TrigCosOps<Scalar: Clone + TrigCos, const MAX_RANK: usize>: ReadableTensor<Scalar, MAX_RANK> {
+pub trait CosOps<Scalar: Clone + Cos, const MAX_RANK: usize>: ReadableTensor<Scalar, MAX_RANK> {
     /// Element-wise cosine into a new tensor.
     fn cos(&self) -> Result<Tensor<Scalar, Self::Alloc, MAX_RANK>>
     where
@@ -372,15 +331,18 @@ pub trait TrigCosOps<Scalar: Clone + TrigCos, const MAX_RANK: usize>: ReadableTe
     }
 
     /// Element-wise cosine into the output tensor.
-    fn cos_into<OutputTensor: WritableTensor<Scalar, MAX_RANK> + ?Sized>(&self, out: &mut OutputTensor) -> Result<()> {
-        self.view().cos_into(out)
+    fn cos_into<OutputTensor: WritableTensor<Scalar, MAX_RANK> + ?Sized>(
+        &self,
+        result: &mut OutputTensor,
+    ) -> Result<()> {
+        self.view().cos_into(result)
     }
 }
 
-impl<Scalar: Clone + TrigCos, const R: usize, C: ReadableTensor<Scalar, R> + ?Sized> TrigCosOps<Scalar, R> for C {}
+impl<Scalar: Clone + Cos, const R: usize, C: ReadableTensor<Scalar, R> + ?Sized> CosOps<Scalar, R> for C {}
 
 /// Extension trait: element-wise arctangent for any [`ReadableTensor`] implementor.
-pub trait TrigAtanOps<Scalar: Clone + TrigAtan, const MAX_RANK: usize>: ReadableTensor<Scalar, MAX_RANK> {
+pub trait AtanOps<Scalar: Clone + Atan, const MAX_RANK: usize>: ReadableTensor<Scalar, MAX_RANK> {
     /// Element-wise arctangent into a new tensor.
     fn atan(&self) -> Result<Tensor<Scalar, Self::Alloc, MAX_RANK>>
     where
@@ -390,28 +352,31 @@ pub trait TrigAtanOps<Scalar: Clone + TrigAtan, const MAX_RANK: usize>: Readable
     }
 
     /// Element-wise arctangent into the output tensor.
-    fn atan_into<OutputTensor: WritableTensor<Scalar, MAX_RANK> + ?Sized>(&self, out: &mut OutputTensor) -> Result<()> {
-        self.view().atan_into(out)
+    fn atan_into<OutputTensor: WritableTensor<Scalar, MAX_RANK> + ?Sized>(
+        &self,
+        result: &mut OutputTensor,
+    ) -> Result<()> {
+        self.view().atan_into(result)
     }
 }
 
-impl<Scalar: Clone + TrigAtan, const R: usize, C: ReadableTensor<Scalar, R> + ?Sized> TrigAtanOps<Scalar, R> for C {}
+impl<Scalar: Clone + Atan, const R: usize, C: ReadableTensor<Scalar, R> + ?Sized> AtanOps<Scalar, R> for C {}
 
-impl<Scalar: Clone + TrigSin, Alloc: Allocator, const MAX_RANK: usize> Tensor<Scalar, Alloc, MAX_RANK> {
+impl<Scalar: Clone + Sin, Alloc: Allocator, const MAX_RANK: usize> Tensor<Scalar, Alloc, MAX_RANK> {
     /// Element-wise sine in-place.
     pub fn sin_inplace(&mut self) -> Result<()> {
         self.span().sin_inplace()
     }
 }
 
-impl<Scalar: Clone + TrigCos, Alloc: Allocator, const MAX_RANK: usize> Tensor<Scalar, Alloc, MAX_RANK> {
+impl<Scalar: Clone + Cos, Alloc: Allocator, const MAX_RANK: usize> Tensor<Scalar, Alloc, MAX_RANK> {
     /// Element-wise cosine in-place.
     pub fn cos_inplace(&mut self) -> Result<()> {
         self.span().cos_inplace()
     }
 }
 
-impl<Scalar: Clone + TrigAtan, Alloc: Allocator, const MAX_RANK: usize> Tensor<Scalar, Alloc, MAX_RANK> {
+impl<Scalar: Clone + Atan, Alloc: Allocator, const MAX_RANK: usize> Tensor<Scalar, Alloc, MAX_RANK> {
     /// Element-wise arctangent in-place.
     pub fn atan_inplace(&mut self) -> Result<()> {
         self.span().atan_inplace()
@@ -422,7 +387,7 @@ impl<Scalar: Clone + TrigAtan, Alloc: Allocator, const MAX_RANK: usize> Tensor<S
 
 #[cfg(test)]
 mod tests {
-    use super::{TrigAtan, TrigCos, TrigSin};
+    use super::{Atan, Cos, Sin};
     use crate::{
         capabilities::Result,
         testing::{TestableType, assert_close},
@@ -457,7 +422,7 @@ mod tests {
 
     fn check_trig_sin<Scalar>(count: usize)
     where
-        Scalar: NumberLike + TestableType + TrigSin,
+        Scalar: NumberLike + TestableType + Sin,
     {
         use core::f64::consts::PI;
 
@@ -466,7 +431,7 @@ mod tests {
 
     fn check_trig_cos<Scalar>(count: usize)
     where
-        Scalar: NumberLike + TestableType + TrigCos,
+        Scalar: NumberLike + TestableType + Cos,
     {
         use core::f64::consts::PI;
 
@@ -475,7 +440,7 @@ mod tests {
 
     fn check_trig_atan<Scalar>(count: usize)
     where
-        Scalar: NumberLike + TestableType + TrigAtan,
+        Scalar: NumberLike + TestableType + Atan,
     {
         check_trig_unary::<Scalar, _>(
             count,

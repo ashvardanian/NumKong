@@ -10,7 +10,7 @@ from std.ffi import c_int
 from numkong.devices import Allocator, Stream, Vector, _require_packed
 from numkong.library import KernelName
 from numkong.types import (
-    Capabilities,
+    Capability,
     Error,
     Input,
     MatrixSpan,
@@ -35,19 +35,19 @@ comptime EVERY_KEY: Int = -1
 
 # region Signatures
 
-comptime AttentionPackSizeKernel = def(Size, Size, Size, Size, Pointer[Workspace, MutAnyOrigin], Capabilities) thin abi(
+comptime AttentionPackSizeKernel = def(Size, Size, Size, Size, Pointer[Workspace, MutAnyOrigin], Capability) thin abi(
     "C"
 ) -> c_int
 """The key-value heads, their depth, the key rows, the segments, and the size of their pack as its device part."""
 
 comptime AttentionPackKernel = def(
-    Size, Size, Input, Optional[Input], Size, Input, Size, Input, Size, Output, Size, Size, Capabilities, StreamHandle
+    Size, Size, Input, Optional[Input], Size, Input, Size, Input, Size, Output, Size, Size, Capability, StreamHandle
 ) thin abi("C") -> c_int
 """The key-value heads and their depth, the offsets, lengths and count of segments, the keys and the values with their
 strides, the pack, and the range of tasks."""
 
 comptime AttentionAppendKernel = def(
-    Size, Size, Input, Size, Input, Size, Input, Size, Output, Size, Size, Capabilities, StreamHandle
+    Size, Size, Input, Size, Input, Size, Input, Size, Output, Size, Size, Capability, StreamHandle
 ) thin abi("C") -> c_int
 """The key-value heads and their depth, the new rows per segment and the segments, the keys and the values with their
 strides, the pack, and the range of tasks."""
@@ -59,13 +59,13 @@ comptime AttentionPackedShapeKernel = def(
     Pointer[Size, MutAnyOrigin],
     Pointer[Optional[Pointer[UInt32, ImmUntrackedOrigin]], MutAnyOrigin],
     Pointer[Optional[Pointer[UInt32, ImmUntrackedOrigin]], MutAnyOrigin],
-    Capabilities,
+    Capability,
     StreamHandle,
 ) thin abi("C") -> c_int
 """A pack, its heads, depth and segments, and where it keeps its offsets and lengths."""
 
 comptime AttentionPackedWorkspaceKernel = def(
-    Size, Size, Size, Size, Size, Size, Pointer[Workspace, MutAnyOrigin], Capabilities, StreamHandle
+    Size, Size, Size, Size, Size, Size, Pointer[Workspace, MutAnyOrigin], Capability, StreamHandle
 ) thin abi("C") -> c_int
 """The query heads, the key-value heads, their depth, the query rows, the keys seen on both sides, and the scratch."""
 
@@ -88,7 +88,7 @@ comptime AttentionPackedKernel = def(
     Size,
     Output,
     Size,
-    Capabilities,
+    Capability,
     StreamHandle,
 ) thin abi("C") -> c_int
 """The heads and their depth, the query offsets and rows, the scale, the keys seen on both sides, the queries and their
@@ -119,14 +119,14 @@ comptime AttentionPackedGradientsKernel = def(
     Size,
     Output,
     Size,
-    Capabilities,
+    Capability,
     StreamHandle,
 ) thin abi("C") -> c_int
 """What the forward pass read and wrote, the gradient of its output, the gradients of the queries, keys and values with
 their strides, the range of tasks, and the scratch."""
 
 comptime AttentionRopeKernel = def(
-    Input, Input, Input, Output, Size, Size, Size, Size, Size, Capabilities, StreamHandle
+    Input, Input, Input, Output, Size, Size, Size, Size, Size, Capability, StreamHandle
 ) thin abi("C") -> c_int
 """The rows, the cosines and sines, the results, the rows, heads and depth, and both strides."""
 
@@ -259,20 +259,194 @@ struct AttentionPackedMatrix[kind: ScalarKind, A: Allocator](Movable):
     var _storage: Vector[DType.uint8, Self.A]
 
     def __init__(out self, var allocator: Self.A):
-        """A pack `attention_pack` fills.
+        """A pack `assign` fills.
 
         Args:
             allocator: Where its bytes live.
         """
         self._storage = Vector[DType.uint8](allocator^)
 
+    def __init__[
+        Keys: _ReadableMatrix,
+        Values: _ReadableMatrix,
+        offsets_origin: ImmOrigin,
+        lengths_origin: ImmOrigin,
+        //,
+    ](
+        out self,
+        keys: Keys,
+        values: Values,
+        key_value_head_count: Int,
+        depth: Int,
+        key_offsets: Span[UInt32, offsets_origin],
+        key_lengths: Span[UInt32, lengths_origin],
+        var allocator: Self.A,
+        stream: Stream[Self.A.vendor],
+    ) raises Error:
+        """A pack of the keys and values of every segment. Calls `nk_attention_pack_*_best`.
+
+        Parameters:
+            Keys: A plain or block-scaled view, inferred.
+            Values: A view of the same kind, inferred.
+            offsets_origin: Where the offsets live, inferred.
+            lengths_origin: Where the lengths live, inferred.
+
+        Args:
+            keys: One row per token, holding every key-value head back to back.
+            values: As many rows, laid out like `keys`.
+            key_value_head_count: The key-value heads, which divide the query heads.
+            depth: The dimensions of each head.
+            key_offsets: The first row of every segment's slot, and the end of the last, in host memory.
+            key_lengths: The keys each segment holds at the start of its slot, or none for full slots.
+            allocator: Where its bytes live.
+            stream: Where the pack will be used.
+
+        Raises:
+            `UNEXPECTED_DIMENSIONS` when the shapes disagree.
+        """
+        self = Self(allocator^)
+        self.assign(keys, values, key_value_head_count, depth, key_offsets, key_lengths, stream)
+
     def resize_uninitialized(mut self, bytes: Int) raises Error:
-        """Makes room for `attention_pack` over ranges of tasks.
+        """Makes room for `assign` over ranges of tasks.
 
         Args:
             bytes: The size of the pack, as `attention_pack_size` reports it.
         """
         self._storage.resize_uninitialized(bytes)
+
+    def assign[
+        Keys: _ReadableMatrix,
+        Values: _ReadableMatrix,
+        offsets_origin: ImmOrigin,
+        lengths_origin: ImmOrigin,
+        //,
+    ](
+        mut self,
+        keys: Keys,
+        values: Values,
+        key_value_head_count: Int,
+        depth: Int,
+        key_offsets: Span[UInt32, offsets_origin],
+        key_lengths: Span[UInt32, lengths_origin],
+        stream: Stream[Self.A.vendor],
+    ) raises Error:
+        """Packs the keys and values of every segment, resizing the pack to fit. Calls `nk_attention_pack_*_best`.
+
+        Parameters:
+            Keys: A plain or block-scaled view, inferred.
+            Values: A view of the same kind, inferred.
+            offsets_origin: Where the offsets live, inferred.
+            lengths_origin: Where the lengths live, inferred.
+
+        Args:
+            keys: One row per token, holding every key-value head back to back.
+            values: As many rows, laid out like `keys`.
+            key_value_head_count: The key-value heads, which divide the query heads.
+            depth: The dimensions of each head.
+            key_offsets: The first row of every segment's slot, and the end of the last, in host memory.
+            key_lengths: The keys each segment holds at the start of its slot, or none for full slots.
+            stream: Where the pack will be used.
+
+        Raises:
+            `UNEXPECTED_DIMENSIONS` when the shapes disagree.
+            `MISSING_KERNEL` when the pack was made for other capabilities than the stream's.
+        """
+        _require(len(key_offsets) > 0 and key_offsets[0] <= key_offsets[len(key_offsets) - 1], "nk_attention_pack")
+        self.resize_uninitialized(
+            attention_pack_size[Self.kind](
+                key_value_head_count,
+                depth,
+                Int(key_offsets[len(key_offsets) - 1] - key_offsets[0]),
+                len(key_offsets) - 1,
+                stream,
+            )
+        )
+        try:
+            self.assign(keys, values, key_value_head_count, depth, key_offsets, key_lengths, 0, Int.max, stream)
+        except error:
+            self.resize_uninitialized(0)
+            raise error
+
+    def assign[
+        Keys: _ReadableMatrix,
+        Values: _ReadableMatrix,
+        offsets_origin: ImmOrigin,
+        lengths_origin: ImmOrigin,
+        //,
+    ](
+        self,
+        keys: Keys,
+        values: Values,
+        key_value_head_count: Int,
+        depth: Int,
+        key_offsets: Span[UInt32, offsets_origin],
+        key_lengths: Span[UInt32, lengths_origin],
+        tasks_begin: Int,
+        tasks_end: Int,
+        stream: Stream[Self.A.vendor],
+    ) raises Error:
+        """Packs some heads of some segments, as each thread does over a range of its own. Calls
+        `nk_attention_pack_*_best`.
+
+        Parameters:
+            Keys: A plain or block-scaled view, inferred.
+            Values: A view of the same kind, inferred.
+            offsets_origin: Where the offsets live, inferred.
+            lengths_origin: Where the lengths live, inferred.
+
+        Args:
+            keys: One row per token, holding every key-value head back to back.
+            values: As many rows, laid out like `keys`.
+            key_value_head_count: The key-value heads, which divide the query heads.
+            depth: The dimensions of each head.
+            key_offsets: The first row of every segment's slot, and the end of the last.
+            key_lengths: The keys each segment holds at the start of its slot, or none for full slots.
+            tasks_begin: The first task, where task `s * key_value_head_count + h` is head `h` of segment `s`.
+            tasks_end: The task after the last, clamped to the grid.
+            stream: Where the pack, already of `attention_pack_size` bytes, will be used.
+
+        Raises:
+            `UNEXPECTED_DIMENSIONS` when the shapes disagree.
+            `MISSING_KERNEL` for a pack made for other capabilities.
+        """
+        comptime assert (
+            Keys.stored == Self.kind and Values.stored == Self.kind
+        ), "the tokens and the pack hold different kinds"
+        var keys_shape = keys._shape()
+        var values_shape = values._shape()
+        _require_packed(self._storage, stream, "nk_attention_pack")
+        _require(
+            keys_shape.rows == values_shape.rows
+            and keys_shape.columns == key_value_head_count * depth
+            and values_shape.columns == keys_shape.columns
+            and len(key_offsets) > 0
+            and (len(key_lengths) == 0 or len(key_lengths) == len(key_offsets) - 1),
+            "nk_attention_pack",
+        )
+        comptime if Self.A.vendor == Capability.CPUS:
+            _require(Int(key_offsets[len(key_offsets) - 1]) <= keys_shape.rows, "nk_attention_pack")
+        _check(
+            stream.library()
+            .symbols()
+            .attention_pack.kernel[Self.kind]()(
+                key_value_head_count,
+                depth,
+                _input(key_offsets),
+                _optional_input(key_lengths),
+                len(key_offsets) - 1,
+                keys._address(),
+                keys_shape.stride_bytes,
+                values._address(),
+                values_shape.stride_bytes,
+                _pack_output(self),
+                tasks_begin,
+                tasks_end,
+                stream.capabilities(),
+                stream.handle(),
+            ),
+            "nk_attention_pack",
+        )
 
 
 @fieldwise_init
@@ -345,7 +519,7 @@ def attention_packed_shape[
         The shape, with views into the pack.
 
     Raises:
-        `UNEXPECTED_DIMENSIONS` before the first `attention_pack`, or once an append ran past a slot.
+        `UNEXPECTED_DIMENSIONS` before the first `assign`, or once an append ran past a slot.
         `MISSING_KERNEL` for a pack made for other capabilities.
     """
     comptime assert A.host_accessible, "the host cannot read device memory"
@@ -381,149 +555,6 @@ def attention_packed_shape[
     )
 
 
-def attention_pack[
-    kind: ScalarKind,
-    Keys: _ReadableMatrix,
-    Values: _ReadableMatrix,
-    A: Allocator,
-    offsets_origin: ImmOrigin,
-    lengths_origin: ImmOrigin,
-    //,
-](
-    keys: Keys,
-    values: Values,
-    key_value_head_count: Int,
-    depth: Int,
-    key_offsets: Span[UInt32, offsets_origin],
-    key_lengths: Span[UInt32, lengths_origin],
-    mut packed: AttentionPackedMatrix[kind, A],
-    stream: Stream[A.vendor],
-) raises Error:
-    """Packs the keys and values of every segment. Calls `nk_attention_pack_*_best`.
-
-    Parameters:
-        kind: The kind of the pack, inferred.
-        Keys: A plain or block-scaled view, inferred.
-        Values: A view of the same kind, inferred.
-        A: Where the pack lives, inferred.
-        offsets_origin: Where the offsets live, inferred.
-        lengths_origin: Where the lengths live, inferred.
-
-    Args:
-        keys: One row per token, holding every key-value head back to back.
-        values: As many rows, laid out like `keys`.
-        key_value_head_count: The key-value heads, which divide the query heads.
-        depth: The dimensions of each head.
-        key_offsets: The first row of every segment's slot, and the end of the last, in host memory.
-        key_lengths: The keys each segment holds at the start of its slot, or none for full slots.
-        packed: The pack, resized to fit.
-        stream: Where the pack will be used.
-
-    Raises:
-        `UNEXPECTED_DIMENSIONS` when the shapes disagree.
-        `MISSING_KERNEL` when the pack was made for other capabilities than the stream's.
-    """
-    _require(len(key_offsets) > 0 and key_offsets[0] <= key_offsets[len(key_offsets) - 1], "nk_attention_pack")
-    packed.resize_uninitialized(
-        attention_pack_size[kind](
-            key_value_head_count,
-            depth,
-            Int(key_offsets[len(key_offsets) - 1] - key_offsets[0]),
-            len(key_offsets) - 1,
-            stream,
-        )
-    )
-    try:
-        attention_pack(keys, values, key_value_head_count, depth, key_offsets, key_lengths, packed, 0, Int.max, stream)
-    except error:
-        packed.resize_uninitialized(0)
-        raise error
-
-
-def attention_pack[
-    kind: ScalarKind,
-    Keys: _ReadableMatrix,
-    Values: _ReadableMatrix,
-    A: Allocator,
-    offsets_origin: ImmOrigin,
-    lengths_origin: ImmOrigin,
-    //,
-](
-    keys: Keys,
-    values: Values,
-    key_value_head_count: Int,
-    depth: Int,
-    key_offsets: Span[UInt32, offsets_origin],
-    key_lengths: Span[UInt32, lengths_origin],
-    packed: AttentionPackedMatrix[kind, A],
-    tasks_begin: Int,
-    tasks_end: Int,
-    stream: Stream[A.vendor],
-) raises Error:
-    """Packs some heads of some segments, as each thread does over a range of its own. Calls
-    `nk_attention_pack_*_best`.
-
-    Parameters:
-        kind: The kind of the pack, inferred.
-        Keys: A plain or block-scaled view, inferred.
-        Values: A view of the same kind, inferred.
-        A: Where the pack lives, inferred.
-        offsets_origin: Where the offsets live, inferred.
-        lengths_origin: Where the lengths live, inferred.
-
-    Args:
-        keys: One row per token, holding every key-value head back to back.
-        values: As many rows, laid out like `keys`.
-        key_value_head_count: The key-value heads, which divide the query heads.
-        depth: The dimensions of each head.
-        key_offsets: The first row of every segment's slot, and the end of the last.
-        key_lengths: The keys each segment holds at the start of its slot, or none for full slots.
-        packed: The pack, already of `attention_pack_size` bytes.
-        tasks_begin: The first task, where task `s * key_value_head_count + h` is head `h` of segment `s`.
-        tasks_end: The task after the last, clamped to the grid.
-        stream: Where the pack will be used.
-
-    Raises:
-        `UNEXPECTED_DIMENSIONS` when the shapes disagree.
-        `MISSING_KERNEL` for a pack made for other capabilities.
-    """
-    comptime assert Keys.stored == kind and Values.stored == kind, "the tokens and the pack hold different kinds"
-    var keys_shape = keys._shape()
-    var values_shape = values._shape()
-    _require_packed(packed._storage, stream, "nk_attention_pack")
-    _require(
-        keys_shape.rows == values_shape.rows
-        and keys_shape.columns == key_value_head_count * depth
-        and values_shape.columns == keys_shape.columns
-        and len(key_offsets) > 0
-        and (len(key_lengths) == 0 or len(key_lengths) == len(key_offsets) - 1),
-        "nk_attention_pack",
-    )
-    comptime if A.vendor == Capabilities.CPUS:
-        _require(Int(key_offsets[len(key_offsets) - 1]) <= keys_shape.rows, "nk_attention_pack")
-    _check(
-        stream.library()
-        .symbols()
-        .attention_pack.kernel[kind]()(
-            key_value_head_count,
-            depth,
-            _input(key_offsets),
-            _optional_input(key_lengths),
-            len(key_offsets) - 1,
-            keys._address(),
-            keys_shape.stride_bytes,
-            values._address(),
-            values_shape.stride_bytes,
-            _pack_output(packed),
-            tasks_begin,
-            tasks_end,
-            stream.capabilities(),
-            stream.handle(),
-        ),
-        "nk_attention_pack",
-    )
-
-
 def attention_append[
     kind: ScalarKind,
     Keys: _ReadableMatrix,
@@ -555,14 +586,14 @@ def attention_append[
         counts_origin: Where the counts live, inferred.
 
     Args:
-        keys: The new rows, segment after segment, laid out as `attention_pack` takes them.
+        keys: The new rows, segment after segment, laid out as `assign` takes them.
         values: As many rows, laid out like `keys`.
         key_value_head_count: The key-value heads, as packed.
         depth: The dimensions of each head, as packed.
         append_counts: How many rows each segment takes.
         packed: The pack, of the same capabilities.
         stream: Where the pack is used.
-        tasks_begin: The first task, as `attention_pack` counts them, on the first head of a segment.
+        tasks_begin: The first task, as `assign` counts them, on the first head of a segment.
         tasks_end: The task after the last, on such a boundary too, clamped to the grid.
 
     Raises:
@@ -573,7 +604,7 @@ def attention_append[
     var keys_shape = keys._shape()
     var values_shape = values._shape()
     var appended = 0
-    comptime if A.vendor == Capabilities.CPUS:
+    comptime if A.vendor == Capability.CPUS:
         for count in append_counts:
             appended += Int(count)
     _require_packed(packed._storage, stream, "nk_attention_append")

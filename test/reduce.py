@@ -172,11 +172,11 @@ def test_moments_and_minmax_on_a_gpu_fill_out_as_the_cpu_returns(np_rng: np.rand
     """A GPU reduces a whole Tensor into 0-D `out=` Tensors, matching the CPU's scalars, and refuses an axis."""
     source = nk.Tensor(np_rng.standard_normal((7, 33)).astype(np.float32))
     device = source.copy(capabilities=GPU)
-    sums = tuple(nk.zeros((), dtype="float64").copy(capabilities=GPU) for _ in range(2))
+    sums = tuple(nk.zeros((), dtype="f64").copy(capabilities=GPU) for _ in range(2))
     extremes = tuple(nk.zeros((), dtype=dtype).copy(capabilities=GPU) for dtype in ("float32", "uint64") * 2)
     assert nk.moments(device, out=sums, capabilities=GPU) == sums
     assert device.minmax(out=extremes, capabilities=GPU) == extremes
-    nk.synchronize(GPU)
+    nk.stream_synchronize(GPU)
     assert_allclose([np.asarray(total).item() for total in sums], source.moments(), rtol=1e-6, atol=1e-6)
     assert [np.asarray(extreme).item() for extreme in extremes] == list(source.minmax())
     with pytest.raises(ValueError, match="reduces every element"):
@@ -291,13 +291,13 @@ def test_sum_along_an_axis_writes_out(capabilities, dtype: str, np_rng: np.rando
     atol, rtol = tolerances_for_dtype(dtype)
     np_arr, _ = make_random((5, 7), dtype, np_rng)
     nk_arr = make_nk(np_arr, dtype)
-    out = nk.zeros((7,), dtype="float64")
+    out = nk.zeros((7,), dtype="f64")
     ret = nk_arr.sum(axis=0, out=out, capabilities=capabilities)
     assert np.asarray(ret).ctypes.data == np.asarray(out).ctypes.data
     assert_allclose(np.asarray(out), np_arr.astype(np.float64).sum(axis=0), rtol=rtol, atol=atol)
     # out= shape mismatch raises
     with pytest.raises(ValueError, match="out shape mismatch"):
-        nk_arr.sum(axis=0, out=nk.zeros((999,), dtype="float64"), capabilities=capabilities)
+        nk_arr.sum(axis=0, out=nk.zeros((999,), dtype="f64"), capabilities=capabilities)
 
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
@@ -367,7 +367,7 @@ def test_norm_along_an_axis_matches_numpy(capabilities, axis: int, dtype: str, n
     expected = np.linalg.norm(np_arr.astype(np.float64), axis=axis)
     assert_allclose(result, expected, rtol=rtol, atol=atol)
     # out= must match the allocated result
-    out = nk.zeros(result.shape, dtype="float64")
+    out = nk.zeros(result.shape, dtype="f64")
     nk_arr.norm(axis=axis, out=out, capabilities=capabilities)
     assert_allclose(np.asarray(out), result, rtol=rtol, atol=atol)
 
@@ -429,7 +429,7 @@ def test_negative_axes_count_from_the_end(capabilities, np_rng: np.random.Genera
 
 def test_out_of_range_axes_raise():
     """axis out of range raises ValueError."""
-    nk_arr = nk.zeros((3, 4), dtype="float64")
+    nk_arr = nk.zeros((3, 4), dtype="f64")
     with pytest.raises(ValueError, match="axis.*out of range"):
         nk_arr.sum(axis=2)
     with pytest.raises(ValueError, match="axis.*out of range"):
@@ -592,7 +592,7 @@ def test_a_one_axis_tuple_reduces_like_the_axis(capabilities, np_rng: np.random.
 
 def test_malformed_axis_tuples_raise():
     """Error cases for multi-axis reductions."""
-    nk_arr = nk.zeros((3, 4, 5), dtype="float64")
+    nk_arr = nk.zeros((3, 4, 5), dtype="f64")
 
     # Duplicate axes
     with pytest.raises(ValueError, match="duplicate"):
@@ -683,7 +683,7 @@ def test_moments_empty_axis(shape, axis, out_shape):
 def test_moments_along_axes_write_out(np_rng: np.random.Generator):
     """out=(sums, squares) receives both moments and is returned."""
     pixels = np_rng.integers(0, 16, size=(5, 7, 3)).astype(np.uint8)
-    out = (nk.zeros((3,), dtype="uint64"), nk.zeros((3,), dtype="uint64"))
+    out = (nk.zeros((3,), dtype="u64"), nk.zeros((3,), dtype="u64"))
     result = nk.moments(pixels, axis=(0, 1), out=out)
     assert result[0] is out[0]
     assert result[1] is out[1]

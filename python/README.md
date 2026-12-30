@@ -122,7 +122,7 @@ angular = nk.angular(a, b)
 
 For `float16`, a naive same-dtype implementation is exactly the kind of path that loses precision or widens too late.
 NumKong's API makes the widening policy part of the kernel contract.
-Block-scaled tensors, like `dense.astype("mxfp4")`, go to the same functions, as vectors or matrices.
+Block-scaled tensors, like `dense.cast("mxfp4")`, go to the same functions, as vectors or matrices.
 
 ### Output Control: `out=`, `dtype=`, and `out_dtype=`
 
@@ -137,56 +137,56 @@ queries = np.random.randn(100, 768).astype(np.float32)
 database = np.random.randn(100, 768).astype(np.float32)
 
 # Pre-allocated output with out=
-out = nk.zeros((100,), dtype="float32")
+out = nk.zeros((100,), dtype="f32")
 nk.sqeuclidean(queries, database[:100], out=out)  # writes in-place, returns None
 
 # Explicit input dtype for raw byte buffers
 raw = np.frombuffer(some_bytes, dtype=np.uint16)
-nk.dot(raw, raw, dtype=nk.bfloat16)  # reinterpret uint16 as bf16
+nk.dot(raw, raw, dtype=nk.bf16)  # reinterpret uint16 as bf16
 
 # Output dtype override
-nk.euclidean(queries[0], database[0], out_dtype="float32")  # accumulate in f64, downcast result
+nk.euclidean(queries[0], database[0], out_dtype="f32")  # accumulate in f64, downcast result
 ```
 
 When `out=` is provided, the function writes results in-place and returns `None`.
 The `out` array must be pre-allocated with the correct shape and a supported dtype.
-For custom float types (`bfloat16`, `float16`, `float8_e4m3`, `float8_e5m2`, `float6_e2m3`, `float6_e3m2`), type objects are preferred over strings — they are faster to dispatch and provide IDE autocomplete:
+For custom float types (`bf16`, `f16`, `e4m3`, `e5m2`, `e2m3`, `e3m2`), type objects are preferred over strings — they are faster to dispatch and provide IDE autocomplete:
 
 ```python
-nk.dot(a, b, dtype=nk.bfloat16) # works faster
-nk.dot(a, b, dtype="bfloat16")  # works a bit slower
+nk.dot(a, b, dtype=nk.bf16) # works faster
+nk.dot(a, b, dtype="bf16")  # works a bit slower
 ```
 
 ## Buffer-First Casting
 
-`nk.astype` converts a CPU buffer in one native pass.
-Unlike `nk.Tensor(a).astype(dtype)`, it never stages `a` through an intermediate NumKong `Tensor`.
+`nk.cast` converts a CPU buffer in one native pass.
+Unlike `nk.Tensor(a).cast(dtype)`, it never stages `a` through an intermediate NumKong `Tensor`.
 The input may have arbitrary rank and strides, and the returned `Tensor` preserves its shape and is C-contiguous.
 
 ```python
 image_u8 = np.random.randint(0, 256, size=(1080, 1920, 3), dtype=np.uint8)
-image_f32 = nk.astype(image_u8, "float32")
+image_f32 = nk.cast(image_u8, "f32")
 
 # Reuse an existing allocation — writes in place and hands `out` back.
 out = np.empty(image_u8.shape, dtype=np.float32)
-assert nk.astype(image_u8, "float32", out=out) is out
+assert nk.cast(image_u8, "f32", out=out) is out
 ```
 
 Any writable buffer works as `out`, whether a NumPy array, a `memoryview`, or a NumKong `Tensor`.
 It must be C-contiguous, exactly the input shape, already of the requested dtype, and must not overlap the input.
-A NumKong `Tensor` is the way to name a dtype NumPy cannot express, such as `bfloat16`, `uint1`, `int4`, or `uint4`.
+A NumKong `Tensor` is the way to name a dtype NumPy cannot express, such as `bf16`, `u1`, `i4`, or `u4`.
 The native conversion runs without the GIL.
 
-Packed dtypes — `uint1`, `int4`, `uint4`, and `e2m1` — count __logical dimensions__ in a `Tensor` shape.
-Dimension count must be a multiple of the values per byte: 8 for `uint1` and 2 for the nibble types, with element 0 in the low nibble and, for `uint1`, the lowest bit.
-The buffer protocol, `__array_interface__`, `nbytes`, and DLPack expose the whole bytes, so a raw NumPy byte array passed with `dtype="int4"` holds two dimensions per byte.
+Packed dtypes — `u1`, `i4`, `u4`, and `e2m1` — count __logical dimensions__ in a `Tensor` shape.
+Dimension count must be a multiple of the values per byte: 8 for `u1` and 2 for the nibble types, with element 0 in the low nibble and, for `u1`, the lowest bit.
+The buffer protocol, `__array_interface__`, `nbytes`, and DLPack expose the whole bytes, so a raw NumPy byte array passed with `dtype="i4"` holds two dimensions per byte.
 
 ```python
 codes = np.arange(16, dtype=np.uint8) % 8
-packed = nk.astype(codes, "int4")
+packed = nk.cast(codes, "i4")
 assert packed.shape == (16,) and packed.nbytes == 8
 assert memoryview(packed).shape == (8,)             # whole bytes
-assert nk.Tensor(np.asarray(memoryview(packed)), dtype="int4").shape == (16,)
+assert nk.Tensor(np.asarray(memoryview(packed)), dtype="i4").shape == (16,)
 assert packed[3] == 3 and nk.dot(packed, packed) == int(codes.astype(np.int64) @ codes)
 ```
 
@@ -199,7 +199,7 @@ All NumKong dtype names are accepted as targets.
 
 Packed-binary metrics operate on packed bits.
 That is why the right NumPy equivalent uses `np.packbits`, not `bool` arrays fed to scalar Python code.
-A `uint1` Tensor counts bits in its shape, while a raw byte array passed with `dtype="uint1"` holds 8 bits per byte.
+A `u1` Tensor counts bits in its shape, while a raw byte array passed with `dtype="u1"` holds 8 bits per byte.
 
 ```python
 import numpy as np
@@ -209,10 +209,10 @@ a_bits = np.random.randint(0, 2, size=256, dtype=np.uint8)
 b_bits = np.random.randint(0, 2, size=256, dtype=np.uint8)
 a, b = np.packbits(a_bits, bitorder="little"), np.packbits(b_bits, bitorder="little")  # 32 bytes each
 
-hamming = nk.hamming(a, b, dtype="uint1")
-jaccard = nk.jaccard(a, b, dtype="uint1")
+hamming = nk.hamming(a, b, dtype="u1")
+jaccard = nk.jaccard(a, b, dtype="u1")
 
-a_tensor = nk.astype(a_bits, "uint1")  # shape (256,), 32 bytes of storage
+a_tensor = nk.cast(a_bits, "u1")  # shape (256,), 32 bytes of storage
 ```
 
 Integer set Jaccard works on sorted ascending arrays of integer identifiers.
@@ -257,8 +257,8 @@ import numkong as nk
 latitudes = np.radians([40.6892, 51.5007, 48.8584])
 longitudes = np.radians([-74.0445, -0.1246, 2.2945])
 
-ellipsoid = nk.vincentys_pack(latitudes, longitudes)  # any input dtype is cast to float64
-sphere = nk.haversines_pack(latitudes, longitudes)
+ellipsoid = nk.VincentysPackedMatrix(latitudes, longitudes)  # any input dtype is cast to float64
+sphere = nk.HaversinesPackedMatrix(latitudes, longitudes)
 assert len(sphere) == sphere.shape.points == 3
 
 vincentys = np.asarray(nk.vincentys_packed(ellipsoid, ellipsoid))  # Liberty → Big Ben ≈ 5,589,857 m on WGS-84
@@ -311,24 +311,24 @@ And it exposes tensor dtypes for the broader buffer-oriented path.
 
 The six scalar types have stable payload sizes even though Python object headers are not:
 
-| Type             | Bits   | Bytes |     Range | Inf | NaN |
-| :--------------- | :----- | ----: | --------: | :-: | :-: |
-| `nk.float16`     | 1+5+10 |     2 |    ±65504 | yes | yes |
-| `nk.bfloat16`    | 1+8+7  |     2 | ±3.4×10³⁸ | yes | yes |
-| `nk.float8_e4m3` | 1+4+3  |     1 |      ±448 | no  | yes |
-| `nk.float8_e5m2` | 1+5+2  |     1 |    ±57344 | yes | yes |
-| `nk.float6_e2m3` | 1+2+3  |     1 |      ±7.5 | no  | no  |
-| `nk.float6_e3m2` | 1+3+2  |     1 |       ±28 | no  | no  |
+| Type      | Bits   | Bytes |     Range | Inf | NaN |
+| :-------- | :----- | ----: | --------: | :-: | :-: |
+| `nk.f16`  | 1+5+10 |     2 |    ±65504 | yes | yes |
+| `nk.bf16` | 1+8+7  |     2 | ±3.4×10³⁸ | yes | yes |
+| `nk.e4m3` | 1+4+3  |     1 |      ±448 | no  | yes |
+| `nk.e5m2` | 1+5+2  |     1 |    ±57344 | yes | yes |
+| `nk.e2m3` | 1+2+3  |     1 |      ±7.5 | no  | no  |
+| `nk.e3m2` | 1+3+2  |     1 |       ±28 | no  | no  |
 
 The Bits column shows sign + exponent + mantissa bit counts.
-The Bytes column is the stable payload size; `float8_*` and `float6_*` both store 1 byte because the sub-byte formats are padded to byte alignment.
+The Bytes column is the stable payload size; the 8-bit and 6-bit types both store 1 byte because the sub-byte formats are padded to byte alignment.
 
 The full object footprint is interpreter-dependent.
-Use `sys.getsizeof(nk.float16(1.0))` if you need the heap footprint of the Python wrapper object itself.
+Use `sys.getsizeof(nk.f16(1.0))` if you need the heap footprint of the Python wrapper object itself.
 Use `Tensor.itemsize` and `Tensor.nbytes` for the stable payload sizes of array storage.
 
 `ml_dtypes` matters here because NumKong explicitly interoperates with the formats that NumPy still does not model well.
-The test suite compares `bfloat16`, `float8_e4m3`, `float8_e5m2`, `float6_e2m3`, and `float6_e3m2` behavior against `ml_dtypes` where that comparison is meaningful.
+The test suite compares `bf16`, `e4m3`, `e5m2`, `e2m3`, and `e3m2` behavior against `ml_dtypes` where that comparison is meaningful.
 
 Promotion is intentional.
 Mixed exotic floats are routed through wider compute types rather than pretending a same-width accumulator is good enough.
@@ -347,7 +347,7 @@ result = nk.cdist(a, b, "dot")  # just works
 NumKong scalars also work as NumPy dtype specifiers:
 
 ```python
-arr = np.array([1.0, 2.0, 3.0], dtype=nk.bfloat16)
+arr = np.array([1.0, 2.0, 3.0], dtype=nk.bf16)
 float(arr[0])  # → 1.0
 ```
 
@@ -355,20 +355,20 @@ Type name mapping between the two libraries:
 
 | ml_dtypes                      | NumKong                      | Status                                    |
 | :----------------------------- | :--------------------------- | :---------------------------------------- |
-| `ml_dtypes.bfloat16`           | `nk.bfloat16` / `"bfloat16"` | Identical format                          |
-| `ml_dtypes.float8_e4m3`        | `nk.float8_e4m3` / `"e4m3"`  | Identical (IEEE E4M3)                     |
-| `ml_dtypes.float8_e4m3fn`      | `nk.float8_e4m3` / `"e4m3"`  | Identical (E4M3FN = no inf)               |
-| `ml_dtypes.float8_e5m2`        | `nk.float8_e5m2` / `"e5m2"`  | Identical format                          |
-| `ml_dtypes.float6_e2m3fn`      | `nk.float6_e2m3` / `"e2m3"`  | Identical (MX E2M3)                       |
-| `ml_dtypes.float6_e3m2fn`      | `nk.float6_e3m2` / `"e3m2"`  | Identical (MX E3M2)                       |
+| `ml_dtypes.bfloat16`           | `nk.bf16` / `"bf16"`         | Identical format                          |
+| `ml_dtypes.float8_e4m3`        | `nk.e4m3` / `"e4m3"`         | Identical (IEEE E4M3)                     |
+| `ml_dtypes.float8_e4m3fn`      | `nk.e4m3` / `"e4m3"`         | Identical (E4M3FN = no inf)               |
+| `ml_dtypes.float8_e5m2`        | `nk.e5m2` / `"e5m2"`         | Identical format                          |
+| `ml_dtypes.float6_e2m3fn`      | `nk.e2m3` / `"e2m3"`         | Identical (MX E2M3)                       |
+| `ml_dtypes.float6_e3m2fn`      | `nk.e3m2` / `"e3m2"`         | Identical (MX E3M2)                       |
 | `ml_dtypes.float8_e4m3fnuz`    | …                            | Rejected: different bias, NaN, and zero   |
 | `ml_dtypes.float8_e5m2fnuz`    | …                            | Rejected: different NaN and zero encoding |
 | `ml_dtypes.float8_e4m3b11fnuz` | …                            | Rejected: bias=11, incompatible encoding  |
 | `ml_dtypes.float8_e8m0fnu`     | `"float8_e8m0"` / `"e8m0"`   | MX block scale byte (see `BlockScaledTensor`)  |
 | `ml_dtypes.float8_e3m4`        | …                            | Not supported: no NumKong kernel          |
 | `ml_dtypes.float4_e2m1fn`      | `"float4_e2m1"` / `"e2m1"`   | NVFP4/MXFP4 element (see `BlockScaledTensor`)  |
-| `ml_dtypes.int4`               | `"int4"`                     | Compatible via buffer protocol            |
-| `ml_dtypes.uint4`              | `"uint4"`                    | Compatible via buffer protocol            |
+| `ml_dtypes.int4`               | `"i4"`                       | Compatible via buffer protocol            |
+| `ml_dtypes.uint4`              | `"u4"`                       | Compatible via buffer protocol            |
 | `ml_dtypes.int2`               | …                            | Not supported                             |
 | `ml_dtypes.uint2`              | …                            | Not supported                             |
 
@@ -386,8 +386,8 @@ Block-scaled formats group elements into fixed-size blocks, each carrying its ow
 | `"mxfp8e5m2"` |    32 | `e5m2`  | `ue8m0` | …         |
 | `"mxint8"`    |    32 | `i8`    | `ue8m0` | …         |
 
-Quantization happens through the same `astype` verb used for dense casts.
-Passing a block-scaled dtype name to a dense `Tensor.astype(...)` returns a `BlockScaledTensor`; calling `astype(...)` on a `BlockScaledTensor` with a dense dtype materializes it back.
+Quantization happens through the same `cast` verb used for dense casts.
+Passing a block-scaled dtype name to a dense `Tensor.cast(...)` returns a `BlockScaledTensor`; calling `cast(...)` on a `BlockScaledTensor` with a dense dtype materializes it back.
 Quantization is always along the __last axis__, which must be a whole multiple of the block size.
 
 A `BlockScaledTensor` exposes plain read attributes, but no getter/setter methods:
@@ -408,23 +408,23 @@ x = np.random.randn(64).astype(np.float32)
 t = numkong.Tensor(x)
 
 # Encode → BlockScaledTensor. For NVFP4 the per-tensor scale is auto-derived and surfaced as `.tensor_scale`.
-q = t.astype("nvfp4")
+q = t.cast("nvfp4")
 assert q.dtype == "nvfp4" and q.block_size == 16
 assert isinstance(q.tensor_scale, float)          # NVFP4 carries a per-tensor float
 assert q.block_scales.shape == (4,)               # 64 / 16 blocks
 
 # Decode / materialize back to a dense Tensor of any standard dtype.
-out = q.astype("float32")                          # also "float16", "bf16", ...
+out = q.cast("f32")                               # also "f16", "bf16", ...
 
 # MX formats carry no per-tensor scale.
-qm = t.astype("mxfp4")
+qm = t.cast("mxfp4")
 assert qm.tensor_scale is None and qm.block_size == 32
 
 # Block-aligned slicing returns a BlockScaledTensor view sharing storage; both children slice in lockstep.
-X = numkong.Tensor(np.random.randn(3, 64).astype(np.float32)).astype("nvfp4")
+X = numkong.Tensor(np.random.randn(3, 64).astype(np.float32)).cast("nvfp4")
 row = X[1]             # → BlockScaledTensor of shape (64,)
 columns = X[:, 16:48]  # → BlockScaledTensor of shape (3, 32); start/stop must be block-aligned
-materialized = row.astype("float32")
+materialized = row.cast("f32")
 ```
 
 The `.elements` and `.block_scales` tensors are DLPack-exportable for zero-copy hand-off to PyTorch, CuPy, and friends.
@@ -505,7 +505,7 @@ assert np.asarray(all_pairs).shape == (100, 10_000)
 ```
 
 `cdist` and the packed and symmetric kernels take a CPU stream, where `nk.Stream.cpu(0)` means every logical processor, and row ranges are still available for partitioning the work yourself.
-`dots_pack` and `hammings_pack` take it too, splitting the packed matrix by columns.
+`DotsPackedMatrix` and its `assign` take it too, splitting the packed matrix by columns.
 
 ## Elementwise and Reductions
 
@@ -631,12 +631,12 @@ import numkong as nk
 left = np.random.randn(128, 768).astype(np.float32)
 right = np.random.randn(10_000, 768).astype(np.float32)
 
-right_packed = nk.dots_pack(right, dtype="float32")  # pack once, reuse many times
-scores = nk.dots_packed(left, right_packed)          # equivalent to left @ right.T
+right_packed = nk.DotsPackedMatrix(right, dtype="f32")  # pack once, reuse many times
+scores = nk.dots_packed(left, right_packed)             # equivalent to left @ right.T
 
 assert scores.shape == (128, 10_000)
 assert right_packed.shape == right.shape
-assert right_packed.nbytes == nk.DotsPackedMatrix.pack_size(10_000, 768, dtype="float32")
+assert right_packed.nbytes == nk.DotsPackedMatrix.pack_size(10_000, 768, dtype="f32")
 ```
 
 Important runtime rules from the current implementation:
@@ -674,7 +674,7 @@ import numpy as np
 import numkong as nk
 
 vectors = np.random.randn(1024, 768).astype(np.float32)
-out = nk.zeros((1024, 1024), dtype="float64")
+out = nk.zeros((1024, 1024), dtype="f64")
 
 nk.dots_symmetric(vectors, out=out, rows_begin=0, rows_end=256)
 nk.dots_symmetric(vectors, out=out, rows_begin=256, rows_end=512)
@@ -705,8 +705,8 @@ import numkong as nk
 
 molecules = [np.random.randn(atoms, 3) for atoms in (20, 31, 60)]
 points, offsets = np.concatenate(molecules), np.array([0, 20, 51, 111], dtype=np.uint32)
-rows = nk.shapes_pack(points, offsets)  # float64 input packs as float32
-columns = nk.shapes_pack(points[20:], offsets[1:] - 20)
+rows = nk.ShapesPackedMatrix(points, offsets)  # float64 input packs as float32
+columns = nk.ShapesPackedMatrix(points[20:], offsets[1:] - 20)
 assert rows.shape == (3, 111) and columns.shape == (2, 91)  # clouds and total points
 
 rotations = np.empty((3, 2, 3, 3), dtype=np.float32)
@@ -718,15 +718,15 @@ chamfers = nk.chamfers_packed(rows, columns, rows_begin=0, rows_end=1)  # other 
 assert np.asarray(chamfers).dtype == np.float64
 assert np.allclose(np.asarray(rows.unpack(1)), molecules[1], atol=1e-5)  # the inverse of packing
 
-grown = nk.shapes_pack_normalized(molecules[0] * 3.7 + 1.0, offsets[:2])  # divided by its RMS radius
-originals = nk.shapes_pack_normalized(points, offsets)
+grown = nk.ShapesPackedMatrix.normalized(molecules[0] * 3.7 + 1.0, offsets[:2])  # divided by its RMS radius
+originals = nk.ShapesPackedMatrix.normalized(points, offsets)
 normalized = nk.wassersteinprocrustes_packed(originals, grown)
 assert normalized[0, 0] < 1e-5
 ```
 
 Each rotation takes column cloud `b` onto row cloud `a` through the centroids: `a ≈ (b - b.mean(0)) @ R.T + a.mean(0)`.
 The optional `rotations=` output is a writable C-contiguous `float32` buffer of shape `[rows, columns, 3, 3]`, and the functions always return the distances.
-`nk.shapes_pack_normalized` also divides every cloud by its RMS distance from the centroid, so every kind ignores size as well as pose.
+`nk.ShapesPackedMatrix.normalized` also divides every cloud by its RMS distance from the centroid, so every kind ignores size as well as pose.
 Between normalized packs, the rotation also scales by `scale_a / scale_b`, and each kind compares the packed coordinates, so mixing absolute and normalized packs in one call is the caller's choice.
 The pack layout is private, and the `centroids`, `frames`, `scales`, `spreads` and `max_radii` properties report every cloud's pose and bounds.
 `unpack(index)` returns one cloud as a `[points, 3]` tensor in the pack dtype and its original pose and scale, within one storage rounding.
@@ -745,20 +745,20 @@ Every shape function then runs that mask in one launch on a GPU `stream=`, so it
 
 ```python
 gpu = nk.capabilities_enabled_cuda(0)
-packs = nk.shapes_pack(points, offsets, dtype="f16", stream=nk.Stream.cpu(8)).copy(capabilities=gpu)
+packs = nk.ShapesPackedMatrix(points, offsets, dtype="f16", stream=nk.Stream.cpu(8)).copy(capabilities=gpu)
 distances = nk.from_dlpack(torch.empty((n, n), device="cuda"))
 nk.chamfers_packed(packs, packs, out=distances, limit=2.5, stream=stream)
-nk.synchronize(gpu, stream=stream)
+nk.stream_synchronize(gpu, stream=stream)
 ```
 
 Metal runs `float16` packs only, and writes only into blocks of its own allocator, so a plain NumPy `out=` raises `BufferError`:
 
 ```python
 gpu = nk.capabilities_enabled_metal(0)
-packs = nk.shapes_pack(points, offsets, dtype="f16").copy(gpu)
-distances = nk.empty((n, n), dtype="float32", capabilities=gpu)
+packs = nk.ShapesPackedMatrix(points, offsets, dtype="f16").copy(gpu)
+distances = nk.empty((n, n), dtype="f32", capabilities=gpu)
 nk.chamfers_packed(packs, packs, out=distances, limit=2.5)
-nk.synchronize(gpu)
+nk.stream_synchronize(gpu)
 ```
 
 Keep the output and its operands alive through synchronization, then read or reuse the output.
@@ -797,13 +797,13 @@ import numkong as nk
 queries = np.random.randn(32, 128).astype(np.float32)
 documents = np.random.randn(192, 128).astype(np.float32)
 
-q = nk.maxsim_pack(queries, dtype="float32")
-d = nk.maxsim_pack(documents, dtype="float32")
+q = nk.MaxSimPackedMatrix(queries, dtype="f32")
+d = nk.MaxSimPackedMatrix(documents, dtype="f32")
 score = nk.maxsim_packed(q, d)
 
 assert np.isfinite(score)
 assert q.shape == queries.shape
-assert q.nbytes == nk.MaxSimPackedMatrix.pack_size(32, 128, dtype="float32")
+assert q.nbytes == nk.MaxSimPackedMatrix.pack_size(32, 128, dtype="f32")
 ```
 
 ## Attention with a Pre-Packed KV-Cache
@@ -820,11 +820,11 @@ lengths = [6, 10]  # two ragged segments
 offsets = np.array([0, *np.cumsum(lengths)], dtype=np.uint32)
 tokens, heads, depth = int(offsets[-1]), 2, 64
 
-k = nk.Tensor(np.random.randn(tokens, heads * depth).astype(np.float32)).astype("bfloat16")
-v = nk.Tensor(np.random.randn(tokens, heads * depth).astype(np.float32)).astype("bfloat16")
-kv = nk.attention_pack(k, v, key_offsets=offsets, depth=depth)
+k = nk.Tensor(np.random.randn(tokens, heads * depth).astype(np.float32)).cast("bf16")
+v = nk.Tensor(np.random.randn(tokens, heads * depth).astype(np.float32)).cast("bf16")
+kv = nk.AttentionPackedMatrix(k, v, key_offsets=offsets, depth=depth)
 
-queries = nk.Tensor(np.random.randn(tokens, heads * depth).astype(np.float32)).astype("bfloat16")
+queries = nk.Tensor(np.random.randn(tokens, heads * depth).astype(np.float32)).cast("bf16")
 geometry = dict(key_value_head_count=heads, depth=depth)
 out = nk.attention_packed(queries, kv, query_offsets=offsets, **geometry)
 windowed = nk.attention_packed(queries, kv, query_offsets=offsets, keys_before=3, keys_after=0, **geometry)
@@ -859,7 +859,7 @@ With a CPU `stream=`, attention cuts its grid of query tokens × heads into 16 w
 
 The backward kernels recompute what they need from the forward's inputs and return `float32` gradients, or write them into the outputs given.
 `swiglu_gradients` and `rmsnorm_gradients` differentiate `swiglu` and `rmsnorm`, and `crossentropy_gradients` writes the gradient of `crossentropy` along with the losses and the log-sum-exp in the same pass.
-`dots_packed_gradients` returns the gradients of `c = a @ b.T` for `a` and `b`, taking `b` packed by `dots_pack(b, transposed=True)`.
+`dots_packed_gradients` returns the gradients of `c = a @ b.T` for `a` and `b`, taking `b` packed by `DotsPackedMatrix.transposed(b)`.
 
 ```python
 import numpy as np
@@ -871,10 +871,10 @@ targets = np.random.randint(0, classes, size=rows).astype(np.uint32)
 losses = np.empty(rows, dtype=np.float32)
 logits_gradient = nk.crossentropy_gradients(logits, targets, losses=losses, scale=1 / rows)
 
-a = nk.Tensor(np.random.randn(8, 16).astype(np.float32)).astype("bfloat16")
-b = nk.Tensor(np.random.randn(4, 16).astype(np.float32)).astype("bfloat16")
+a = nk.Tensor(np.random.randn(8, 16).astype(np.float32)).cast("bf16")
+b = nk.Tensor(np.random.randn(4, 16).astype(np.float32)).cast("bf16")
 c_gradient = np.random.randn(8, 4).astype(np.float32)
-a_gradient, b_gradient = nk.dots_packed_gradients(a, nk.dots_pack(b, transposed=True), c_gradient)
+a_gradient, b_gradient = nk.dots_packed_gradients(a, nk.DotsPackedMatrix.transposed(b), c_gradient)
 ```
 
 ## Parallelism
@@ -907,8 +907,8 @@ A GPU bit in it runs a function with GPU kernels on that GPU, which then needs `
 GPU tensors dispatch with their own device's mask, see [GPU Tensors through DLPack](#gpu-tensors-through-dlpack).
 Read the logical dimensions of any pack through `packed.shape`, a named tuple read on the pack's own device.
 Every tier lays out dots, attention and MaxSim packs its own way, and a pack does not name the tier that made it.
-So their `_pack` and `_packed` functions raise `MissingKernelError` for a mask that selects another pack kernel than the device holding the pack does, this CPU or a GPU.
-`nk.cdist` and `nk.maxsim` pack within the call, so they still narrow to any tier.
+So their pack types and `_packed` functions raise `MissingKernelError` for a mask that selects another pack kernel than the device holding the pack does, this CPU or a GPU.
+`nk.cdist` packs within the call, so it still narrows to any tier.
 The mask model is the one in [Dispatch Points & Capability Masks](../README.md#dispatch-points--capability-masks).
 
 The current implementation releases the GIL around the native dense metric calls and around the packed and symmetric matrix kernels.
@@ -923,8 +923,8 @@ import numkong as nk
 
 left = np.random.randn(4096, 768).astype(np.float32)
 right = np.random.randn(8192, 768).astype(np.float32)
-packed = nk.dots_pack(right, dtype="float32")
-out = nk.zeros((4096, 8192), dtype="float64")  # out must be pre-allocated with correct shape and dtype
+packed = nk.DotsPackedMatrix(right, dtype="f32")
+out = nk.zeros((4096, 8192), dtype="f64")  # out must be pre-allocated with correct shape and dtype
 
 def packed_chunk(start, end):
     nk.dots_packed(left, packed, out=out, rows_begin=start, rows_end=end) # split left rows against one shared packed RHS
@@ -942,7 +942,7 @@ import numpy as np
 import numkong as nk
 
 vectors = np.random.randn(4096, 768).astype(np.float32)
-out = nk.zeros((4096, 4096), dtype="float64")  # out must be pre-allocated with correct shape and dtype
+out = nk.zeros((4096, 4096), dtype="f64")  # out must be pre-allocated with correct shape and dtype
 
 def symmetric_chunk(start, end):
     nk.dots_symmetric(vectors, out=out, rows_begin=start, rows_end=end) # split row windows of one square output
@@ -961,15 +961,15 @@ Builds with `NUMKONG_CUDA_ARCH=all`, `NUMKONG_ROCM_ARCH=all` or `NUMKONG_METAL_A
 `nk.count_devices_cuda()` counts the devices this process sees, zero without the runtime or its kernels, and `nk.capabilities_enabled_cuda(0)` reports the mask device 0 dispatches with, raising `ValueError` past the last.
 `nk.capabilities_detected_cuda` and `nk.capabilities_compiled_cuda` answer per device as their CPU twins do for the CPU, the `_rocm` and `_metal` functions do the same for the other vendors, and `configure_thread_cpu` is CPU only.
 `nk.from_dlpack` imports a CUDA or ROCm tensor without a copy and records its device.
-Only `dots_pack`, the dots, angulars and euclideans `_packed` and `_symmetric` functions, `attention_pack`, `attention_packed`, `attention_packed_gradients` and `attention_rope`, the elementwise `add`, `scale`, `blend`, `fma`, `rmsnorm`, `rmscast` and `swiglu`, `nk.astype` and `Tensor.astype`, `moments` and `minmax`, `alignment`, `warping` and `superposition`, and `haversines_pack` and `vincentys_pack` run on it, with that device's enabled capabilities.
-`add` there takes two contiguous tensors of the dtype of `out=`, and either `astype` a C-contiguous tensor.
+Only `DotsPackedMatrix`, the dots, angulars and euclideans `_packed` and `_symmetric` functions, `AttentionPackedMatrix`, `attention_packed`, `attention_packed_gradients` and `attention_rope`, the elementwise `add`, `scale`, `blend`, `fma`, `rmsnorm`, `rmscast` and `swiglu`, `nk.cast` and `Tensor.cast`, `moments` and `minmax`, `alignment`, `warping` and `superposition`, and `HaversinesPackedMatrix` and `VincentysPackedMatrix` run on it, with that device's enabled capabilities.
+`add` there takes two contiguous tensors of the dtype of `out=`, and either `cast` a C-contiguous tensor.
 `moments` and `minmax` reduce every element of a C-contiguous Tensor into the 0-D Tensors of `out=`, as per-axis reductions would need a launch per slice.
 `alignment`, `warping` and `superposition` fill an `out=` tuple as the kernels lay it out, the first two with a `workspace=` that `nk.alignment_workspace` sizes.
 `multiply` and `add` of a scalar stage through host memory, so a GPU mask makes them raise `BufferError`.
 `scale`, `blend` and `fma` read `alpha` and `beta` on the device, so a GPU call takes them as 0-D Tensors of the scale dtype in memory it reaches.
 `attention_packed_gradients` writes into its `query_gradient=`, `key_gradient=` and `value_gradient=`, and `attention_rope` rotates `x` in place unless given `out=`.
 The shape functions, `haversines_packed` and `vincentys_packed` also take it for their outputs, and run a pack copied by `copy(capabilities)` when given the same `capabilities=`.
-Element access, NumPy conversion, `cdist`, `maxsim` and every other CPU kernel raise `BufferError` rather than read device memory.
+Element access, NumPy conversion, `cdist`, `maxsim_packed` and every other CPU kernel raise `BufferError` rather than read device memory.
 No verb allocates, so every GPU call writes into an `out=` its device reaches.
 The dots and attention families take that as a Tensor on the same device, and mixing devices raises `ValueError`.
 The dots, angulars and euclideans `_packed` and `_symmetric` functions also take a `workspace=` on a GPU, which their `*_workspace` query sizes from the same rows, `stream=` and row bounds.
@@ -978,7 +978,7 @@ Where `device.smallest_bytes` is nonzero, pass writable, C-contiguous scratch th
 On the CPU every query reports zeros and the keyword goes unused.
 On CUDA and ROCm their runtime also checks per call that the device reaches every operand, raising `BufferError` for the rest.
 The shape functions take any memory the device reaches, a Tensor or a buffer over managed or pinned memory, which the runtime checks per call, raising `BufferError` for the rest.
-Unified memory comes only when asked for, as in `nk.shapes_pack(points, offsets).copy(capabilities=gpu)` and `nk.zeros(shape, capabilities=gpu, memory=nk.MemoryKind.UNIFIED)`, which frees with the tensor and its views and refuses `resize()` and `reserve()`.
+Unified memory comes only when asked for, as in `nk.ShapesPackedMatrix(points, offsets).copy(capabilities=gpu)` and `nk.zeros(shape, capabilities=gpu, memory=nk.MemoryKind.UNIFIED)`, which frees with the tensor and its views and refuses `resize()` and `reserve()`.
 `nk.empty`, `nk.zeros`, `nk.ones` and `nk.full` take the `capabilities=`, `memory=` and `stream=` of `Tensor.copy`, so a GPU output needs no host tensor first.
 The last three write their values on the CPU, so they raise `BufferError` for `DEVICE` memory of CUDA and ROCm: copy a host tensor there.
 `memory=` picks the block of either by its `nk.MemoryKind`: `PINNED`, the default, host memory the device reads and copies without staging, `DEVICE`, which only the device addresses, or `UNIFIED`, whose pages migrate to whichever side touches them.
@@ -988,10 +988,10 @@ A pinned or unified tensor passes beside device ones of its vendor, so `nk.dots_
 A copy follows the work queued on `stream=` and finishes before it returns, so its target is ready to read and its source free to go.
 An `out=` that overlaps the tensor it copies raises `ValueError`.
 `BlockScaledTensor.copy(capabilities=gpu)` copies its codes and block scales the same way.
-A GPU call queues one launch on `stream=`, a `Stream`, or `None` for the vendor's default stream, and returns before it finishes, as PyTorch does, and `nk.synchronize(capabilities, stream=stream)` waits for it.
+A GPU call queues one launch on `stream=`, a `Stream`, or `None` for the vendor's default stream, and returns before it finishes, as PyTorch does, and `nk.stream_synchronize(capabilities, stream=stream)` waits for it.
 `nk.Stream.adopt_cuda(ordinal, handle)`, beside `adopt_rocm` and `adopt_metal`, wraps a stream another library made, which that library keeps alive and frees.
 Metal tensors are host-readable and keep running on the CPU kernels, except where the mask picks Metal, over blocks of its allocator.
-The shape functions take it from their packs, while `dots_pack`, `attention_pack`, the `_symmetric` functions, `add`, `rmsnorm`, `rmscast`, `swiglu` and `Tensor.astype` take it from `capabilities=nk.capabilities_enabled_metal(0)`, and the `_packed` functions from their packs.
+The shape functions take it from their packs, while `DotsPackedMatrix`, `AttentionPackedMatrix`, the `_symmetric` functions, `add`, `rmsnorm`, `rmscast`, `swiglu` and `Tensor.cast` take it from `capabilities=nk.capabilities_enabled_metal(0)`, and the `_packed` functions from their packs.
 Metal memory never crosses libraries: NumKong and StringZilla each keep their own registry of unified blocks, so a block one library copied is not one the other's Metal kernels reach.
 
 ```python
@@ -1006,9 +1006,9 @@ packed_storage = torch.empty(nk.DotsPackedMatrix.pack_size(8192, 768, "bf16", ca
 result = torch.empty(4096, 8192, device="cuda", dtype=torch.float32)
 
 stream = nk.Stream.adopt_cuda(right.device.index, torch.cuda.current_stream().cuda_stream)
-packed = nk.dots_pack(nk.from_dlpack(right), out=nk.from_dlpack(packed_storage), stream=stream)
+packed = nk.DotsPackedMatrix(nk.from_dlpack(right), out=nk.from_dlpack(packed_storage), stream=stream)
 nk.dots_packed(nk.from_dlpack(left), packed, out=nk.from_dlpack(result), stream=stream)
-nk.synchronize(capabilities, stream=stream)
+nk.stream_synchronize(capabilities, stream=stream)
 ```
 
 ## External Memory
@@ -1025,13 +1025,13 @@ import numpy as np
 import numkong as nk
 
 # Round-trip through an integer address
-matrix = nk.zeros((3, 4), dtype='float32')
+matrix = nk.zeros((3, 4), dtype='f32')
 address = matrix.data_ptr
-matrix_view = nk.from_pointer(address, (3, 4), 'float32', owner=matrix)
+matrix_view = nk.from_pointer(address, (3, 4), 'f32', owner=matrix)
 
 # Wrap a NumPy array with zero copies
 embeddings = np.random.randn(1024).astype(np.float32)
-embeddings_view = nk.from_pointer(embeddings.ctypes.data, (1024,), 'float32', owner=embeddings)
+embeddings_view = nk.from_pointer(embeddings.ctypes.data, (1024,), 'f32', owner=embeddings)
 nk.dot(embeddings, embeddings_view)  # same underlying data
 ```
 
@@ -1045,7 +1045,7 @@ query = torch.randn(512)
 nk.dot(query, query)  # buffer protocol, zero copy
 
 # Explicit pointer wrap
-query_view = nk.from_pointer(query.data_ptr(), tuple(query.shape), 'float32', owner=query)
+query_view = nk.from_pointer(query.data_ptr(), tuple(query.shape), 'f32', owner=query)
 
 # NumKong → PyTorch: 1D via buffer protocol, N-D via NumPy bridge
 flat = torch.frombuffer(memoryview(nk_tensor), dtype=torch.float32)
@@ -1062,12 +1062,12 @@ cudart = ctypes.CDLL("libcudart.so")
 unified_ptr = ctypes.c_void_p()
 cudart.cudaMallocManaged(ctypes.byref(unified_ptr), 4096, 1)
 cudart.cudaDeviceSynchronize()
-unified = nk.from_pointer(unified_ptr.value, (1024,), 'float32')
+unified = nk.from_pointer(unified_ptr.value, (1024,), 'f32')
 
 # Memory-mapped file
 with open("data.bin", "r+b") as f:
     mapping = mmap.mmap(f.fileno(), 0)
     mapped = nk.from_pointer(ctypes.addressof(
         ctypes.c_char.from_buffer(mapping)),
-        (1024,), 'float32', owner=mapping)
+        (1024,), 'f32', owner=mapping)
 ```

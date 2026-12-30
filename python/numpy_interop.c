@@ -4,9 +4,9 @@
  *  @date March 14, 2026
  *  @brief Register NumKong scalars as NumPy custom dtypes via runtime capsule API.
  *
- *  Registers custom NumPy dtypes for bfloat16, float16, float8_e4m3, float8_e5m2, float6_e2m3, and
- *  float6_e3m2 without including any NumPy headers. Instead, we define minimal ABI-compatible
- *  struct layouts and extract the C API function pointers at runtime from NumPy's capsule.
+ *  Registers custom NumPy dtypes for bf16, f16, e4m3, e5m2, e2m3, and e3m2 without including any
+ *  NumPy headers. Instead, we define minimal ABI-compatible struct layouts and extract the C API
+ *  function pointers at runtime from NumPy's capsule.
  *
  *  NumPy 2.x uses two different descriptor layouts:
  *  - PyArray_DescrProto, 1.x-compatible layout — input to RegisterDataType.
@@ -24,7 +24,7 @@
 
 #include "numkong.h"       // `nk_cast_best`
 #include "numpy_interop.h" // `nk_register_numpy_dtypes`, `nk_scalar_dtype`
-#include "types.h"         // `NkBFloat16Scalar_Type`
+#include "types.h"         // `NkBF16Scalar_Type`
 
 typedef Py_intptr_t npy_intp;
 typedef Py_hash_t npy_hash_t;
@@ -395,12 +395,12 @@ typedef struct {
 
 // clang-format off
 static nk_np_registration_t const nk_np_registrations[] = {
-    {&NkBFloat16Scalar_Type,  'V', 'k', 2, nk_np_getitem_bf16,  nk_np_setitem_bf16,  nk_np_copyswap_bf16,  nk_np_copyswapn_bf16,  nk_np_nonzero_bf16,  nk_np_cast_bf16_to_f32,  nk_np_cast_f32_to_bf16,  nk_np_cast_bf16_to_f64,  nk_np_cast_f64_to_bf16},
-    {&NkFloat16Scalar_Type,   'V', 'j', 2, nk_np_getitem_f16,   nk_np_setitem_f16,   nk_np_copyswap_f16,   nk_np_copyswapn_f16,   nk_np_nonzero_f16,   nk_np_cast_f16_to_f32,   nk_np_cast_f32_to_f16,   nk_np_cast_f16_to_f64,   nk_np_cast_f64_to_f16},
-    {&NkFloat8E4M3Scalar_Type,'V', 'w', 1, nk_np_getitem_e4m3,  nk_np_setitem_e4m3,  nk_np_copyswap_e4m3,  nk_np_copyswapn_e4m3,  nk_np_nonzero_e4m3,  nk_np_cast_e4m3_to_f32,  nk_np_cast_f32_to_e4m3,  nk_np_cast_e4m3_to_f64,  nk_np_cast_f64_to_e4m3},
-    {&NkFloat8E5M2Scalar_Type,'V', 'x', 1, nk_np_getitem_e5m2,  nk_np_setitem_e5m2,  nk_np_copyswap_e5m2,  nk_np_copyswapn_e5m2,  nk_np_nonzero_e5m2,  nk_np_cast_e5m2_to_f32,  nk_np_cast_f32_to_e5m2,  nk_np_cast_e5m2_to_f64,  nk_np_cast_f64_to_e5m2},
-    {&NkFloat6E2M3Scalar_Type,'V', 'y', 1, nk_np_getitem_e2m3,  nk_np_setitem_e2m3,  nk_np_copyswap_e2m3,  nk_np_copyswapn_e2m3,  nk_np_nonzero_e2m3,  nk_np_cast_e2m3_to_f32,  nk_np_cast_f32_to_e2m3,  nk_np_cast_e2m3_to_f64,  nk_np_cast_f64_to_e2m3},
-    {&NkFloat6E3M2Scalar_Type,'V', 'z', 1, nk_np_getitem_e3m2,  nk_np_setitem_e3m2,  nk_np_copyswap_e3m2,  nk_np_copyswapn_e3m2,  nk_np_nonzero_e3m2,  nk_np_cast_e3m2_to_f32,  nk_np_cast_f32_to_e3m2,  nk_np_cast_e3m2_to_f64,  nk_np_cast_f64_to_e3m2},
+    {&NkBF16Scalar_Type, 'V', 'k', 2, nk_np_getitem_bf16,  nk_np_setitem_bf16,  nk_np_copyswap_bf16,  nk_np_copyswapn_bf16,  nk_np_nonzero_bf16,  nk_np_cast_bf16_to_f32,  nk_np_cast_f32_to_bf16,  nk_np_cast_bf16_to_f64,  nk_np_cast_f64_to_bf16},
+    {&NkF16Scalar_Type,  'V', 'j', 2, nk_np_getitem_f16,   nk_np_setitem_f16,   nk_np_copyswap_f16,   nk_np_copyswapn_f16,   nk_np_nonzero_f16,   nk_np_cast_f16_to_f32,   nk_np_cast_f32_to_f16,   nk_np_cast_f16_to_f64,   nk_np_cast_f64_to_f16},
+    {&NkE4M3Scalar_Type, 'V', 'w', 1, nk_np_getitem_e4m3,  nk_np_setitem_e4m3,  nk_np_copyswap_e4m3,  nk_np_copyswapn_e4m3,  nk_np_nonzero_e4m3,  nk_np_cast_e4m3_to_f32,  nk_np_cast_f32_to_e4m3,  nk_np_cast_e4m3_to_f64,  nk_np_cast_f64_to_e4m3},
+    {&NkE5M2Scalar_Type, 'V', 'x', 1, nk_np_getitem_e5m2,  nk_np_setitem_e5m2,  nk_np_copyswap_e5m2,  nk_np_copyswapn_e5m2,  nk_np_nonzero_e5m2,  nk_np_cast_e5m2_to_f32,  nk_np_cast_f32_to_e5m2,  nk_np_cast_e5m2_to_f64,  nk_np_cast_f64_to_e5m2},
+    {&NkE2M3Scalar_Type, 'V', 'y', 1, nk_np_getitem_e2m3,  nk_np_setitem_e2m3,  nk_np_copyswap_e2m3,  nk_np_copyswapn_e2m3,  nk_np_nonzero_e2m3,  nk_np_cast_e2m3_to_f32,  nk_np_cast_f32_to_e2m3,  nk_np_cast_e2m3_to_f64,  nk_np_cast_f64_to_e2m3},
+    {&NkE3M2Scalar_Type, 'V', 'z', 1, nk_np_getitem_e3m2,  nk_np_setitem_e3m2,  nk_np_copyswap_e3m2,  nk_np_copyswapn_e3m2,  nk_np_nonzero_e3m2,  nk_np_cast_e3m2_to_f32,  nk_np_cast_f32_to_e3m2,  nk_np_cast_e3m2_to_f64,  nk_np_cast_f64_to_e3m2},
 };
 // clang-format on
 

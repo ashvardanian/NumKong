@@ -19,7 +19,7 @@ from numkong import (
     BlockScaledMatrix,
     BlockScaledMatrixSpan,
     BlockScaledMatrixView,
-    Capabilities,
+    Capability,
     CPUStream,
     CUDADeviceAllocator,
     CUDAPinnedAllocator,
@@ -51,7 +51,6 @@ from numkong import (
     atan,
     atan_inplace,
     attention_append,
-    attention_pack,
     attention_packed,
     attention_packed_gradients,
     attention_packed_gradients_workspace,
@@ -65,15 +64,11 @@ from numkong import (
     chamfers_packed,
     chamfers_packed_workspace,
     clearances_packed,
-    copy,
     cos,
     crossentropy,
-    decode_to,
     dot,
-    dot_result,
-    dots_pack,
+    dot_output,
     dots_pack_size,
-    dots_pack_transposed,
     dots_packed,
     dots_packed_gradients,
     dots_packed_gradients_workspace,
@@ -81,15 +76,15 @@ from numkong import (
     dots_packed_workspace,
     dots_symmetric,
     dots_symmetric_workspace,
-    encode_from,
     euclidean,
     euclideans_packed,
     euclideans_packed_workspace,
     euclideans_symmetric,
     euclideans_symmetric_workspace,
+    f32_to,
+    f32x32_to,
     fma,
     fma_inplace,
-    from_f32,
     gromovwassersteins_packed,
     gromovwassersteins_packed_workspace,
     hamming,
@@ -98,7 +93,6 @@ from numkong import (
     hammings_symmetric,
     hammings_symmetric_workspace,
     hausdorffs_packed,
-    haversines_pack,
     haversines_packed,
     jaccard,
     jaccards_packed,
@@ -108,12 +102,12 @@ from numkong import (
     jensenshannon,
     kullbackleibler,
     mahalanobis,
-    maxsim,
-    maxsim_pack,
     maxsim_pack_size,
+    maxsim_packed,
     maxsim_packed_shape,
+    memory_copy,
     minmax,
-    minmax_result,
+    minmax_output,
     moments,
     order,
     rmscast,
@@ -125,8 +119,6 @@ from numkong import (
     saturating_mul,
     scale,
     scale_inplace,
-    shapes_pack,
-    shapes_pack_normalized,
     shapes_packed_poses,
     shapes_packed_shape,
     shapes_unpack,
@@ -136,16 +128,15 @@ from numkong import (
     sqeuclidean,
     sqeuclideans3d,
     sqrt,
-    squares_result,
-    sum_result,
+    sum_output,
+    sumsq_output,
     superposition,
     swiglu,
     swiglu_gradients,
     terrain_heights_packed,
-    terrain_pack,
     to_f32,
+    to_f32x32,
     vdot,
-    vincentys_pack,
     vincentys_packed,
     warping,
     warping_workspace,
@@ -153,7 +144,7 @@ from numkong import (
     warpingprocrustes_packed_workspace,
     wassersteinprocrustes_packed,
     wassersteinprocrustes_packed_workspace,
-    widened,
+    widened_output,
 )
 from numkong.types import _ReadableMatrix
 
@@ -284,11 +275,11 @@ def test_scalar_kinds_follow_their_element_types() raises:
 def test_streams_follow_their_vendor() raises:
     """A CPU stream always opens and keeps the mask it was given, and a GPU's only where one answers."""
     var library = Library()
-    var serial = CPUStream(library, capabilities=Capabilities.SERIAL)
-    assert_true(serial.capabilities() == Capabilities.SERIAL)
+    var serial = CPUStream(library, capabilities=Capability.SERIAL)
+    assert_true(serial.capabilities() == Capability.SERIAL)
     serial.configure_thread()
     serial.synchronize()
-    var devices = library.device_count[Capabilities.CUDA]()
+    var devices = library.count_devices[Capability.CUDA]()
     var status = Status.SUCCESS
     try:
         _ = CUDAStream(library)
@@ -300,17 +291,17 @@ def test_streams_follow_their_vendor() raises:
 def test_allocators_follow_their_vendor() raises:
     """The host reads pinned and unified memory a CUDA stream wrote, and device memory through a copy."""
     var library = Library()
-    if not library.device_count[Capabilities.CUDA]():
+    if not library.count_devices[Capability.CUDA]():
         return _skipped(CUDA_MISSING)
     var cuda = CUDAStream(library)
     var source: List[Float32] = [1, 2, 3]
     var pinned = Vector[DType.float32](CUDAPinnedAllocator(cuda), 3)
     var unified = Vector[DType.float32](CUDAUnifiedAllocator(cuda), 3)
-    copy(pinned.span(), source, cuda)
-    copy(unified.span(), pinned.span(), cuda)
+    memory_copy(pinned.span(), source, cuda)
+    memory_copy(unified.span(), pinned.span(), cuda)
     cuda.synchronize()
     var adopted = CUDAStream.adopt(library, 0, 0)
-    copy(pinned.span(), unified.span(), adopted)
+    memory_copy(pinned.span(), unified.span(), adopted)
     adopted.synchronize()
     var from_pinned = pinned.span()
     var from_unified = unified.span()
@@ -322,7 +313,7 @@ def test_allocators_follow_their_vendor() raises:
 def test_copies_round_trip_through_device_memory() raises:
     """What a CUDA device receives comes back, though its memory is freed before the copies have run."""
     var library = Library()
-    if not library.device_count[Capabilities.CUDA]():
+    if not library.count_devices[Capability.CUDA]():
         return _skipped(CUDA_MISSING)
     var cuda = CUDAStream(library)
     comptime count = 1 << 22
@@ -332,8 +323,8 @@ def test_copies_round_trip_through_device_memory() raises:
     var target = List[Float32](length=count, fill=0)
     for _ in range(4):
         var device = Vector[DType.float32](CUDADeviceAllocator(cuda), count)
-        copy(device.device_span(), source, cuda)
-        copy(target, device.device_span(), cuda)
+        memory_copy(device.device_span(), source, cuda)
+        memory_copy(target, device.device_span(), cuda)
     cuda.synchronize()
     assert_equal(target, source)
 
@@ -873,7 +864,7 @@ def test_casts_round_trip_through_every_narrow_float() raises:
         cast[from_kind=kind](codes, back, cpu)
         assert_equal(back, values)
     var code = UInt8(0)
-    from_f32[kind=ScalarKind.E3M2](2.5, code, cpu)
+    f32_to[kind=ScalarKind.E3M2](2.5, code, cpu)
     assert_equal(to_f32[kind=ScalarKind.E3M2](code, cpu), 2.5)
 
 
@@ -891,10 +882,10 @@ def test_block_scaled_bytes_match_the_c_kernel() raises:
     var source = Array[Float32, 32](fill=0)
     for index in range(32):
         source[index] = values[index]
-    var block = encode_from[ScalarKind.MXFP8E4M3](source, cpu)
+    var block = f32x32_to[ScalarKind.MXFP8E4M3](source, cpu)
     assert_equal(block.scale, scales[0])
     var decoded = Array[Float32, 32](fill=9)
-    decode_to(block, decoded, cpu)
+    to_f32x32(block, decoded, cpu)
     for index in range(32):
         assert_equal(block.elements[index], codes[index])
         assert_equal(back.elements[DType.float32]()[index], values[index])
@@ -939,18 +930,17 @@ def _check_products[
     var rows = a._shape().rows
     var columns = b._shape().rows
     var depth = a._shape().columns
-    var packed = DotsPackedMatrix[kind](HeapAllocator())
-    dots_pack(b, packed, cpu)
+    var packed = DotsPackedMatrix[kind](b, HeapAllocator(), cpu)
     var shape = dots_packed_shape(packed, cpu)
     assert_equal(shape.columns, columns)
     assert_equal(shape.depth, depth)
-    var products = List[Scalar[dot_result(kind)]](length=rows * columns, fill=0)
+    var products = List[Scalar[dot_output(kind)]](length=rows * columns, fill=0)
     var workspace = _scratch(dots_packed_workspace[kind](rows, columns, depth, cpu).device.fastest_bytes)
     dots_packed(a, packed, MatrixSpan.of(products, columns), workspace.span(), cpu)
-    var angles = List[Scalar[widened(kind)]](length=rows * columns, fill=0)
+    var angles = List[Scalar[widened_output(kind)]](length=rows * columns, fill=0)
     workspace = _scratch(angulars_packed_workspace[kind](rows, columns, depth, cpu).device.fastest_bytes)
     angulars_packed(a, packed, MatrixSpan.of(angles, columns), workspace.span(), cpu)
-    var distances = List[Scalar[widened(kind)]](length=rows * columns, fill=0)
+    var distances = List[Scalar[widened_output(kind)]](length=rows * columns, fill=0)
     workspace = _scratch(euclideans_packed_workspace[kind](rows, columns, depth, cpu).device.fastest_bytes)
     euclideans_packed(a, packed, MatrixSpan.of(distances, columns), workspace.span(), cpu)
     for row in range(rows):
@@ -989,8 +979,8 @@ def test_packed_products_match_a_loop_across_kinds() raises:
 def _check_symmetric[Vectors: _ReadableMatrix, //](vectors: Vectors, values: List[Float32], cpu: CPUStream) raises:
     """Two calls split the rows and share scratch, the first leaving the second's rows alone."""
     comptime kind = Vectors.stored
-    comptime Product = Scalar[dot_result(kind)]
-    comptime Distance = Scalar[widened(kind)]
+    comptime Product = Scalar[dot_output(kind)]
+    comptime Distance = Scalar[widened_output(kind)]
     var count = vectors._shape().rows
     var depth = vectors._shape().columns
     var products = List[Product](length=count * count, fill=77)
@@ -1046,8 +1036,7 @@ def test_binary_matrices_match_a_loop() raises:
     var values = _whole_numbers(kind, 3 * 40, _stream_key(42, "bits"))
     var codes = _encoded[kind](values, 40, cpu)
     var rows = MatrixView.of[stored=kind](codes, 40)
-    var packed = DotsPackedMatrix[kind](HeapAllocator())
-    dots_pack(rows, packed, cpu)
+    var packed = DotsPackedMatrix[kind](rows, HeapAllocator(), cpu)
     var products = List[UInt32](length=9, fill=0)
     var differing = List[UInt32](length=9, fill=0)
     var upper = List[UInt32](length=9, fill=0)
@@ -1077,19 +1066,19 @@ def test_binary_matrices_match_a_loop() raises:
 
 
 def test_packs_join_from_ranges_and_columns() raises:
-    """A pack made in two ranges, or from the transposed matrix, holds the bytes of a whole one."""
+    """A pack made in two ranges, or from the transposed matrix, holds the bytes of a whole one, and a refill of the
+    same shape keeps its memory."""
     var cpu = CPUStream(Library())
     var rows: List[Float32] = [1, 2, 3, 4, 5, 6]
     var columns: List[Float32] = [1, 3, 5, 2, 4, 6]
     var view = MatrixView.of(rows, 2)
-    var whole = DotsPackedMatrix[ScalarKind.F32](HeapAllocator())
-    dots_pack(view, whole, cpu)
+    var whole = DotsPackedMatrix[ScalarKind.F32](view, HeapAllocator(), cpu)
     var joined = DotsPackedMatrix[ScalarKind.F32](HeapAllocator())
     joined.resize_uninitialized(dots_pack_size[ScalarKind.F32](3, 2, cpu))
-    dots_pack(view, joined, 0, 1, cpu)
-    dots_pack(view, joined, 1, 3, cpu)
+    joined.assign(view, 0, 1, cpu)
+    joined.assign(view, 1, 3, cpu)
     var turned = DotsPackedMatrix[ScalarKind.F32](HeapAllocator())
-    dots_pack_transposed(MatrixView.of(columns, 3), turned, cpu)
+    turned.assign_transposed(MatrixView.of(columns, 3), cpu)
     var ones: List[Float32] = [1, 1]
     var workspace = _scratch(dots_packed_workspace[ScalarKind.F32](1, 3, 2, cpu).device.fastest_bytes)
     var products = List[Float64](length=3, fill=0)
@@ -1099,10 +1088,15 @@ def test_packs_join_from_ranges_and_columns() raises:
     assert_equal(products, [3, 7, 11])
     dots_packed(MatrixView.of(ones, 2), turned, MatrixSpan.of(products, 3), workspace.span(), cpu)
     assert_equal(products, [3, 7, 11])
+    var address = Int(whole.bytes().unsafe_ptr())
+    whole.assign(MatrixView.of(columns, 2), cpu)
+    assert_equal(Int(whole.bytes().unsafe_ptr()), address)
+    dots_packed(MatrixView.of(ones, 2), whole, MatrixSpan.of(products, 3), workspace.span(), cpu)
+    assert_equal(products, [4, 7, 10])
     for begin in [0, 2]:
         var status = Status.SUCCESS
         try:
-            dots_pack(view, joined, begin, begin - 1, cpu)
+            joined.assign(view, begin, begin - 1, cpu)
         except error:
             status = error.status
         assert_true(status == Status.UNEXPECTED_DIMENSIONS)
@@ -1112,13 +1106,12 @@ def test_packs_refuse_streams_of_other_capabilities() raises:
     """A narrowed stream reads another layout, so it can use no pack in heap memory, and leaves none half made."""
     var library = Library()
     var cpu = CPUStream(library)
-    var serial = CPUStream(library, capabilities=Capabilities.SERIAL)
+    var serial = CPUStream(library, capabilities=Capability.SERIAL)
     if cpu.capabilities() == serial.capabilities():
         return _skipped("the CPU has nothing beyond the serial kernels")
     var rows: List[Float32] = [1, 2, 3, 4]
     var view = MatrixView.of(rows, 2)
-    var packed = DotsPackedMatrix[ScalarKind.F32](HeapAllocator())
-    dots_pack(view, packed, cpu)
+    var packed = DotsPackedMatrix[ScalarKind.F32](view, HeapAllocator(), cpu)
     var products = List[Float64](length=4, fill=0)
     var workspace = _scratch(dots_packed_workspace[ScalarKind.F32](2, 2, 2, serial).device.fastest_bytes)
     var status = Status.SUCCESS
@@ -1129,7 +1122,7 @@ def test_packs_refuse_streams_of_other_capabilities() raises:
     assert_true(status == Status.MISSING_KERNEL)
     status = Status.SUCCESS
     try:
-        dots_pack(view, packed, serial)
+        packed.assign(view, serial)
     except error:
         status = error.status
     assert_true(status == Status.MISSING_KERNEL)
@@ -1168,7 +1161,7 @@ def test_matrices_refuse_results_of_another_shape() raises:
     except error:
         status = error.status
     assert_true(status == Status.UNEXPECTED_DIMENSIONS)
-    dots_pack(view, packed, cpu)
+    packed.assign(view, cpu)
     status = Status.SUCCESS
     try:
         dots_packed(view, packed, MatrixSpan.of(results, 2), workspace.span(), cpu)
@@ -1182,13 +1175,11 @@ def test_maxsim_adds_up_the_nearest_documents() raises:
     var cpu = CPUStream(Library())
     var queries: List[Float32] = [1, 0, 0, 0, 1, 0]
     var orthogonal: List[Float32] = [0, 0, 1]
-    var query = MaxSimPackedMatrix[ScalarKind.F32](HeapAllocator())
-    var document = MaxSimPackedMatrix[ScalarKind.F32](HeapAllocator())
-    maxsim_pack(MatrixView.of(queries, 3), query, cpu)
-    maxsim_pack(MatrixView.of(orthogonal, 3), document, cpu)
+    var query = MaxSimPackedMatrix[ScalarKind.F32](MatrixView.of(queries, 3), HeapAllocator(), cpu)
+    var document = MaxSimPackedMatrix[ScalarKind.F32](MatrixView.of(orthogonal, 3), HeapAllocator(), cpu)
     assert_equal(maxsim_packed_shape(query, cpu).vectors, 2)
-    assert_almost_equal(Float64(maxsim(query, query, cpu)), 0, atol=1e-6)
-    assert_almost_equal(Float64(maxsim(query, document, cpu)), 2, atol=1e-6)
+    assert_almost_equal(Float64(maxsim_packed(query, query, cpu)), 0, atol=1e-6)
+    assert_almost_equal(Float64(maxsim_packed(query, document, cpu)), 2, atol=1e-6)
 
 
 # endregion Matrices
@@ -1205,8 +1196,7 @@ def test_shapes_rigid_copies_vanish() raises:
         points.extend([10 - points[index * 3 + 1], points[index * 3], points[index * 3 + 2] + 5])
     points.extend([0, 0, 0, 5, 1, 0, 0, 2, 1, 3, 0, 1, 1, 7, 2])
     var offsets: List[UInt32] = [0, 5, 10, 15]
-    var packed = ShapesPackedMatrix[ScalarKind.F32](HeapAllocator())
-    shapes_pack(points, offsets, packed, cpu)
+    var packed = ShapesPackedMatrix[ScalarKind.F32](points, offsets, HeapAllocator(), cpu)
     var shape = shapes_packed_shape(packed, cpu)
     assert_equal(shape.clouds, 3)
     assert_equal(shape.largest_points, 5)
@@ -1243,7 +1233,7 @@ def test_shapes_unpack_round_trips() raises:
     var points: List[Float32] = [0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0, 1]
     var offsets: List[UInt32] = [0, 4]
     var packed = ShapesPackedMatrix[ScalarKind.F32](HeapAllocator())
-    shapes_pack_normalized(points, offsets, packed, cpu)
+    packed.assign_normalized(points, offsets, cpu)
     assert_equal(shapes_packed_poses(packed, 0, cpu).points, 4)
     var restored = List[Float32](length=12, fill=77)
     shapes_unpack(packed, 0, restored, cpu)
@@ -1345,10 +1335,8 @@ def test_geospatial_haversines_match_unit_vectors() raises:
     var latitudes: List[Float64] = [0]
     var longitudes: List[Float64] = [0]
     var east: List[Float64] = [math.pi / 2]
-    var a = HaversinesPackedMatrix(HeapAllocator())
-    var b = HaversinesPackedMatrix(HeapAllocator())
-    haversines_pack(latitudes, longitudes, a, cpu)
-    haversines_pack(latitudes, east, b, cpu)
+    var a = HaversinesPackedMatrix(latitudes, longitudes, HeapAllocator(), cpu)
+    var b = HaversinesPackedMatrix(latitudes, east, HeapAllocator(), cpu)
     var meters = List[Float64](length=1, fill=0)
     haversines_packed(a, b, MatrixSpan.of(meters, 1), cpu)
     assert_almost_equal(meters[0], math.pi / 2 * 6371008.8, atol=1e-3)
@@ -1362,10 +1350,8 @@ def test_vincentys_matches_the_flinders_peak_to_buninyong_survey() raises:
     var flinders_longitude: List[Float64] = [144.42486788888888 * math.pi / 180]
     var buninyong_latitude: List[Float64] = [-37.65282113888889 * math.pi / 180]
     var buninyong_longitude: List[Float64] = [143.92649552777777 * math.pi / 180]
-    var flinders = VincentysPackedMatrix(HeapAllocator())
-    var buninyong = VincentysPackedMatrix(HeapAllocator())
-    vincentys_pack(flinders_latitude, flinders_longitude, flinders, cpu)
-    vincentys_pack(buninyong_latitude, buninyong_longitude, buninyong, cpu)
+    var flinders = VincentysPackedMatrix(flinders_latitude, flinders_longitude, HeapAllocator(), cpu)
+    var buninyong = VincentysPackedMatrix(buninyong_latitude, buninyong_longitude, HeapAllocator(), cpu)
     vincentys_packed(flinders, buninyong, MatrixSpan.of(meters, 1), cpu)
     assert_almost_equal(meters[0], 54972.271, atol=1e-2)
 
@@ -1375,8 +1361,7 @@ def test_terrain_blocks_the_low_sight() raises:
     var cpu = CPUStream(Library())
     var heights: List[Float32] = [0, 20, 0, 0, 20, 0, 0, 20, 0]
     var view = MatrixView.of(heights, 3)
-    var terrain = TerrainPackedMatrix(HeapAllocator())
-    terrain_pack(view, 30, 30, terrain, cpu)
+    var terrain = TerrainPackedMatrix(view, 30, 30, HeapAllocator(), cpu)
     var ground = List[Float32](length=1, fill=0)
     var point: List[Float32] = [0.5, 1]
     terrain_heights_packed(view, terrain, point, ground, cpu)
@@ -1403,11 +1388,12 @@ def test_bands_select_visible_keys() raises:
     var values: List[BFloat16] = [1, 1, 1, 1, 3, 3, 3, 3]
     var slots: List[UInt32] = [0, 3]
     var lengths: List[UInt32] = [2]
-    var packed = AttentionPackedMatrix[ScalarKind.BF16](HeapAllocator())
     var spare = List[BFloat16](length=4, fill=0)
     keys.extend(spare.copy())
     values.extend(spare.copy())
-    attention_pack(MatrixView.of(keys, 4), MatrixView.of(values, 4), 1, 4, slots, lengths, packed, cpu)
+    var packed = AttentionPackedMatrix[ScalarKind.BF16](
+        MatrixView.of(keys, 4), MatrixView.of(values, 4), 1, 4, slots, lengths, HeapAllocator(), cpu
+    )
     assert_equal(attention_packed_shape(packed, cpu).key_lengths[0], 2)
 
     var query = List[BFloat16](length=4, fill=0)
@@ -1513,7 +1499,7 @@ def test_rope_rotates_split_halves_as_the_reference_does() raises:
 def test_each_verbs_on_a_stream_match() raises:
     """Factors in unified memory give what the CPU gets from the same ones."""
     var library = Library()
-    if not library.device_count[Capabilities.CUDA]():
+    if not library.count_devices[Capability.CUDA]():
         return _skipped(CUDA_MISSING)
     var cpu = CPUStream(library)
     var cuda = CUDAStream(library)
@@ -1539,9 +1525,9 @@ def _check_reductions[
     dtype: DType, //, kind: ScalarKind
 ](values: List[Scalar[dtype]], cpu: CPUStream, cuda: CUDAStream) raises:
     var a = _unified(values, cuda)
-    var sum = _unified(List[Scalar[sum_result(kind)]](length=1, fill=77), cuda)
-    var sumsq = _unified(List[Scalar[squares_result(kind)]](length=1, fill=77), cuda)
-    var unset = List[Scalar[minmax_result(kind, dtype)]](length=1, fill=77)
+    var sum = _unified(List[Scalar[sum_output(kind)]](length=1, fill=77), cuda)
+    var sumsq = _unified(List[Scalar[sumsq_output(kind)]](length=1, fill=77), cuda)
+    var unset = List[Scalar[minmax_output(kind, dtype)]](length=1, fill=77)
     var least = _unified(unset, cuda)
     var greatest = _unified(unset, cuda)
     var least_index = Vector[DType.int](CUDAUnifiedAllocator(cuda), 1)
@@ -1562,7 +1548,7 @@ def _check_reductions[
 def test_reductions_on_a_stream_match() raises:
     """Sums and extrema a device writes into unified memory equal the CPU's."""
     var library = Library()
-    if not library.device_count[Capabilities.CUDA]():
+    if not library.count_devices[Capability.CUDA]():
         return _skipped(CUDA_MISSING)
     var cpu = CPUStream(library)
     var cuda = CUDAStream(library)
@@ -1578,7 +1564,7 @@ def test_reductions_on_a_stream_match() raises:
 def test_dots_verbs_on_a_stream_match() raises:
     """Products and distances of a pack in device memory, and of rows with each other, equal the CPU's."""
     var library = Library()
-    if not library.device_count[Capabilities.CUDA]():
+    if not library.count_devices[Capability.CUDA]():
         return _skipped(CUDA_MISSING)
     comptime kind = ScalarKind.F32
     var cpu = CPUStream(library)
@@ -1588,10 +1574,8 @@ def test_dots_verbs_on_a_stream_match() raises:
     var rows = _unified(values, cuda)
     var host = MatrixView.of(values, 64)
     var device = MatrixView.of(rows.span(), 64)
-    var host_packed = DotsPackedMatrix[kind](HeapAllocator())
-    var packed = DotsPackedMatrix[kind](CUDADeviceAllocator(cuda))
-    dots_pack(host, host_packed, cpu)
-    dots_pack(device, packed, cuda)
+    var host_packed = DotsPackedMatrix[kind](host, HeapAllocator(), cpu)
+    var packed = DotsPackedMatrix[kind](device, CUDADeviceAllocator(cuda), cuda)
     var shape = dots_packed_shape(packed, cuda)
     assert_equal(shape.columns, 33)
 
@@ -1637,7 +1621,7 @@ def test_dots_verbs_on_a_stream_match() raises:
 def test_shapes_verbs_on_a_stream_match() raises:
     """A pack whose poses land in pinned memory measures as the heap's does."""
     var library = Library()
-    if not library.device_count[Capabilities.CUDA]():
+    if not library.count_devices[Capability.CUDA]():
         return _skipped(CUDA_MISSING)
     comptime kind = ScalarKind.F32
     var cpu = CPUStream(library)
@@ -1646,10 +1630,10 @@ def test_shapes_verbs_on_a_stream_match() raises:
     var offsets: List[UInt32] = [0, 4, 8]
     var on_points = _unified(points, cuda)
     var on_offsets = _unified(offsets, cuda)
-    var host_packed = ShapesPackedMatrix[kind](HeapAllocator())
-    var packed = ShapesPackedMatrix[kind, _, _](CUDADeviceAllocator(cuda), CUDAPinnedAllocator(cuda))
-    shapes_pack(points, offsets, host_packed, cpu)
-    shapes_pack(on_points.span(), on_offsets.span(), packed, cuda)
+    var host_packed = ShapesPackedMatrix[kind](points, offsets, HeapAllocator(), cpu)
+    var packed = ShapesPackedMatrix[kind, _, _](
+        on_points.span(), on_offsets.span(), CUDADeviceAllocator(cuda), CUDAPinnedAllocator(cuda), cuda
+    )
     cuda.synchronize()
     assert_equal(shapes_packed_poses(packed, 1, cuda).points, 4)
 
@@ -1674,7 +1658,7 @@ def test_shapes_verbs_on_a_stream_match() raises:
 def test_attention_on_a_stream_matches() raises:
     """A cache in device memory answers as the one on the heap."""
     var library = Library()
-    if not library.device_count[Capabilities.CUDA]():
+    if not library.count_devices[Capability.CUDA]():
         return _skipped(CUDA_MISSING)
     comptime kind = ScalarKind.BF16
     var cpu = CPUStream(library)
@@ -1687,11 +1671,11 @@ def test_attention_on_a_stream_matches() raises:
     var on_offsets = _unified(offsets, cuda)
     var rows = MatrixView.of(tokens, 128)
     var on_rows = MatrixView.of(on_tokens.span(), 128)
-    var host_packed = AttentionPackedMatrix[kind](HeapAllocator())
-    var packed = AttentionPackedMatrix[kind](CUDADeviceAllocator(cuda))
     var lengths = List[UInt32]()
-    attention_pack(rows, rows, 2, 64, offsets, lengths, host_packed, cpu)
-    attention_pack(on_rows, on_rows, 2, 64, on_offsets.span(), lengths, packed, cuda)
+    var host_packed = AttentionPackedMatrix[kind](rows, rows, 2, 64, offsets, lengths, HeapAllocator(), cpu)
+    var packed = AttentionPackedMatrix[kind](
+        on_rows, on_rows, 2, 64, on_offsets.span(), lengths, CUDADeviceAllocator(cuda), cuda
+    )
     var skipped = List[Float32]()
     var expected = List[Float32](length=12 * 128, fill=0)
     var found = _unified(expected, cuda)
@@ -1736,7 +1720,7 @@ def test_attention_on_a_stream_matches() raises:
 def test_maxsim_on_a_stream_is_refused() raises:
     """No GPU has MaxSim kernels, and the CPU ones never stand in for them."""
     var library = Library()
-    if not library.device_count[Capabilities.CUDA]():
+    if not library.count_devices[Capability.CUDA]():
         return _skipped(CUDA_MISSING)
     var cuda = CUDAStream(library)
     var status = Status.SUCCESS

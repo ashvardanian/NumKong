@@ -23,24 +23,24 @@ void run_each_cuda_cases() {
     run_kernel_case("nk_each_swiglu_f16_cuda", test_swiglu<f16_t, cuda_backend_t>, cuda, nk_each_swiglu_f16_cuda);
     run_kernel_case("nk_each_swiglu_bf16_cuda", test_swiglu<bf16_t, cuda_backend_t>, cuda, nk_each_swiglu_bf16_cuda);
     run_kernel_case("nk_each_swiglu_e4m3_cuda", test_swiglu<e4m3_t, cuda_backend_t>, cuda, nk_each_swiglu_e4m3_cuda);
-    run_kernel_case("nk_each_sum_f32_cuda", test_sum<f32_t, cuda_backend_t>, cuda, nk_each_sum_f32_cuda);
-    run_kernel_case("nk_each_sum_f16_cuda", test_sum<f16_t, cuda_backend_t>, cuda, nk_each_sum_f16_cuda);
-    run_kernel_case("nk_each_sum_bf16_cuda", test_sum<bf16_t, cuda_backend_t>, cuda, nk_each_sum_bf16_cuda);
-    run_kernel_case("nk_each_sum_f64_cuda", test_sum<f64_t, cuda_backend_t>, cuda, nk_each_sum_f64_cuda);
-    run_kernel_case("nk_each_sum_e4m3_cuda", test_sum<e4m3_t, cuda_backend_t>, cuda, nk_each_sum_e4m3_cuda);
-    run_kernel_case("nk_each_sum_e5m2_cuda", test_sum<e5m2_t, cuda_backend_t>, cuda, nk_each_sum_e5m2_cuda);
-    run_kernel_case("nk_each_sum_e2m3_cuda", test_sum<e2m3_t, cuda_backend_t>, cuda, nk_each_sum_e2m3_cuda);
-    run_kernel_case("nk_each_sum_e3m2_cuda", test_sum<e3m2_t, cuda_backend_t>, cuda, nk_each_sum_e3m2_cuda);
-    run_kernel_case("nk_each_sum_i8_cuda", test_sum<i8_t, cuda_backend_t>, cuda, nk_each_sum_i8_cuda);
-    run_kernel_case("nk_each_sum_u8_cuda", test_sum<u8_t, cuda_backend_t>, cuda, nk_each_sum_u8_cuda);
-    run_kernel_case("nk_each_sum_i16_cuda", test_sum<i16_t, cuda_backend_t>, cuda, nk_each_sum_i16_cuda);
-    run_kernel_case("nk_each_sum_u16_cuda", test_sum<u16_t, cuda_backend_t>, cuda, nk_each_sum_u16_cuda);
-    run_kernel_case("nk_each_sum_i32_cuda", test_sum<i32_t, cuda_backend_t>, cuda, nk_each_sum_i32_cuda);
-    run_kernel_case("nk_each_sum_u32_cuda", test_sum<u32_t, cuda_backend_t>, cuda, nk_each_sum_u32_cuda);
-    run_kernel_case("nk_each_sum_i64_cuda", test_sum<i64_t, cuda_backend_t>, cuda, nk_each_sum_i64_cuda);
-    run_kernel_case("nk_each_sum_u64_cuda", test_sum<u64_t, cuda_backend_t>, cuda, nk_each_sum_u64_cuda);
-    run_kernel_case("nk_each_sum_f32c_cuda", test_sum<f32c_t, cuda_backend_t>, cuda, nk_each_sum_f32c_cuda);
-    run_kernel_case("nk_each_sum_f64c_cuda", test_sum<f64c_t, cuda_backend_t>, cuda, nk_each_sum_f64c_cuda);
+    run_kernel_case("nk_each_add_f32_cuda", test_add<f32_t, cuda_backend_t>, cuda, nk_each_add_f32_cuda);
+    run_kernel_case("nk_each_add_f16_cuda", test_add<f16_t, cuda_backend_t>, cuda, nk_each_add_f16_cuda);
+    run_kernel_case("nk_each_add_bf16_cuda", test_add<bf16_t, cuda_backend_t>, cuda, nk_each_add_bf16_cuda);
+    run_kernel_case("nk_each_add_f64_cuda", test_add<f64_t, cuda_backend_t>, cuda, nk_each_add_f64_cuda);
+    run_kernel_case("nk_each_add_e4m3_cuda", test_add<e4m3_t, cuda_backend_t>, cuda, nk_each_add_e4m3_cuda);
+    run_kernel_case("nk_each_add_e5m2_cuda", test_add<e5m2_t, cuda_backend_t>, cuda, nk_each_add_e5m2_cuda);
+    run_kernel_case("nk_each_add_e2m3_cuda", test_add<e2m3_t, cuda_backend_t>, cuda, nk_each_add_e2m3_cuda);
+    run_kernel_case("nk_each_add_e3m2_cuda", test_add<e3m2_t, cuda_backend_t>, cuda, nk_each_add_e3m2_cuda);
+    run_kernel_case("nk_each_add_i8_cuda", test_add<i8_t, cuda_backend_t>, cuda, nk_each_add_i8_cuda);
+    run_kernel_case("nk_each_add_u8_cuda", test_add<u8_t, cuda_backend_t>, cuda, nk_each_add_u8_cuda);
+    run_kernel_case("nk_each_add_i16_cuda", test_add<i16_t, cuda_backend_t>, cuda, nk_each_add_i16_cuda);
+    run_kernel_case("nk_each_add_u16_cuda", test_add<u16_t, cuda_backend_t>, cuda, nk_each_add_u16_cuda);
+    run_kernel_case("nk_each_add_i32_cuda", test_add<i32_t, cuda_backend_t>, cuda, nk_each_add_i32_cuda);
+    run_kernel_case("nk_each_add_u32_cuda", test_add<u32_t, cuda_backend_t>, cuda, nk_each_add_u32_cuda);
+    run_kernel_case("nk_each_add_i64_cuda", test_add<i64_t, cuda_backend_t>, cuda, nk_each_add_i64_cuda);
+    run_kernel_case("nk_each_add_u64_cuda", test_add<u64_t, cuda_backend_t>, cuda, nk_each_add_u64_cuda);
+    run_kernel_case("nk_each_add_f32c_cuda", test_add<f32c_t, cuda_backend_t>, cuda, nk_each_add_f32c_cuda);
+    run_kernel_case("nk_each_add_f64c_cuda", test_add<f64c_t, cuda_backend_t>, cuda, nk_each_add_f64c_cuda);
     run_kernel_case("nk_each_scale_f64_cuda", test_scale<f64_t, cuda_backend_t>, cuda, nk_each_scale_f64_cuda);
     run_kernel_case("nk_each_scale_f32_cuda", test_scale<f32_t, cuda_backend_t>, cuda, nk_each_scale_f32_cuda);
     run_kernel_case("nk_each_scale_f16_cuda", test_scale<f16_t, cuda_backend_t>, cuda, nk_each_scale_f16_cuda);
@@ -134,7 +134,7 @@ void run_each_cuda_cases() {
 #endif // NUMKONG_TARGET_CUDA
 #if NUMKONG_TARGET_AMPERE
     auto const ampere = nk_cap_ampere_k;
-    run_kernel_case("nk_each_sum_bf16_ampere", test_sum<bf16_t, cuda_backend_t>, ampere, nk_each_sum_bf16_ampere);
+    run_kernel_case("nk_each_add_bf16_ampere", test_add<bf16_t, cuda_backend_t>, ampere, nk_each_add_bf16_ampere);
     run_kernel_case("nk_each_scale_bf16_ampere", test_scale<bf16_t, cuda_backend_t>, ampere, nk_each_scale_bf16_ampere);
     run_kernel_case("nk_each_blend_bf16_ampere", test_blend<bf16_t, cuda_backend_t>, ampere, nk_each_blend_bf16_ampere);
     run_kernel_case("nk_each_fma_bf16_ampere", test_fma<bf16_t, cuda_backend_t>, ampere, nk_each_fma_bf16_ampere);
@@ -147,11 +147,11 @@ void run_each_cuda_cases() {
 #endif // NUMKONG_TARGET_AMPERE
 #if NUMKONG_TARGET_ADA
     auto const ada = nk_cap_ada_k;
-    run_kernel_case("nk_each_sum_e4m3_ada", test_sum<e4m3_t, cuda_backend_t>, ada, nk_each_sum_e4m3_ada);
+    run_kernel_case("nk_each_add_e4m3_ada", test_add<e4m3_t, cuda_backend_t>, ada, nk_each_add_e4m3_ada);
     run_kernel_case("nk_each_scale_e4m3_ada", test_scale<e4m3_t, cuda_backend_t>, ada, nk_each_scale_e4m3_ada);
     run_kernel_case("nk_each_blend_e4m3_ada", test_blend<e4m3_t, cuda_backend_t>, ada, nk_each_blend_e4m3_ada);
     run_kernel_case("nk_each_fma_e4m3_ada", test_fma<e4m3_t, cuda_backend_t>, ada, nk_each_fma_e4m3_ada);
-    run_kernel_case("nk_each_sum_e5m2_ada", test_sum<e5m2_t, cuda_backend_t>, ada, nk_each_sum_e5m2_ada);
+    run_kernel_case("nk_each_add_e5m2_ada", test_add<e5m2_t, cuda_backend_t>, ada, nk_each_add_e5m2_ada);
     run_kernel_case("nk_each_scale_e5m2_ada", test_scale<e5m2_t, cuda_backend_t>, ada, nk_each_scale_e5m2_ada);
     run_kernel_case("nk_each_blend_e5m2_ada", test_blend<e5m2_t, cuda_backend_t>, ada, nk_each_blend_e5m2_ada);
     run_kernel_case("nk_each_fma_e5m2_ada", test_fma<e5m2_t, cuda_backend_t>, ada, nk_each_fma_e5m2_ada);

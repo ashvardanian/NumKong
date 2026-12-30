@@ -10,7 +10,7 @@ from std.ffi import c_int
 from numkong.devices import Allocator, CPUStream, HeapAllocator, Stream, Vector, _require_packed
 from numkong.library import KernelName
 from numkong.types import (
-    Capabilities,
+    Capability,
     Error,
     Input,
     MatrixSpan,
@@ -19,7 +19,7 @@ from numkong.types import (
     Size,
     StreamHandle,
     Workspace,
-    widened,
+    widened_output,
     _check,
     _input,
     _optional_output,
@@ -31,10 +31,10 @@ from numkong.types import (
 
 # region Signatures
 
-comptime ShapesPackSizeKernel = def(Input, Size, Pointer[Workspace, MutAnyOrigin], Capabilities) thin abi("C") -> c_int
+comptime ShapesPackSizeKernel = def(Input, Size, Pointer[Workspace, MutAnyOrigin], Capability) thin abi("C") -> c_int
 """The offsets of the clouds, their count, and the sizes of both blocks as the host and the device part."""
 
-comptime ShapesPackKernel = def(Input, Input, Size, Output, Output, Size, Size, Capabilities, StreamHandle) thin abi(
+comptime ShapesPackKernel = def(Input, Input, Size, Output, Output, Size, Size, Capability, StreamHandle) thin abi(
     "C"
 ) -> c_int
 """The points, the offsets of the clouds, their count, both blocks, and the range of clouds to pack."""
@@ -49,21 +49,21 @@ comptime ShapesPackedPosesKernel = def(
 ) thin abi("C") -> c_int
 """A host block, the points, centroids, frames, scales, spreads and largest radii, and the range of clouds."""
 
-comptime ShapesUnpackKernel = def(Input, Input, Size, Output, Capabilities, StreamHandle) thin abi("C") -> c_int
+comptime ShapesUnpackKernel = def(Input, Input, Size, Output, Capability, StreamHandle) thin abi("C") -> c_int
 """Both blocks, the cloud, and where its points land."""
 
 comptime ShapesPackedWorkspaceKernel = def(
-    Size, Size, Pointer[Workspace, MutAnyOrigin], Capabilities, StreamHandle
+    Size, Size, Pointer[Workspace, MutAnyOrigin], Capability, StreamHandle
 ) thin abi("C") -> c_int
 """The most points in a row cloud and in a column cloud, and the scratch they take."""
 
 comptime RmsdsPackedKernel = def(
-    Input, Input, Input, Input, Output, Size, Size, Size, Capabilities, StreamHandle
+    Input, Input, Input, Input, Output, Size, Size, Size, Capability, StreamHandle
 ) thin abi("C") -> c_int
 """Both blocks of the rows and of the columns, the results and their stride, and the range of rows."""
 
 comptime HausdorffsPackedKernel = def(
-    Input, Input, Input, Input, Output, Size, Size, Size, Optional[Output], Input, Capabilities, StreamHandle
+    Input, Input, Input, Input, Output, Size, Size, Size, Optional[Output], Input, Capability, StreamHandle
 ) thin abi("C") -> c_int
 """Both packs, the results and their stride, the range of rows, the rotations, and the limit."""
 
@@ -80,7 +80,7 @@ comptime ChamfersPackedKernel = def(
     Input,
     Output,
     Size,
-    Capabilities,
+    Capability,
     StreamHandle,
 ) thin abi("C") -> c_int
 """Both packs, the results and their stride, the range of rows, the rotations, the limit, and the scratch."""
@@ -97,7 +97,7 @@ comptime TransportsPackedKernel = def(
     Optional[Output],
     Output,
     Size,
-    Capabilities,
+    Capability,
     StreamHandle,
 ) thin abi("C") -> c_int
 """Both packs, the results and their stride, the range of rows, the rotations, and the scratch."""
@@ -227,7 +227,7 @@ struct ShapesPackedMatrix[kind: ScalarKind, A: Allocator, HostA: Allocator = Hea
     var _host: Vector[DType.uint8, Self.HostA]
 
     def __init__(out self, var allocator: Self.A, var host_allocator: Self.HostA):
-        """A pack `shapes_pack` fills.
+        """A pack `assign` fills.
 
         Args:
             allocator: Where the device block lives.
@@ -239,15 +239,75 @@ struct ShapesPackedMatrix[kind: ScalarKind, A: Allocator, HostA: Allocator = Hea
         self._host = Vector[DType.uint8](host_allocator^)
 
     def __init__(out self: ShapesPackedMatrix[Self.kind, HeapAllocator, HeapAllocator], allocator: HeapAllocator):
-        """A pack `shapes_pack` fills, for the CPU.
+        """A pack `assign` fills, for the CPU.
 
         Args:
             allocator: Where both blocks live.
         """
         self = {allocator, allocator}
 
+    def __init__[
+        dtype: DType, points_origin: ImmOrigin, offsets_origin: ImmOrigin, //
+    ](
+        out self,
+        points: Span[Scalar[dtype], points_origin],
+        offsets: Span[UInt32, offsets_origin],
+        var allocator: Self.A,
+        var host_allocator: Self.HostA,
+        stream: Stream[Self.A.vendor],
+    ) raises Error:
+        """A pack of every cloud, centered and turned onto its principal axes. Calls `nk_shapes_pack_*_best`.
+
+        Parameters:
+            dtype: The type of the coordinates, inferred.
+            points_origin: Where the points live, inferred.
+            offsets_origin: Where the offsets live, inferred.
+
+        Args:
+            points: Every cloud back to back, three interleaved coordinates a point, not needed once the stream is
+                done.
+            offsets: The first point of every cloud from zero, and the count of points, in host memory.
+            allocator: Where the device block lives.
+            host_allocator: Where the host block lives: the heap on the CPU, pinned memory on a GPU.
+            stream: Where the pack will be used.
+
+        Raises:
+            `UNEXPECTED_DIMENSIONS` when the offsets decrease or end elsewhere than the points.
+        """
+        self = Self(allocator^, host_allocator^)
+        self.assign(points, offsets, stream)
+
+    def __init__[
+        dtype: DType, points_origin: ImmOrigin, offsets_origin: ImmOrigin, //
+    ](
+        out self: ShapesPackedMatrix[Self.kind, HeapAllocator, HeapAllocator],
+        points: Span[Scalar[dtype], points_origin],
+        offsets: Span[UInt32, offsets_origin],
+        allocator: HeapAllocator,
+        stream: CPUStream,
+    ) raises Error:
+        """A pack of every cloud, centered and turned onto its principal axes, for the CPU. Calls
+        `nk_shapes_pack_*_best`.
+
+        Parameters:
+            dtype: The type of the coordinates, inferred.
+            points_origin: Where the points live, inferred.
+            offsets_origin: Where the offsets live, inferred.
+
+        Args:
+            points: Every cloud back to back, three interleaved coordinates a point.
+            offsets: The first point of every cloud from zero, and the count of points.
+            allocator: Where both blocks live.
+            stream: Where the pack will be used.
+
+        Raises:
+            `UNEXPECTED_DIMENSIONS` when the offsets decrease or end elsewhere than the points.
+        """
+        self = {allocator, allocator}
+        self.assign(points, offsets, stream)
+
     def resize_uninitialized(mut self, workspace: Workspace) raises Error:
-        """Makes room for `shapes_pack` over ranges of clouds.
+        """Makes room for `assign` over ranges of clouds.
 
         Args:
             workspace: Both sizes, as `shapes_pack_size` reports them.
@@ -258,6 +318,174 @@ struct ShapesPackedMatrix[kind: ScalarKind, A: Allocator, HostA: Allocator = Hea
         except error:
             self._device.resize_uninitialized(0)
             raise error
+
+    def assign[
+        dtype: DType, points_origin: ImmOrigin, offsets_origin: ImmOrigin, //
+    ](
+        mut self,
+        points: Span[Scalar[dtype], points_origin],
+        offsets: Span[UInt32, offsets_origin],
+        stream: Stream[Self.A.vendor],
+    ) raises Error:
+        """Centers every cloud and turns it onto its principal axes, resizing the pack to fit. Calls
+        `nk_shapes_pack_*_best`.
+
+        Parameters:
+            dtype: The type of the coordinates, inferred.
+            points_origin: Where the points live, inferred.
+            offsets_origin: Where the offsets live, inferred.
+
+        Args:
+            points: Every cloud back to back, three interleaved coordinates a point, not needed once the stream is
+                done.
+            offsets: The first point of every cloud from zero, and the count of points, in host memory.
+            stream: Where the pack will be used.
+
+        Raises:
+            `UNEXPECTED_DIMENSIONS` when the offsets decrease or end elsewhere than the points.
+            `MISSING_KERNEL` when the pack was made for other capabilities than the stream's.
+        """
+        self.resize_uninitialized(shapes_pack_size[Self.kind](offsets, stream))
+        try:
+            self.assign(points, offsets, 0, len(offsets) - 1, stream)
+        except error:
+            self.resize_uninitialized(Workspace())
+            raise error
+
+    def assign[
+        dtype: DType, points_origin: ImmOrigin, offsets_origin: ImmOrigin, //
+    ](
+        self,
+        points: Span[Scalar[dtype], points_origin],
+        offsets: Span[UInt32, offsets_origin],
+        clouds_begin: Int,
+        clouds_end: Int,
+        stream: Stream[Self.A.vendor],
+    ) raises Error:
+        """Packs some clouds like the other `assign`, as each thread does over a range of its own. Calls
+        `nk_shapes_pack_*_best`.
+
+        Parameters:
+            dtype: The type of the coordinates, inferred.
+            points_origin: Where the points live, inferred.
+            offsets_origin: Where the offsets live, inferred.
+
+        Args:
+            points: Every cloud of the pack, which is already of `shapes_pack_size` bytes.
+            offsets: The first point of every cloud from zero, and the count of points, in host memory.
+            clouds_begin: The first cloud to pack.
+            clouds_end: The cloud after the last.
+            stream: Where the pack will be used.
+
+        Raises:
+            `UNEXPECTED_DIMENSIONS` when the offsets end elsewhere than the points.
+            `MISSING_KERNEL` for a pack made for other capabilities.
+        """
+        comptime points_kind = ScalarKind.of[dtype]()
+        comptime assert points_kind == Self.kind, "the points and the pack hold different kinds"
+        _require_packed(self._host, stream, "nk_shapes_pack")
+        _require_packed(self._device, stream, "nk_shapes_pack")
+        _require(len(offsets) > 0 and len(points) == Int(offsets[len(offsets) - 1]) * 3, "nk_shapes_pack")
+        _check(
+            stream.library()
+            .symbols()
+            .shapes_pack.kernel[Self.kind]()(
+                _input(points),
+                _input(offsets),
+                len(offsets) - 1,
+                _block_output(self._host),
+                _block_output(self._device),
+                clouds_begin,
+                clouds_end,
+                stream.capabilities(),
+                stream.handle(),
+            ),
+            "nk_shapes_pack",
+        )
+
+    def assign_normalized[
+        dtype: DType, points_origin: ImmOrigin, offsets_origin: ImmOrigin, //
+    ](
+        mut self,
+        points: Span[Scalar[dtype], points_origin],
+        offsets: Span[UInt32, offsets_origin],
+        stream: Stream[Self.A.vendor],
+    ) raises Error:
+        """Centers every cloud and turns it onto its principal axes, divided by its root mean square radius, resizing
+        the pack to fit. Calls `nk_shapes_pack_normalized_*_best`.
+
+        Parameters:
+            dtype: The type of the coordinates, inferred.
+            points_origin: Where the points live, inferred.
+            offsets_origin: Where the offsets live, inferred.
+
+        Args:
+            points: Every cloud back to back, three interleaved coordinates a point, not needed once the stream is
+                done.
+            offsets: The first point of every cloud from zero, and the count of points, in host memory.
+            stream: Where the pack will be used.
+
+        Raises:
+            `UNEXPECTED_DIMENSIONS` when the offsets decrease or end elsewhere than the points.
+            `MISSING_KERNEL` when the pack was made for other capabilities than the stream's.
+        """
+        self.resize_uninitialized(shapes_pack_size[Self.kind](offsets, stream))
+        try:
+            self.assign_normalized(points, offsets, 0, len(offsets) - 1, stream)
+        except error:
+            self.resize_uninitialized(Workspace())
+            raise error
+
+    def assign_normalized[
+        dtype: DType, points_origin: ImmOrigin, offsets_origin: ImmOrigin, //
+    ](
+        self,
+        points: Span[Scalar[dtype], points_origin],
+        offsets: Span[UInt32, offsets_origin],
+        clouds_begin: Int,
+        clouds_end: Int,
+        stream: Stream[Self.A.vendor],
+    ) raises Error:
+        """Packs some clouds like the other `assign_normalized`, as each thread does over a range of its own. Calls
+        `nk_shapes_pack_normalized_*_best`.
+
+        Parameters:
+            dtype: The type of the coordinates, inferred.
+            points_origin: Where the points live, inferred.
+            offsets_origin: Where the offsets live, inferred.
+
+        Args:
+            points: Every cloud of the pack, which is already of `shapes_pack_size` bytes.
+            offsets: The first point of every cloud from zero, and the count of points, in host memory.
+            clouds_begin: The first cloud to pack.
+            clouds_end: The cloud after the last.
+            stream: Where the pack will be used.
+
+        Raises:
+            `UNEXPECTED_DIMENSIONS` when the offsets end elsewhere than the points.
+            `MISSING_KERNEL` for a pack made for other capabilities.
+        """
+        comptime points_kind = ScalarKind.of[dtype]()
+        comptime assert points_kind == Self.kind, "the points and the pack hold different kinds"
+        _require_packed(self._host, stream, "nk_shapes_pack_normalized")
+        _require_packed(self._device, stream, "nk_shapes_pack_normalized")
+        _require(len(offsets) > 0 and len(points) == Int(offsets[len(offsets) - 1]) * 3, "nk_shapes_pack_normalized")
+        _check(
+            stream.library()
+            .symbols()
+            .shapes_pack_normalized.kernel[Self.kind]()(
+                _input(points),
+                _input(offsets),
+                len(offsets) - 1,
+                _block_output(self._host),
+                _block_output(self._device),
+                clouds_begin,
+                clouds_end,
+                stream.capabilities(),
+                stream.handle(),
+            ),
+            "nk_shapes_pack_normalized",
+        )
 
 
 @fieldwise_init
@@ -340,7 +568,7 @@ def shapes_packed_shape(packed: ShapesPackedMatrix[_, _, _], stream: Stream[_]) 
         The shape.
 
     Raises:
-        `UNEXPECTED_DIMENSIONS` before the first `shapes_pack`.
+        `UNEXPECTED_DIMENSIONS` before the first `assign`.
     """
     _require(len(packed._host) > 0, "nk_shapes_packed_shape")
     var clouds = Int(0)
@@ -355,7 +583,7 @@ def shapes_packed_shape(packed: ShapesPackedMatrix[_, _, _], stream: Stream[_]) 
 def shapes_packed_poses[
     kind: ScalarKind, //
 ](packed: ShapesPackedMatrix[kind, _, _], index: Int, stream: Stream[_]) raises Error -> ShapesPackedPose[
-    widened(kind)
+    widened_output(kind)
 ]:
     """Reads one cloud's points and constants from the host block. Calls `nk_shapes_packed_poses_*_best`.
 
@@ -371,10 +599,10 @@ def shapes_packed_poses[
         The pose.
 
     Raises:
-        `UNEXPECTED_DIMENSIONS` past the last cloud, or before the first `shapes_pack`.
+        `UNEXPECTED_DIMENSIONS` past the last cloud, or before the first `assign`.
     """
     _require(0 <= index < shapes_packed_shape(packed, stream).clouds, "nk_shapes_packed_poses")
-    var pose = ShapesPackedPose[widened(kind)]()
+    var pose = ShapesPackedPose[widened_output(kind)]()
     _check(
         stream.library()
         .symbols()
@@ -445,215 +673,6 @@ def shapes_unpack[
         )
 
 
-def shapes_pack[
-    dtype: DType,
-    kind: ScalarKind,
-    A: Allocator,
-    HostA: Allocator,
-    points_origin: ImmOrigin,
-    offsets_origin: ImmOrigin,
-    //,
-](
-    points: Span[Scalar[dtype], points_origin],
-    offsets: Span[UInt32, offsets_origin],
-    mut packed: ShapesPackedMatrix[kind, A, HostA],
-    stream: Stream[A.vendor],
-) raises Error:
-    """Centers every cloud and turns it onto its principal axes. Calls `nk_shapes_pack_*_best`.
-
-    Parameters:
-        dtype: The type of the coordinates, inferred.
-        kind: The kind of the pack, inferred.
-        A: Where the device block lives, inferred.
-        HostA: Where the host block lives, inferred.
-        points_origin: Where the points live, inferred.
-        offsets_origin: Where the offsets live, inferred.
-
-    Args:
-        points: Every cloud back to back, three interleaved coordinates a point, not needed once the stream is done.
-        offsets: The first point of every cloud from zero, and the count of points, in host memory.
-        packed: The pack, resized to fit.
-        stream: Where the pack will be used.
-
-    Raises:
-        `UNEXPECTED_DIMENSIONS` when the offsets decrease or end elsewhere than the points.
-        `MISSING_KERNEL` when the pack was made for other capabilities than the stream's.
-    """
-    packed.resize_uninitialized(shapes_pack_size[kind](offsets, stream))
-    try:
-        shapes_pack(points, offsets, packed, 0, len(offsets) - 1, stream)
-    except error:
-        packed.resize_uninitialized(Workspace())
-        raise error
-
-
-def shapes_pack[
-    dtype: DType,
-    kind: ScalarKind,
-    A: Allocator,
-    HostA: Allocator,
-    points_origin: ImmOrigin,
-    offsets_origin: ImmOrigin,
-    //,
-](
-    points: Span[Scalar[dtype], points_origin],
-    offsets: Span[UInt32, offsets_origin],
-    packed: ShapesPackedMatrix[kind, A, HostA],
-    clouds_begin: Int,
-    clouds_end: Int,
-    stream: Stream[A.vendor],
-) raises Error:
-    """Packs some clouds like the other `shapes_pack`, as each thread does over a range of its own. Calls
-    `nk_shapes_pack_*_best`.
-
-    Parameters:
-        dtype: The type of the coordinates, inferred.
-        kind: The kind of the pack, inferred.
-        A: Where the device block lives, inferred.
-        HostA: Where the host block lives, inferred.
-        points_origin: Where the points live, inferred.
-        offsets_origin: Where the offsets live, inferred.
-
-    Args:
-        points: Every cloud of the pack.
-        offsets: The first point of every cloud from zero, and the count of points, in host memory.
-        packed: The pack, already of `shapes_pack_size` bytes.
-        clouds_begin: The first cloud to pack.
-        clouds_end: The cloud after the last.
-        stream: Where the pack will be used.
-
-    Raises:
-        `UNEXPECTED_DIMENSIONS` when the offsets end elsewhere than the points.
-        `MISSING_KERNEL` for a pack made for other capabilities.
-    """
-    comptime points_kind = ScalarKind.of[dtype]()
-    comptime assert points_kind == kind, "the points and the pack hold different kinds"
-    _require_packed(packed._host, stream, "nk_shapes_pack")
-    _require_packed(packed._device, stream, "nk_shapes_pack")
-    _require(len(offsets) > 0 and len(points) == Int(offsets[len(offsets) - 1]) * 3, "nk_shapes_pack")
-    _check(
-        stream.library()
-        .symbols()
-        .shapes_pack.kernel[kind]()(
-            _input(points),
-            _input(offsets),
-            len(offsets) - 1,
-            _block_output(packed._host),
-            _block_output(packed._device),
-            clouds_begin,
-            clouds_end,
-            stream.capabilities(),
-            stream.handle(),
-        ),
-        "nk_shapes_pack",
-    )
-
-
-def shapes_pack_normalized[
-    dtype: DType,
-    kind: ScalarKind,
-    A: Allocator,
-    HostA: Allocator,
-    points_origin: ImmOrigin,
-    offsets_origin: ImmOrigin,
-    //,
-](
-    points: Span[Scalar[dtype], points_origin],
-    offsets: Span[UInt32, offsets_origin],
-    mut packed: ShapesPackedMatrix[kind, A, HostA],
-    stream: Stream[A.vendor],
-) raises Error:
-    """Centers every cloud and turns it onto its principal axes, divided by its root mean square radius. Calls
-    `nk_shapes_pack_normalized_*_best`.
-
-    Parameters:
-        dtype: The type of the coordinates, inferred.
-        kind: The kind of the pack, inferred.
-        A: Where the device block lives, inferred.
-        HostA: Where the host block lives, inferred.
-        points_origin: Where the points live, inferred.
-        offsets_origin: Where the offsets live, inferred.
-
-    Args:
-        points: Every cloud back to back, three interleaved coordinates a point, not needed once the stream is done.
-        offsets: The first point of every cloud from zero, and the count of points, in host memory.
-        packed: The pack, resized to fit.
-        stream: Where the pack will be used.
-
-    Raises:
-        `UNEXPECTED_DIMENSIONS` when the offsets decrease or end elsewhere than the points.
-        `MISSING_KERNEL` when the pack was made for other capabilities than the stream's.
-    """
-    packed.resize_uninitialized(shapes_pack_size[kind](offsets, stream))
-    try:
-        shapes_pack_normalized(points, offsets, packed, 0, len(offsets) - 1, stream)
-    except error:
-        packed.resize_uninitialized(Workspace())
-        raise error
-
-
-def shapes_pack_normalized[
-    dtype: DType,
-    kind: ScalarKind,
-    A: Allocator,
-    HostA: Allocator,
-    points_origin: ImmOrigin,
-    offsets_origin: ImmOrigin,
-    //,
-](
-    points: Span[Scalar[dtype], points_origin],
-    offsets: Span[UInt32, offsets_origin],
-    packed: ShapesPackedMatrix[kind, A, HostA],
-    clouds_begin: Int,
-    clouds_end: Int,
-    stream: Stream[A.vendor],
-) raises Error:
-    """Packs some clouds like the other `shapes_pack_normalized`, as each thread does over a range of its own. Calls
-    `nk_shapes_pack_normalized_*_best`.
-
-    Parameters:
-        dtype: The type of the coordinates, inferred.
-        kind: The kind of the pack, inferred.
-        A: Where the device block lives, inferred.
-        HostA: Where the host block lives, inferred.
-        points_origin: Where the points live, inferred.
-        offsets_origin: Where the offsets live, inferred.
-
-    Args:
-        points: Every cloud of the pack.
-        offsets: The first point of every cloud from zero, and the count of points, in host memory.
-        packed: The pack, already of `shapes_pack_size` bytes.
-        clouds_begin: The first cloud to pack.
-        clouds_end: The cloud after the last.
-        stream: Where the pack will be used.
-
-    Raises:
-        `UNEXPECTED_DIMENSIONS` when the offsets end elsewhere than the points.
-        `MISSING_KERNEL` for a pack made for other capabilities.
-    """
-    comptime points_kind = ScalarKind.of[dtype]()
-    comptime assert points_kind == kind, "the points and the pack hold different kinds"
-    _require_packed(packed._host, stream, "nk_shapes_pack_normalized")
-    _require_packed(packed._device, stream, "nk_shapes_pack_normalized")
-    _require(len(offsets) > 0 and len(points) == Int(offsets[len(offsets) - 1]) * 3, "nk_shapes_pack_normalized")
-    _check(
-        stream.library()
-        .symbols()
-        .shapes_pack_normalized.kernel[kind]()(
-            _input(points),
-            _input(offsets),
-            len(offsets) - 1,
-            _block_output(packed._host),
-            _block_output(packed._device),
-            clouds_begin,
-            clouds_end,
-            stream.capabilities(),
-            stream.handle(),
-        ),
-        "nk_shapes_pack_normalized",
-    )
-
-
 @inline(.always)
 def _block_output(block: Vector[DType.uint8, _]) -> Output:
     """Threads pack disjoint ranges of one pack, so it is written through a shared reference."""
@@ -713,7 +732,7 @@ def rmsds_packed[
         `MISSING_KERNEL` for a pack made for other capabilities.
     """
     comptime assert A.vendor == B.vendor, "both packs belong to one vendor"
-    comptime distance_kind = ScalarKind.of[widened(kind)]()
+    comptime distance_kind = ScalarKind.of[widened_output(kind)]()
     comptime assert result_kind == distance_kind, "the results are of another kind"
     _require_packed(a._device, stream, "nk_rmsds_packed")
     _require_packed(b._device, stream, "nk_rmsds_packed")
@@ -785,9 +804,9 @@ def hausdorffs_packed[
         `MISSING_KERNEL` for a pack made for other capabilities.
     """
     comptime assert A.vendor == B.vendor, "both packs belong to one vendor"
-    comptime distance_kind = ScalarKind.of[widened(kind)]()
+    comptime distance_kind = ScalarKind.of[widened_output(kind)]()
     comptime assert result_kind == distance_kind, "the results are of another kind"
-    comptime assert limit_dtype == widened(kind), "the limit is of another type than the results"
+    comptime assert limit_dtype == widened_output(kind), "the limit is of another type than the results"
     _require_packed(a._device, stream, "nk_hausdorffs_packed")
     _require_packed(b._device, stream, "nk_hausdorffs_packed")
     var rows = shapes_packed_shape(a, stream).clouds
@@ -897,9 +916,9 @@ def chamfers_packed[
         `MISSING_KERNEL` for a pack made for other capabilities.
     """
     comptime assert A.vendor == B.vendor, "both packs belong to one vendor"
-    comptime distance_kind = ScalarKind.of[widened(kind)]()
+    comptime distance_kind = ScalarKind.of[widened_output(kind)]()
     comptime assert result_kind == distance_kind, "the results are of another kind"
-    comptime assert limit_dtype == widened(kind), "the limit is of another type than the results"
+    comptime assert limit_dtype == widened_output(kind), "the limit is of another type than the results"
     _require_packed(a._device, stream, "nk_chamfers_packed")
     _require_packed(b._device, stream, "nk_chamfers_packed")
     var rows = shapes_packed_shape(a, stream).clouds
@@ -1007,7 +1026,7 @@ def wassersteinprocrustes_packed[
         `MISSING_KERNEL` for a pack made for other capabilities.
     """
     comptime assert A.vendor == B.vendor, "both packs belong to one vendor"
-    comptime distance_kind = ScalarKind.of[widened(kind)]()
+    comptime distance_kind = ScalarKind.of[widened_output(kind)]()
     comptime assert result_kind == distance_kind, "the results are of another kind"
     _require_packed(a._device, stream, "nk_wassersteinprocrustes_packed")
     _require_packed(b._device, stream, "nk_wassersteinprocrustes_packed")
@@ -1115,7 +1134,7 @@ def gromovwassersteins_packed[
         `MISSING_KERNEL` for a pack made for other capabilities.
     """
     comptime assert A.vendor == B.vendor, "both packs belong to one vendor"
-    comptime distance_kind = ScalarKind.of[widened(kind)]()
+    comptime distance_kind = ScalarKind.of[widened_output(kind)]()
     comptime assert result_kind == distance_kind, "the results are of another kind"
     _require_packed(a._device, stream, "nk_gromovwassersteins_packed")
     _require_packed(b._device, stream, "nk_gromovwassersteins_packed")
@@ -1223,7 +1242,7 @@ def warpingprocrustes_packed[
         `MISSING_KERNEL` for a pack made for other capabilities.
     """
     comptime assert A.vendor == B.vendor, "both packs belong to one vendor"
-    comptime distance_kind = ScalarKind.of[widened(kind)]()
+    comptime distance_kind = ScalarKind.of[widened_output(kind)]()
     comptime assert result_kind == distance_kind, "the results are of another kind"
     _require_packed(a._device, stream, "nk_warpingprocrustes_packed")
     _require_packed(b._device, stream, "nk_warpingprocrustes_packed")

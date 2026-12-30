@@ -50,7 +50,7 @@ template <typename scalar_type_>
 error_stats_t test_kullbackleibler(typename scalar_type_::probability_kernel_t kernel) {
     using scalar_t = scalar_type_;
     using raw_t = typename scalar_t::raw_t;
-    using result_t = typename scalar_t::probability_result_t;
+    using result_t = typename scalar_t::probability_output_t;
     using reference_t = bounded_reference_for<scalar_t, result_t>;
 
     error_stats_t stats(nk_probability_error_bound(scalar_t::dtype(), test_run.settings.dense_dimensions));
@@ -78,7 +78,7 @@ template <typename scalar_type_>
 error_stats_t test_jensenshannon(typename scalar_type_::probability_kernel_t kernel) {
     using scalar_t = scalar_type_;
     using raw_t = typename scalar_t::raw_t;
-    using result_t = typename scalar_t::probability_result_t;
+    using result_t = typename scalar_t::probability_output_t;
     using reference_t = bounded_reference_for<scalar_t, result_t>;
 
     error_stats_t stats(nk_probability_error_bound(scalar_t::dtype(), test_run.settings.dense_dimensions));

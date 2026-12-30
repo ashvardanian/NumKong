@@ -42,7 +42,7 @@
 #include "numkong/cast/serial.h"      // `nk_load_b32_serial_`
 #include "numkong/cast/v128.h"        // `nk_load_b128_v128_`, `nk_e5m2x4_to_f32x4_v128_`
 #include "numkong/cast/v128relaxed.h" // `nk_f16x4_to_f32x4_v128relaxed_`
-#include "numkong/dot/v128relaxed.h"  // `nk_dot_nvfp4x128_update_v128relaxed`
+#include "numkong/dot/v128relaxed.h"  // `nk_dot_update_nvfp4x128_v128relaxed`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -500,11 +500,11 @@ NUMKONG_INLINE void nk_squared_distance_i8_v128relaxed_(nk_i8_t const *a, nk_i8_
 NUMKONG_INLINE void nk_dot_nvfp4_with_norms_v128relaxed_(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b,
                                                          nk_size_t n, nk_b128_vec_t *dots_vec, nk_f32_t *a_norm,
                                                          nk_b128_vec_t *b_norms_vec) {
-    nk_dot_nvfp4x128_state_v128relaxed_t dot_state, a_state, b_state;
-    nk_dot_nvfp4x128_operand_v128relaxed_t a_operand, b_operand;
+    nk_dot_state_nvfp4x128_v128relaxed_t dot_state, a_state, b_state;
+    nk_dot_operand_nvfp4x128_v128relaxed_t a_operand, b_operand;
     nk_b128_vec_t sums_vec;
-    nk_dot_nvfp4x128_init_v128relaxed(&dot_state), nk_dot_nvfp4x128_init_v128relaxed(&a_state),
-        nk_dot_nvfp4x128_init_v128relaxed(&b_state);
+    nk_dot_init_nvfp4x128_v128relaxed(&dot_state), nk_dot_init_nvfp4x128_v128relaxed(&a_state),
+        nk_dot_init_nvfp4x128_v128relaxed(&b_state);
     for (nk_size_t dimensions = 0; dimensions < n; dimensions += 128) {
         nk_size_t const active_dimensions = n - dimensions < 128 ? n - dimensions : 128;
         if (active_dimensions == 128) {
@@ -515,11 +515,11 @@ NUMKONG_INLINE void nk_dot_nvfp4_with_norms_v128relaxed_(nk_nvfp4_cref_t const *
             nk_partial_load_nvfp4x128_v128relaxed_(nk_nvfp4_cref_at_(a, dimensions), &a_operand, active_dimensions);
             nk_partial_load_nvfp4x128_v128relaxed_(nk_nvfp4_cref_at_(b, dimensions), &b_operand, active_dimensions);
         }
-        nk_dot_nvfp4x128_update_v128relaxed(&dot_state, a_operand, b_operand, dimensions, active_dimensions);
-        nk_dot_nvfp4x128_update_v128relaxed(&a_state, a_operand, a_operand, dimensions, active_dimensions);
-        nk_dot_nvfp4x128_update_v128relaxed(&b_state, b_operand, b_operand, dimensions, active_dimensions);
+        nk_dot_update_nvfp4x128_v128relaxed(&dot_state, a_operand, b_operand, dimensions, active_dimensions);
+        nk_dot_update_nvfp4x128_v128relaxed(&a_state, a_operand, a_operand, dimensions, active_dimensions);
+        nk_dot_update_nvfp4x128_v128relaxed(&b_state, b_operand, b_operand, dimensions, active_dimensions);
     }
-    nk_dot_nvfp4x128_finalize_v128relaxed(&dot_state, &a_state, &b_state, &dot_state, n, &sums_vec);
+    nk_dot_finalize_nvfp4x128_v128relaxed(&dot_state, &a_state, &b_state, &dot_state, n, &sums_vec);
     nk_f32_t const dot = nk_f32_tensor_scaled_serial_(sums_vec.f32s[0], a->tensor_scale, b->tensor_scale);
     nk_f32_t const b_norm = nk_f32_tensor_scaled_serial_(sums_vec.f32s[2], b->tensor_scale, b->tensor_scale);
     *a_norm = nk_f32_tensor_scaled_serial_(sums_vec.f32s[1], a->tensor_scale, a->tensor_scale);
@@ -535,7 +535,7 @@ NUMKONG_INLINE int nk_nvfp4_squared_differences_v128relaxed_(nk_nvfp4_cref_t con
     nk_nvfp4_difference_t const mode = nk_nvfp4_difference_factors_(a->tensor_scale, b->tensor_scale, &a_factor,
                                                                     &b_factor);
     if (mode == nk_nvfp4_difference_three_dot_k) return 0;
-    nk_dot_nvfp4x128_operand_v128relaxed_t a_operand, b_operand;
+    nk_dot_operand_nvfp4x128_v128relaxed_t a_operand, b_operand;
     v128_t squares_f32x4 = wasm_f32x4_splat(0);
     for (nk_size_t dimensions = 0; dimensions < n; dimensions += 128) {
         nk_size_t const active_dimensions = n - dimensions < 128 ? n - dimensions : 128;
@@ -547,7 +547,7 @@ NUMKONG_INLINE int nk_nvfp4_squared_differences_v128relaxed_(nk_nvfp4_cref_t con
             nk_partial_load_nvfp4x128_v128relaxed_(nk_nvfp4_cref_at_(a, dimensions), &a_operand, active_dimensions);
             nk_partial_load_nvfp4x128_v128relaxed_(nk_nvfp4_cref_at_(b, dimensions), &b_operand, active_dimensions);
         }
-        nk_dot_nvfp4x128_differences_update_v128relaxed(&squares_f32x4, a_operand, b_operand, a_factor, b_factor);
+        nk_dot_update_differences_nvfp4x128_v128relaxed(&squares_f32x4, a_operand, b_operand, a_factor, b_factor);
     }
     // Elements held at 2⁻⁷ of their values square to 2⁻¹⁴ of theirs
     nk_f32_t const sum = (wasm_f32x4_extract_lane(squares_f32x4, 0) + wasm_f32x4_extract_lane(squares_f32x4, 1) +
@@ -560,12 +560,12 @@ NUMKONG_INLINE int nk_nvfp4_squared_differences_v128relaxed_(nk_nvfp4_cref_t con
 
 /** The angular distance from a dot and two squared norms, summed relative to powers of two; a
  *  decoder's scaling of the values cancels. */
-NUMKONG_INLINE nk_f32_t nk_angular_from_wide_f32_v128relaxed_(nk_dot_ue8m0_state_v128relaxed_t const *dot_state,
-                                                              nk_dot_ue8m0_state_v128relaxed_t const *a_state,
-                                                              nk_dot_ue8m0_state_v128relaxed_t const *b_state,
+NUMKONG_INLINE nk_f32_t nk_angular_from_wide_f32_v128relaxed_(nk_dot_state_ue8m0_v128relaxed_t const *dot_state,
+                                                              nk_dot_state_ue8m0_v128relaxed_t const *a_state,
+                                                              nk_dot_state_ue8m0_v128relaxed_t const *b_state,
                                                               nk_size_t n) {
     nk_b128_vec_t sums_vec, exponents_vec, dots_vec;
-    nk_dot_ue8m0_finalize_v128relaxed(dot_state, a_state, b_state, dot_state, n, &sums_vec, &exponents_vec);
+    nk_dot_finalize_ue8m0_v128relaxed(dot_state, a_state, b_state, dot_state, n, &sums_vec, &exponents_vec);
     // Norm exponents are twice a code less 127, so they halve exactly
     nk_i32_t const row = exponents_vec.i32s[1] / 2, column = exponents_vec.i32s[2] / 2;
     nk_i32_t const lanes[4] = {0, 0, 0, 0};
@@ -579,11 +579,11 @@ NUMKONG_INLINE nk_f32_t nk_angular_from_wide_f32_v128relaxed_(nk_dot_ue8m0_state
 
 /** The Euclidean distance from squared differences summed relative to powers of two, @p lift
  *  undoing the power of two a decoder's scaling adds to the squares. */
-NUMKONG_INLINE nk_f32_t nk_euclidean_from_wide_f32_v128relaxed_(nk_dot_ue8m0_state_v128relaxed_t const *state,
+NUMKONG_INLINE nk_f32_t nk_euclidean_from_wide_f32_v128relaxed_(nk_dot_state_ue8m0_v128relaxed_t const *state,
                                                                 nk_size_t n, nk_i32_t lift) {
     nk_b128_vec_t sums_vec, exponents_vec;
     nk_i32_t const lanes[4] = {0, 0, 0, 0};
-    nk_dot_ue8m0_finalize_v128relaxed(state, state, state, state, n, &sums_vec, &exponents_vec);
+    nk_dot_finalize_ue8m0_v128relaxed(state, state, state, state, n, &sums_vec, &exponents_vec);
     // The exponent and the lift are even, so the root halves them exactly
     sums_vec.v128 = wasm_f32x4_sqrt(sums_vec.v128);
     nk_dot_f32x4_from_relative_v128relaxed_(&sums_vec, 1, (exponents_vec.i32s[0] + lift) / 2, lanes, 0, sums_vec.f32s);
@@ -591,20 +591,20 @@ NUMKONG_INLINE nk_f32_t nk_euclidean_from_wide_f32_v128relaxed_(nk_dot_ue8m0_sta
 }
 
 /** The squared Euclidean distance from the same state, without the root. */
-NUMKONG_INLINE nk_f32_t nk_sqeuclidean_from_wide_f32_v128relaxed_(nk_dot_ue8m0_state_v128relaxed_t const *state,
+NUMKONG_INLINE nk_f32_t nk_sqeuclidean_from_wide_f32_v128relaxed_(nk_dot_state_ue8m0_v128relaxed_t const *state,
                                                                   nk_size_t n, nk_i32_t lift) {
     nk_b128_vec_t sums_vec, exponents_vec;
     nk_i32_t const lanes[4] = {0, 0, 0, 0};
-    nk_dot_ue8m0_finalize_v128relaxed(state, state, state, state, n, &sums_vec, &exponents_vec);
+    nk_dot_finalize_ue8m0_v128relaxed(state, state, state, state, n, &sums_vec, &exponents_vec);
     nk_dot_f32x4_from_relative_v128relaxed_(&sums_vec, 1, exponents_vec.i32s[0] + lift, lanes, 0, sums_vec.f32s);
     return sums_vec.f32s[0];
 }
 
 /** Accumulates the squared differences of two rows in @p state. */
 NUMKONG_INLINE void nk_mxfp4_squared_differences_v128relaxed_(nk_mxfp4_cref_t const *a, nk_mxfp4_cref_t const *b,
-                                                              nk_size_t n, nk_dot_ue8m0_state_v128relaxed_t *state) {
-    nk_dot_ue8m0_f32x128_operand_v128relaxed_t a_operand, b_operand;
-    nk_dot_ue8m0_init_v128relaxed(state);
+                                                              nk_size_t n, nk_dot_state_ue8m0_v128relaxed_t *state) {
+    nk_dot_operand_ue8m0_f32x128_v128relaxed_t a_operand, b_operand;
+    nk_dot_init_ue8m0_v128relaxed(state);
     for (nk_size_t dimensions = 0; dimensions < n; dimensions += 128) {
         nk_size_t const active_dimensions = n - dimensions < 128 ? n - dimensions : 128;
         if (active_dimensions == 128) {
@@ -615,16 +615,16 @@ NUMKONG_INLINE void nk_mxfp4_squared_differences_v128relaxed_(nk_mxfp4_cref_t co
             nk_partial_load_mxfp4x128_v128relaxed_(nk_mxfp4_cref_at_(a, dimensions), &a_operand, active_dimensions);
             nk_partial_load_mxfp4x128_v128relaxed_(nk_mxfp4_cref_at_(b, dimensions), &b_operand, active_dimensions);
         }
-        nk_dot_ue8m0_f32x128_differences_update_v128relaxed(state, a_operand, b_operand, dimensions, active_dimensions);
+        nk_dot_update_differences_ue8m0_f32x128_v128relaxed(state, a_operand, b_operand, dimensions, active_dimensions);
     }
 }
 
 /** @copydoc nk_mxfp4_squared_differences_v128relaxed_ */
 NUMKONG_INLINE void nk_mxfp6e2m3_squared_differences_v128relaxed_(nk_mxfp6e2m3_cref_t const *a,
                                                                   nk_mxfp6e2m3_cref_t const *b, nk_size_t n,
-                                                                  nk_dot_ue8m0_state_v128relaxed_t *state) {
-    nk_dot_ue8m0_f32x128_operand_v128relaxed_t a_operand, b_operand;
-    nk_dot_ue8m0_init_v128relaxed(state);
+                                                                  nk_dot_state_ue8m0_v128relaxed_t *state) {
+    nk_dot_operand_ue8m0_f32x128_v128relaxed_t a_operand, b_operand;
+    nk_dot_init_ue8m0_v128relaxed(state);
     for (nk_size_t dimensions = 0; dimensions < n; dimensions += 128) {
         nk_size_t const active_dimensions = n - dimensions < 128 ? n - dimensions : 128;
         if (active_dimensions == 128) {
@@ -637,16 +637,16 @@ NUMKONG_INLINE void nk_mxfp6e2m3_squared_differences_v128relaxed_(nk_mxfp6e2m3_c
             nk_partial_load_mxfp6e2m3x128_v128relaxed_(nk_mxfp6e2m3_cref_at_(b, dimensions), &b_operand,
                                                        active_dimensions);
         }
-        nk_dot_ue8m0_f32x128_differences_update_v128relaxed(state, a_operand, b_operand, dimensions, active_dimensions);
+        nk_dot_update_differences_ue8m0_f32x128_v128relaxed(state, a_operand, b_operand, dimensions, active_dimensions);
     }
 }
 
 /** @copydoc nk_mxfp4_squared_differences_v128relaxed_ */
 NUMKONG_INLINE void nk_mxfp6e3m2_squared_differences_v128relaxed_(nk_mxfp6e3m2_cref_t const *a,
                                                                   nk_mxfp6e3m2_cref_t const *b, nk_size_t n,
-                                                                  nk_dot_ue8m0_state_v128relaxed_t *state) {
-    nk_dot_ue8m0_f32x128_operand_v128relaxed_t a_operand, b_operand;
-    nk_dot_ue8m0_init_v128relaxed(state);
+                                                                  nk_dot_state_ue8m0_v128relaxed_t *state) {
+    nk_dot_operand_ue8m0_f32x128_v128relaxed_t a_operand, b_operand;
+    nk_dot_init_ue8m0_v128relaxed(state);
     for (nk_size_t dimensions = 0; dimensions < n; dimensions += 128) {
         nk_size_t const active_dimensions = n - dimensions < 128 ? n - dimensions : 128;
         if (active_dimensions == 128) {
@@ -659,16 +659,16 @@ NUMKONG_INLINE void nk_mxfp6e3m2_squared_differences_v128relaxed_(nk_mxfp6e3m2_c
             nk_partial_load_mxfp6e3m2x128_v128relaxed_(nk_mxfp6e3m2_cref_at_(b, dimensions), &b_operand,
                                                        active_dimensions);
         }
-        nk_dot_ue8m0_f32x128_differences_update_v128relaxed(state, a_operand, b_operand, dimensions, active_dimensions);
+        nk_dot_update_differences_ue8m0_f32x128_v128relaxed(state, a_operand, b_operand, dimensions, active_dimensions);
     }
 }
 
 /** @copydoc nk_mxfp4_squared_differences_v128relaxed_ */
 NUMKONG_INLINE void nk_mxfp8e4m3_squared_differences_v128relaxed_(nk_mxfp8e4m3_cref_t const *a,
                                                                   nk_mxfp8e4m3_cref_t const *b, nk_size_t n,
-                                                                  nk_dot_ue8m0_state_v128relaxed_t *state) {
-    nk_dot_ue8m0_f32x128_operand_v128relaxed_t a_operand, b_operand;
-    nk_dot_ue8m0_init_v128relaxed(state);
+                                                                  nk_dot_state_ue8m0_v128relaxed_t *state) {
+    nk_dot_operand_ue8m0_f32x128_v128relaxed_t a_operand, b_operand;
+    nk_dot_init_ue8m0_v128relaxed(state);
     for (nk_size_t dimensions = 0; dimensions < n; dimensions += 128) {
         nk_size_t const active_dimensions = n - dimensions < 128 ? n - dimensions : 128;
         if (active_dimensions == 128) {
@@ -681,16 +681,16 @@ NUMKONG_INLINE void nk_mxfp8e4m3_squared_differences_v128relaxed_(nk_mxfp8e4m3_c
             nk_partial_load_mxfp8e4m3x128_v128relaxed_(nk_mxfp8e4m3_cref_at_(b, dimensions), &b_operand,
                                                        active_dimensions);
         }
-        nk_dot_ue8m0_f32x128_differences_update_v128relaxed(state, a_operand, b_operand, dimensions, active_dimensions);
+        nk_dot_update_differences_ue8m0_f32x128_v128relaxed(state, a_operand, b_operand, dimensions, active_dimensions);
     }
 }
 
 /** @copydoc nk_mxfp4_squared_differences_v128relaxed_ */
 NUMKONG_INLINE void nk_mxfp8e5m2_squared_differences_v128relaxed_(nk_mxfp8e5m2_cref_t const *a,
                                                                   nk_mxfp8e5m2_cref_t const *b, nk_size_t n,
-                                                                  nk_dot_ue8m0_state_v128relaxed_t *state) {
-    nk_dot_ue8m0_f32x128_operand_v128relaxed_t a_operand, b_operand;
-    nk_dot_ue8m0_init_v128relaxed(state);
+                                                                  nk_dot_state_ue8m0_v128relaxed_t *state) {
+    nk_dot_operand_ue8m0_f32x128_v128relaxed_t a_operand, b_operand;
+    nk_dot_init_ue8m0_v128relaxed(state);
     for (nk_size_t dimensions = 0; dimensions < n; dimensions += 128) {
         nk_size_t const active_dimensions = n - dimensions < 128 ? n - dimensions : 128;
         if (active_dimensions == 128) {
@@ -703,7 +703,7 @@ NUMKONG_INLINE void nk_mxfp8e5m2_squared_differences_v128relaxed_(nk_mxfp8e5m2_c
             nk_partial_load_mxfp8e5m2x128_v128relaxed_(nk_mxfp8e5m2_cref_at_(b, dimensions), &b_operand,
                                                        active_dimensions);
         }
-        nk_dot_ue8m0_f32x128_differences_update_v128relaxed(state, a_operand, b_operand, dimensions, active_dimensions);
+        nk_dot_update_differences_ue8m0_f32x128_v128relaxed(state, a_operand, b_operand, dimensions, active_dimensions);
     }
 }
 
@@ -1335,10 +1335,10 @@ NUMKONG_API nk_status_t nk_angular_mxfp4_v128relaxed(nk_mxfp4_cref_t const *a, n
     if (!NUMKONG_DTYPE_MXFP4) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp4_k);
-    nk_dot_ue8m0_state_v128relaxed_t dot_state, a_state, b_state;
-    nk_dot_ue8m0_f32x128_operand_v128relaxed_t a_operand, b_operand;
-    nk_dot_ue8m0_init_v128relaxed(&dot_state), nk_dot_ue8m0_init_v128relaxed(&a_state),
-        nk_dot_ue8m0_init_v128relaxed(&b_state);
+    nk_dot_state_ue8m0_v128relaxed_t dot_state, a_state, b_state;
+    nk_dot_operand_ue8m0_f32x128_v128relaxed_t a_operand, b_operand;
+    nk_dot_init_ue8m0_v128relaxed(&dot_state), nk_dot_init_ue8m0_v128relaxed(&a_state),
+        nk_dot_init_ue8m0_v128relaxed(&b_state);
     for (nk_size_t dimensions = 0; dimensions < n; dimensions += 128) {
         nk_size_t const active_dimensions = n - dimensions < 128 ? n - dimensions : 128;
         if (active_dimensions == 128) {
@@ -1349,9 +1349,9 @@ NUMKONG_API nk_status_t nk_angular_mxfp4_v128relaxed(nk_mxfp4_cref_t const *a, n
             nk_partial_load_mxfp4x128_v128relaxed_(nk_mxfp4_cref_at_(a, dimensions), &a_operand, active_dimensions);
             nk_partial_load_mxfp4x128_v128relaxed_(nk_mxfp4_cref_at_(b, dimensions), &b_operand, active_dimensions);
         }
-        nk_dot_ue8m0_f32x128_update_v128relaxed(&dot_state, a_operand, b_operand, dimensions, active_dimensions);
-        nk_dot_ue8m0_f32x128_update_v128relaxed(&a_state, a_operand, a_operand, dimensions, active_dimensions);
-        nk_dot_ue8m0_f32x128_update_v128relaxed(&b_state, b_operand, b_operand, dimensions, active_dimensions);
+        nk_dot_update_ue8m0_f32x128_v128relaxed(&dot_state, a_operand, b_operand, dimensions, active_dimensions);
+        nk_dot_update_ue8m0_f32x128_v128relaxed(&a_state, a_operand, a_operand, dimensions, active_dimensions);
+        nk_dot_update_ue8m0_f32x128_v128relaxed(&b_state, b_operand, b_operand, dimensions, active_dimensions);
     }
     *result = nk_angular_from_wide_f32_v128relaxed_(&dot_state, &a_state, &b_state, n);
     return nk_success_k;
@@ -1362,7 +1362,7 @@ NUMKONG_API nk_status_t nk_euclidean_mxfp4_v128relaxed(nk_mxfp4_cref_t const *a,
     if (!NUMKONG_DTYPE_MXFP4) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp4_k);
-    nk_dot_ue8m0_state_v128relaxed_t state;
+    nk_dot_state_ue8m0_v128relaxed_t state;
     nk_mxfp4_squared_differences_v128relaxed_(a, b, n, &state);
     // Doubled E2M1 values square to four times their own
     *result = nk_euclidean_from_wide_f32_v128relaxed_(&state, n, /*lift=*/-2);
@@ -1374,7 +1374,7 @@ NUMKONG_API nk_status_t nk_sqeuclidean_mxfp4_v128relaxed(nk_mxfp4_cref_t const *
     if (!NUMKONG_DTYPE_MXFP4) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp4_k);
-    nk_dot_ue8m0_state_v128relaxed_t state;
+    nk_dot_state_ue8m0_v128relaxed_t state;
     nk_mxfp4_squared_differences_v128relaxed_(a, b, n, &state);
     // Doubled E2M1 values square to four times their own
     *result = nk_sqeuclidean_from_wide_f32_v128relaxed_(&state, n, /*lift=*/-2);
@@ -1386,10 +1386,10 @@ NUMKONG_API nk_status_t nk_angular_mxfp6e2m3_v128relaxed(nk_mxfp6e2m3_cref_t con
     if (!NUMKONG_DTYPE_MXFP6E2M3) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp6e2m3_k);
-    nk_dot_ue8m0_state_v128relaxed_t dot_state, a_state, b_state;
-    nk_dot_ue8m0_f32x128_operand_v128relaxed_t a_operand, b_operand;
-    nk_dot_ue8m0_init_v128relaxed(&dot_state), nk_dot_ue8m0_init_v128relaxed(&a_state),
-        nk_dot_ue8m0_init_v128relaxed(&b_state);
+    nk_dot_state_ue8m0_v128relaxed_t dot_state, a_state, b_state;
+    nk_dot_operand_ue8m0_f32x128_v128relaxed_t a_operand, b_operand;
+    nk_dot_init_ue8m0_v128relaxed(&dot_state), nk_dot_init_ue8m0_v128relaxed(&a_state),
+        nk_dot_init_ue8m0_v128relaxed(&b_state);
     for (nk_size_t dimensions = 0; dimensions < n; dimensions += 128) {
         nk_size_t const active_dimensions = n - dimensions < 128 ? n - dimensions : 128;
         if (active_dimensions == 128) {
@@ -1402,9 +1402,9 @@ NUMKONG_API nk_status_t nk_angular_mxfp6e2m3_v128relaxed(nk_mxfp6e2m3_cref_t con
             nk_partial_load_mxfp6e2m3x128_v128relaxed_(nk_mxfp6e2m3_cref_at_(b, dimensions), &b_operand,
                                                        active_dimensions);
         }
-        nk_dot_ue8m0_f32x128_update_v128relaxed(&dot_state, a_operand, b_operand, dimensions, active_dimensions);
-        nk_dot_ue8m0_f32x128_update_v128relaxed(&a_state, a_operand, a_operand, dimensions, active_dimensions);
-        nk_dot_ue8m0_f32x128_update_v128relaxed(&b_state, b_operand, b_operand, dimensions, active_dimensions);
+        nk_dot_update_ue8m0_f32x128_v128relaxed(&dot_state, a_operand, b_operand, dimensions, active_dimensions);
+        nk_dot_update_ue8m0_f32x128_v128relaxed(&a_state, a_operand, a_operand, dimensions, active_dimensions);
+        nk_dot_update_ue8m0_f32x128_v128relaxed(&b_state, b_operand, b_operand, dimensions, active_dimensions);
     }
     *result = nk_angular_from_wide_f32_v128relaxed_(&dot_state, &a_state, &b_state, n);
     return nk_success_k;
@@ -1415,7 +1415,7 @@ NUMKONG_API nk_status_t nk_euclidean_mxfp6e2m3_v128relaxed(nk_mxfp6e2m3_cref_t c
     if (!NUMKONG_DTYPE_MXFP6E2M3) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp6e2m3_k);
-    nk_dot_ue8m0_state_v128relaxed_t state;
+    nk_dot_state_ue8m0_v128relaxed_t state;
     nk_mxfp6e2m3_squared_differences_v128relaxed_(a, b, n, &state);
     *result = nk_euclidean_from_wide_f32_v128relaxed_(&state, n, /*lift=*/0);
     return nk_success_k;
@@ -1426,7 +1426,7 @@ NUMKONG_API nk_status_t nk_sqeuclidean_mxfp6e2m3_v128relaxed(nk_mxfp6e2m3_cref_t
     if (!NUMKONG_DTYPE_MXFP6E2M3) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp6e2m3_k);
-    nk_dot_ue8m0_state_v128relaxed_t state;
+    nk_dot_state_ue8m0_v128relaxed_t state;
     nk_mxfp6e2m3_squared_differences_v128relaxed_(a, b, n, &state);
     *result = nk_sqeuclidean_from_wide_f32_v128relaxed_(&state, n, /*lift=*/0);
     return nk_success_k;
@@ -1437,10 +1437,10 @@ NUMKONG_API nk_status_t nk_angular_mxfp6e3m2_v128relaxed(nk_mxfp6e3m2_cref_t con
     if (!NUMKONG_DTYPE_MXFP6E3M2) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp6e3m2_k);
-    nk_dot_ue8m0_state_v128relaxed_t dot_state, a_state, b_state;
-    nk_dot_ue8m0_f32x128_operand_v128relaxed_t a_operand, b_operand;
-    nk_dot_ue8m0_init_v128relaxed(&dot_state), nk_dot_ue8m0_init_v128relaxed(&a_state),
-        nk_dot_ue8m0_init_v128relaxed(&b_state);
+    nk_dot_state_ue8m0_v128relaxed_t dot_state, a_state, b_state;
+    nk_dot_operand_ue8m0_f32x128_v128relaxed_t a_operand, b_operand;
+    nk_dot_init_ue8m0_v128relaxed(&dot_state), nk_dot_init_ue8m0_v128relaxed(&a_state),
+        nk_dot_init_ue8m0_v128relaxed(&b_state);
     for (nk_size_t dimensions = 0; dimensions < n; dimensions += 128) {
         nk_size_t const active_dimensions = n - dimensions < 128 ? n - dimensions : 128;
         if (active_dimensions == 128) {
@@ -1453,9 +1453,9 @@ NUMKONG_API nk_status_t nk_angular_mxfp6e3m2_v128relaxed(nk_mxfp6e3m2_cref_t con
             nk_partial_load_mxfp6e3m2x128_v128relaxed_(nk_mxfp6e3m2_cref_at_(b, dimensions), &b_operand,
                                                        active_dimensions);
         }
-        nk_dot_ue8m0_f32x128_update_v128relaxed(&dot_state, a_operand, b_operand, dimensions, active_dimensions);
-        nk_dot_ue8m0_f32x128_update_v128relaxed(&a_state, a_operand, a_operand, dimensions, active_dimensions);
-        nk_dot_ue8m0_f32x128_update_v128relaxed(&b_state, b_operand, b_operand, dimensions, active_dimensions);
+        nk_dot_update_ue8m0_f32x128_v128relaxed(&dot_state, a_operand, b_operand, dimensions, active_dimensions);
+        nk_dot_update_ue8m0_f32x128_v128relaxed(&a_state, a_operand, a_operand, dimensions, active_dimensions);
+        nk_dot_update_ue8m0_f32x128_v128relaxed(&b_state, b_operand, b_operand, dimensions, active_dimensions);
     }
     *result = nk_angular_from_wide_f32_v128relaxed_(&dot_state, &a_state, &b_state, n);
     return nk_success_k;
@@ -1466,7 +1466,7 @@ NUMKONG_API nk_status_t nk_euclidean_mxfp6e3m2_v128relaxed(nk_mxfp6e3m2_cref_t c
     if (!NUMKONG_DTYPE_MXFP6E3M2) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp6e3m2_k);
-    nk_dot_ue8m0_state_v128relaxed_t state;
+    nk_dot_state_ue8m0_v128relaxed_t state;
     nk_mxfp6e3m2_squared_differences_v128relaxed_(a, b, n, &state);
     *result = nk_euclidean_from_wide_f32_v128relaxed_(&state, n, /*lift=*/0);
     return nk_success_k;
@@ -1477,7 +1477,7 @@ NUMKONG_API nk_status_t nk_sqeuclidean_mxfp6e3m2_v128relaxed(nk_mxfp6e3m2_cref_t
     if (!NUMKONG_DTYPE_MXFP6E3M2) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp6e3m2_k);
-    nk_dot_ue8m0_state_v128relaxed_t state;
+    nk_dot_state_ue8m0_v128relaxed_t state;
     nk_mxfp6e3m2_squared_differences_v128relaxed_(a, b, n, &state);
     *result = nk_sqeuclidean_from_wide_f32_v128relaxed_(&state, n, /*lift=*/0);
     return nk_success_k;
@@ -1488,10 +1488,10 @@ NUMKONG_API nk_status_t nk_angular_mxfp8e4m3_v128relaxed(nk_mxfp8e4m3_cref_t con
     if (!NUMKONG_DTYPE_MXFP8E4M3) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp8e4m3_k);
-    nk_dot_ue8m0_state_v128relaxed_t dot_state, a_state, b_state;
-    nk_dot_ue8m0_f32x128_operand_v128relaxed_t a_operand, b_operand;
-    nk_dot_ue8m0_init_v128relaxed(&dot_state), nk_dot_ue8m0_init_v128relaxed(&a_state),
-        nk_dot_ue8m0_init_v128relaxed(&b_state);
+    nk_dot_state_ue8m0_v128relaxed_t dot_state, a_state, b_state;
+    nk_dot_operand_ue8m0_f32x128_v128relaxed_t a_operand, b_operand;
+    nk_dot_init_ue8m0_v128relaxed(&dot_state), nk_dot_init_ue8m0_v128relaxed(&a_state),
+        nk_dot_init_ue8m0_v128relaxed(&b_state);
     for (nk_size_t dimensions = 0; dimensions < n; dimensions += 128) {
         nk_size_t const active_dimensions = n - dimensions < 128 ? n - dimensions : 128;
         if (active_dimensions == 128) {
@@ -1504,9 +1504,9 @@ NUMKONG_API nk_status_t nk_angular_mxfp8e4m3_v128relaxed(nk_mxfp8e4m3_cref_t con
             nk_partial_load_mxfp8e4m3x128_v128relaxed_(nk_mxfp8e4m3_cref_at_(b, dimensions), &b_operand,
                                                        active_dimensions);
         }
-        nk_dot_ue8m0_f32x128_update_v128relaxed(&dot_state, a_operand, b_operand, dimensions, active_dimensions);
-        nk_dot_ue8m0_f32x128_update_v128relaxed(&a_state, a_operand, a_operand, dimensions, active_dimensions);
-        nk_dot_ue8m0_f32x128_update_v128relaxed(&b_state, b_operand, b_operand, dimensions, active_dimensions);
+        nk_dot_update_ue8m0_f32x128_v128relaxed(&dot_state, a_operand, b_operand, dimensions, active_dimensions);
+        nk_dot_update_ue8m0_f32x128_v128relaxed(&a_state, a_operand, a_operand, dimensions, active_dimensions);
+        nk_dot_update_ue8m0_f32x128_v128relaxed(&b_state, b_operand, b_operand, dimensions, active_dimensions);
     }
     *result = nk_angular_from_wide_f32_v128relaxed_(&dot_state, &a_state, &b_state, n);
     return nk_success_k;
@@ -1517,7 +1517,7 @@ NUMKONG_API nk_status_t nk_euclidean_mxfp8e4m3_v128relaxed(nk_mxfp8e4m3_cref_t c
     if (!NUMKONG_DTYPE_MXFP8E4M3) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp8e4m3_k);
-    nk_dot_ue8m0_state_v128relaxed_t state;
+    nk_dot_state_ue8m0_v128relaxed_t state;
     nk_mxfp8e4m3_squared_differences_v128relaxed_(a, b, n, &state);
     *result = nk_euclidean_from_wide_f32_v128relaxed_(&state, n, /*lift=*/0);
     return nk_success_k;
@@ -1528,7 +1528,7 @@ NUMKONG_API nk_status_t nk_sqeuclidean_mxfp8e4m3_v128relaxed(nk_mxfp8e4m3_cref_t
     if (!NUMKONG_DTYPE_MXFP8E4M3) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp8e4m3_k);
-    nk_dot_ue8m0_state_v128relaxed_t state;
+    nk_dot_state_ue8m0_v128relaxed_t state;
     nk_mxfp8e4m3_squared_differences_v128relaxed_(a, b, n, &state);
     *result = nk_sqeuclidean_from_wide_f32_v128relaxed_(&state, n, /*lift=*/0);
     return nk_success_k;
@@ -1539,10 +1539,10 @@ NUMKONG_API nk_status_t nk_angular_mxfp8e5m2_v128relaxed(nk_mxfp8e5m2_cref_t con
     if (!NUMKONG_DTYPE_MXFP8E5M2) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp8e5m2_k);
-    nk_dot_ue8m0_state_v128relaxed_t dot_state, a_state, b_state;
-    nk_dot_ue8m0_f32x128_operand_v128relaxed_t a_operand, b_operand;
-    nk_dot_ue8m0_init_v128relaxed(&dot_state), nk_dot_ue8m0_init_v128relaxed(&a_state),
-        nk_dot_ue8m0_init_v128relaxed(&b_state);
+    nk_dot_state_ue8m0_v128relaxed_t dot_state, a_state, b_state;
+    nk_dot_operand_ue8m0_f32x128_v128relaxed_t a_operand, b_operand;
+    nk_dot_init_ue8m0_v128relaxed(&dot_state), nk_dot_init_ue8m0_v128relaxed(&a_state),
+        nk_dot_init_ue8m0_v128relaxed(&b_state);
     for (nk_size_t dimensions = 0; dimensions < n; dimensions += 128) {
         nk_size_t const active_dimensions = n - dimensions < 128 ? n - dimensions : 128;
         if (active_dimensions == 128) {
@@ -1555,9 +1555,9 @@ NUMKONG_API nk_status_t nk_angular_mxfp8e5m2_v128relaxed(nk_mxfp8e5m2_cref_t con
             nk_partial_load_mxfp8e5m2x128_v128relaxed_(nk_mxfp8e5m2_cref_at_(b, dimensions), &b_operand,
                                                        active_dimensions);
         }
-        nk_dot_ue8m0_f32x128_update_v128relaxed(&dot_state, a_operand, b_operand, dimensions, active_dimensions);
-        nk_dot_ue8m0_f32x128_update_v128relaxed(&a_state, a_operand, a_operand, dimensions, active_dimensions);
-        nk_dot_ue8m0_f32x128_update_v128relaxed(&b_state, b_operand, b_operand, dimensions, active_dimensions);
+        nk_dot_update_ue8m0_f32x128_v128relaxed(&dot_state, a_operand, b_operand, dimensions, active_dimensions);
+        nk_dot_update_ue8m0_f32x128_v128relaxed(&a_state, a_operand, a_operand, dimensions, active_dimensions);
+        nk_dot_update_ue8m0_f32x128_v128relaxed(&b_state, b_operand, b_operand, dimensions, active_dimensions);
     }
     *result = nk_angular_from_wide_f32_v128relaxed_(&dot_state, &a_state, &b_state, n);
     return nk_success_k;
@@ -1568,7 +1568,7 @@ NUMKONG_API nk_status_t nk_euclidean_mxfp8e5m2_v128relaxed(nk_mxfp8e5m2_cref_t c
     if (!NUMKONG_DTYPE_MXFP8E5M2) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp8e5m2_k);
-    nk_dot_ue8m0_state_v128relaxed_t state;
+    nk_dot_state_ue8m0_v128relaxed_t state;
     nk_mxfp8e5m2_squared_differences_v128relaxed_(a, b, n, &state);
     *result = nk_euclidean_from_wide_f32_v128relaxed_(&state, n, /*lift=*/0);
     return nk_success_k;
@@ -1579,7 +1579,7 @@ NUMKONG_API nk_status_t nk_sqeuclidean_mxfp8e5m2_v128relaxed(nk_mxfp8e5m2_cref_t
     if (!NUMKONG_DTYPE_MXFP8E5M2) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp8e5m2_k);
-    nk_dot_ue8m0_state_v128relaxed_t state;
+    nk_dot_state_ue8m0_v128relaxed_t state;
     nk_mxfp8e5m2_squared_differences_v128relaxed_(a, b, n, &state);
     *result = nk_sqeuclidean_from_wide_f32_v128relaxed_(&state, n, /*lift=*/0);
     return nk_success_k;

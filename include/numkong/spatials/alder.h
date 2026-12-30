@@ -32,8 +32,8 @@ extern "C" {
 #endif
 
 #if NUMKONG_DTYPE_MXFP4
-nk_define_cross_scaled_packed_tile_(angulars, mxfp4, alder, u16, nk_dot_nvfp4x128_operand_haswell_t,
-                                    nk_dot_nvfp4x128_state_haswell_t, nk_dot_scaled_mxfp4x128_init_haswell_,
+nk_define_cross_scaled_packed_tile_(angulars, mxfp4, alder, u16, nk_dot_operand_nvfp4x128_haswell_t,
+                                    nk_dot_state_nvfp4x128_haswell_t, nk_dot_scaled_mxfp4x128_init_haswell_,
                                     nk_load_scaled_mxfp4x128_haswell_, nk_dot_scaled_nvfp4x128_update_alder_,
                                     nk_dot_scaled_mxfp4x128_reduce_haswell_, nk_angular_f32x4_from_prepared_haswell_,
                                     nk_cross_scaled_exact_wide_mxfp4_haswell_, nk_angular_from_wide_f32_serial_,
@@ -42,8 +42,8 @@ nk_define_cross_scaled_packed_tile_(angulars, mxfp4, alder, u16, nk_dot_nvfp4x12
                                     /*dimensions_per_value=*/2, /*scale_bytes=*/1, /*register_rows=*/1,
                                     /*register_columns=*/4)
 
-nk_define_cross_scaled_packed_tile_(euclideans, mxfp4, alder, u16, nk_dot_nvfp4x128_operand_haswell_t,
-                                    nk_dot_nvfp4x128_state_haswell_t, nk_dot_scaled_mxfp4x128_init_haswell_,
+nk_define_cross_scaled_packed_tile_(euclideans, mxfp4, alder, u16, nk_dot_operand_nvfp4x128_haswell_t,
+                                    nk_dot_state_nvfp4x128_haswell_t, nk_dot_scaled_mxfp4x128_init_haswell_,
                                     nk_load_scaled_mxfp4x128_haswell_, nk_dot_scaled_nvfp4x128_update_alder_,
                                     nk_dot_scaled_mxfp4x128_reduce_haswell_, nk_euclidean_f32x4_from_relative_haswell_,
                                     nk_cross_scaled_exact_wide_mxfp4_haswell_, nk_euclidean_from_wide_f32_serial_,
@@ -54,7 +54,7 @@ nk_define_cross_scaled_packed_tile_(euclideans, mxfp4, alder, u16, nk_dot_nvfp4x
 #endif
 
 #if NUMKONG_DTYPE_MXFP6E2M3
-nk_define_cross_scaled_packed_tile_(angulars, mxfp6e2m3, alder, i8, nk_dot_scaled_e2m3x32_operand_haswell_t,
+nk_define_cross_scaled_packed_tile_(angulars, mxfp6e2m3, alder, i8, nk_dot_operand_scaled_e2m3x32_haswell_t,
                                     nk_dot_through_f32_state_haswell_t_, nk_dot_scaled_f32_init_haswell_,
                                     nk_load_scaled_mxfp6e2m3x32_haswell_, nk_dot_scaled_e2m3x32_update_alder_,
                                     nk_dot_scaled_f32_reduce_haswell_, nk_angular_f32x4_from_prepared_haswell_,
@@ -64,7 +64,7 @@ nk_define_cross_scaled_packed_tile_(angulars, mxfp6e2m3, alder, i8, nk_dot_scale
                                     /*dimensions_per_value=*/1, /*scale_bytes=*/1, /*register_rows=*/1,
                                     /*register_columns=*/4)
 
-nk_define_cross_scaled_packed_tile_(euclideans, mxfp6e2m3, alder, i8, nk_dot_scaled_e2m3x32_operand_haswell_t,
+nk_define_cross_scaled_packed_tile_(euclideans, mxfp6e2m3, alder, i8, nk_dot_operand_scaled_e2m3x32_haswell_t,
                                     nk_dot_through_f32_state_haswell_t_, nk_dot_scaled_f32_init_haswell_,
                                     nk_load_scaled_mxfp6e2m3x32_haswell_, nk_dot_scaled_e2m3x32_update_alder_,
                                     nk_dot_scaled_f32_reduce_haswell_, nk_euclidean_f32x4_from_relative_haswell_,

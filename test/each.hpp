@@ -287,7 +287,7 @@ error_stats_t test_fma(typename scalar_type_::fma_kernel_t kernel) {
 /** Element-wise sums as a residual add: integers exactly against the saturating reference, floats
  *  against the unrounded sum, saturated for narrow floats, within the elementwise bound. */
 template <typename scalar_type_, typename backend_type_ = host_backend_t>
-error_stats_t test_sum(typename scalar_type_::sum_kernel_t kernel) {
+error_stats_t test_add(typename scalar_type_::add_kernel_t kernel) {
     using scalar_t = scalar_type_;
     using reference_t = reference_for<scalar_t>;
     using value_t = tracked<reference_t>;

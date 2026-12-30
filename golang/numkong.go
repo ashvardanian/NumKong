@@ -27,7 +27,7 @@
 //   - Packed binary distances: [HammingsPackedU1], [JaccardsPackedU1]
 //   - Packed gradients: [DotsPackedGradientsBF16], [DotsPackedGradientsF16] over a
 //     [NewDotsPackedMatrixTransposedBF16] or [NewDotsPackedMatrixTransposedF16] pack
-//   - Late interaction: [MaxSimF32] over a [MaxSimPackedMatrix]
+//   - Late interaction: [MaxSimPackedF32] over a [MaxSimPackedMatrix]
 //
 // Symmetric kernels compare every pair within one set and write only the upper triangle.
 //
@@ -40,8 +40,8 @@
 //
 // # Output Types
 //
-// Outputs are widened to prevent overflow: float32 inputs produce float64, int8 inputs produce
-// int32 or float32, and uint8 inputs produce uint32 or float32.
+// Outputs are widened to prevent overflow: F32 inputs produce F64, I8 inputs produce
+// I32 or F32, and U8 inputs produce U32 or F32.
 //
 // # Binary Vectors
 //

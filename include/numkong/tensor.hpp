@@ -2738,14 +2738,14 @@ enum keep_dims_t : bool { collapse_dims_k = false, keep_dims_k = true };
 
 /** Result of moments(): Σxᵢ and Σxᵢ². */
 template <typename sum_type_, typename sumsq_type_>
-struct moments_result {
+struct moments_output {
     sum_type_ sum {};
     sumsq_type_ sumsq {};
 };
 
 /** Result of minmax(): min/max values with their indices. */
 template <typename minmax_value_type_>
-struct minmax_result {
+struct minmax_output {
     minmax_value_type_ min_value {};
     std::size_t min_index = 0;
     minmax_value_type_ max_value {};

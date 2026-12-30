@@ -9,7 +9,7 @@
  *  - Reduction operations: moments, minmax.
  *  - Stride-walking utilities: linearize_cast_into, ensure_contiguous_buffer,
  *    shared_contiguous_tail_dimensions.
- *  - Recursive elementwise dispatch helpers: each_sum_recursive, each_scale_recursive,
+ *  - Recursive elementwise dispatch helpers: each_add_recursive, each_scale_recursive,
  *    each_fma_recursive, each_blend_recursive.
  */
 #ifndef NUMKONG_PYTHON_TENSOR_H
@@ -114,6 +114,17 @@ typedef struct PackedBuffer {
 PackedBuffer *PackedBuffer_new(PyTypeObject *type, nk_dtype_t dtype, nk_size_t bytes, Tensor *storage);
 void PackedBuffer_dealloc(PyObject *self);
 
+/** A new reference to @p packed where the memory it holds fits a pack of @p bytes, which the caller
+ *  records once packed, or NULL with a @c ValueError. */
+PackedBuffer *PackedBuffer_refill(PackedBuffer *packed, nk_size_t bytes);
+
+/** What a packing call returns: the new @p packed , or None once it @p refilled one. */
+static inline PyObject *packing_result(PyObject *packed, int refilled) {
+    if (!packed || !refilled) return packed;
+    Py_DECREF(packed);
+    Py_RETURN_NONE;
+}
+
 /** Find the capabilities of the device holding @p packed, returning 0 with a Python error set. */
 int PackedBuffer_capabilities(PackedBuffer const *packed, nk_capability_t *capabilities);
 PyObject *PackedBuffer_get_dtype(PyObject *self, void *closure);
@@ -155,7 +166,8 @@ typedef struct TensorIter {
  *  match the dense source. Both child tensors own their storage and DLPack-export zero-copy
  *  (e2m1/e8m0/ue4m3 codes), so a BlockScaledTensor is fully self-contained and caller-free.
  *
- *  Produced by `dense_tensor.astype("nvfp4")` and materialized back via `scaled.astype("float32")`.
+ *  Produced by <tt>dense_tensor.cast("nvfp4")</tt> and materialized back via
+ *  <tt>scaled.cast("float32")</tt>.
  */
 typedef struct BlockScaledTensor {
     PyObject_HEAD
@@ -334,7 +346,7 @@ PyObject *Tensor_moments(PyObject *self, PyObject *const *args, Py_ssize_t nargs
 PyObject *Tensor_minmax(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
 
 /** Cast tensor to a different dtype. Returns a new tensor. */
-PyObject *Tensor_astype(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
+PyObject *Tensor_cast(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
 
 /** Compute C-contiguous strides for a tensor shape. */
 void compute_contiguous_strides(size_t rank, Py_ssize_t const *shape, nk_dtype_t dtype, Py_ssize_t *strides_out);
@@ -400,8 +412,8 @@ nk_byte_t *validate_out_py_buffer(Py_buffer const *out_buffer, Py_buffer const *
 size_t shared_contiguous_tail_dimensions(Py_buffer const *buffers[], size_t buffer_count, size_t rank);
 
 /** Recursively apply a binary sum kernel to N-D tensors, stopping at the first failure. */
-nk_status_t each_sum_recursive(                                               //
-    nk_each_sum_punned_t kernel, nk_stream_t stream,                          //
+nk_status_t each_add_recursive(                                               //
+    nk_each_add_punned_t kernel, nk_stream_t stream,                          //
     nk_byte_t const *a_data, nk_byte_t const *b_data, nk_byte_t *result_data, //
     Py_ssize_t const *shape, Py_ssize_t const *a_strides,                     //
     Py_ssize_t const *b_strides, Py_ssize_t const *result_strides,            //
@@ -451,7 +463,7 @@ PyObject *api_full(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyOb
 PyObject *api_iota(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
 PyObject *api_diagonal(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
 PyObject *api_hash(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
-PyObject *api_astype(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
+PyObject *api_cast(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
 
 PyObject *api_moments(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
 PyObject *api_minmax(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
@@ -476,7 +488,7 @@ extern char const doc_full[];
 extern char const doc_iota[];
 extern char const doc_diagonal[];
 extern char const doc_hash[];
-extern char const doc_astype[];
+extern char const doc_cast[];
 
 extern char const doc_reduce_moments[];
 extern char const doc_reduce_minmax[];

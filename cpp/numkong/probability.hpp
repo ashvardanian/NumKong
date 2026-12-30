@@ -35,10 +35,10 @@ namespace ashvardanian::numkong {
  */
 template <typename dtype_ = void, a_readable_vector_of<dtype_> a_type_,
           a_plain_dtype value_type_ = dtype_of<a_type_, dtype_>, nk_capability_t vendor_ = nk_cap_cpus_k>
-expected<typename value_type_::probability_result_t> kullbackleibler(a_type_ const &a,
+expected<typename value_type_::probability_output_t> kullbackleibler(a_type_ const &a,
                                                                      a_readable_vector_of<value_type_> auto const &b,
                                                                      stream<vendor_> const &stream = {}) noexcept {
-    using result_t = typename value_type_::probability_result_t;
+    using result_t = typename value_type_::probability_output_t;
     auto const [a_values, a_status] = values_of<value_type_ const>(a);
     auto const [b_values, b_status] = values_of<value_type_ const>(b);
     if (failed(a_status) || failed(b_status) || a_values.size() != b_values.size())
@@ -68,10 +68,10 @@ expected<typename value_type_::probability_result_t> kullbackleibler(a_type_ con
  */
 template <typename dtype_ = void, a_readable_vector_of<dtype_> a_type_,
           a_plain_dtype value_type_ = dtype_of<a_type_, dtype_>, nk_capability_t vendor_ = nk_cap_cpus_k>
-expected<typename value_type_::probability_result_t> jensenshannon(a_type_ const &a,
+expected<typename value_type_::probability_output_t> jensenshannon(a_type_ const &a,
                                                                    a_readable_vector_of<value_type_> auto const &b,
                                                                    stream<vendor_> const &stream = {}) noexcept {
-    using result_t = typename value_type_::probability_result_t;
+    using result_t = typename value_type_::probability_output_t;
     auto const [a_values, a_status] = values_of<value_type_ const>(a);
     auto const [b_values, b_status] = values_of<value_type_ const>(b);
     if (failed(a_status) || failed(b_status) || a_values.size() != b_values.size())

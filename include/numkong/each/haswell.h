@@ -1658,7 +1658,7 @@ NUMKONG_INLINE nk_f64_t nk_each_sumsq_f64_haswell_(nk_f64_t const *data, nk_size
 #if NUMKONG_TARGET_HASWELL
 #if NUMKONG_FAMILY_EACH
 
-NUMKONG_API nk_status_t nk_each_sum_f32_haswell(nk_f32_t const *a, nk_f32_t const *b, nk_size_t n, nk_f32_t *result,
+NUMKONG_API nk_status_t nk_each_add_f32_haswell(nk_f32_t const *a, nk_f32_t const *b, nk_size_t n, nk_f32_t *result,
                                                 nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
@@ -1717,7 +1717,7 @@ NUMKONG_API nk_status_t nk_each_blend_f32_haswell(     //
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_each_sum_f64_haswell(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n, nk_f64_t *result,
+NUMKONG_API nk_status_t nk_each_add_f64_haswell(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n, nk_f64_t *result,
                                                 nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
@@ -1776,7 +1776,7 @@ NUMKONG_API nk_status_t nk_each_blend_f64_haswell(     //
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_each_sum_f16_haswell(nk_f16_t const *a, nk_f16_t const *b, nk_size_t n, nk_f16_t *result,
+NUMKONG_API nk_status_t nk_each_add_f16_haswell(nk_f16_t const *a, nk_f16_t const *b, nk_size_t n, nk_f16_t *result,
                                                 nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
@@ -1845,7 +1845,7 @@ NUMKONG_API nk_status_t nk_each_blend_f16_haswell(     //
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_each_sum_bf16_haswell(nk_bf16_t const *a, nk_bf16_t const *b, nk_size_t n, nk_bf16_t *result,
+NUMKONG_API nk_status_t nk_each_add_bf16_haswell(nk_bf16_t const *a, nk_bf16_t const *b, nk_size_t n, nk_bf16_t *result,
                                                  nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
@@ -2044,7 +2044,7 @@ NUMKONG_API nk_status_t nk_each_fma_bf16_haswell(               //
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_each_sum_i8_haswell(nk_i8_t const *a, nk_i8_t const *b, nk_size_t n, nk_i8_t *result,
+NUMKONG_API nk_status_t nk_each_add_i8_haswell(nk_i8_t const *a, nk_i8_t const *b, nk_size_t n, nk_i8_t *result,
                                                nk_stream_t stream) {
     if (!NUMKONG_DTYPE_I8) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
@@ -2108,7 +2108,7 @@ NUMKONG_API nk_status_t nk_each_blend_i8_haswell(    //
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_each_sum_u8_haswell(nk_u8_t const *a, nk_u8_t const *b, nk_size_t n, nk_u8_t *result,
+NUMKONG_API nk_status_t nk_each_add_u8_haswell(nk_u8_t const *a, nk_u8_t const *b, nk_size_t n, nk_u8_t *result,
                                                nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U8) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
@@ -2236,7 +2236,7 @@ NUMKONG_API nk_status_t nk_each_fma_u8_haswell(                        //
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_each_sum_i16_haswell(nk_i16_t const *a, nk_i16_t const *b, nk_size_t n, nk_i16_t *result,
+NUMKONG_API nk_status_t nk_each_add_i16_haswell(nk_i16_t const *a, nk_i16_t const *b, nk_size_t n, nk_i16_t *result,
                                                 nk_stream_t stream) {
     if (!NUMKONG_DTYPE_I16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
@@ -2333,7 +2333,7 @@ NUMKONG_API nk_status_t nk_each_fma_i16_haswell(                          //
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_each_sum_u16_haswell(nk_u16_t const *a, nk_u16_t const *b, nk_size_t n, nk_u16_t *result,
+NUMKONG_API nk_status_t nk_each_add_u16_haswell(nk_u16_t const *a, nk_u16_t const *b, nk_size_t n, nk_u16_t *result,
                                                 nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
@@ -2428,7 +2428,7 @@ NUMKONG_API nk_status_t nk_each_fma_u16_haswell(                          //
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_each_sum_i32_haswell(nk_i32_t const *a, nk_i32_t const *b, nk_size_t n, nk_i32_t *result,
+NUMKONG_API nk_status_t nk_each_add_i32_haswell(nk_i32_t const *a, nk_i32_t const *b, nk_size_t n, nk_i32_t *result,
                                                 nk_stream_t stream) {
     if (!NUMKONG_DTYPE_I32) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
@@ -2521,7 +2521,7 @@ NUMKONG_API nk_status_t nk_each_fma_i32_haswell(                          //
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_each_sum_u32_haswell(nk_u32_t const *a, nk_u32_t const *b, nk_size_t n, nk_u32_t *result,
+NUMKONG_API nk_status_t nk_each_add_u32_haswell(nk_u32_t const *a, nk_u32_t const *b, nk_size_t n, nk_u32_t *result,
                                                 nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U32) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
@@ -2612,7 +2612,7 @@ NUMKONG_API nk_status_t nk_each_fma_u32_haswell(                          //
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_each_sum_e4m3_haswell(nk_e4m3_t const *a, nk_e4m3_t const *b, nk_size_t n, nk_e4m3_t *result,
+NUMKONG_API nk_status_t nk_each_add_e4m3_haswell(nk_e4m3_t const *a, nk_e4m3_t const *b, nk_size_t n, nk_e4m3_t *result,
                                                  nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
@@ -2638,7 +2638,7 @@ NUMKONG_API nk_status_t nk_each_sum_e4m3_haswell(nk_e4m3_t const *a, nk_e4m3_t c
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_each_sum_e5m2_haswell(nk_e5m2_t const *a, nk_e5m2_t const *b, nk_size_t n, nk_e5m2_t *result,
+NUMKONG_API nk_status_t nk_each_add_e5m2_haswell(nk_e5m2_t const *a, nk_e5m2_t const *b, nk_size_t n, nk_e5m2_t *result,
                                                  nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E5M2) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;

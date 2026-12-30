@@ -8,10 +8,10 @@ It keeps the JS surface intentionally compact: dense distances, dot products, bi
 Pass two typed arrays to a kernel and get a plain number back:
 
 ```ts
-import { dot } from "numkong";
+import { dot, F32Array } from "numkong";
 
-const a = new Float32Array([1, 2, 3]);
-const b = new Float32Array([4, 5, 6]);
+const a = new F32Array([1, 2, 3]);
+const b = new F32Array([4, 5, 6]);
 console.log(dot(a, b)); // 32
 ```
 
@@ -21,7 +21,7 @@ This SDK is deliberately smaller than Python or Rust.
 Its job is to make the hot vector kernels easy to use from modern JavaScript runtimes.
 
 __TypedArray-first API.__
-Standard `Float32Array`, `Float64Array`, `Int8Array`, and `Uint8Array` work directly.
+Standard typed arrays work directly, under the scalar names the library exports for them: `F32Array` is `Float32Array`, `F64Array` is `Float64Array`, `I8Array` is `Int8Array`, and `U8Array` is `Uint8Array`.
 __DType tags for exotic storage.__
 `f16`, `bf16`, fp8, and packed bits stay explicit.
 __Owned and borrowed views.__
@@ -33,15 +33,15 @@ This binding stays centered on the vector families it actually exports.
 
 ## Ecosystem Comparison
 
-| Feature                      | NumKong                       | [mathjs][mathjs]                 | [tensorflow.js][tensorflow-js]  |
-| :--------------------------- | :---------------------------- | :------------------------------- | :------------------------------ |
-| Operation families           | dots, distances and more ¹    | arithmetic, matrices, statistics | matmul, elementwise, reductions |
-| Precision                    | sub-byte to Float64 ²         | Float64 only                     | Float32 mostly ³                |
-| Runtime SIMD dispatch        | per thread ⁴                  | none, pure JS                    | fixed at build time ⁵           |
-| Packed matrix, GEMM-like     | `dotsPack` and `dotsPacked` ⁶ | `math.multiply`, no packing      | `tf.matMul`, no packing         |
-| Symmetric kernels, SYRK-like | `dotsSymmetric` ⁷             | no duplicate-pair skipping       | no duplicate-pair skipping      |
-| WASM fallback                | runs in browsers ⁸            | pure JS, no native code          | also WebGL and WebGPU           |
-| Bundle size                  | small                         | moderate                         | large                           |
+| Feature                      | NumKong                               | [mathjs][mathjs]                 | [tensorflow.js][tensorflow-js]  |
+| :--------------------------- | :------------------------------------ | :------------------------------- | :------------------------------ |
+| Operation families           | dots, distances and more ¹            | arithmetic, matrices, statistics | matmul, elementwise, reductions |
+| Precision                    | sub-byte to Float64 ²                 | Float64 only                     | Float32 mostly ³                |
+| Runtime SIMD dispatch        | per thread ⁴                          | none, pure JS                    | fixed at build time ⁵           |
+| Packed matrix, GEMM-like     | `DotsPackedMatrix` and `dotsPacked` ⁶ | `math.multiply`, no packing      | `tf.matMul`, no packing         |
+| Symmetric kernels, SYRK-like | `dotsSymmetric` ⁷                     | no duplicate-pair skipping       | no duplicate-pair skipping      |
+| WASM fallback                | runs in browsers ⁸                    | pure JS, no native code          | also WebGL and WebGPU           |
+| Bundle size                  | small                                 | moderate                         | large                           |
 
 > ¹ Dots, distances, binary, probability, casts, and packed and symmetric kernels.
 > ² BFloat16 through sub-byte types widen automatically, and sums are Kahan-compensated.
@@ -89,10 +89,10 @@ A page without a bundler maps those subpaths itself:
   }
 </script>
 <script type="module">
-  import { dot, euclidean } from 'https://cdn.jsdelivr.net/npm/numkong@8/wasm/numkong.js';
+  import { dot, euclidean, F32Array } from 'https://cdn.jsdelivr.net/npm/numkong@8/wasm/numkong.js';
 
-  const query = new Float32Array([1.0, 2.0, 3.0]);
-  const doc = new Float32Array([4.0, 5.0, 6.0]);
+  const query = new F32Array([1.0, 2.0, 3.0]);
+  const doc = new F32Array([4.0, 5.0, 6.0]);
   console.log(dot(query, doc));          // 32 — SIMD-accelerated, client-side
   console.log(euclidean(query, doc));    // 5.196...
 </script>
@@ -129,25 +129,25 @@ npm run test:wasm:emscripten
 Dot products are separate from distances because dtype tagging and low-precision storage matter more here.
 
 ```ts
-import { dot } from "numkong";
+import { dot, F32Array } from "numkong";
 
-const a = new Float32Array([1, 2, 3]);
-const b = new Float32Array([4, 5, 6]);
+const a = new F32Array([1, 2, 3]);
+const b = new F32Array([4, 5, 6]);
 
 console.log(dot(a, b));
 ```
 
 For non-native numeric layouts, pass an explicit `DType` or wrap the storage in a typed NumKong view.
 
-For training, `dotsPackTransposed` packs a weight `w` of `y = x @ w.T` straight from `w`, and `dotsPackedGradients` returns both Float32 gradients of that product.
+For training, `DotsPackedMatrix.fromTransposed` packs a weight `w` of `y = x @ w.T` straight from `w`, and `dotsPackedGradients` returns both Float32 gradients of that product.
 
 ```ts
-import { Matrix, DType, dotsPackTransposed, dotsPackedGradients } from "numkong";
+import { Matrix, DType, DotsPackedMatrix, dotsPackedGradients } from "numkong";
 
 const x = new Matrix(4, 3, DType.BF16);
 const w = new Matrix(5, 3, DType.BF16);
 const yGradient = new Matrix(4, 5, DType.F32);
-const { aGradient, bGradient } = dotsPackedGradients(x, dotsPackTransposed(w), yGradient);
+const { aGradient, bGradient } = dotsPackedGradients(x, DotsPackedMatrix.fromTransposed(w), yGradient);
 ```
 
 ## Dense Distances
@@ -155,10 +155,10 @@ const { aGradient, bGradient } = dotsPackedGradients(x, dotsPackTransposed(w), y
 Dense distance entrypoints work directly on the standard numeric `TypedArray` types.
 
 ```ts
-import { sqeuclidean, euclidean, angular } from "numkong";
+import { sqeuclidean, euclidean, angular, F32Array } from "numkong";
 
-const a = new Float32Array([1, 2, 3]);
-const b = new Float32Array([4, 5, 6]);
+const a = new F32Array([1, 2, 3]);
+const b = new F32Array([4, 5, 6]);
 
 console.log(sqeuclidean(a, b)); // equivalent shape to a manual sum((a[i] - b[i]) ** 2)
 console.log(euclidean(a, b));
@@ -166,17 +166,17 @@ console.log(angular(a, b));
 ```
 
 When the storage type is one of the standard JS typed arrays, dtype inference is automatic.
-Other formats, like `DType.E4M3` or the packed `DType.I4`, `DType.U4`, `DType.E2M1` and `DType.U1`, take a `Uint8Array` and the dtype as the third argument natively, and a `VectorView` of that dtype in WASM.
+Other formats, like `DType.E4M3` or the packed `DType.I4`, `DType.U4`, `DType.E2M1` and `DType.U1`, take a `U8Array` and the dtype as the third argument natively, and a `VectorView` of that dtype in WASM.
 
 ## Set Similarity
 
 Binary metrics operate on packed storage rather than on generic boolean arrays.
 
 ```ts
-import { toBinary, hamming, jaccard } from "numkong";
+import { toBinary, hamming, jaccard, F32Array } from "numkong";
 
-const a = toBinary(new Float32Array([1, -2, 3, -4, 5, -6, 7, -8]));
-const b = toBinary(new Float32Array([1, 2, -3, -4, 5, 6, -7, -8]));
+const a = toBinary(new F32Array([1, -2, 3, -4, 5, -6, 7, -8]));
+const b = toBinary(new F32Array([1, 2, -3, -4, 5, 6, -7, -8]));
 
 console.log(hamming(a, b));
 console.log(jaccard(a, b));
@@ -189,10 +189,10 @@ This is a natural model for sign-quantized embeddings and semantic hashes.
 Both divergences take two probability distributions of the same length, each summing to one:
 
 ```ts
-import { kullbackleibler, jensenshannon } from "numkong";
+import { kullbackleibler, jensenshannon, F32Array } from "numkong";
 
-const p = new Float32Array([0.2, 0.3, 0.5]);
-const q = new Float32Array([0.1, 0.3, 0.6]);
+const p = new F32Array([0.2, 0.3, 0.5]);
+const q = new F32Array([0.1, 0.3, 0.6]);
 
 console.log(kullbackleibler(p, q));
 console.log(jensenshannon(p, q));
@@ -207,19 +207,19 @@ NumKong handles that with explicit dtype tags and wrapper arrays.
 
 The supported low-precision types and their bit layouts are:
 
-- `Float16Array`: 1 sign + 5 exponent + 10 mantissa bits, 2 bytes per element, range ±65504, supports Inf and NaN
-- `BFloat16Array`: 1 sign + 8 exponent + 7 mantissa bits, 2 bytes per element, full `f32` dynamic range, supports Inf and NaN
+- `F16Array`: 1 sign + 5 exponent + 10 mantissa bits, 2 bytes per element, range ±65504, supports Inf and NaN
+- `BF16Array`: 1 sign + 8 exponent + 7 mantissa bits, 2 bytes per element, full `f32` dynamic range, supports Inf and NaN
 - `E4M3Array`: 1 sign + 4 exponent + 3 mantissa bits, 1 byte per element, range ±448, no Inf, NaN is 0x7F only
 - `E5M2Array`: 1 sign + 5 exponent + 2 mantissa bits, 1 byte per element, range ±57344, supports Inf and NaN
-- `BinaryArray`: packed bits in bytes, 8 elements per byte
+- `U1x8Array`: packed bits in bytes, 8 elements per byte
 
 Use `.byteLength` for the exact payload size.
 
 ```ts
-import { Float16Array, E4M3Array, DType, dot, angular } from "numkong";
+import { F16Array, E4M3Array, DType, dot, angular } from "numkong";
 
-const a16 = new Float16Array([1, 2, 3]);
-const b16 = new Float16Array([4, 5, 6]);
+const a16 = new F16Array([1, 2, 3]);
+const b16 = new F16Array([4, 5, 6]);
 console.log(dot(a16, b16, DType.F16));
 console.log(a16.byteLength);
 
@@ -229,7 +229,7 @@ console.log(angular(a8, b8, DType.E4M3));
 console.log(a8.byteLength);
 ```
 
-If the underlying storage is a raw `Uint16Array` or `Uint8Array`, JS itself cannot know whether those bytes mean integers, `f16`, `bf16`, mini-floats, or packed bits.
+If the underlying storage is a raw `U16Array` or `U8Array`, JS itself cannot know whether those bytes mean integers, `f16`, `bf16`, mini-floats, or packed bits.
 That is exactly when the `DType` tag becomes mandatory.
 `cast` converts many values between all supported types, naming both sides by their dtype string:
 
@@ -246,16 +246,16 @@ The wrapper hierarchy exists to keep dtype and ownership explicit across addon a
 - `VectorBase` adds rank-1 semantics
 - `VectorView` is a zero-copy borrowed wrapper over existing memory
 - `Vector` owns its `ArrayBuffer`
-- `DotsPackedMatrix` holds the `ArrayBuffer` that `dotsPack` wrote, and its `shape` reads `columns` and `depth` from the header
+- `DotsPackedMatrix` holds the `ArrayBuffer` that `DotsPackedMatrix.from` wrote, and its `shape` reads `columns` and `depth` from the header
 
 ```ts
-import { VectorView, Vector, DType, dot } from "numkong";
+import { VectorView, Vector, DType, dot, F32Array, U16Array } from "numkong";
 
-const raw = new Uint16Array([0x3c00, 0x4000, 0x4200]); // f16 payload, not uint16 values
+const raw = new U16Array([0x3c00, 0x4000, 0x4200]); // f16 payload, not uint16 values
 const view = VectorView.from(raw, DType.F16);
 
 const owned = new Vector(3, DType.F32);
-owned.toTypedArray().set(new Float32Array([4, 5, 6]));
+owned.toTypedArray().set(new F32Array([4, 5, 6]));
 
 console.log(dot(view, view));
 console.log(dot(owned, owned));
@@ -291,7 +291,7 @@ const metal = new Device("metal", 0); // throws without that GPU
 console.log(metal.capabilitiesEnabled & Capability.gpus);
 ```
 
-`Device.cpu` is the host CPU, and `new Device(kind, ordinal)` any device `Device.count(kind)` counts, with `kind` one of `"cpu"`, `"cuda"`, `"rocm"` or `"metal"`.
+`Device.cpu` is the host CPU, and `new Device(kind, ordinal)` any device `Device.countDevices(kind)` counts, with `kind` one of `"cpu"`, `"cuda"`, `"rocm"` or `"metal"`.
 `capabilitiesEnabled` is the one you usually want, and derives from two independent axes:
 
 - `capabilitiesDetected`: what the device, like this CPU or WASM host, can execute.
@@ -301,19 +301,19 @@ console.log(metal.capabilitiesEnabled & Capability.gpus);
 `capabilitiesDetected` describes the machine and says nothing about whether a kernel was compiled in, so a prebuild whose ISA probes failed still reports your CPU's full feature set while containing no SIMD kernels at all.
 The enabled set always keeps the `serial` fallback, and the binding keeps no mask of its own: every kernel call passes `Capability.cpus`, which the library clamps to the enabled set.
 `Capability` maps each lowercase capability name, like `haswell`, `neon`, `v128relaxed` or `ampere`, to its bit, and is built at load from the C library's own names; `cpus`, `gpus` and `any` group them.
-`Device.count` answers zero for a GPU kind this machine or build lacks, as a WASM module does for all of them.
+`Device.countDevices` answers zero for a GPU kind this machine or build lacks, as a WASM module does for all of them.
 
 The exact bitmask depends on whether you are running the native addon or a WASM runtime.
 
 There is no `configure_thread` call in the JS binding.
-Every call runs on the calling thread, unless `dotsPack`, `dotsPackTransposed` or a packed or symmetric function gets a CPU `stream` in its options.
+Every call runs on the calling thread, unless `DotsPackedMatrix.from`, `assign`, their transposed twins or a packed or symmetric function gets a CPU `stream` in its options.
 `Stream.cpu(threads)` shares such a call between that many threads of the native addon, `0` being every core the process may use, while a WebAssembly module runs on one, whatever the count.
 
 ```js
-import { Stream, dotsPack, dotsPacked } from "numkong";
+import { Stream, DotsPackedMatrix, dotsPacked } from "numkong";
 
 const stream = Stream.cpu(8);
-const products = dotsPacked(queries, dotsPack(documents, { stream }), undefined, { stream });
+const products = dotsPacked(queries, DotsPackedMatrix.from(documents, { stream }), undefined, { stream });
 ```
 
 ## Native Addon and WASM Runtimes

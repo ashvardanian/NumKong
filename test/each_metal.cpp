@@ -18,9 +18,9 @@ namespace ashvardanian::numkong::test {
 void run_each_metal_cases() {
 #if NUMKONG_TARGET_METAL
     auto const metal = nk_cap_metal_k;
-    run_kernel_case("nk_each_sum_f32_metal", test_sum<f32_t, metal_backend_t>, metal, nk_each_sum_f32_metal);
-    run_kernel_case("nk_each_sum_f16_metal", test_sum<f16_t, metal_backend_t>, metal, nk_each_sum_f16_metal);
-    run_kernel_case("nk_each_sum_bf16_metal", test_sum<bf16_t, metal_backend_t>, metal, nk_each_sum_bf16_metal);
+    run_kernel_case("nk_each_add_f32_metal", test_add<f32_t, metal_backend_t>, metal, nk_each_add_f32_metal);
+    run_kernel_case("nk_each_add_f16_metal", test_add<f16_t, metal_backend_t>, metal, nk_each_add_f16_metal);
+    run_kernel_case("nk_each_add_bf16_metal", test_add<bf16_t, metal_backend_t>, metal, nk_each_add_bf16_metal);
     run_kernel_case("nk_each_swiglu_f32_metal", test_swiglu<f32_t, metal_backend_t>, metal, nk_each_swiglu_f32_metal,
                     swiglu_f32_extremes);
     run_kernel_case("nk_each_swiglu_f16_metal", test_swiglu<f16_t, metal_backend_t>, metal, nk_each_swiglu_f16_metal);

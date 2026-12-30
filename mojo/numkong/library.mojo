@@ -84,7 +84,7 @@ from numkong.each import (
     EACH_RMSNORM_GRADIENTS_KERNELS,
     EACH_RMSNORM_KERNELS,
     EACH_SCALE_KERNELS,
-    EACH_SUM_KERNELS,
+    EACH_ADD_KERNELS,
     EACH_SWIGLU_GRADIENTS_KERNELS,
     EACH_SWIGLU_KERNELS,
     EachBlendKernel,
@@ -93,7 +93,7 @@ from numkong.each import (
     EachRMSNormGradientsKernel,
     EachRMSNormKernel,
     EachScaleKernel,
-    EachSumKernel,
+    EachAddKernel,
     EachSwiGLUGradientsKernel,
     EachSwiGLUKernel,
 )
@@ -130,12 +130,12 @@ from numkong.reduce import (
 from numkong.scalar import (
     OrderKernel,
     SaturatingKernel,
-    TernaryFloat32Kernel,
-    TernaryFloat64Kernel,
-    TernaryUInt16Kernel,
-    UnaryFloat32Kernel,
-    UnaryFloat64Kernel,
-    UnaryUInt16Kernel,
+    TernaryF16Kernel,
+    TernaryF32Kernel,
+    TernaryF64Kernel,
+    UnaryF16Kernel,
+    UnaryF32Kernel,
+    UnaryF64Kernel,
 )
 from numkong.set import HAMMING_KERNELS, JACCARD_KERNELS, PairwiseKernel
 from numkong.sets import (
@@ -196,7 +196,7 @@ from numkong.spatials import (
     SymmetricWorkspaceKernel,
 )
 from numkong.trigonometry import TRIG_ATAN_KERNELS, TRIG_COS_KERNELS, TRIG_SIN_KERNELS, TrigonometryKernel
-from numkong.types import CString, Capabilities, Error, ScalarKind, Size, Status, _check, _require, _slot
+from numkong.types import CString, Capability, Error, ScalarKind, Size, Status, _check, _require, _slot
 
 comptime LIBRARY_FILE = StaticString(
     "libnumkong_shared.dylib" if CompilationTarget.is_macos() else "libnumkong_shared.so"
@@ -214,7 +214,7 @@ comptime VersionPart = def() thin abi("C") -> c_int
 comptime StatusName = def(c_int) thin abi("C") -> CString
 """`nk_status_name`."""
 
-comptime CapabilitiesName = def(Capabilities, Pointer[UInt8, MutAnyOrigin], Size) thin abi("C") -> Size
+comptime CapabilitiesName = def(Capability, Pointer[UInt8, MutAnyOrigin], Size) thin abi("C") -> Size
 """`nk_capabilities_name`: the mask, and a buffer with its size."""
 
 comptime DtypeCompiled = def(c_int) thin abi("C") -> c_int
@@ -394,8 +394,8 @@ struct Symbols(Movable):
     """`nk_sparse_dot_u16bf16_best`."""
     var each_scale: Kernels[EachScaleKernel, EACH_SCALE_KERNELS]
     """`nk_each_scale_*_best`."""
-    var each_sum: Kernels[EachSumKernel, EACH_SUM_KERNELS]
-    """`nk_each_sum_*_best`."""
+    var each_add: Kernels[EachAddKernel, EACH_ADD_KERNELS]
+    """`nk_each_add_*_best`."""
     var each_blend: Kernels[EachBlendKernel, EACH_BLEND_KERNELS]
     """`nk_each_blend_*_best`."""
     var each_fma: Kernels[EachFMAKernel, EACH_FMA_KERNELS]
@@ -432,23 +432,23 @@ struct Symbols(Movable):
     """`DECODE_KERNELS`."""
     var encode: Kernels[ConvertKernel, ENCODE_KERNELS]
     """`ENCODE_KERNELS`."""
-    var f64_sqrt: UnaryFloat64Kernel
+    var f64_sqrt: UnaryF64Kernel
     """`nk_f64_sqrt_best`."""
-    var f32_sqrt: UnaryFloat32Kernel
+    var f32_sqrt: UnaryF32Kernel
     """`nk_f32_sqrt_best`."""
-    var f16_sqrt: UnaryUInt16Kernel
+    var f16_sqrt: UnaryF16Kernel
     """`nk_f16_sqrt_best`."""
-    var f64_rsqrt: UnaryFloat64Kernel
+    var f64_rsqrt: UnaryF64Kernel
     """`nk_f64_rsqrt_best`."""
-    var f32_rsqrt: UnaryFloat32Kernel
+    var f32_rsqrt: UnaryF32Kernel
     """`nk_f32_rsqrt_best`."""
-    var f16_rsqrt: UnaryUInt16Kernel
+    var f16_rsqrt: UnaryF16Kernel
     """`nk_f16_rsqrt_best`."""
-    var f64_fma: TernaryFloat64Kernel
+    var f64_fma: TernaryF64Kernel
     """`nk_f64_fma_best`."""
-    var f32_fma: TernaryFloat32Kernel
+    var f32_fma: TernaryF32Kernel
     """`nk_f32_fma_best`."""
-    var f16_fma: TernaryUInt16Kernel
+    var f16_fma: TernaryF16Kernel
     """`nk_f16_fma_best`."""
     var u64_saturating_add: SaturatingKernel[UInt64]
     """`nk_u64_saturating_add_best`."""
@@ -715,7 +715,7 @@ struct Symbols(Movable):
         self.sparse_dot_u32f32 = _resolve[SparseDotKernel](handle, "nk_sparse_dot_u32f32_best")
         self.sparse_dot_u16bf16 = _resolve[SparseDotKernel](handle, "nk_sparse_dot_u16bf16_best")
         self.each_scale = Kernels[EachScaleKernel, EACH_SCALE_KERNELS](handle)
-        self.each_sum = Kernels[EachSumKernel, EACH_SUM_KERNELS](handle)
+        self.each_add = Kernels[EachAddKernel, EACH_ADD_KERNELS](handle)
         self.each_blend = Kernels[EachBlendKernel, EACH_BLEND_KERNELS](handle)
         self.each_fma = Kernels[EachFMAKernel, EACH_FMA_KERNELS](handle)
         self.each_swiglu = Kernels[EachSwiGLUKernel, EACH_SWIGLU_KERNELS](handle)
@@ -734,15 +734,15 @@ struct Symbols(Movable):
         self.cast = _resolve[CastKernel](handle, "nk_cast_best")
         self.decode = Kernels[ConvertKernel, DECODE_KERNELS](handle)
         self.encode = Kernels[ConvertKernel, ENCODE_KERNELS](handle)
-        self.f64_sqrt = _resolve[UnaryFloat64Kernel](handle, "nk_f64_sqrt_best")
-        self.f32_sqrt = _resolve[UnaryFloat32Kernel](handle, "nk_f32_sqrt_best")
-        self.f16_sqrt = _resolve[UnaryUInt16Kernel](handle, "nk_f16_sqrt_best")
-        self.f64_rsqrt = _resolve[UnaryFloat64Kernel](handle, "nk_f64_rsqrt_best")
-        self.f32_rsqrt = _resolve[UnaryFloat32Kernel](handle, "nk_f32_rsqrt_best")
-        self.f16_rsqrt = _resolve[UnaryUInt16Kernel](handle, "nk_f16_rsqrt_best")
-        self.f64_fma = _resolve[TernaryFloat64Kernel](handle, "nk_f64_fma_best")
-        self.f32_fma = _resolve[TernaryFloat32Kernel](handle, "nk_f32_fma_best")
-        self.f16_fma = _resolve[TernaryUInt16Kernel](handle, "nk_f16_fma_best")
+        self.f64_sqrt = _resolve[UnaryF64Kernel](handle, "nk_f64_sqrt_best")
+        self.f32_sqrt = _resolve[UnaryF32Kernel](handle, "nk_f32_sqrt_best")
+        self.f16_sqrt = _resolve[UnaryF16Kernel](handle, "nk_f16_sqrt_best")
+        self.f64_rsqrt = _resolve[UnaryF64Kernel](handle, "nk_f64_rsqrt_best")
+        self.f32_rsqrt = _resolve[UnaryF32Kernel](handle, "nk_f32_rsqrt_best")
+        self.f16_rsqrt = _resolve[UnaryF16Kernel](handle, "nk_f16_rsqrt_best")
+        self.f64_fma = _resolve[TernaryF64Kernel](handle, "nk_f64_fma_best")
+        self.f32_fma = _resolve[TernaryF32Kernel](handle, "nk_f32_fma_best")
+        self.f16_fma = _resolve[TernaryF16Kernel](handle, "nk_f16_fma_best")
         self.u64_saturating_add = _resolve[SaturatingKernel[UInt64]](handle, "nk_u64_saturating_add_best")
         self.i64_saturating_add = _resolve[SaturatingKernel[Int64]](handle, "nk_i64_saturating_add_best")
         self.u32_saturating_add = _resolve[SaturatingKernel[UInt32]](handle, "nk_u32_saturating_add_best")
@@ -932,7 +932,7 @@ struct Library(ImplicitlyCopyable):
         """
         return String(unsafe_from_utf8_ptr=self.symbols().status_name(status.code).unsafe_bitcast[UInt8]())
 
-    def capabilities_name(self, capabilities: Capabilities) -> String:
+    def capabilities_name(self, capabilities: Capability) -> String:
         """C's spelling of every capability in a mask. Calls `nk_capabilities_name`.
 
         Args:
@@ -948,7 +948,7 @@ struct Library(ImplicitlyCopyable):
         var name = Span(buffer)
         return String(unsafe_from_utf8=name[:length])
 
-    def compiled(self, kind: ScalarKind) -> Bool:
+    def dtype_compiled(self, kind: ScalarKind) -> Bool:
         """Whether this build kept the kernels of a kind. Calls `nk_dtype_compiled`.
 
         Args:
@@ -959,11 +959,11 @@ struct Library(ImplicitlyCopyable):
         """
         return self.symbols().dtype_compiled(kind.code) != 0
 
-    def device_count[vendor: Capabilities](self) raises Error -> Int:
+    def count_devices[vendor: Capability](self) raises Error -> Int:
         """How many GPUs of a vendor answer, zero where there is none. Calls `nk_count_devices_*`.
 
         Parameters:
-            vendor: `Capabilities.CUDA`, `ROCM` or `METAL`.
+            vendor: `Capability.CUDA`, `ROCM` or `METAL`.
 
         Returns:
             The count.
@@ -971,24 +971,24 @@ struct Library(ImplicitlyCopyable):
         ref symbols = self.symbols()
         var count = Int(0)
         var code: c_int
-        comptime if vendor == Capabilities.CUDA:
+        comptime if vendor == Capability.CUDA:
             code = symbols.count_devices_cuda(_slot(count))
-        elif vendor == Capabilities.ROCM:
+        elif vendor == Capability.ROCM:
             code = symbols.count_devices_rocm(_slot(count))
         else:
-            comptime assert vendor == Capabilities.METAL, "only GPUs are counted"
+            comptime assert vendor == Capability.METAL, "only GPUs are counted"
             code = symbols.count_devices_metal(_slot(count))
         if Status(code) != Status.MISSING_GPU:
             _check(code, "nk_count_devices")
         return count
 
-    def capabilities_detected[vendor: Capabilities](self, ordinal: Int = 0) raises Error -> Capabilities:
+    def capabilities_detected[vendor: Capability](self, ordinal: Int = 0) raises Error -> Capability:
         """The capabilities of a device, whether or not this build has kernels for them.
 
         Calls `nk_capabilities_detected_*`.
 
         Parameters:
-            vendor: `Capabilities.CPUS`, `CUDA`, `ROCM` or `METAL`.
+            vendor: `Capability.CPUS`, `CUDA`, `ROCM` or `METAL`.
 
         Args:
             ordinal: The device, as its vendor numbers them; zero on the CPU.
@@ -997,23 +997,23 @@ struct Library(ImplicitlyCopyable):
             The mask.
         """
         ref symbols = self.symbols()
-        var capabilities = Capabilities(0)
-        comptime if vendor == Capabilities.CPUS:
+        var capabilities = Capability(0)
+        comptime if vendor == Capability.CPUS:
             _check(symbols.capabilities_detected_cpu(_slot(capabilities)), "nk_capabilities_detected_cpu")
-        elif vendor == Capabilities.CUDA:
+        elif vendor == Capability.CUDA:
             _check(symbols.capabilities_detected_cuda(ordinal, _slot(capabilities)), "nk_capabilities_detected_cuda")
-        elif vendor == Capabilities.ROCM:
+        elif vendor == Capability.ROCM:
             _check(symbols.capabilities_detected_rocm(ordinal, _slot(capabilities)), "nk_capabilities_detected_rocm")
         else:
-            comptime assert vendor == Capabilities.METAL, "the vendor is one of the four"
+            comptime assert vendor == Capability.METAL, "the vendor is one of the four"
             _check(symbols.capabilities_detected_metal(ordinal, _slot(capabilities)), "nk_capabilities_detected_metal")
         return capabilities
 
-    def capabilities_compiled[vendor: Capabilities](self, ordinal: Int = 0) raises Error -> Capabilities:
+    def capabilities_compiled[vendor: Capability](self, ordinal: Int = 0) raises Error -> Capability:
         """The capabilities this build has kernels for. Calls `nk_capabilities_compiled_*`.
 
         Parameters:
-            vendor: `Capabilities.CPUS`, `CUDA`, `ROCM` or `METAL`.
+            vendor: `Capability.CPUS`, `CUDA`, `ROCM` or `METAL`.
 
         Args:
             ordinal: The device, as its vendor numbers them; zero on the CPU.
@@ -1022,23 +1022,23 @@ struct Library(ImplicitlyCopyable):
             The mask.
         """
         ref symbols = self.symbols()
-        var capabilities = Capabilities(0)
-        comptime if vendor == Capabilities.CPUS:
+        var capabilities = Capability(0)
+        comptime if vendor == Capability.CPUS:
             _check(symbols.capabilities_compiled_cpu(_slot(capabilities)), "nk_capabilities_compiled_cpu")
-        elif vendor == Capabilities.CUDA:
+        elif vendor == Capability.CUDA:
             _check(symbols.capabilities_compiled_cuda(ordinal, _slot(capabilities)), "nk_capabilities_compiled_cuda")
-        elif vendor == Capabilities.ROCM:
+        elif vendor == Capability.ROCM:
             _check(symbols.capabilities_compiled_rocm(ordinal, _slot(capabilities)), "nk_capabilities_compiled_rocm")
         else:
-            comptime assert vendor == Capabilities.METAL, "the vendor is one of the four"
+            comptime assert vendor == Capability.METAL, "the vendor is one of the four"
             _check(symbols.capabilities_compiled_metal(ordinal, _slot(capabilities)), "nk_capabilities_compiled_metal")
         return capabilities
 
-    def capabilities_enabled[vendor: Capabilities](self, ordinal: Int = 0) raises Error -> Capabilities:
+    def capabilities_enabled[vendor: Capability](self, ordinal: Int = 0) raises Error -> Capability:
         """The capabilities both the device and this build have. Calls `nk_capabilities_enabled_*`.
 
         Parameters:
-            vendor: `Capabilities.CPUS`, `CUDA`, `ROCM` or `METAL`.
+            vendor: `Capability.CPUS`, `CUDA`, `ROCM` or `METAL`.
 
         Args:
             ordinal: The device, as its vendor numbers them; zero on the CPU.
@@ -1047,14 +1047,14 @@ struct Library(ImplicitlyCopyable):
             The mask.
         """
         ref symbols = self.symbols()
-        var capabilities = Capabilities(0)
-        comptime if vendor == Capabilities.CPUS:
+        var capabilities = Capability(0)
+        comptime if vendor == Capability.CPUS:
             _check(symbols.capabilities_enabled_cpu(_slot(capabilities)), "nk_capabilities_enabled_cpu")
-        elif vendor == Capabilities.CUDA:
+        elif vendor == Capability.CUDA:
             _check(symbols.capabilities_enabled_cuda(ordinal, _slot(capabilities)), "nk_capabilities_enabled_cuda")
-        elif vendor == Capabilities.ROCM:
+        elif vendor == Capability.ROCM:
             _check(symbols.capabilities_enabled_rocm(ordinal, _slot(capabilities)), "nk_capabilities_enabled_rocm")
         else:
-            comptime assert vendor == Capabilities.METAL, "the vendor is one of the four"
+            comptime assert vendor == Capability.METAL, "the vendor is one of the four"
             _check(symbols.capabilities_enabled_metal(ordinal, _slot(capabilities)), "nk_capabilities_enabled_metal")
         return capabilities

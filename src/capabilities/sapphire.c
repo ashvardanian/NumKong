@@ -12,5 +12,5 @@
 
 #include "numkong/scalar/sapphire.h"       // `nk_f16_fma_sapphire`
 #include "numkong/cast/sapphire.h"         // `nk_cast_sapphire`
-#include "numkong/each/sapphire.h"         // `nk_each_sum_f16_sapphire`
+#include "numkong/each/sapphire.h"         // `nk_each_add_f16_sapphire`
 #include "numkong/trigonometry/sapphire.h" // `nk_trig_sin_f16_sapphire`

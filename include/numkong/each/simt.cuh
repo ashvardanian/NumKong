@@ -224,7 +224,7 @@ typedef struct {
         convert_and_store(&sum, result);                                                                               \
     }                                                                                                                  \
     nk_define_each_elementwise_kernel_simt_(sum, 2, input_type, accumulator_type, isa_suffix)                          \
-    NUMKONG_API nk_status_t nk_each_sum_##input_type##_##isa_suffix(nk_##input_type##_t const *a,                      \
+    NUMKONG_API nk_status_t nk_each_add_##input_type##_##isa_suffix(nk_##input_type##_t const *a,                      \
                                                                     nk_##input_type##_t const *b, nk_size_t n,         \
                                                                     nk_##input_type##_t *result, nk_stream_t stream) { \
         return nk_each_elementwise_launch_##vendor##_(                                                                 \
@@ -312,7 +312,7 @@ typedef struct {
              cell += stride)                                                                                           \
             result[cell] = nk_saturating_add_##input_type##_serial_(a[cell], b[cell]);                                 \
     }                                                                                                                  \
-    NUMKONG_API nk_status_t nk_each_sum_##input_type##_##isa_suffix(nk_##input_type##_t const *a,                      \
+    NUMKONG_API nk_status_t nk_each_add_##input_type##_##isa_suffix(nk_##input_type##_t const *a,                      \
                                                                     nk_##input_type##_t const *b, nk_size_t n,         \
                                                                     nk_##input_type##_t *result, nk_stream_t stream) { \
         return nk_each_elementwise_launch_##vendor##_(                                                                 \
@@ -324,7 +324,7 @@ typedef struct {
  *  parts, for @p isa_suffix, launched through the host side of @p vendor. The sum runs the
  *  @p real_type kernel over twice the values, and the rest multiply as complex numbers. */
 #define nk_define_each_complex_simt_(complex_type, real_type, isa_suffix, vendor)                                      \
-    NUMKONG_API nk_status_t nk_each_sum_##complex_type##_##isa_suffix(                                                 \
+    NUMKONG_API nk_status_t nk_each_add_##complex_type##_##isa_suffix(                                                 \
         nk_##complex_type##_t const *a, nk_##complex_type##_t const *b, nk_size_t n, nk_##complex_type##_t *result,    \
         nk_stream_t stream) {                                                                                          \
         return nk_each_elementwise_launch_##vendor##_((void const *)&nk_each_sum_##real_type##_##isa_suffix##_kernel_, \

@@ -10,7 +10,7 @@ from std.ffi import c_int
 from numkong.devices import Allocator, Stream, Vector, _require_packed
 from numkong.library import KernelName
 from numkong.types import (
-    Capabilities,
+    Capability,
     Error,
     Input,
     MatrixSpan,
@@ -30,47 +30,47 @@ from numkong.types import (
 
 # region Signatures
 
-comptime Sqeuclideans3dKernel = def(Input, Size, Input, Size, Output, Size, Capabilities, StreamHandle) thin abi(
+comptime Sqeuclideans3dKernel = def(Input, Size, Input, Size, Output, Size, Capability, StreamHandle) thin abi(
     "C"
 ) -> c_int
 """The row points and their count, the column points and theirs, and the results and their stride."""
 
-comptime GeodesicsPackSizeKernel = def(Size, Pointer[Workspace, MutAnyOrigin], Capabilities) thin abi("C") -> c_int
+comptime GeodesicsPackSizeKernel = def(Size, Pointer[Workspace, MutAnyOrigin], Capability) thin abi("C") -> c_int
 """The points, and the size of their pack as its device part."""
 
-comptime GeodesicsPackKernel = def(Input, Input, Size, Output, Capabilities, StreamHandle) thin abi("C") -> c_int
+comptime GeodesicsPackKernel = def(Input, Input, Size, Output, Capability, StreamHandle) thin abi("C") -> c_int
 """The latitudes, the longitudes, their count, and the pack."""
 
-comptime GeodesicsPackedShapeKernel = def(Input, Pointer[Size, MutAnyOrigin], Capabilities, StreamHandle) thin abi(
+comptime GeodesicsPackedShapeKernel = def(Input, Pointer[Size, MutAnyOrigin], Capability, StreamHandle) thin abi(
     "C"
 ) -> c_int
 """A pack and its points."""
 
-comptime GeodesicsPackedKernel = def(Input, Size, Input, Size, Output, Size, Capabilities, StreamHandle) thin abi(
+comptime GeodesicsPackedKernel = def(Input, Size, Input, Size, Output, Size, Capability, StreamHandle) thin abi(
     "C"
 ) -> c_int
 """The packed rows and their count, the packed columns and theirs, and the results and their stride."""
 
-comptime TerrainPackSizeKernel = def(Size, Size, Pointer[Workspace, MutAnyOrigin], Capabilities) thin abi("C") -> c_int
+comptime TerrainPackSizeKernel = def(Size, Size, Pointer[Workspace, MutAnyOrigin], Capability) thin abi("C") -> c_int
 """The rows and columns of the grid, and the size of its pack as its device part."""
 
-comptime TerrainPackKernel = def(
-    Input, Size, Size, Size, Float64, Float64, Output, Capabilities, StreamHandle
-) thin abi("C") -> c_int
+comptime TerrainPackKernel = def(Input, Size, Size, Size, Float64, Float64, Output, Capability, StreamHandle) thin abi(
+    "C"
+) -> c_int
 """The heights, their rows, columns and stride, the metres of a row and of a column, and the pack."""
 
 comptime TerrainPackedShapeKernel = def(
-    Input, Pointer[Size, MutAnyOrigin], Pointer[Size, MutAnyOrigin], Capabilities, StreamHandle
+    Input, Pointer[Size, MutAnyOrigin], Pointer[Size, MutAnyOrigin], Capability, StreamHandle
 ) thin abi("C") -> c_int
 """A pack, and the rows and columns of its grid."""
 
-comptime TerrainHeightsPackedKernel = def(Input, Input, Input, Size, Output, Capabilities, StreamHandle) thin abi(
+comptime TerrainHeightsPackedKernel = def(Input, Input, Input, Size, Output, Capability, StreamHandle) thin abi(
     "C"
 ) -> c_int
 """The heights, their pack, the points, their count, and the results."""
 
 comptime ClearancesPackedKernel = def(
-    Input, Input, Input, Optional[Input], Size, Input, Size, Float64, Output, Size, Capabilities, StreamHandle
+    Input, Input, Input, Optional[Input], Size, Input, Size, Float64, Output, Size, Capability, StreamHandle
 ) thin abi("C") -> c_int
 """The heights, their pack, the viewpoints, their views and count, the targets and theirs, the refraction, and the
 results and their stride."""
@@ -150,12 +150,83 @@ struct HaversinesPackedMatrix[A: Allocator](Movable):
     var _storage: Vector[DType.uint8, Self.A]
 
     def __init__(out self, var allocator: Self.A):
-        """A pack `haversines_pack` fills.
+        """A pack `assign` fills.
 
         Args:
             allocator: Where its bytes live.
         """
         self._storage = Vector[DType.uint8](allocator^)
+
+    def __init__[
+        latitudes_origin: ImmOrigin, longitudes_origin: ImmOrigin, //
+    ](
+        out self,
+        latitudes: Span[Float64, latitudes_origin],
+        longitudes: Span[Float64, longitudes_origin],
+        var allocator: Self.A,
+        stream: Stream[Self.A.vendor],
+    ) raises Error:
+        """A pack of points given in radians. Calls `nk_haversines_pack_f64_best`.
+
+        Parameters:
+            latitudes_origin: Where the latitudes live, inferred.
+            longitudes_origin: Where the longitudes live, inferred.
+
+        Args:
+            latitudes: The latitudes, not needed once the stream is done.
+            longitudes: The longitude of each.
+            allocator: Where its bytes live.
+            stream: Where the pack will be used.
+
+        Raises:
+            `UNEXPECTED_DIMENSIONS` when the lengths differ.
+        """
+        self = Self(allocator^)
+        self.assign(latitudes, longitudes, stream)
+
+    def assign[
+        latitudes_origin: ImmOrigin, longitudes_origin: ImmOrigin, //
+    ](
+        mut self,
+        latitudes: Span[Float64, latitudes_origin],
+        longitudes: Span[Float64, longitudes_origin],
+        stream: Stream[Self.A.vendor],
+    ) raises Error:
+        """Packs points given in radians, resizing the pack to fit. Calls `nk_haversines_pack_f64_best`.
+
+        Parameters:
+            latitudes_origin: Where the latitudes live, inferred.
+            longitudes_origin: Where the longitudes live, inferred.
+
+        Args:
+            latitudes: The latitudes, not needed once the stream is done.
+            longitudes: The longitude of each.
+            stream: Where the pack will be used.
+
+        Raises:
+            `UNEXPECTED_DIMENSIONS` when the lengths differ.
+            `MISSING_KERNEL` for a pack made for other capabilities.
+        """
+        _require(len(latitudes) == len(longitudes), "nk_haversines_pack")
+        self._storage.resize_uninitialized(haversines_pack_size(len(latitudes), stream))
+        try:
+            _require_packed(self._storage, stream, "nk_haversines_pack")
+            _check(
+                stream.library()
+                .symbols()
+                .haversines_pack(
+                    _input(latitudes),
+                    _input(longitudes),
+                    len(latitudes),
+                    _output(self._storage.device_span()),
+                    stream.capabilities(),
+                    stream.handle(),
+                ),
+                "nk_haversines_pack",
+            )
+        except error:
+            self._storage.resize_uninitialized(0)
+            raise error
 
 
 def haversines_pack_size(points: Int, stream: Stream[_]) raises Error -> Int:
@@ -192,7 +263,7 @@ def haversines_packed_shape[
         The shape.
 
     Raises:
-        `UNEXPECTED_DIMENSIONS` before the first `haversines_pack`.
+        `UNEXPECTED_DIMENSIONS` before the first `assign`.
         `MISSING_KERNEL` for a pack made for other capabilities.
     """
     _require_packed(packed._storage, stream, "nk_haversines_packed_shape")
@@ -206,53 +277,6 @@ def haversines_packed_shape[
         "nk_haversines_packed_shape",
     )
     return GeospatialPackedShape(points)
-
-
-def haversines_pack[
-    A: Allocator, latitudes_origin: ImmOrigin, longitudes_origin: ImmOrigin, //
-](
-    latitudes: Span[Float64, latitudes_origin],
-    longitudes: Span[Float64, longitudes_origin],
-    mut packed: HaversinesPackedMatrix[A],
-    stream: Stream[A.vendor],
-) raises Error:
-    """Packs points given in radians. Calls `nk_haversines_pack_f64_best`.
-
-    Parameters:
-        A: Where the pack lives, inferred.
-        latitudes_origin: Where the latitudes live, inferred.
-        longitudes_origin: Where the longitudes live, inferred.
-
-    Args:
-        latitudes: The latitudes, not needed once the stream is done.
-        longitudes: The longitude of each.
-        packed: The pack, resized to fit.
-        stream: Where the pack will be used.
-
-    Raises:
-        `UNEXPECTED_DIMENSIONS` when the lengths differ.
-        `MISSING_KERNEL` for a pack made for other capabilities.
-    """
-    _require(len(latitudes) == len(longitudes), "nk_haversines_pack")
-    packed._storage.resize_uninitialized(haversines_pack_size(len(latitudes), stream))
-    try:
-        _require_packed(packed._storage, stream, "nk_haversines_pack")
-        _check(
-            stream.library()
-            .symbols()
-            .haversines_pack(
-                _input(latitudes),
-                _input(longitudes),
-                len(latitudes),
-                _output(packed._storage.device_span()),
-                stream.capabilities(),
-                stream.handle(),
-            ),
-            "nk_haversines_pack",
-        )
-    except error:
-        packed._storage.resize_uninitialized(0)
-        raise error
 
 
 def haversines_packed[
@@ -313,12 +337,83 @@ struct VincentysPackedMatrix[A: Allocator](Movable):
     var _storage: Vector[DType.uint8, Self.A]
 
     def __init__(out self, var allocator: Self.A):
-        """A pack `vincentys_pack` fills.
+        """A pack `assign` fills.
 
         Args:
             allocator: Where its bytes live.
         """
         self._storage = Vector[DType.uint8](allocator^)
+
+    def __init__[
+        latitudes_origin: ImmOrigin, longitudes_origin: ImmOrigin, //
+    ](
+        out self,
+        latitudes: Span[Float64, latitudes_origin],
+        longitudes: Span[Float64, longitudes_origin],
+        var allocator: Self.A,
+        stream: Stream[Self.A.vendor],
+    ) raises Error:
+        """A pack of points given in radians. Calls `nk_vincentys_pack_f64_best`.
+
+        Parameters:
+            latitudes_origin: Where the latitudes live, inferred.
+            longitudes_origin: Where the longitudes live, inferred.
+
+        Args:
+            latitudes: The latitudes, not needed once the stream is done.
+            longitudes: The longitude of each.
+            allocator: Where its bytes live.
+            stream: Where the pack will be used.
+
+        Raises:
+            `UNEXPECTED_DIMENSIONS` when the lengths differ.
+        """
+        self = Self(allocator^)
+        self.assign(latitudes, longitudes, stream)
+
+    def assign[
+        latitudes_origin: ImmOrigin, longitudes_origin: ImmOrigin, //
+    ](
+        mut self,
+        latitudes: Span[Float64, latitudes_origin],
+        longitudes: Span[Float64, longitudes_origin],
+        stream: Stream[Self.A.vendor],
+    ) raises Error:
+        """Packs points given in radians, resizing the pack to fit. Calls `nk_vincentys_pack_f64_best`.
+
+        Parameters:
+            latitudes_origin: Where the latitudes live, inferred.
+            longitudes_origin: Where the longitudes live, inferred.
+
+        Args:
+            latitudes: The latitudes, not needed once the stream is done.
+            longitudes: The longitude of each.
+            stream: Where the pack will be used.
+
+        Raises:
+            `UNEXPECTED_DIMENSIONS` when the lengths differ.
+            `MISSING_KERNEL` for a pack made for other capabilities.
+        """
+        _require(len(latitudes) == len(longitudes), "nk_vincentys_pack")
+        self._storage.resize_uninitialized(vincentys_pack_size(len(latitudes), stream))
+        try:
+            _require_packed(self._storage, stream, "nk_vincentys_pack")
+            _check(
+                stream.library()
+                .symbols()
+                .vincentys_pack(
+                    _input(latitudes),
+                    _input(longitudes),
+                    len(latitudes),
+                    _output(self._storage.device_span()),
+                    stream.capabilities(),
+                    stream.handle(),
+                ),
+                "nk_vincentys_pack",
+            )
+        except error:
+            self._storage.resize_uninitialized(0)
+            raise error
 
 
 def vincentys_pack_size(points: Int, stream: Stream[_]) raises Error -> Int:
@@ -355,7 +450,7 @@ def vincentys_packed_shape[
         The shape.
 
     Raises:
-        `UNEXPECTED_DIMENSIONS` before the first `vincentys_pack`.
+        `UNEXPECTED_DIMENSIONS` before the first `assign`.
         `MISSING_KERNEL` for a pack made for other capabilities.
     """
     _require_packed(packed._storage, stream, "nk_vincentys_packed_shape")
@@ -369,53 +464,6 @@ def vincentys_packed_shape[
         "nk_vincentys_packed_shape",
     )
     return GeospatialPackedShape(points)
-
-
-def vincentys_pack[
-    A: Allocator, latitudes_origin: ImmOrigin, longitudes_origin: ImmOrigin, //
-](
-    latitudes: Span[Float64, latitudes_origin],
-    longitudes: Span[Float64, longitudes_origin],
-    mut packed: VincentysPackedMatrix[A],
-    stream: Stream[A.vendor],
-) raises Error:
-    """Packs points given in radians. Calls `nk_vincentys_pack_f64_best`.
-
-    Parameters:
-        A: Where the pack lives, inferred.
-        latitudes_origin: Where the latitudes live, inferred.
-        longitudes_origin: Where the longitudes live, inferred.
-
-    Args:
-        latitudes: The latitudes, not needed once the stream is done.
-        longitudes: The longitude of each.
-        packed: The pack, resized to fit.
-        stream: Where the pack will be used.
-
-    Raises:
-        `UNEXPECTED_DIMENSIONS` when the lengths differ.
-        `MISSING_KERNEL` for a pack made for other capabilities.
-    """
-    _require(len(latitudes) == len(longitudes), "nk_vincentys_pack")
-    packed._storage.resize_uninitialized(vincentys_pack_size(len(latitudes), stream))
-    try:
-        _require_packed(packed._storage, stream, "nk_vincentys_pack")
-        _check(
-            stream.library()
-            .symbols()
-            .vincentys_pack(
-                _input(latitudes),
-                _input(longitudes),
-                len(latitudes),
-                _output(packed._storage.device_span()),
-                stream.capabilities(),
-                stream.handle(),
-            ),
-            "nk_vincentys_pack",
-        )
-    except error:
-        packed._storage.resize_uninitialized(0)
-        raise error
 
 
 def vincentys_packed[
@@ -481,12 +529,82 @@ struct TerrainPackedMatrix[A: Allocator](Movable):
     var _storage: Vector[DType.uint8, Self.A]
 
     def __init__(out self, var allocator: Self.A):
-        """A pack `terrain_pack` fills.
+        """A pack `assign` fills.
 
         Args:
             allocator: Where its bytes live.
         """
         self._storage = Vector[DType.uint8](allocator^)
+
+    def __init__[
+        kind: ScalarKind, //
+    ](
+        out self,
+        heights: MatrixView[kind, _],
+        row_metres: Float64,
+        column_metres: Float64,
+        var allocator: Self.A,
+        stream: Stream[Self.A.vendor],
+    ) raises Error:
+        """A pack of the highest point of every square block of a grid. Calls `nk_terrain_pack_f32_best`.
+
+        Parameters:
+            kind: `F32`, inferred.
+
+        Args:
+            heights: The heights in metres, north row first and NaN where missing, which every later call takes again.
+            row_metres: The metres from one row to the next.
+            column_metres: The metres from one column to the next.
+            allocator: Where its bytes live.
+            stream: Where the pack will be used.
+        """
+        self = Self(allocator^)
+        self.assign(heights, row_metres, column_metres, stream)
+
+    def assign[
+        kind: ScalarKind, //
+    ](
+        mut self,
+        heights: MatrixView[kind, _],
+        row_metres: Float64,
+        column_metres: Float64,
+        stream: Stream[Self.A.vendor],
+    ) raises Error:
+        """Packs the highest point of every square block of a grid, resizing the pack to fit. Calls
+        `nk_terrain_pack_f32_best`.
+
+        Parameters:
+            kind: `F32`, inferred.
+
+        Args:
+            heights: The heights in metres, north row first and NaN where missing, which every later call takes again.
+            row_metres: The metres from one row to the next.
+            column_metres: The metres from one column to the next.
+            stream: Where the pack will be used.
+        """
+        comptime assert kind == ScalarKind.F32, "heights are F32"
+        self._storage.resize_uninitialized(terrain_pack_size(heights.rows, heights.columns, stream))
+        try:
+            _require_packed(self._storage, stream, "nk_terrain_pack")
+            _check(
+                stream.library()
+                .symbols()
+                .terrain_pack(
+                    heights._address(),
+                    heights.rows,
+                    heights.columns,
+                    heights.stride_bytes,
+                    row_metres,
+                    column_metres,
+                    _output(self._storage.device_span()),
+                    stream.capabilities(),
+                    stream.handle(),
+                ),
+                "nk_terrain_pack",
+            )
+        except error:
+            self._storage.resize_uninitialized(0)
+            raise error
 
 
 @fieldwise_init
@@ -534,7 +652,7 @@ def terrain_packed_shape[
         The shape.
 
     Raises:
-        `UNEXPECTED_DIMENSIONS` before the first `terrain_pack`.
+        `UNEXPECTED_DIMENSIONS` before the first `assign`.
         `MISSING_KERNEL` for a pack made for other capabilities.
     """
     _require_packed(packed._storage, stream, "nk_terrain_packed_shape")
@@ -553,53 +671,6 @@ def terrain_packed_shape[
         "nk_terrain_packed_shape",
     )
     return TerrainPackedShape(rows, columns)
-
-
-def terrain_pack[
-    kind: ScalarKind, A: Allocator, //
-](
-    heights: MatrixView[kind, _],
-    row_metres: Float64,
-    column_metres: Float64,
-    mut packed: TerrainPackedMatrix[A],
-    stream: Stream[A.vendor],
-) raises Error:
-    """Packs the highest point of every square block of a grid. Calls `nk_terrain_pack_f32_best`.
-
-    Parameters:
-        kind: `F32`, inferred.
-        A: Where the pack lives, inferred.
-
-    Args:
-        heights: The heights in metres, north row first and NaN where missing, which every later call takes again.
-        row_metres: The metres from one row to the next.
-        column_metres: The metres from one column to the next.
-        packed: The pack, resized to fit.
-        stream: Where the pack will be used.
-    """
-    comptime assert kind == ScalarKind.F32, "heights are F32"
-    packed._storage.resize_uninitialized(terrain_pack_size(heights.rows, heights.columns, stream))
-    try:
-        _require_packed(packed._storage, stream, "nk_terrain_pack")
-        _check(
-            stream.library()
-            .symbols()
-            .terrain_pack(
-                heights._address(),
-                heights.rows,
-                heights.columns,
-                heights.stride_bytes,
-                row_metres,
-                column_metres,
-                _output(packed._storage.device_span()),
-                stream.capabilities(),
-                stream.handle(),
-            ),
-            "nk_terrain_pack",
-        )
-    except error:
-        packed._storage.resize_uninitialized(0)
-        raise error
 
 
 def terrain_heights_packed[
@@ -626,7 +697,7 @@ def terrain_heights_packed[
         stream: Where to compute.
 
     Raises:
-        `UNEXPECTED_DIMENSIONS` when the lengths disagree or before the first `terrain_pack`.
+        `UNEXPECTED_DIMENSIONS` when the lengths disagree or before the first `assign`.
         `MISSING_KERNEL` for a pack made for other capabilities.
     """
     comptime assert kind == ScalarKind.F32, "heights are F32"
@@ -688,7 +759,7 @@ def clearances_packed[
         stream: Where to compute.
 
     Raises:
-        `UNEXPECTED_DIMENSIONS` when the shapes disagree or before the first `terrain_pack`.
+        `UNEXPECTED_DIMENSIONS` when the shapes disagree or before the first `assign`.
         `MISSING_KERNEL` for a pack made for other capabilities.
     """
     comptime assert kind == ScalarKind.F32 and result_kind == ScalarKind.F32, "heights and clearances are F32"

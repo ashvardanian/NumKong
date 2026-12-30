@@ -253,7 +253,7 @@ static napi_value query_capabilities(napi_env env, napi_callback_info info, cpu_
 }
 
 /** Counts the devices of a kind: one CPU, or the GPUs its runtime sees, zero without one. */
-napi_value api_device_count(napi_env env, napi_callback_info info) {
+napi_value api_count_devices(napi_env env, napi_callback_info info) {
     uint32_t kind;
     if (!read_device_arguments(env, info, 1, &kind, NULL)) return NULL;
     nk_size_t count = 1;
@@ -321,7 +321,7 @@ static napi_status export_capability_names(napi_env env, napi_value exports) {
 #pragma region Cast API
 
 /** Converts a single value from a narrow type to f32. Reads uint32 bits, returns double. */
-static napi_value cast_to_f32(napi_env env, napi_callback_info info, nk_dtype_t src_dtype) {
+static napi_value to_f32(napi_env env, napi_callback_info info, nk_dtype_t src_dtype) {
     size_t argc = 1;
     napi_value args[1];
     if (napi_get_cb_info(env, info, &argc, args, NULL, NULL) != napi_ok || argc != 1) {
@@ -344,7 +344,7 @@ static napi_value cast_to_f32(napi_env env, napi_callback_info info, nk_dtype_t 
 }
 
 /** Converts a single f32 value to a narrow type. Reads double, returns uint32 bits. */
-static napi_value cast_from_f32(napi_env env, napi_callback_info info, nk_dtype_t dst_dtype) {
+static napi_value f32_to(napi_env env, napi_callback_info info, nk_dtype_t dst_dtype) {
     size_t argc = 1;
     napi_value args[1];
     if (napi_get_cb_info(env, info, &argc, args, NULL, NULL) != napi_ok || argc != 1) {
@@ -368,28 +368,28 @@ static napi_value cast_from_f32(napi_env env, napi_callback_info info, nk_dtype_
 }
 
 /** N-API entry for scalar f16-to-f32 conversion. */
-napi_value api_cast_f16_to_f32(napi_env env, napi_callback_info info) { return cast_to_f32(env, info, nk_f16_k); }
+napi_value api_f16_to_f32(napi_env env, napi_callback_info info) { return to_f32(env, info, nk_f16_k); }
 
 /** N-API entry for scalar f32-to-f16 conversion. */
-napi_value api_cast_f32_to_f16(napi_env env, napi_callback_info info) { return cast_from_f32(env, info, nk_f16_k); }
+napi_value api_f32_to_f16(napi_env env, napi_callback_info info) { return f32_to(env, info, nk_f16_k); }
 
 /** N-API entry for scalar bf16-to-f32 conversion. */
-napi_value api_cast_bf16_to_f32(napi_env env, napi_callback_info info) { return cast_to_f32(env, info, nk_bf16_k); }
+napi_value api_bf16_to_f32(napi_env env, napi_callback_info info) { return to_f32(env, info, nk_bf16_k); }
 
 /** N-API entry for scalar f32-to-bf16 conversion. */
-napi_value api_cast_f32_to_bf16(napi_env env, napi_callback_info info) { return cast_from_f32(env, info, nk_bf16_k); }
+napi_value api_f32_to_bf16(napi_env env, napi_callback_info info) { return f32_to(env, info, nk_bf16_k); }
 
 /** N-API entry for scalar e4m3-to-f32 conversion. */
-napi_value api_cast_e4m3_to_f32(napi_env env, napi_callback_info info) { return cast_to_f32(env, info, nk_e4m3_k); }
+napi_value api_e4m3_to_f32(napi_env env, napi_callback_info info) { return to_f32(env, info, nk_e4m3_k); }
 
 /** N-API entry for scalar f32-to-e4m3 conversion. */
-napi_value api_cast_f32_to_e4m3(napi_env env, napi_callback_info info) { return cast_from_f32(env, info, nk_e4m3_k); }
+napi_value api_f32_to_e4m3(napi_env env, napi_callback_info info) { return f32_to(env, info, nk_e4m3_k); }
 
 /** N-API entry for scalar e5m2-to-f32 conversion. */
-napi_value api_cast_e5m2_to_f32(napi_env env, napi_callback_info info) { return cast_to_f32(env, info, nk_e5m2_k); }
+napi_value api_e5m2_to_f32(napi_env env, napi_callback_info info) { return to_f32(env, info, nk_e5m2_k); }
 
 /** N-API entry for scalar f32-to-e5m2 conversion. */
-napi_value api_cast_f32_to_e5m2(napi_env env, napi_callback_info info) { return cast_from_f32(env, info, nk_e5m2_k); }
+napi_value api_f32_to_e5m2(napi_env env, napi_callback_info info) { return f32_to(env, info, nk_e5m2_k); }
 
 /**
  *  @brief Buffer casting function using nk_cast_best.
@@ -474,23 +474,24 @@ static napi_value api_dots_pack_size(napi_env env, napi_callback_info info) {
 }
 
 /** Packs matrix B, or with @c nk_kernel_dots_pack_transposed_k its transpose read as depth rows
- *  of columns values, returning a packed ArrayBuffer for dotsPacked, angularsPacked, or
- *  euclideansPacked:
- *  dotsPack(data, columns, depth, stride, dtype, threads) → ArrayBuffer. */
+ *  of columns values, into an ArrayBuffer for dotsPacked, angularsPacked, or euclideansPacked:
+ *  dotsPack(data, columns, depth, stride, dtype, threads, packed). */
 static napi_value api_dots_pack_common(napi_env env, napi_callback_info info, nk_kernel_kind_t pack_kind) {
-    size_t argc = 6;
-    napi_value args[6];
-    void *data;
-    size_t data_len;
+    size_t argc = 7;
+    napi_value args[7];
+    void *data, *packed_data;
+    size_t data_len, packed_len;
     napi_typedarray_type arr_type;
     uint32_t columns, depth, stride, threads;
-    if (napi_get_cb_info(env, info, &argc, args, NULL, NULL) != napi_ok || argc != 6 ||
+    if (napi_get_cb_info(env, info, &argc, args, NULL, NULL) != napi_ok || argc != 7 ||
         napi_get_typedarray_info(env, args[0], &arr_type, &data_len, &data, NULL, NULL) != napi_ok ||
         napi_get_value_uint32(env, args[1], &columns) != napi_ok ||
         napi_get_value_uint32(env, args[2], &depth) != napi_ok ||
         napi_get_value_uint32(env, args[3], &stride) != napi_ok ||
-        napi_get_value_uint32(env, args[5], &threads) != napi_ok) {
-        napi_throw_error(env, NULL, "Packing requires 6 arguments: (data, columns, depth, stride, dtype, threads)");
+        napi_get_value_uint32(env, args[5], &threads) != napi_ok ||
+        napi_get_arraybuffer_info(env, args[6], &packed_data, &packed_len) != napi_ok) {
+        napi_throw_error(env, NULL,
+                         "Packing requires 7 arguments: (data, columns, depth, stride, dtype, threads, packed)");
         return NULL;
     }
 
@@ -511,11 +512,8 @@ static napi_value api_dots_pack_common(napi_env env, napi_callback_info info, nk
         !check_status(env, size_fn((nk_size_t)columns, (nk_size_t)depth, &workspace)))
         return NULL;
 
-    // Allocate V8-managed ArrayBuffer for packed data
-    void *packed_data = NULL;
-    napi_value arraybuffer;
-    if (napi_create_arraybuffer(env, workspace.device.fastest_bytes, &packed_data, &arraybuffer) != napi_ok) {
-        napi_throw_error(env, NULL, "Failed to allocate packed buffer");
+    if (packed_len < workspace.device.fastest_bytes) {
+        napi_throw_range_error(env, NULL, "Packed buffer is too short");
         return NULL;
     }
 
@@ -526,7 +524,8 @@ static napi_value api_dots_pack_common(napi_env env, napi_callback_info info, nk
                                       .b_stride = stride,
                                       .b_packed = packed_data,
                                       .threads = threads};
-    return check_status(env, nk_parallel_dots_pack(&task)) ? arraybuffer : NULL;
+    check_status(env, nk_parallel_dots_pack(&task));
+    return NULL;
 }
 
 /** Reads the sizes back from a pack's header:
@@ -655,8 +654,8 @@ static napi_value api_dots_packed(napi_env env, napi_callback_info info) {
  *  pack, passing no workspace, as dotsPacked does. The gradient of B takes what its kernel asks.
  *
  *  @code{.ts}
- *  (a: TypedArray, packed: ArrayBuffer, cGradient: Float32Array, aGradient: Float32Array,
- *      bGradient: Float32Array, rows: number, columns: number, depth: number, aStride: number,
+ *  (a: TypedArray, packed: ArrayBuffer, cGradient: F32Array, aGradient: F32Array,
+ *      bGradient: F32Array, rows: number, columns: number, depth: number, aStride: number,
  *      cGradientStride: number, aGradientStride: number, bGradientStride: number, dtype: DType,
  *      threads: number)
  *  @endcode
@@ -839,19 +838,19 @@ napi_value Init(napi_env env, napi_value exports) {
         export_function(env, exports, "jaccard", api_jaccard) != napi_ok ||
         export_function(env, exports, "kullbackleibler", api_kullbackleibler) != napi_ok ||
         export_function(env, exports, "jensenshannon", api_jensenshannon) != napi_ok ||
-        export_function(env, exports, "deviceCount", api_device_count) != napi_ok ||
+        export_function(env, exports, "countDevices", api_count_devices) != napi_ok ||
         export_function(env, exports, "capabilitiesDetected", api_capabilities_detected) != napi_ok ||
         export_function(env, exports, "capabilitiesCompiled", api_capabilities_compiled) != napi_ok ||
         export_function(env, exports, "capabilitiesEnabled", api_capabilities_enabled) != napi_ok ||
         export_capability_names(env, exports) != napi_ok ||
-        export_function(env, exports, "castF16ToF32", api_cast_f16_to_f32) != napi_ok ||
-        export_function(env, exports, "castF32ToF16", api_cast_f32_to_f16) != napi_ok ||
-        export_function(env, exports, "castBF16ToF32", api_cast_bf16_to_f32) != napi_ok ||
-        export_function(env, exports, "castF32ToBF16", api_cast_f32_to_bf16) != napi_ok ||
-        export_function(env, exports, "castE4M3ToF32", api_cast_e4m3_to_f32) != napi_ok ||
-        export_function(env, exports, "castF32ToE4M3", api_cast_f32_to_e4m3) != napi_ok ||
-        export_function(env, exports, "castE5M2ToF32", api_cast_e5m2_to_f32) != napi_ok ||
-        export_function(env, exports, "castF32ToE5M2", api_cast_f32_to_e5m2) != napi_ok ||
+        export_function(env, exports, "f16ToF32", api_f16_to_f32) != napi_ok ||
+        export_function(env, exports, "f32ToF16", api_f32_to_f16) != napi_ok ||
+        export_function(env, exports, "bf16ToF32", api_bf16_to_f32) != napi_ok ||
+        export_function(env, exports, "f32ToBF16", api_f32_to_bf16) != napi_ok ||
+        export_function(env, exports, "e4m3ToF32", api_e4m3_to_f32) != napi_ok ||
+        export_function(env, exports, "f32ToE4M3", api_f32_to_e4m3) != napi_ok ||
+        export_function(env, exports, "e5m2ToF32", api_e5m2_to_f32) != napi_ok ||
+        export_function(env, exports, "f32ToE5M2", api_f32_to_e5m2) != napi_ok ||
         export_function(env, exports, "cast", api_cast) != napi_ok ||
         export_function(env, exports, "concurrency", api_concurrency) != napi_ok ||
         export_function(env, exports, "dotsPackSize", api_dots_pack_size) != napi_ok ||

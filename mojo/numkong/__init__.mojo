@@ -17,7 +17,6 @@ from numkong.attention import (
     AttentionPackedShape,
     EVERY_KEY,
     attention_append,
-    attention_pack,
     attention_pack_size,
     attention_packed,
     attention_packed_gradients,
@@ -29,10 +28,14 @@ from numkong.attention import (
 from numkong.cast import (
     Block,
     cast,
-    decode_to,
-    encode_from,
-    from_f32,
+    e2m1x2_to_f32x2,
+    f32_to,
+    f32x16_to_nvfp4,
+    f32x2_to_e2m1x2,
+    f32x32_to,
+    nvfp4_to_f32x16,
     to_f32,
+    to_f32x32,
 )
 from numkong.curved import (
     bilinear,
@@ -57,7 +60,7 @@ from numkong.devices import (
     MetalUnifiedAllocator,
     Stream,
     Vector,
-    copy,
+    memory_copy,
 )
 from numkong.dot import (
     dot,
@@ -66,9 +69,7 @@ from numkong.dot import (
 from numkong.dots import (
     DotsPackedMatrix,
     DotsPackedShape,
-    dots_pack,
     dots_pack_size,
-    dots_pack_transposed,
     dots_packed,
     dots_packed_gradients,
     dots_packed_gradients_workspace,
@@ -101,16 +102,13 @@ from numkong.geospatial import (
     TerrainPackedShape,
     VincentysPackedMatrix,
     clearances_packed,
-    haversines_pack,
     haversines_pack_size,
     haversines_packed,
     haversines_packed_shape,
     sqeuclideans3d,
     terrain_heights_packed,
-    terrain_pack,
     terrain_pack_size,
     terrain_packed_shape,
-    vincentys_pack,
     vincentys_pack_size,
     vincentys_packed,
     vincentys_packed_shape,
@@ -123,9 +121,8 @@ from numkong.tensor import BlockScaledMatrix, Matrix
 from numkong.maxsim import (
     MaxSimPackedMatrix,
     MaxSimPackedShape,
-    maxsim,
-    maxsim_pack,
     maxsim_pack_size,
+    maxsim_packed,
     maxsim_packed_shape,
 )
 from numkong.probability import (
@@ -137,10 +134,10 @@ from numkong.reduce import (
     MomentsResult,
     NO_POSITION,
     minmax,
-    minmax_result,
+    minmax_output,
     moments,
-    squares_result,
-    sum_result,
+    sum_output,
+    sumsq_output,
 )
 from numkong.scalar import (
     order,
@@ -173,8 +170,6 @@ from numkong.shapes import (
     gromovwassersteins_packed_workspace,
     hausdorffs_packed,
     rmsds_packed,
-    shapes_pack,
-    shapes_pack_normalized,
     shapes_pack_size,
     shapes_packed_poses,
     shapes_packed_shape,
@@ -192,7 +187,7 @@ from numkong.spatial import (
     angular,
     euclidean,
     sqeuclidean,
-    sqeuclidean_result,
+    sqeuclidean_output,
 )
 from numkong.spatials import (
     angulars_packed,
@@ -215,7 +210,7 @@ from numkong.trigonometry import (
 from numkong.types import (
     BlockScaledMatrixSpan,
     BlockScaledMatrixView,
-    Capabilities,
+    Capability,
     Error,
     MatrixSpan,
     MatrixView,
@@ -223,6 +218,6 @@ from numkong.types import (
     Status,
     Workspace,
     WorkspaceShape,
-    dot_result,
-    widened,
+    dot_output,
+    widened_output,
 )

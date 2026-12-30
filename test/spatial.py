@@ -251,7 +251,7 @@ def test_row_distance_threads_never_change_bytes(dtype: str, broadcast: bool, np
     a = nk.Tensor(np_rng.standard_normal((rows, columns), dtype=np.float32) * scales)
     b = nk.Tensor(np_rng.standard_normal((1 if broadcast else rows, columns), dtype=np.float32))
     if dtype != "float32":
-        a, b = a.astype(dtype), b.astype(dtype)
+        a, b = a.cast(dtype), b.cast(dtype)
     for metric in (nk.angular, nk.sqeuclidean, nk.dot):
         results = [np.asarray(metric(a, b, stream=nk.Stream.cpu(threads))).tobytes() for threads in (1, 2, 7, 64)]
         assert results.count(results[0]) == len(results)
@@ -272,18 +272,18 @@ def test_row_distances_over_their_input_match_one_thread(np_rng: np.random.Gener
 @pytest.mark.parametrize("dtype", ["nvfp4", "mxfp4", "mxfp6e2m3", "mxfp6e3m2", "mxfp8e4m3", "mxfp8e5m2"])
 def test_block_scaled_ones_and_twos_differ_only_in_scale(capabilities, dtype: str):
     """Block-scaled vectors pass their code and scale planes, so ones and twos are a scale apart."""
-    ones = nk.full((64,), 1.0, dtype="float32").astype(dtype)
-    twos = nk.full((64,), 2.0, dtype="float32").astype(dtype)
+    ones = nk.full((64,), 1.0, dtype="f32").cast(dtype)
+    twos = nk.full((64,), 2.0, dtype="f32").cast(dtype)
     assert nk.dot(ones, twos, capabilities=capabilities) == 128
     assert nk.sqeuclidean(ones, twos, capabilities=capabilities) == 64
     assert abs(nk.euclidean(ones, twos, capabilities=capabilities) - 8) < NUMKONG_ATOL + NUMKONG_RTOL * 8
     assert abs(nk.angular(ones, twos, capabilities=capabilities)) < NUMKONG_ATOL
     assert nk.sqeuclidean(ones[32:], twos[:32], capabilities=capabilities) == 32
-    ones_rows, twos_rows = (nk.full((2, 64), value, dtype="float32").astype(dtype) for value in (1.0, 2.0))
-    distances = nk.zeros((2,), dtype="float32")
+    ones_rows, twos_rows = (nk.full((2, 64), value, dtype="f32").cast(dtype) for value in (1.0, 2.0))
+    distances = nk.zeros((2,), dtype="f32")
     assert nk.sqeuclidean(ones_rows, twos_rows, out=distances, capabilities=capabilities) is None
     assert (distances[0], distances[1]) == (64, 64)
-    broadcast = nk.sqeuclidean(ones_rows, twos_rows[1], out_dtype="float32", capabilities=capabilities)
+    broadcast = nk.sqeuclidean(ones_rows, twos_rows[1], out_dtype="f32", capabilities=capabilities)
     assert (broadcast[0], broadcast[1]) == (64, 64)
     with pytest.raises(TypeError, match="reinterpret"):
-        nk.sqeuclidean(ones, twos, dtype="uint8", capabilities=capabilities)
+        nk.sqeuclidean(ones, twos, dtype="u8", capabilities=capabilities)

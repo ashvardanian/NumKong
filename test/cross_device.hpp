@@ -16,7 +16,7 @@
 #include "backend_device.hpp"     // `device_backend`
 #include "cross.hpp"              // `test_dots_packed`, `attention_weights_t`
 #include "numkong/alignments.hpp" // `nk::alignment`, `nk::warping`, `nk::superposition`
-#include "numkong/shapes.hpp"     // `nk::shapes_pack`, `nk::warpingprocrustes_packed`
+#include "numkong/shapes.hpp"     // `nk::shapes_packed_matrix`, `nk::warpingprocrustes_packed`
 #include "shapes.hpp"             // `shapes_nearest_reference`, `shapes_storage_bound`
 
 #if NUMKONG_ARCH_CUDA_
@@ -535,8 +535,8 @@ error_stats_t test_warpingprocrustes_device(auto score) {
     auto results = make_vector<distance_t>(backend, chains * chains);
     if (!stats.expect_status(score(backend, packs, largest, results.raw_values_data()))) return stats;
     nk::shapes_packed_matrix<scalar_type_> oracle_packs;
-    if (!stats.expect_status(nk::shapes_pack(nk::matrix_view<scalar_type_>(points),
-                                             nk::vector_view<std::uint32_t> {offsets, chains + 1}, oracle_packs)))
+    if (!stats.expect_status(oracle_packs.assign(nk::matrix_view<scalar_type_>(points),
+                                                 nk::vector_view<std::uint32_t> {offsets, chains + 1})))
         return stats;
     auto const [oracle_workspace, oracle_status] = nk::warpingprocrustes_packed_workspace<scalar_type_>(largest,
                                                                                                         largest);
@@ -1753,7 +1753,7 @@ error_stats_t test_symmetric_row_tiles(dots_type_ dots, angulars_type_ angulars,
     for (std::size_t const count : {std::size_t(300), std::size_t(700)})
         for (std::size_t const rows_begin : {std::size_t(0), std::size_t(100)}) {
             auto vectors = make_vector<scalar_type_>(backend, count * depth);
-            auto results = make_vector<typename scalar_type_::dot_result_t>(backend, count * count);
+            auto results = make_vector<typename scalar_type_::dot_output_t>(backend, count * count);
             fill_random(generator, vectors);
             std::vector<nk_f64_t> values(count * depth), squares(count, 0);
             for (std::size_t index = 0; index != count * depth; ++index) values[index] = to_double(vectors[index]);
@@ -1763,9 +1763,9 @@ error_stats_t test_symmetric_row_tiles(dots_type_ dots, angulars_type_ angulars,
             auto const check = [&](auto verb, int metric) {
                 nk_workspace_t const workspace = workspace_of(stats, backend, verb, count, depth, rows_begin, count);
                 auto scratch = make_vector<nk::byte_t>(backend, workspace.device.fastest_bytes + 1);
-                std::fill_n(results.data(), count * count, scalar_type_::dot_result_t::quiet_nan());
+                std::fill_n(results.data(), count * count, scalar_type_::dot_output_t::quiet_nan());
                 backend.call(kernel_of(verb), vectors.raw_values_data(), count, depth, stride,
-                             results.raw_values_data(), count * sizeof(typename scalar_type_::dot_result_t), rows_begin,
+                             results.raw_values_data(), count * sizeof(typename scalar_type_::dot_output_t), rows_begin,
                              count, static_cast<void *>(scratch.raw_values_data()), workspace.device.fastest_bytes);
                 if (!stats.expect_status(backend.synchronize())) return;
                 for (std::size_t row = rows_begin; row != count; ++row)

@@ -35,25 +35,25 @@
  *  - nk_dot_bf16x8 state with native BFDOT bf16 dot-products.
  *
  *  @code{.c}
- *  nk_dot_bf16x8_state_neonbfdot_t state_first, state_second, state_third, state_fourth;
+ *  nk_dot_state_bf16x8_neonbfdot_t state_first, state_second, state_third, state_fourth;
  *  bfloat16x8_t query_bf16x8, target_first_bf16x8, target_second_bf16x8, target_third_bf16x8, target_fourth_bf16x8;
- *  nk_dot_bf16x8_init_neonbfdot(&state_first);
- *  nk_dot_bf16x8_init_neonbfdot(&state_second);
- *  nk_dot_bf16x8_init_neonbfdot(&state_third);
- *  nk_dot_bf16x8_init_neonbfdot(&state_fourth);
+ *  nk_dot_init_bf16x8_neonbfdot(&state_first);
+ *  nk_dot_init_bf16x8_neonbfdot(&state_second);
+ *  nk_dot_init_bf16x8_neonbfdot(&state_third);
+ *  nk_dot_init_bf16x8_neonbfdot(&state_fourth);
  *  for (nk_size_t index = 0; index + 8 <= depth; index += 8) {
  *      query_bf16x8 = vld1q_bf16(query_ptr + index);
  *      target_first_bf16x8 = vld1q_bf16(target_first_ptr + index);
  *      target_second_bf16x8 = vld1q_bf16(target_second_ptr + index);
  *      target_third_bf16x8 = vld1q_bf16(target_third_ptr + index);
  *      target_fourth_bf16x8 = vld1q_bf16(target_fourth_ptr + index);
- *      nk_dot_bf16x8_update_neonbfdot(&state_first, query_bf16x8, target_first_bf16x8, index, 8);
- *      nk_dot_bf16x8_update_neonbfdot(&state_second, query_bf16x8, target_second_bf16x8, index, 8);
- *      nk_dot_bf16x8_update_neonbfdot(&state_third, query_bf16x8, target_third_bf16x8, index, 8);
- *      nk_dot_bf16x8_update_neonbfdot(&state_fourth, query_bf16x8, target_fourth_bf16x8, index, 8);
+ *      nk_dot_update_bf16x8_neonbfdot(&state_first, query_bf16x8, target_first_bf16x8, index, 8);
+ *      nk_dot_update_bf16x8_neonbfdot(&state_second, query_bf16x8, target_second_bf16x8, index, 8);
+ *      nk_dot_update_bf16x8_neonbfdot(&state_third, query_bf16x8, target_third_bf16x8, index, 8);
+ *      nk_dot_update_bf16x8_neonbfdot(&state_fourth, query_bf16x8, target_fourth_bf16x8, index, 8);
  *  }
  *  float32x4_t results_f32x4;
- *  nk_dot_bf16x8_finalize_neonbfdot(&state_first, &state_second, &state_third, &state_fourth, depth, &results_f32x4);
+ *  nk_dot_finalize_bf16x8_neonbfdot(&state_first, &state_second, &state_third, &state_fourth, depth, &results_f32x4);
  *  @endcode
  */
 #ifndef NUMKONG_DOT_NEONBFDOT_H
@@ -78,15 +78,15 @@ extern "C" {
 #endif
 
 /** Running state for 128-bit dot accumulation over bf16 scalars on NEON. */
-typedef struct nk_dot_bf16x8_state_neonbfdot_t {
+typedef struct nk_dot_state_bf16x8_neonbfdot_t {
     float32x4_t sum_f32x4;
-} nk_dot_bf16x8_state_neonbfdot_t;
+} nk_dot_state_bf16x8_neonbfdot_t;
 
-NUMKONG_INLINE void nk_dot_bf16x8_init_neonbfdot(nk_dot_bf16x8_state_neonbfdot_t *state) {
+NUMKONG_INLINE void nk_dot_init_bf16x8_neonbfdot(nk_dot_state_bf16x8_neonbfdot_t *state) {
     state->sum_f32x4 = vdupq_n_f32(0);
 }
 
-NUMKONG_INLINE void nk_dot_bf16x8_update_neonbfdot(nk_dot_bf16x8_state_neonbfdot_t *state, nk_b128_vec_t a,
+NUMKONG_INLINE void nk_dot_update_bf16x8_neonbfdot(nk_dot_state_bf16x8_neonbfdot_t *state, nk_b128_vec_t a,
                                                    nk_b128_vec_t b, nk_size_t depth_offset,
                                                    nk_size_t active_dimensions) {
     nk_unused_(depth_offset);
@@ -96,9 +96,9 @@ NUMKONG_INLINE void nk_dot_bf16x8_update_neonbfdot(nk_dot_bf16x8_state_neonbfdot
     state->sum_f32x4 = vbfdotq_f32(state->sum_f32x4, a_bf16x8, b_bf16x8);
 }
 
-NUMKONG_INLINE void nk_dot_bf16x8_finalize_neonbfdot(                                               //
-    nk_dot_bf16x8_state_neonbfdot_t const *state_a, nk_dot_bf16x8_state_neonbfdot_t const *state_b, //
-    nk_dot_bf16x8_state_neonbfdot_t const *state_c, nk_dot_bf16x8_state_neonbfdot_t const *state_d, //
+NUMKONG_INLINE void nk_dot_finalize_bf16x8_neonbfdot(                                               //
+    nk_dot_state_bf16x8_neonbfdot_t const *state_a, nk_dot_state_bf16x8_neonbfdot_t const *state_b, //
+    nk_dot_state_bf16x8_neonbfdot_t const *state_c, nk_dot_state_bf16x8_neonbfdot_t const *state_d, //
     nk_size_t total_dimensions, nk_b128_vec_t *result) {
     nk_unused_(total_dimensions);
     float32x4_t ab_f32x4 = vpaddq_f32(state_a->sum_f32x4, state_b->sum_f32x4);

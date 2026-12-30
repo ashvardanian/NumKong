@@ -1129,18 +1129,15 @@ constexpr void swap(vector<value_type_, allocator_type_> &a, vector<value_type_,
 }
 
 /**
- *  @brief The move-only owner behind every pack in one buffer, like @c dots_packed_matrix.
- *  @tparam kind_ An incomplete tag of the verb that packs it, so packs of two kinds never mix.
- *  @tparam value_type_ The input type of the packed operand.
+ *  @brief The move-only buffer inside every pack of one block, like @c dots_packed_matrix.
  *  @tparam allocator_type_ Allocator rebound to @c byte_t for the buffer.
  */
-template <typename kind_, a_dtype value_type_, typename allocator_type_>
+template <typename allocator_type_>
 class packed_matrix_ {
     using byte_allocator_t = typename std::allocator_traits<allocator_type_>::template rebind_alloc<byte_t>;
     vector<byte_t, byte_allocator_t> storage_;
 
   public:
-    using value_type = value_type_;
     using allocator_type = allocator_type_;
     packed_matrix_() noexcept = default;
     explicit packed_matrix_(allocator_type_ alloc) noexcept : storage_(byte_allocator_t(alloc)) {}

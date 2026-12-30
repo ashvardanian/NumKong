@@ -180,11 +180,11 @@ NUMKONG_INLINE svfloat16_t nk_atan_f16x_svehalf_(svfloat16_t values_f16x) {
 
 #if NUMKONG_TARGET_SVEHALF
 #if NUMKONG_FAMILY_TRIGONOMETRY
-NUMKONG_API nk_status_t nk_trig_sin_f16_svehalf(nk_f16_t const *ins, nk_size_t n, nk_f16_t *outs, nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_trig_sin_f16_svehalf(nk_f16_t const *a, nk_size_t n, nk_f16_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    nk_f16_for_arm_simd_t const *inputs = (nk_f16_for_arm_simd_t const *)ins;
-    nk_f16_for_arm_simd_t *outputs = (nk_f16_for_arm_simd_t *)outs;
+    nk_f16_for_arm_simd_t const *inputs = (nk_f16_for_arm_simd_t const *)a;
+    nk_f16_for_arm_simd_t *outputs = (nk_f16_for_arm_simd_t *)result;
     for (nk_size_t i = 0; i < n; i += svcnth()) {
         svbool_t const predicate_b16x = svwhilelt_b16_u64(i, n);
         svfloat16_t const angles_f16x = svld1_f16(predicate_b16x, inputs + i);
@@ -193,11 +193,11 @@ NUMKONG_API nk_status_t nk_trig_sin_f16_svehalf(nk_f16_t const *ins, nk_size_t n
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_trig_cos_f16_svehalf(nk_f16_t const *ins, nk_size_t n, nk_f16_t *outs, nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_trig_cos_f16_svehalf(nk_f16_t const *a, nk_size_t n, nk_f16_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    nk_f16_for_arm_simd_t const *inputs = (nk_f16_for_arm_simd_t const *)ins;
-    nk_f16_for_arm_simd_t *outputs = (nk_f16_for_arm_simd_t *)outs;
+    nk_f16_for_arm_simd_t const *inputs = (nk_f16_for_arm_simd_t const *)a;
+    nk_f16_for_arm_simd_t *outputs = (nk_f16_for_arm_simd_t *)result;
     for (nk_size_t i = 0; i < n; i += svcnth()) {
         svbool_t const predicate_b16x = svwhilelt_b16_u64(i, n);
         svfloat16_t const angles_f16x = svld1_f16(predicate_b16x, inputs + i);
@@ -206,11 +206,11 @@ NUMKONG_API nk_status_t nk_trig_cos_f16_svehalf(nk_f16_t const *ins, nk_size_t n
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_trig_atan_f16_svehalf(nk_f16_t const *ins, nk_size_t n, nk_f16_t *outs, nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_trig_atan_f16_svehalf(nk_f16_t const *a, nk_size_t n, nk_f16_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    nk_f16_for_arm_simd_t const *inputs = (nk_f16_for_arm_simd_t const *)ins;
-    nk_f16_for_arm_simd_t *outputs = (nk_f16_for_arm_simd_t *)outs;
+    nk_f16_for_arm_simd_t const *inputs = (nk_f16_for_arm_simd_t const *)a;
+    nk_f16_for_arm_simd_t *outputs = (nk_f16_for_arm_simd_t *)result;
     for (nk_size_t i = 0; i < n; i += svcnth()) {
         svbool_t const predicate_b16x = svwhilelt_b16_u64(i, n);
         svfloat16_t const values_f16x = svld1_f16(predicate_b16x, inputs + i);

@@ -11,7 +11,7 @@
 #include "harness.hpp" // `error_stats_t`, `expect_true`
 #include "cast.hpp" // `test_cast`, `test_cast_pairs`, `test_cast_block_scaled`
 
-#include "numkong/cast.hpp"    // `nk::cast`, `nk::encode_from`, `nk::decode_to`
+#include "numkong/cast.hpp"    // `nk::cast`, `nk::f32x32_to`, `nk::to_f32x32`
 #include "numkong/tensor.hpp"  // `nk::block_scaled_tensor`
 
 namespace ashvardanian::numkong::test {
@@ -79,8 +79,8 @@ error_stats_t test_block_scaled_dimension_access() {
     for (unsigned i = 0; i != block_type_::dimensions_per_value(); ++i) values[i] = src[i % 16] * float(i % 3 + 1);
     block_type_ block;
     if constexpr (block_type_::has_tensor_scale())
-        block = nk::encode_from<block_type_>(values, 1.0f), nk::decode_to(block, 1.0f, expected);
-    else block = nk::encode_from<block_type_>(values), nk::decode_to(block, expected);
+        block = nk::f32x16_to_nvfp4(values, 1.0f), nk::nvfp4_to_f32x16(block, 1.0f, expected);
+    else block = nk::f32x32_to<block_type_>(values), nk::to_f32x32(block, expected);
     for (unsigned i = 0; i != block_type_::dimensions_per_value(); ++i)
         stats.expect_true(nk::dimension_proxy<block_type_>(&block.raw_, i).get().raw() == expected[i],
                           "a block-scaled reference reads its decoded element");

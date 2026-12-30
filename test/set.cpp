@@ -33,7 +33,7 @@ result_type_ jaccard_reference(std::span<in_type_ const> a, std::span<in_type_ c
 template <typename scalar_type_>
 error_stats_t test_hamming(typename scalar_type_::hamming_kernel_t kernel) {
     using scalar_t = scalar_type_;
-    using result_t = typename scalar_t::hamming_result_t;
+    using result_t = typename scalar_t::hamming_output_t;
 
     error_stats_t stats(comparison_family_t::exact_k);
     split_mix_generator_t generator(case_stream_key());
@@ -61,7 +61,7 @@ error_stats_t test_hamming(typename scalar_type_::hamming_kernel_t kernel) {
 template <typename scalar_type_>
 error_stats_t test_jaccard(typename scalar_type_::jaccard_kernel_t kernel) {
     using scalar_t = scalar_type_;
-    using result_t = typename scalar_t::jaccard_result_t;
+    using result_t = typename scalar_t::jaccard_output_t;
 
     error_stats_t stats(nk_jaccard_error_bound(scalar_t::dtype()));
     split_mix_generator_t generator(case_stream_key());

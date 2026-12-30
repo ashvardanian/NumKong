@@ -50,149 +50,149 @@ test("Random matches the C++ SplitMix64 for seed 42", () => {
 });
 
 test("Distance from itself", () => {
-  const f32s = new Float32Array([1.0, 2.0, 3.0]);
+  const f32s = new numkong.F32Array([1.0, 2.0, 3.0]);
   assertAlmostEqual(numkong.sqeuclidean(f32s, f32s), 0.0, 0.01);
   assertAlmostEqual(numkong.angular(f32s, f32s), 0.0, 0.01);
 
-  const f64s = new Float64Array([1.0, 2.0, 3.0]);
+  const f64s = new numkong.F64Array([1.0, 2.0, 3.0]);
   assertAlmostEqual(numkong.sqeuclidean(f64s, f64s), 0.0, 0.01);
   assertAlmostEqual(numkong.angular(f64s, f64s), 0.0, 0.01);
 
-  const f32sNormalized = new Float32Array([1 / Math.sqrt(14), 2 / Math.sqrt(14), 3 / Math.sqrt(14)]);
+  const f32sNormalized = new numkong.F32Array([1 / Math.sqrt(14), 2 / Math.sqrt(14), 3 / Math.sqrt(14)]);
   assertAlmostEqual(numkong.dot(f32sNormalized, f32sNormalized), 1.0, 0.01);
 
-  const f32sHistogram = new Float32Array([1.0 / 6, 2.0 / 6, 3.0 / 6]);
+  const f32sHistogram = new numkong.F32Array([1.0 / 6, 2.0 / 6, 3.0 / 6]);
   assertAlmostEqual(numkong.kullbackleibler(f32sHistogram, f32sHistogram), 0.0, 0.01);
   assertAlmostEqual(numkong.jensenshannon(f32sHistogram, f32sHistogram), 0.0, 0.01);
 
-  const u8s = new Uint8Array([1, 2, 3]);
+  const u8s = new numkong.U8Array([1, 2, 3]);
   assertAlmostEqual(numkong.hamming(u8s, u8s), 0.0, 0.01);
   assertAlmostEqual(numkong.jaccard(u8s, u8s), 0.0, 0.01);
 });
 
 test("toBinary packs element 0 into the least significant bit", () => {
-  const signs = new Float32Array([1.5, -2.3, 0.0, 3.1, -1.0, 2.0, 0.5, -0.5, 1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, 1.0]);
+  const signs = new numkong.F32Array([1.5, -2.3, 0.0, 3.1, -1.0, 2.0, 0.5, -0.5, 1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, 1.0]);
   const packed = numkong.toBinary(signs);
   assert.deepStrictEqual(Array.from(packed), [0x69, 0x81]);
 
-  const bits = new numkong.BinaryArray(signs.length);
+  const bits = new numkong.U1x8Array(signs.length);
   signs.forEach((value, index) => bits.setBit(index, value > 0 ? 1 : 0));
   assert.deepStrictEqual(Array.from(packed), Array.from(bits));
 });
 
 test("Squared Euclidean Distance", () => {
-  const f64sOne = new Float64Array([1.0, 2.0, 3.0]);
-  const f64sTwo = new Float64Array([4.0, 5.0, 6.0]);
+  const f64sOne = new numkong.F64Array([1.0, 2.0, 3.0]);
+  const f64sTwo = new numkong.F64Array([4.0, 5.0, 6.0]);
   assertAlmostEqual(numkong.sqeuclidean(f64sOne, f64sTwo), 27.0, 0.01);
 
-  const f32sOne = new Float32Array([1.0, 2.0, 3.0]);
-  const f32sTwo = new Float32Array([4.0, 5.0, 6.0]);
+  const f32sOne = new numkong.F32Array([1.0, 2.0, 3.0]);
+  const f32sTwo = new numkong.F32Array([4.0, 5.0, 6.0]);
   assertAlmostEqual(numkong.sqeuclidean(f32sOne, f32sTwo), 27.0, 0.01);
 
-  const u8sOne = new Uint8Array([1, 2, 3]);
-  const u8sTwo = new Uint8Array([4, 5, 6]);
+  const u8sOne = new numkong.U8Array([1, 2, 3]);
+  const u8sTwo = new numkong.U8Array([4, 5, 6]);
   assertAlmostEqual(numkong.sqeuclidean(u8sOne, u8sTwo), 27.0, 0.01);
 
-  const i8sOne = new Int8Array([1, 2, 3]);
-  const i8sTwo = new Int8Array([4, 5, 6]);
+  const i8sOne = new numkong.I8Array([1, 2, 3]);
+  const i8sTwo = new numkong.I8Array([4, 5, 6]);
   assertAlmostEqual(numkong.sqeuclidean(i8sOne, i8sTwo), 27.0, 0.01);
 });
 
 test("Narrow Arrays & Packed Dtypes", () => {
   // E4M3 codes 0x38 and 0x40 are 1 and 2, which read as U8 would be 64 apart.
-  const e4m3 = (byte) => new numkong.E4M3Array(new Uint8Array([byte]).buffer);
+  const e4m3 = (byte) => new numkong.E4M3Array(new numkong.U8Array([byte]).buffer);
   assert.strictEqual(numkong.sqeuclidean(e4m3(0x38), e4m3(0x40)), 1);
-  assert.throws(() => numkong.sqeuclidean(new Uint8Array([0x38]), e4m3(0x40)), TypeError);
-  const vector = (byte, dtype) => new numkong.VectorView(new Uint8Array([byte]).buffer, 0, 1, dtype);
+  assert.throws(() => numkong.sqeuclidean(new numkong.U8Array([0x38]), e4m3(0x40)), TypeError);
+  const vector = (byte, dtype) => new numkong.VectorView(new numkong.U8Array([byte]).buffer, 0, 1, dtype);
   const { E4M3, U8 } = numkong.DType;
   assert.strictEqual(numkong.sqeuclidean(vector(0x38, E4M3), vector(0x40, E4M3)), 1);
   assert.throws(() => numkong.sqeuclidean(vector(0x38, U8), vector(0x40, E4M3)), TypeError);
-  assert.strictEqual(numkong.outputDType("dots", numkong.DType.U1), numkong.DType.U32);
-  const clear = new numkong.BinaryArray(8), set = new numkong.BinaryArray(8);
+  assert.strictEqual(numkong.kernelOutputDType("dots", numkong.DType.U1), numkong.DType.U32);
+  const clear = new numkong.U1x8Array(8), set = new numkong.U1x8Array(8);
   set[0] = 0xff;
   assert.strictEqual(numkong.sqeuclidean(clear, set), 8);
-  const packed = (byte) => new Uint8Array([byte]);
+  const packed = (byte) => new numkong.U8Array([byte]);
   assert.strictEqual(numkong.sqeuclidean(packed(0x00), packed(0xff), numkong.DType.U4), 2 * 15 * 15);
   // E2M1 codes 0x7 and 0xF are 6 and -6, so both nibbles differ by 12.
   assert.strictEqual(numkong.sqeuclidean(packed(0xff), packed(0x77), numkong.DType.E2M1), 2 * 12 * 12);
 });
 
 test("Euclidean Distance", () => {
-  const f64sOne = new Float64Array([1.0, 2.0, 3.0]);
-  const f64sTwo = new Float64Array([4.0, 5.0, 6.0]);
+  const f64sOne = new numkong.F64Array([1.0, 2.0, 3.0]);
+  const f64sTwo = new numkong.F64Array([4.0, 5.0, 6.0]);
   assertAlmostEqual(numkong.euclidean(f64sOne, f64sTwo), 5.2, 0.01);
 
-  const f32sOne = new Float32Array([1.0, 2.0, 3.0]);
-  const f32sTwo = new Float32Array([4.0, 5.0, 6.0]);
+  const f32sOne = new numkong.F32Array([1.0, 2.0, 3.0]);
+  const f32sTwo = new numkong.F32Array([4.0, 5.0, 6.0]);
   assertAlmostEqual(numkong.euclidean(f32sOne, f32sTwo), 5.2, 0.01);
 
-  const u8sOne = new Uint8Array([1, 2, 3]);
-  const u8sTwo = new Uint8Array([4, 5, 6]);
+  const u8sOne = new numkong.U8Array([1, 2, 3]);
+  const u8sTwo = new numkong.U8Array([4, 5, 6]);
   assertAlmostEqual(numkong.euclidean(u8sOne, u8sTwo), 5.2, 0.01);
 
-  const i8sOne = new Int8Array([1, 2, 3]);
-  const i8sTwo = new Int8Array([4, 5, 6]);
+  const i8sOne = new numkong.I8Array([1, 2, 3]);
+  const i8sTwo = new numkong.I8Array([4, 5, 6]);
   assertAlmostEqual(numkong.euclidean(i8sOne, i8sTwo), 5.2, 0.01);
 });
 
 test("Dot Product", () => {
-  const f64sOne = new Float64Array([1.0, 2.0, 3.0]);
-  const f64sTwo = new Float64Array([4.0, 5.0, 6.0]);
+  const f64sOne = new numkong.F64Array([1.0, 2.0, 3.0]);
+  const f64sTwo = new numkong.F64Array([4.0, 5.0, 6.0]);
   assertAlmostEqual(numkong.dot(f64sOne, f64sTwo), 32.0, 0.01);
 
-  const f32sOne = new Float32Array([1.0, 2.0, 3.0]);
-  const f32sTwo = new Float32Array([4.0, 5.0, 6.0]);
+  const f32sOne = new numkong.F32Array([1.0, 2.0, 3.0]);
+  const f32sTwo = new numkong.F32Array([4.0, 5.0, 6.0]);
   assertAlmostEqual(numkong.dot(f32sOne, f32sTwo), 32.0, 0.01);
 
-  const u8sOne = new Uint8Array([1, 2, 3]);
-  const u8sTwo = new Uint8Array([4, 5, 6]);
+  const u8sOne = new numkong.U8Array([1, 2, 3]);
+  const u8sTwo = new numkong.U8Array([4, 5, 6]);
   assertAlmostEqual(numkong.dot(u8sOne, u8sTwo), 32.0, 0.01);
 
-  const i8sOne = new Int8Array([1, 2, 3]);
-  const i8sTwo = new Int8Array([4, 5, 6]);
+  const i8sOne = new numkong.I8Array([1, 2, 3]);
+  const i8sTwo = new numkong.I8Array([4, 5, 6]);
   assertAlmostEqual(numkong.dot(i8sOne, i8sTwo), 32.0, 0.01);
 });
 
 test("Angular Distance", () => {
-  const f64sOne = new Float64Array([1.0, 2.0, 3.0]);
-  const f64sTwo = new Float64Array([4.0, 5.0, 6.0]);
+  const f64sOne = new numkong.F64Array([1.0, 2.0, 3.0]);
+  const f64sTwo = new numkong.F64Array([4.0, 5.0, 6.0]);
   assertAlmostEqual(numkong.angular(f64sOne, f64sTwo), 0.03, 0.01);
 
-  const f32sOne = new Float32Array([1.0, 2.0, 3.0]);
-  const f32sTwo = new Float32Array([4.0, 5.0, 6.0]);
+  const f32sOne = new numkong.F32Array([1.0, 2.0, 3.0]);
+  const f32sTwo = new numkong.F32Array([4.0, 5.0, 6.0]);
   assertAlmostEqual(numkong.angular(f32sOne, f32sTwo), 0.03, 0.01);
 
-  const u8sOne = new Uint8Array([1, 2, 3]);
-  const u8sTwo = new Uint8Array([4, 5, 6]);
+  const u8sOne = new numkong.U8Array([1, 2, 3]);
+  const u8sTwo = new numkong.U8Array([4, 5, 6]);
   assertAlmostEqual(numkong.angular(u8sOne, u8sTwo), 0.03, 0.01);
 
-  const i8sOne = new Int8Array([1, 2, 3]);
-  const i8sTwo = new Int8Array([4, 5, 6]);
+  const i8sOne = new numkong.I8Array([1, 2, 3]);
+  const i8sTwo = new numkong.I8Array([4, 5, 6]);
   assertAlmostEqual(numkong.angular(i8sOne, i8sTwo), 0.03, 0.01);
 });
 
 test("Kullback-Leibler", () => {
-  const f64sOne = new Float64Array([1.0 / 6, 2.0 / 6, 3.0 / 6]);
-  const f64sTwo = new Float64Array([4.0 / 17, 5.0 / 17, 6.0 / 17]);
+  const f64sOne = new numkong.F64Array([1.0 / 6, 2.0 / 6, 3.0 / 6]);
+  const f64sTwo = new numkong.F64Array([4.0 / 17, 5.0 / 17, 6.0 / 17]);
   assertAlmostEqual(numkong.kullbackleibler(f64sOne, f64sTwo), 0.16, 0.01);
 
-  const f32sOne = new Float32Array([1.0 / 6, 2.0 / 6, 3.0 / 6]);
-  const f32sTwo = new Float32Array([4.0 / 17, 5.0 / 17, 6.0 / 17]);
+  const f32sOne = new numkong.F32Array([1.0 / 6, 2.0 / 6, 3.0 / 6]);
+  const f32sTwo = new numkong.F32Array([4.0 / 17, 5.0 / 17, 6.0 / 17]);
   assertAlmostEqual(numkong.kullbackleibler(f32sOne, f32sTwo), 0.16, 0.01);
 });
 
 test("Kullback-Leibler over integers has no kernel", () => {
-  const i8s = new Int8Array([1, 2, 3]);
+  const i8s = new numkong.I8Array([1, 2, 3]);
   assert.throws(() => numkong.kullbackleibler(i8s, i8s), { code: "ERR_MISSING_KERNEL" });
 });
 
 test("Jensen-Shannon", () => {
-  const f64sOne = new Float64Array([1.0 / 6, 2.0 / 6, 3.0 / 6]);
-  const f64sTwo = new Float64Array([4.0 / 17, 5.0 / 17, 6.0 / 17]);
+  const f64sOne = new numkong.F64Array([1.0 / 6, 2.0 / 6, 3.0 / 6]);
+  const f64sTwo = new numkong.F64Array([4.0 / 17, 5.0 / 17, 6.0 / 17]);
   assertAlmostEqual(numkong.jensenshannon(f64sOne, f64sTwo), 0.095, 0.01);
 
-  const f32sOne = new Float32Array([1.0 / 6, 2.0 / 6, 3.0 / 6]);
-  const f32sTwo = new Float32Array([4.0 / 17, 5.0 / 17, 6.0 / 17]);
+  const f32sOne = new numkong.F32Array([1.0 / 6, 2.0 / 6, 3.0 / 6]);
+  const f32sTwo = new numkong.F32Array([4.0 / 17, 5.0 / 17, 6.0 / 17]);
   assertAlmostEqual(numkong.jensenshannon(f32sOne, f32sTwo), 0.095, 0.01);
 });
 
@@ -202,12 +202,12 @@ test("Matrix construction and toTypedArray", () => {
   assert.strictEqual(matrix.columns, 3);
   assert.strictEqual(matrix.rowStride, 3 * 4); // 3 columns * 4 bytes
   const arr = matrix.toTypedArray();
-  assert(arr instanceof Float32Array);
+  assert(arr instanceof numkong.F32Array);
   assert.strictEqual(arr.length, 6);
 });
 
 test("Matrix.fromTypedArray", () => {
-  const data = new Float32Array([1, 2, 3, 4, 5, 6]);
+  const data = new numkong.F32Array([1, 2, 3, 4, 5, 6]);
   const matrix = numkong.Matrix.fromTypedArray(data, 2, 3);
   assert.strictEqual(matrix.rows, 2);
   assert.strictEqual(matrix.columns, 3);
@@ -235,7 +235,7 @@ test("Vector resize within capacity, reserve, and clear", () => {
 });
 
 test("Vector reserve preserves contents", () => {
-  const v = numkong.Vector.fromTypedArray(new Float32Array([1, 2, 3, 4]));
+  const v = numkong.Vector.fromTypedArray(new numkong.F32Array([1, 2, 3, 4]));
   assert.strictEqual(v.reserve(64), true);
   assert(v.capacity >= 64);
   assert.strictEqual(v.length, 4);
@@ -263,13 +263,13 @@ test("Matrix resize within capacity, reserve, and clear", () => {
 
 test("Packed GEMM (dotsPacked)", () => {
   // A is 4×3, B is 5×3, so the result A × Bᵀ should be 4×5
-  const aData = new Float32Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
-  const bData = new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1, 0, 1, 1, 1]);
+  const aData = new numkong.F32Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+  const bData = new numkong.F32Array([1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1, 0, 1, 1, 1]);
 
   const matA = numkong.Matrix.fromTypedArray(aData, 4, 3, numkong.DType.F32);
   const matB = numkong.Matrix.fromTypedArray(bData, 5, 3, numkong.DType.F32);
 
-  const packed = numkong.dotsPack(matB);
+  const packed = numkong.DotsPackedMatrix.from(matB);
   assert.deepStrictEqual(packed.shape, { columns: 5, depth: 3 });
 
   const result = numkong.dotsPacked(matA, packed);
@@ -296,12 +296,12 @@ test("Packed GEMM (dotsPacked)", () => {
 });
 
 test("Packed GEMM with pre-allocated out", () => {
-  const aData = new Float32Array([1, 2, 3, 4, 5, 6]);
-  const bData = new Float32Array([1, 0, 0, 0, 1, 0]);
+  const aData = new numkong.F32Array([1, 2, 3, 4, 5, 6]);
+  const bData = new numkong.F32Array([1, 0, 0, 0, 1, 0]);
   const matA = numkong.Matrix.fromTypedArray(aData, 2, 3, numkong.DType.F32);
   const matB = numkong.Matrix.fromTypedArray(bData, 2, 3, numkong.DType.F32);
 
-  const packed = numkong.dotsPack(matB);
+  const packed = numkong.DotsPackedMatrix.from(matB);
   const out = new numkong.Matrix(2, 2, numkong.DType.F64);
   const result = numkong.dotsPacked(matA, packed, out);
   assert.strictEqual(result, out); // same object returned
@@ -312,12 +312,22 @@ test("Packed GEMM with pre-allocated out", () => {
   assertAlmostEqual(arr[3], 5.0, 0.01); // [4,5,6]·[0,1,0]
 });
 
-test("Matmul gradients (dotsPackTransposed, dotsPackedGradients)", () => {
+test("assign refills a pack in its own buffer", () => {
+  const a = numkong.Matrix.fromTypedArray(new numkong.F32Array([1, 2, 3, 4, 5, 6]), 2, 3);
+  const packed = numkong.DotsPackedMatrix.from(numkong.Matrix.fromTypedArray(new numkong.F32Array([1, 0, 0, 0, 1, 0]), 2, 3));
+  const buffer = packed.buffer;
+  packed.assign(numkong.Matrix.fromTypedArray(new numkong.F32Array([0, 0, 1, 1, 1, 1]), 2, 3));
+  assert.strictEqual(packed.buffer, buffer);
+  assert.deepStrictEqual(Array.from(numkong.dotsPacked(a, packed).toTypedArray()), [3, 6, 6, 15]);
+  assert.throws(() => packed.assign(new numkong.Matrix(2, 300, numkong.DType.F32)), RangeError);
+});
+
+test("Matmul gradients (DotsPackedMatrix.fromTransposed, dotsPackedGradients)", () => {
   // For c = a @ b.T, the gradients are dA = dC @ b and dB = dC.T @ a
-  const a = numkong.Matrix.fromTypedArray(new numkong.BFloat16Array([1, 2, 3, 4, 5, 6]), 2, 3, numkong.DType.BF16);
-  const b = numkong.Matrix.fromTypedArray(new numkong.BFloat16Array([1, 0, 2, 0, 1, 1]), 2, 3, numkong.DType.BF16);
-  const cGradient = numkong.Matrix.fromTypedArray(new Float32Array([1, 2, 3, 4]), 2, 2);
-  const packed = numkong.dotsPackTransposed(b);
+  const a = numkong.Matrix.fromTypedArray(new numkong.BF16Array([1, 2, 3, 4, 5, 6]), 2, 3, numkong.DType.BF16);
+  const b = numkong.Matrix.fromTypedArray(new numkong.BF16Array([1, 0, 2, 0, 1, 1]), 2, 3, numkong.DType.BF16);
+  const cGradient = numkong.Matrix.fromTypedArray(new numkong.F32Array([1, 2, 3, 4]), 2, 2);
+  const packed = numkong.DotsPackedMatrix.fromTransposed(b);
   assert.deepStrictEqual(packed.shape, { columns: 3, depth: 2 });
   const { aGradient, bGradient } = numkong.dotsPackedGradients(a, packed, cGradient);
   assert.deepStrictEqual(Array.from(aGradient.toTypedArray()), [1, 2, 4, 3, 4, 10]);
@@ -326,7 +336,7 @@ test("Matmul gradients (dotsPackTransposed, dotsPackedGradients)", () => {
 
 test("Symmetric GEMM (dotsSymmetric) — upper triangle", () => {
   // 4x3 matrix of vectors
-  const mData = new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1, 1]);
+  const mData = new numkong.F32Array([1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1, 1]);
   const mat = numkong.Matrix.fromTypedArray(mData, 4, 3, numkong.DType.F32);
   const result = numkong.dotsSymmetric(mat);
   assert.strictEqual(result.rows, 4);
@@ -349,7 +359,7 @@ test("Symmetric GEMM (dotsSymmetric) — upper triangle", () => {
 });
 
 test("Symmetric with rowsBegin/rowsEnd partitioning", () => {
-  const mData = new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1, 1]);
+  const mData = new numkong.F32Array([1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1, 1]);
   const mat = numkong.Matrix.fromTypedArray(mData, 4, 3, numkong.DType.F32);
 
   // Compute full result for reference
@@ -371,11 +381,11 @@ test("Symmetric with rowsBegin/rowsEnd partitioning", () => {
 });
 
 test("angularsPacked — valid range", () => {
-  const aData = new Float32Array([1, 2, 3, 4, 5, 6]);
-  const bData = new Float32Array([1, 0, 0, 0, 1, 0]);
+  const aData = new numkong.F32Array([1, 2, 3, 4, 5, 6]);
+  const bData = new numkong.F32Array([1, 0, 0, 0, 1, 0]);
   const matA = numkong.Matrix.fromTypedArray(aData, 2, 3, numkong.DType.F32);
   const matB = numkong.Matrix.fromTypedArray(bData, 2, 3, numkong.DType.F32);
-  const packed = numkong.dotsPack(matB);
+  const packed = numkong.DotsPackedMatrix.from(matB);
   const result = numkong.angularsPacked(matA, packed);
   const arr = result.toTypedArray();
   for (let i = 0; i < arr.length; i++) {
@@ -385,11 +395,11 @@ test("angularsPacked — valid range", () => {
 });
 
 test("euclideansPacked — non-negative", () => {
-  const aData = new Float32Array([1, 2, 3, 4, 5, 6]);
-  const bData = new Float32Array([1, 0, 0, 0, 1, 0]);
+  const aData = new numkong.F32Array([1, 2, 3, 4, 5, 6]);
+  const bData = new numkong.F32Array([1, 0, 0, 0, 1, 0]);
   const matA = numkong.Matrix.fromTypedArray(aData, 2, 3, numkong.DType.F32);
   const matB = numkong.Matrix.fromTypedArray(bData, 2, 3, numkong.DType.F32);
-  const packed = numkong.dotsPack(matB);
+  const packed = numkong.DotsPackedMatrix.from(matB);
   const result = numkong.euclideansPacked(matA, packed);
   const arr = result.toTypedArray();
   for (let i = 0; i < arr.length; i++) {
@@ -399,19 +409,19 @@ test("euclideansPacked — non-negative", () => {
 
 test("A CPU stream shares packing, packed and symmetric calls between its threads", () => {
   const rows = 130, columns = 8;
-  const mat = numkong.Matrix.fromTypedArray(Float32Array.from({ length: rows * columns }, (_, i) => (i % 13) - 6), rows, columns);
-  const packed = numkong.dotsPack(mat);
+  const mat = numkong.Matrix.fromTypedArray(numkong.F32Array.from({ length: rows * columns }, (_, i) => (i % 13) - 6), rows, columns);
+  const packed = numkong.DotsPackedMatrix.from(mat);
   const products = numkong.dotsPacked(mat, packed).toTypedArray();
   const gram = numkong.dotsSymmetric(mat).toTypedArray();
   const depth = 200, weights = 100; // several tiles of either gradient
-  const narrow = (rows) => numkong.Matrix.fromTypedArray(new numkong.BFloat16Array(Array.from({ length: rows * depth }, (_, i) => (i % 7) - 3)), rows, depth, numkong.DType.BF16);
-  const wide = narrow(rows), transposed = numkong.dotsPackTransposed(narrow(weights));
-  const cGradient = numkong.Matrix.fromTypedArray(Float32Array.from({ length: rows * weights }, (_, i) => (i % 11) - 5), rows, weights);
+  const narrow = (rows) => numkong.Matrix.fromTypedArray(new numkong.BF16Array(Array.from({ length: rows * depth }, (_, i) => (i % 7) - 3)), rows, depth, numkong.DType.BF16);
+  const wide = narrow(rows), transposed = numkong.DotsPackedMatrix.fromTransposed(narrow(weights));
+  const cGradient = numkong.Matrix.fromTypedArray(numkong.F32Array.from({ length: rows * weights }, (_, i) => (i % 11) - 5), rows, weights);
   const gradients = numkong.dotsPackedGradients(wide, transposed, cGradient);
   for (const threads of [0, 1, 4]) {
     const stream = numkong.Stream.cpu(threads);
-    const shared = numkong.dotsPack(mat, { stream });
-    assert.deepStrictEqual(new Uint8Array(shared.buffer), new Uint8Array(packed.buffer));
+    const shared = numkong.DotsPackedMatrix.from(mat, { stream });
+    assert.deepStrictEqual(new numkong.U8Array(shared.buffer), new numkong.U8Array(packed.buffer));
     assert.deepStrictEqual(numkong.dotsPacked(mat, shared, undefined, { stream }).toTypedArray(), products);
     assert.deepStrictEqual(numkong.dotsSymmetric(mat, undefined, { stream }).toTypedArray(), gram);
     const sharedGradients = numkong.dotsPackedGradients(wide, transposed, cGradient, undefined, { stream });
@@ -424,7 +434,7 @@ test("A CPU stream shares packing, packed and symmetric calls between its thread
 });
 
 test("angularsSymmetric — diagonal zero, upper triangle valid", () => {
-  const mData = new Float32Array([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  const mData = new numkong.F32Array([1, 2, 3, 4, 5, 6, 7, 8, 9]);
   const mat = numkong.Matrix.fromTypedArray(mData, 3, 3, numkong.DType.F32);
   const result = numkong.angularsSymmetric(mat);
   const arr = result.toTypedArray();
@@ -444,7 +454,7 @@ test("angularsSymmetric — diagonal zero, upper triangle valid", () => {
 });
 
 test("euclideansSymmetric — diagonal zero, upper triangle non-negative", () => {
-  const mData = new Float32Array([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  const mData = new numkong.F32Array([1, 2, 3, 4, 5, 6, 7, 8, 9]);
   const mat = numkong.Matrix.fromTypedArray(mData, 3, 3, numkong.DType.F32);
   const result = numkong.euclideansSymmetric(mat);
   const arr = result.toTypedArray();
@@ -461,23 +471,23 @@ test("euclideansSymmetric — diagonal zero, upper triangle non-negative", () =>
 });
 
 test("Cast compatibility with Matrix.toTypedArray", () => {
-  const data = new Float32Array([1.0, 2.0, 3.0, 4.0]);
+  const data = new numkong.F32Array([1.0, 2.0, 3.0, 4.0]);
   const matrix = numkong.Matrix.fromTypedArray(data, 2, 2, numkong.DType.F32);
   const arr = matrix.toTypedArray();
-  assert(arr instanceof Float32Array);
+  assert(arr instanceof numkong.F32Array);
 
   // Cast to bf16 via existing cast pipeline
-  const target = new Uint16Array(4);
+  const target = new numkong.U16Array(4);
   numkong.cast(arr, numkong.DType.F32, target, numkong.DType.BF16);
   // Cast back to verify round-trip
-  const back = new Float32Array(4);
+  const back = new numkong.F32Array(4);
   numkong.cast(target, numkong.DType.BF16, back, numkong.DType.F32);
   assertAlmostEqual(back[0], 1.0, 0.1);
   assertAlmostEqual(back[3], 4.0, 0.1);
 });
 
 test("Packed operations reject mismatched sizes", () => {
-  const packed = numkong.dotsPack(new numkong.Matrix(2, 3, numkong.DType.F32));
+  const packed = numkong.DotsPackedMatrix.from(new numkong.Matrix(2, 3, numkong.DType.F32));
   const wrongOut = new numkong.Matrix(1, 3, numkong.DType.F64);
   assert.throws(() => numkong.dotsPacked(new numkong.Matrix(1, 4, numkong.DType.F32), packed));
   assert.throws(() => numkong.dotsPacked(new numkong.Matrix(1, 3, numkong.DType.F32), packed, wrongOut));

@@ -7,6 +7,7 @@
 package numkong_test
 
 import (
+	"bytes"
 	"math"
 	"testing"
 
@@ -14,12 +15,12 @@ import (
 )
 
 func TestPackedConstructorValidation(t *testing.T) {
-	_, f64Short := numkong.NewDotsPackedMatrixF64([]float64{1, 2, 3}, 2, 3)
-	_, f32Short := numkong.NewDotsPackedMatrixF32([]float32{1, 2}, 2, 2)
-	_, i8Short := numkong.NewDotsPackedMatrixI8([]int8{1}, 2, 2)
-	_, u8Short := numkong.NewDotsPackedMatrixU8([]uint8{1}, 2, 2)
-	_, u1Short := numkong.NewDotsPackedMatrixU1([]byte{0xFF}, 2, 16)
-	_, u1PartialByte := numkong.NewDotsPackedMatrixU1([]byte{0xFF, 0xFF}, 2, 7)
+	_, f64Short := numkong.NewDotsPackedMatrixF64([]numkong.F64{1, 2, 3}, 2, 3)
+	_, f32Short := numkong.NewDotsPackedMatrixF32([]numkong.F32{1, 2}, 2, 2)
+	_, i8Short := numkong.NewDotsPackedMatrixI8([]numkong.I8{1}, 2, 2)
+	_, u8Short := numkong.NewDotsPackedMatrixU8([]numkong.U8{1}, 2, 2)
+	_, u1Short := numkong.NewDotsPackedMatrixU1([]numkong.U1x8{0xFF}, 2, 16)
+	_, u1PartialByte := numkong.NewDotsPackedMatrixU1([]numkong.U1x8{0xFF, 0xFF}, 2, 7)
 	_, f32NoColumns := numkong.NewDotsPackedMatrixF32(nil, 0, 4)
 	for name, err := range map[string]error{
 		"F64 too short": f64Short, "F32 too short": f32Short, "I8 too short": i8Short,
@@ -35,8 +36,8 @@ func TestPackedConstructorValidation(t *testing.T) {
 func TestDotsPackedF64(t *testing.T) {
 	// A: 2×3 matrix, B: 3×3 matrix → C: 2×3 result
 	rows, columns, depth := 2, 3, 3
-	a := []float64{1, 2, 3, 4, 5, 6}             // 2 rows of depth 3
-	b := []float64{7, 8, 9, 10, 11, 12, 1, 0, 1} // 3 rows of depth 3
+	a := []numkong.F64{1, 2, 3, 4, 5, 6}             // 2 rows of depth 3
+	b := []numkong.F64{7, 8, 9, 10, 11, 12, 1, 0, 1} // 3 rows of depth 3
 
 	bPacked, err := numkong.NewDotsPackedMatrixF64(b, columns, depth)
 	if err != nil {
@@ -49,7 +50,7 @@ func TestDotsPackedF64(t *testing.T) {
 		t.Errorf("Shape: expected %d × %d, got %+v, %v", columns, depth, shape, err)
 	}
 
-	c := make([]float64, rows*columns)
+	c := make([]numkong.F64, rows*columns)
 	if err := numkong.DotsPackedF64(a, bPacked, c, rows); err != nil {
 		t.Fatal(err)
 	}
@@ -72,18 +73,18 @@ func TestDotsPackedF64(t *testing.T) {
 }
 
 func TestDotsPackedSizeMismatch(t *testing.T) {
-	bPacked, err := numkong.NewDotsPackedMatrixF32(make([]float32, 6), 2, 3)
+	bPacked, err := numkong.NewDotsPackedMatrixF32(make([]numkong.F32, 6), 2, 3)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := numkong.DotsPackedF32(nil, bPacked, nil, 0); err != nil {
 		t.Errorf("zero rows: %v", err)
 	}
-	if err := numkong.DotsPackedF32(make([]float32, 4), bPacked, make([]float64, 3), 1); err != nil {
+	if err := numkong.DotsPackedF32(make([]numkong.F32, 4), bPacked, make([]numkong.F64, 3), 1); err != nil {
 		t.Errorf("one row: %v", err)
 	}
 	for _, lengths := range [][2]int{{2, 2}, {3, 1}} {
-		if numkong.DotsPackedF32(make([]float32, lengths[0]), bPacked, make([]float64, lengths[1]), 1) == nil {
+		if numkong.DotsPackedF32(make([]numkong.F32, lengths[0]), bPacked, make([]numkong.F64, lengths[1]), 1) == nil {
 			t.Errorf("Expected an error for %d inputs and %d outputs", lengths[0], lengths[1])
 		}
 	}
@@ -97,15 +98,15 @@ func TestDotsPackedSizeMismatch(t *testing.T) {
 
 func TestDotsPackedF32(t *testing.T) {
 	rows, columns, depth := 2, 3, 3
-	a := []float32{1, 2, 3, 4, 5, 6}
-	b := []float32{7, 8, 9, 10, 11, 12, 1, 0, 1}
+	a := []numkong.F32{1, 2, 3, 4, 5, 6}
+	b := []numkong.F32{7, 8, 9, 10, 11, 12, 1, 0, 1}
 
 	bPacked, err := numkong.NewDotsPackedMatrixF32(b, columns, depth)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	c := make([]float64, rows*columns)
+	c := make([]numkong.F64, rows*columns)
 	if err := numkong.DotsPackedF32(a, bPacked, c, rows); err != nil {
 		t.Fatal(err)
 	}
@@ -128,15 +129,15 @@ func TestDotsPackedF32(t *testing.T) {
 
 func TestDotsPackedI8(t *testing.T) {
 	rows, columns, depth := 2, 2, 3
-	a := []int8{1, 2, 3, 4, 5, 6}
-	b := []int8{7, 8, 9, 10, 11, 12}
+	a := []numkong.I8{1, 2, 3, 4, 5, 6}
+	b := []numkong.I8{7, 8, 9, 10, 11, 12}
 
 	bPacked, err := numkong.NewDotsPackedMatrixI8(b, columns, depth)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	c := make([]int32, rows*columns)
+	c := make([]numkong.I32, rows*columns)
 	if err := numkong.DotsPackedI8(a, bPacked, c, rows); err != nil {
 		t.Fatal(err)
 	}
@@ -159,15 +160,15 @@ func TestDotsPackedI8(t *testing.T) {
 
 func TestDotsPackedU8(t *testing.T) {
 	rows, columns, depth := 2, 2, 3
-	a := []uint8{1, 2, 3, 4, 5, 6}
-	b := []uint8{7, 8, 9, 10, 11, 12}
+	a := []numkong.U8{1, 2, 3, 4, 5, 6}
+	b := []numkong.U8{7, 8, 9, 10, 11, 12}
 
 	bPacked, err := numkong.NewDotsPackedMatrixU8(b, columns, depth)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	c := make([]uint32, rows*columns)
+	c := make([]numkong.U32, rows*columns)
 	if err := numkong.DotsPackedU8(a, bPacked, c, rows); err != nil {
 		t.Fatal(err)
 	}
@@ -191,8 +192,8 @@ func TestDotsPackedU8(t *testing.T) {
 func TestDotsPackedTransposedF32(t *testing.T) {
 	// W: 3×2 read as its transpose, so the pack multiplies a 2×3 A by W itself
 	rows, columns, depth := 2, 2, 3
-	a := []float32{1, 2, 3, 4, 5, 6}
-	w := []float32{7, 8, 9, 10, 11, 12}
+	a := []numkong.F32{1, 2, 3, 4, 5, 6}
+	w := []numkong.F32{7, 8, 9, 10, 11, 12}
 
 	wPacked, err := numkong.NewDotsPackedMatrixTransposedF32(w, columns, depth)
 	if err != nil {
@@ -202,7 +203,7 @@ func TestDotsPackedTransposedF32(t *testing.T) {
 		t.Fatalf("Shape: expected (%d, %d), got %+v, %v", columns, depth, shape, err)
 	}
 
-	c := make([]float64, rows*columns)
+	c := make([]numkong.F64, rows*columns)
 	if err := numkong.DotsPackedF32(a, wPacked, c, rows); err != nil {
 		t.Fatal(err)
 	}
@@ -210,42 +211,55 @@ func TestDotsPackedTransposedF32(t *testing.T) {
 		for j := 0; j < columns; j++ {
 			expected := 0.0
 			for l := 0; l < depth; l++ {
-				expected += float64(a[i*depth+l]) * float64(w[l*columns+j])
+				expected += numkong.F64(a[i*depth+l]) * numkong.F64(w[l*columns+j])
 			}
 			if got := c[i*columns+j]; math.Abs(got-expected) > 1e-6 {
 				t.Errorf("DotsPackedF32 over a transposed pack [%d][%d]: expected %v, got %v", i, j, expected, got)
 			}
 		}
 	}
+
+	// A refill of the same shape keeps the pack's memory, from rows as from the transpose
+	address := &wPacked.Bytes()[0]
+	if err := wPacked.AssignF32([]numkong.F32{7, 9, 11, 8, 10, 12}, columns, depth); err != nil {
+		t.Fatal(err)
+	}
+	fromRows := append([]byte(nil), wPacked.Bytes()...)
+	if err := wPacked.AssignTransposedF32(w, columns, depth); err != nil {
+		t.Fatal(err)
+	}
+	if &wPacked.Bytes()[0] != address || !bytes.Equal(wPacked.Bytes(), fromRows) {
+		t.Errorf("A refill moved the pack, or the transposed pack differs from the pack of the rows")
+	}
 }
 
 func TestDotsPackedGradientsBF16(t *testing.T) {
 	// C = A × Bᵀ with A: 2×2 and B: 3×2, so dA = dC × B and dB = dCᵀ × A
 	rows, columns, depth := 2, 3, 2
-	toBF16 := func(values []float32) []numkong.BFloat16 {
-		bits := make([]numkong.BFloat16, len(values))
+	toBF16 := func(values []numkong.F32) []numkong.BF16 {
+		bits := make([]numkong.BF16, len(values))
 		for i, value := range values {
-			bits[i] = numkong.BFloat16(math.Float32bits(value) >> 16)
+			bits[i] = numkong.BF16(math.Float32bits(value) >> 16)
 		}
 		return bits
 	}
-	a := []float32{1, 2, 3, 4}
-	b := []float32{1, 0, 2, 1, -1, 3}
-	cGradient := []float32{1, -2, 0.5, 3, 1, -1}
+	a := []numkong.F32{1, 2, 3, 4}
+	b := []numkong.F32{1, 0, 2, 1, -1, 3}
+	cGradient := []numkong.F32{1, -2, 0.5, 3, 1, -1}
 
 	bTransposed, err := numkong.NewDotsPackedMatrixTransposedBF16(toBF16(b), depth, columns)
 	if err != nil {
 		t.Fatal(err)
 	}
-	aGradient := make([]float32, rows*depth)
-	bGradient := make([]float32, columns*depth)
+	aGradient := make([]numkong.F32, rows*depth)
+	bGradient := make([]numkong.F32, columns*depth)
 	if err := numkong.DotsPackedGradientsBF16(toBF16(a), bTransposed, cGradient, aGradient, bGradient, rows); err != nil {
 		t.Fatal(err)
 	}
 
 	for i := 0; i < rows; i++ {
 		for l := 0; l < depth; l++ {
-			expected := float32(0)
+			expected := numkong.F32(0)
 			for j := 0; j < columns; j++ {
 				expected += cGradient[i*columns+j] * b[j*depth+l]
 			}
@@ -256,7 +270,7 @@ func TestDotsPackedGradientsBF16(t *testing.T) {
 	}
 	for j := 0; j < columns; j++ {
 		for l := 0; l < depth; l++ {
-			expected := float32(0)
+			expected := numkong.F32(0)
 			for i := 0; i < rows; i++ {
 				expected += cGradient[i*columns+j] * a[i*depth+l]
 			}
@@ -269,8 +283,8 @@ func TestDotsPackedGradientsBF16(t *testing.T) {
 
 func TestDotsSymmetricF64(t *testing.T) {
 	n, depth := 3, 3
-	vectors := []float64{1, 2, 3, 4, 5, 6, 7, 8, 9}
-	result := make([]float64, n*n)
+	vectors := []numkong.F64{1, 2, 3, 4, 5, 6, 7, 8, 9}
+	result := make([]numkong.F64, n*n)
 	if err := numkong.DotsSymmetricF64(vectors, n, depth, result); err != nil {
 		t.Fatal(err)
 	}
@@ -294,8 +308,8 @@ func TestDotsSymmetricF64(t *testing.T) {
 
 func TestDotsSymmetricF32(t *testing.T) {
 	n, depth := 3, 3
-	vectors := []float32{1, 2, 3, 4, 5, 6, 7, 8, 9}
-	result := make([]float64, n*n)
+	vectors := []numkong.F32{1, 2, 3, 4, 5, 6, 7, 8, 9}
+	result := make([]numkong.F64, n*n)
 	if err := numkong.DotsSymmetricF32(vectors, n, depth, result); err != nil {
 		t.Fatal(err)
 	}
@@ -318,8 +332,8 @@ func TestDotsSymmetricF32(t *testing.T) {
 
 func TestDotsSymmetricI8(t *testing.T) {
 	n, depth := 3, 3
-	vectors := []int8{1, 2, 3, 4, 5, 6, 7, 8, 9}
-	result := make([]int32, n*n)
+	vectors := []numkong.I8{1, 2, 3, 4, 5, 6, 7, 8, 9}
+	result := make([]numkong.I32, n*n)
 	if err := numkong.DotsSymmetricI8(vectors, n, depth, result); err != nil {
 		t.Fatal(err)
 	}
@@ -342,8 +356,8 @@ func TestDotsSymmetricI8(t *testing.T) {
 
 func TestDotsSymmetricU8(t *testing.T) {
 	n, depth := 3, 3
-	vectors := []uint8{1, 2, 3, 4, 5, 6, 7, 8, 9}
-	result := make([]uint32, n*n)
+	vectors := []numkong.U8{1, 2, 3, 4, 5, 6, 7, 8, 9}
+	result := make([]numkong.U32, n*n)
 	if err := numkong.DotsSymmetricU8(vectors, n, depth, result); err != nil {
 		t.Fatal(err)
 	}

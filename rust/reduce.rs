@@ -3,9 +3,9 @@
 //! This module provides:
 //!
 //! - Slice-level traits:
-//!   - [`ReduceMoments`]: Sum and sum-of-squares over a strided slice
-//!   - [`ReduceMinMax`]: Minimum and maximum over a strided slice
-//!   - [`Reductions`]: Blanket trait combining `ReduceMoments + ReduceMinMax`
+//!   - [`Moments`]: Sum and sum-of-squares over a strided slice
+//!   - [`MinMax`]: Minimum and maximum over a strided slice
+//!   - [`Reductions`]: Blanket trait combining `Moments + MinMax`
 //!   - Every verb's `_on` twin, queued on the stream of a [`crate::Scope`]
 //! - Tensor-shaped extension traits, auto-implemented on every [`crate::tensor::ReadableTensor`]:
 //!   - [`MomentsOps`]: Per-axis and full-tensor moments / sums / norms
@@ -465,9 +465,7 @@ mod private {
 ///
 /// [`Status::UnexpectedDimensions`] for a stride wider than an element, and
 /// [`Status::MissingKernel`] when no capability of the current [`Capabilities`] has the kernel.
-pub trait ReduceMoments:
-    PlainDType + private::Moments<<Self as ReduceMoments>::SumOutput, <Self as ReduceMoments>::SumSqOutput>
-{
+pub trait Moments: PlainDType + private::Moments<<Self as Moments>::SumOutput, <Self as Moments>::SumSqOutput> {
     /// Type for the sum output.
     type SumOutput: PlainDType;
     /// Type for the sum-of-squares output.
@@ -478,19 +476,19 @@ pub trait ReduceMoments:
     /// Reads `data.len()` logical elements starting at `data.as_ptr()`, advancing by `stride`
     /// between each — pass `size_of::<Self>()` for contiguous storage. A wider stride would read
     /// past `data`, so it fails with [`Status::UnexpectedDimensions`].
-    fn reduce_moments(data: &[Self], stride: usize) -> Result<(Self::SumOutput, Self::SumSqOutput)> {
+    fn moments(data: &[Self], stride: usize) -> Result<(Self::SumOutput, Self::SumSqOutput)> {
         if stride > size_of::<Self>() {
             return Err(fail(Status::UnexpectedDimensions, "a stride past the element reads past the slice"));
         }
         unsafe { moments_strided(data.as_ptr(), data.len(), stride) }
     }
 
-    /// [`reduce_moments`](Self::reduce_moments) queued on the stream of `scope`, with its
+    /// [`moments`](Self::moments) queued on the stream of `scope`, with its
     /// capabilities, writing `sum` and `sum_of_squares` by the time the stream joins.
     ///
     /// On a GPU `data`, `sum` and `sum_of_squares` must lie in memory the device reaches, like
     /// blocks of a [`CUDAUnifiedAllocator`](crate::CUDAUnifiedAllocator).
-    fn reduce_moments_on<'scope>(
+    fn moments_on<'scope>(
         data: &'scope [Self],
         stride: usize,
         sum: &'scope mut Self::SumOutput,
@@ -506,12 +504,12 @@ pub trait ReduceMoments:
     }
 }
 
-/// [`ReduceMoments::reduce_moments`] of `count` values `stride` bytes apart, which strided tensor
+/// [`Moments::moments`] of `count` values `stride` bytes apart, which strided tensor
 /// lanes call directly, as no slice spans them.
 ///
 /// # Safety
 /// Every value read must lie in one allocation.
-pub(crate) unsafe fn moments_strided<Scalar: ReduceMoments>(
+pub(crate) unsafe fn moments_strided<Scalar: Moments>(
     data: *const Scalar,
     count: usize,
     stride: usize,
@@ -522,7 +520,7 @@ pub(crate) unsafe fn moments_strided<Scalar: ReduceMoments>(
     Ok((sum, sum_of_squares))
 }
 
-impl ReduceMoments for f64 {
+impl Moments for f64 {
     type SumOutput = f64;
     type SumSqOutput = f64;
 }
@@ -531,7 +529,7 @@ impl private::Moments<f64, f64> for f64 {
     const MOMENTS: MomentsKernel<Self, f64, f64> = nk_reduce_moments_f64_best;
 }
 
-impl ReduceMoments for f32 {
+impl Moments for f32 {
     type SumOutput = f64;
     type SumSqOutput = f64;
 }
@@ -540,7 +538,7 @@ impl private::Moments<f64, f64> for f32 {
     const MOMENTS: MomentsKernel<Self, f64, f64> = nk_reduce_moments_f32_best;
 }
 
-impl ReduceMoments for i8 {
+impl Moments for i8 {
     type SumOutput = i64;
     type SumSqOutput = u64;
 }
@@ -549,7 +547,7 @@ impl private::Moments<i64, u64> for i8 {
     const MOMENTS: MomentsKernel<Self, i64, u64> = nk_reduce_moments_i8_best;
 }
 
-impl ReduceMoments for u8 {
+impl Moments for u8 {
     type SumOutput = u64;
     type SumSqOutput = u64;
 }
@@ -558,7 +556,7 @@ impl private::Moments<u64, u64> for u8 {
     const MOMENTS: MomentsKernel<Self, u64, u64> = nk_reduce_moments_u8_best;
 }
 
-impl ReduceMoments for i16 {
+impl Moments for i16 {
     type SumOutput = i64;
     type SumSqOutput = u64;
 }
@@ -567,7 +565,7 @@ impl private::Moments<i64, u64> for i16 {
     const MOMENTS: MomentsKernel<Self, i64, u64> = nk_reduce_moments_i16_best;
 }
 
-impl ReduceMoments for u16 {
+impl Moments for u16 {
     type SumOutput = u64;
     type SumSqOutput = u64;
 }
@@ -576,7 +574,7 @@ impl private::Moments<u64, u64> for u16 {
     const MOMENTS: MomentsKernel<Self, u64, u64> = nk_reduce_moments_u16_best;
 }
 
-impl ReduceMoments for i32 {
+impl Moments for i32 {
     type SumOutput = i64;
     type SumSqOutput = u64;
 }
@@ -585,7 +583,7 @@ impl private::Moments<i64, u64> for i32 {
     const MOMENTS: MomentsKernel<Self, i64, u64> = nk_reduce_moments_i32_best;
 }
 
-impl ReduceMoments for u32 {
+impl Moments for u32 {
     type SumOutput = u64;
     type SumSqOutput = u64;
 }
@@ -594,7 +592,7 @@ impl private::Moments<u64, u64> for u32 {
     const MOMENTS: MomentsKernel<Self, u64, u64> = nk_reduce_moments_u32_best;
 }
 
-impl ReduceMoments for i64 {
+impl Moments for i64 {
     type SumOutput = i64;
     type SumSqOutput = u64;
 }
@@ -603,7 +601,7 @@ impl private::Moments<i64, u64> for i64 {
     const MOMENTS: MomentsKernel<Self, i64, u64> = nk_reduce_moments_i64_best;
 }
 
-impl ReduceMoments for u64 {
+impl Moments for u64 {
     type SumOutput = u64;
     type SumSqOutput = u64;
 }
@@ -612,7 +610,7 @@ impl private::Moments<u64, u64> for u64 {
     const MOMENTS: MomentsKernel<Self, u64, u64> = nk_reduce_moments_u64_best;
 }
 
-impl ReduceMoments for f16 {
+impl Moments for f16 {
     type SumOutput = f32;
     type SumSqOutput = f32;
 }
@@ -621,7 +619,7 @@ impl private::Moments<f32, f32> for f16 {
     const MOMENTS: MomentsKernel<Self, f32, f32> = nk_reduce_moments_f16_best;
 }
 
-impl ReduceMoments for bf16 {
+impl Moments for bf16 {
     type SumOutput = f32;
     type SumSqOutput = f32;
 }
@@ -630,7 +628,7 @@ impl private::Moments<f32, f32> for bf16 {
     const MOMENTS: MomentsKernel<Self, f32, f32> = nk_reduce_moments_bf16_best;
 }
 
-impl ReduceMoments for e4m3 {
+impl Moments for e4m3 {
     type SumOutput = f32;
     type SumSqOutput = f32;
 }
@@ -639,7 +637,7 @@ impl private::Moments<f32, f32> for e4m3 {
     const MOMENTS: MomentsKernel<Self, f32, f32> = nk_reduce_moments_e4m3_best;
 }
 
-impl ReduceMoments for e5m2 {
+impl Moments for e5m2 {
     type SumOutput = f32;
     type SumSqOutput = f32;
 }
@@ -648,7 +646,7 @@ impl private::Moments<f32, f32> for e5m2 {
     const MOMENTS: MomentsKernel<Self, f32, f32> = nk_reduce_moments_e5m2_best;
 }
 
-impl ReduceMoments for e2m3 {
+impl Moments for e2m3 {
     type SumOutput = f32;
     type SumSqOutput = f32;
 }
@@ -657,7 +655,7 @@ impl private::Moments<f32, f32> for e2m3 {
     const MOMENTS: MomentsKernel<Self, f32, f32> = nk_reduce_moments_e2m3_best;
 }
 
-impl ReduceMoments for e3m2 {
+impl Moments for e3m2 {
     type SumOutput = f32;
     type SumSqOutput = f32;
 }
@@ -666,7 +664,7 @@ impl private::Moments<f32, f32> for e3m2 {
     const MOMENTS: MomentsKernel<Self, f32, f32> = nk_reduce_moments_e3m2_best;
 }
 
-impl ReduceMoments for i4x2 {
+impl Moments for i4x2 {
     type SumOutput = i64;
     type SumSqOutput = u64;
 }
@@ -675,7 +673,7 @@ impl private::Moments<i64, u64> for i4x2 {
     const MOMENTS: MomentsKernel<Self, i64, u64> = nk_reduce_moments_i4_best;
 }
 
-impl ReduceMoments for u4x2 {
+impl Moments for u4x2 {
     type SumOutput = u64;
     type SumSqOutput = u64;
 }
@@ -684,7 +682,7 @@ impl private::Moments<u64, u64> for u4x2 {
     const MOMENTS: MomentsKernel<Self, u64, u64> = nk_reduce_moments_u4_best;
 }
 
-impl ReduceMoments for u1x8 {
+impl Moments for u1x8 {
     type SumOutput = u64;
     type SumSqOutput = u64;
 }
@@ -698,7 +696,7 @@ impl private::Moments<u64, u64> for u1x8 {
 /// Returns `Ok(Some(MinMaxResult))` for all elements in a slice, or `Ok(None)` if all elements are
 /// NaN, for NaN-masking formats. The output value type matches the logical reduced scalar type. A
 /// refusing kernel fails with its own status.
-pub trait ReduceMinMax: PlainDType + private::MinMax<<Self as ReduceMinMax>::Output> {
+pub trait MinMax: PlainDType + private::MinMax<<Self as MinMax>::Output> {
     /// Output type for the min/max values — matches the C layer's native type.
     type Output: PlainDType;
 
@@ -708,20 +706,20 @@ pub trait ReduceMinMax: PlainDType + private::MinMax<<Self as ReduceMinMax>::Out
     /// Reads `data.len()` logical elements starting at `data.as_ptr()`, advancing by `stride`
     /// between each — pass `size_of::<Self>()` for contiguous storage. A wider stride would read
     /// past `data`, so it fails with [`Status::UnexpectedDimensions`].
-    fn reduce_minmax(data: &[Self], stride: usize) -> Result<Option<MinMaxResult<Self::Output>>> {
+    fn minmax(data: &[Self], stride: usize) -> Result<Option<MinMaxResult<Self::Output>>> {
         if stride > size_of::<Self>() {
             return Err(fail(Status::UnexpectedDimensions, "a stride past the element reads past the slice"));
         }
         unsafe { minmax_strided(data.as_ptr(), data.len(), stride) }
     }
 
-    /// [`reduce_minmax`](Self::reduce_minmax) queued on the stream of `scope`, with its
-    /// capabilities, writing `result` by the time the stream joins, where all-NaN data of a
-    /// NaN-masking type leaves `min_index` at `usize::MAX`.
+    /// [`minmax`](Self::minmax) queued on the stream of `scope`, with its capabilities, writing
+    /// `result` by the time the stream joins, where all-NaN data of a NaN-masking type leaves
+    /// `min_index` at `usize::MAX`.
     ///
     /// On a GPU `data` and `result` must lie in memory the device reaches, like blocks of a
     /// [`CUDAUnifiedAllocator`](crate::CUDAUnifiedAllocator).
-    fn reduce_minmax_on<'scope>(
+    fn minmax_on<'scope>(
         data: &'scope [Self],
         stride: usize,
         result: &'scope mut MinMaxResult<Self::Output>,
@@ -740,12 +738,12 @@ pub trait ReduceMinMax: PlainDType + private::MinMax<<Self as ReduceMinMax>::Out
     }
 }
 
-/// [`ReduceMinMax::reduce_minmax`] of `count` values `stride` bytes apart, which strided tensor
+/// [`MinMax::minmax`] of `count` values `stride` bytes apart, which strided tensor
 /// lanes call directly, as no slice spans them.
 ///
 /// # Safety
 /// Every value read must lie in one allocation.
-pub(crate) unsafe fn minmax_strided<Scalar: ReduceMinMax>(
+pub(crate) unsafe fn minmax_strided<Scalar: MinMax>(
     data: *const Scalar,
     count: usize,
     stride: usize,
@@ -761,7 +759,7 @@ pub(crate) unsafe fn minmax_strided<Scalar: ReduceMinMax>(
     Ok((!Scalar::NONE_ON_SENTINEL || result.min_index != usize::MAX).then_some(result))
 }
 
-impl ReduceMinMax for f64 {
+impl MinMax for f64 {
     type Output = f64;
 }
 
@@ -770,7 +768,7 @@ impl private::MinMax<f64> for f64 {
     const MINMAX: MinMaxKernel<Self, f64> = nk_reduce_minmax_f64_best;
 }
 
-impl ReduceMinMax for f32 {
+impl MinMax for f32 {
     type Output = f32;
 }
 
@@ -779,7 +777,7 @@ impl private::MinMax<f32> for f32 {
     const MINMAX: MinMaxKernel<Self, f32> = nk_reduce_minmax_f32_best;
 }
 
-impl ReduceMinMax for i8 {
+impl MinMax for i8 {
     type Output = i8;
 }
 
@@ -788,7 +786,7 @@ impl private::MinMax<i8> for i8 {
     const MINMAX: MinMaxKernel<Self, i8> = nk_reduce_minmax_i8_best;
 }
 
-impl ReduceMinMax for u8 {
+impl MinMax for u8 {
     type Output = u8;
 }
 
@@ -797,7 +795,7 @@ impl private::MinMax<u8> for u8 {
     const MINMAX: MinMaxKernel<Self, u8> = nk_reduce_minmax_u8_best;
 }
 
-impl ReduceMinMax for i16 {
+impl MinMax for i16 {
     type Output = i16;
 }
 
@@ -806,7 +804,7 @@ impl private::MinMax<i16> for i16 {
     const MINMAX: MinMaxKernel<Self, i16> = nk_reduce_minmax_i16_best;
 }
 
-impl ReduceMinMax for u16 {
+impl MinMax for u16 {
     type Output = u16;
 }
 
@@ -815,7 +813,7 @@ impl private::MinMax<u16> for u16 {
     const MINMAX: MinMaxKernel<Self, u16> = nk_reduce_minmax_u16_best;
 }
 
-impl ReduceMinMax for i32 {
+impl MinMax for i32 {
     type Output = i32;
 }
 
@@ -824,7 +822,7 @@ impl private::MinMax<i32> for i32 {
     const MINMAX: MinMaxKernel<Self, i32> = nk_reduce_minmax_i32_best;
 }
 
-impl ReduceMinMax for u32 {
+impl MinMax for u32 {
     type Output = u32;
 }
 
@@ -833,7 +831,7 @@ impl private::MinMax<u32> for u32 {
     const MINMAX: MinMaxKernel<Self, u32> = nk_reduce_minmax_u32_best;
 }
 
-impl ReduceMinMax for i64 {
+impl MinMax for i64 {
     type Output = i64;
 }
 
@@ -842,7 +840,7 @@ impl private::MinMax<i64> for i64 {
     const MINMAX: MinMaxKernel<Self, i64> = nk_reduce_minmax_i64_best;
 }
 
-impl ReduceMinMax for u64 {
+impl MinMax for u64 {
     type Output = u64;
 }
 
@@ -851,7 +849,7 @@ impl private::MinMax<u64> for u64 {
     const MINMAX: MinMaxKernel<Self, u64> = nk_reduce_minmax_u64_best;
 }
 
-impl ReduceMinMax for f16 {
+impl MinMax for f16 {
     type Output = f16;
 }
 
@@ -860,7 +858,7 @@ impl private::MinMax<f16> for f16 {
     const MINMAX: MinMaxKernel<Self, f16> = nk_reduce_minmax_f16_best;
 }
 
-impl ReduceMinMax for bf16 {
+impl MinMax for bf16 {
     type Output = bf16;
 }
 
@@ -869,7 +867,7 @@ impl private::MinMax<bf16> for bf16 {
     const MINMAX: MinMaxKernel<Self, bf16> = nk_reduce_minmax_bf16_best;
 }
 
-impl ReduceMinMax for e4m3 {
+impl MinMax for e4m3 {
     type Output = e4m3;
 }
 
@@ -878,7 +876,7 @@ impl private::MinMax<e4m3> for e4m3 {
     const MINMAX: MinMaxKernel<Self, e4m3> = nk_reduce_minmax_e4m3_best;
 }
 
-impl ReduceMinMax for e5m2 {
+impl MinMax for e5m2 {
     type Output = e5m2;
 }
 
@@ -887,7 +885,7 @@ impl private::MinMax<e5m2> for e5m2 {
     const MINMAX: MinMaxKernel<Self, e5m2> = nk_reduce_minmax_e5m2_best;
 }
 
-impl ReduceMinMax for e2m3 {
+impl MinMax for e2m3 {
     type Output = e2m3;
 }
 
@@ -896,7 +894,7 @@ impl private::MinMax<e2m3> for e2m3 {
     const MINMAX: MinMaxKernel<Self, e2m3> = nk_reduce_minmax_e2m3_best;
 }
 
-impl ReduceMinMax for e3m2 {
+impl MinMax for e3m2 {
     type Output = e3m2;
 }
 
@@ -905,7 +903,7 @@ impl private::MinMax<e3m2> for e3m2 {
     const MINMAX: MinMaxKernel<Self, e3m2> = nk_reduce_minmax_e3m2_best;
 }
 
-impl ReduceMinMax for i4x2 {
+impl MinMax for i4x2 {
     type Output = i8;
 }
 
@@ -914,7 +912,7 @@ impl private::MinMax<i8> for i4x2 {
     const MINMAX: MinMaxKernel<Self, i8> = nk_reduce_minmax_i4_best;
 }
 
-impl ReduceMinMax for u4x2 {
+impl MinMax for u4x2 {
     type Output = u8;
 }
 
@@ -923,7 +921,7 @@ impl private::MinMax<u8> for u4x2 {
     const MINMAX: MinMaxKernel<Self, u8> = nk_reduce_minmax_u4_best;
 }
 
-impl ReduceMinMax for u1x8 {
+impl MinMax for u1x8 {
     type Output = u8;
 }
 
@@ -932,11 +930,11 @@ impl private::MinMax<u8> for u1x8 {
     const MINMAX: MinMaxKernel<Self, u8> = nk_reduce_minmax_u1_best;
 }
 
-/// `Reductions` bundles reduction operations: ReduceMoments and ReduceMinMax.
-pub trait Reductions: ReduceMoments + ReduceMinMax {}
-impl<Scalar: ReduceMoments + ReduceMinMax> Reductions for Scalar {}
+/// `Reductions` bundles reduction operations: Moments and MinMax.
+pub trait Reductions: Moments + MinMax {}
+impl<Scalar: Moments + MinMax> Reductions for Scalar {}
 
-/// Walks a `u1x8` tensor view, accumulating set-bit counts via [`u1x8::reduce_moments`] on each
+/// Walks a `u1x8` tensor view, accumulating set-bit counts via [`u1x8::moments`] on each
 /// rank-1 contiguous lane.
 ///
 /// At rank ≤ 1 the view's logical bit count divides cleanly into a contiguous storage slice —
@@ -960,7 +958,7 @@ where
             return Ok(0);
         }
         let storage_slice = unsafe { core::slice::from_raw_parts(view.as_ptr(), storage_count) };
-        let (sum, _sum_of_squares) = u1x8::reduce_moments(storage_slice, core::mem::size_of::<u1x8>())?;
+        let (sum, _sum_of_squares) = u1x8::moments(storage_slice, core::mem::size_of::<u1x8>())?;
         return Ok(sum);
     }
     let mut total: u64 = 0;
@@ -1039,7 +1037,7 @@ impl SumSqToF64 for i64 {
 // region: MomentsOps / MinMaxOps
 
 /// Extension trait: statistical reductions for any [`ReadableTensor`] implementor.
-pub trait MomentsOps<Scalar: Clone + ReduceMoments, const MAX_RANK: usize>: ReadableTensor<Scalar, MAX_RANK>
+pub trait MomentsOps<Scalar: Clone + Moments, const MAX_RANK: usize>: ReadableTensor<Scalar, MAX_RANK>
 where
     Scalar::SumOutput: Clone + Default + core::ops::AddAssign,
     Scalar::SumSqOutput: Clone + Default + core::ops::AddAssign + SumSqToF64,
@@ -1066,15 +1064,15 @@ where
         &self,
         axis: AnyIndex,
         keep_dims: KeepDims,
-        sum_out: &mut SumTensor,
-        sumsq_out: &mut SumSqTensor,
+        sum: &mut SumTensor,
+        sumsq: &mut SumSqTensor,
     ) -> Result<()>
     where
         AnyIndex: VectorIndex,
         SumTensor: WritableTensor<Scalar::SumOutput, MAX_RANK> + ?Sized,
         SumSqTensor: WritableTensor<Scalar::SumSqOutput, MAX_RANK> + ?Sized,
     {
-        self.view().moments_axis_into(axis, keep_dims, sum_out, sumsq_out)
+        self.view().moments_axis_into(axis, keep_dims, sum, sumsq)
     }
 
     /// Sum over all elements.
@@ -1095,12 +1093,17 @@ where
     }
 
     /// Sum along one axis, into the output tensor.
-    fn sum_axis_into<AnyIndex, SumTensor>(&self, axis: AnyIndex, keep_dims: KeepDims, out: &mut SumTensor) -> Result<()>
+    fn sum_axis_into<AnyIndex, SumTensor>(
+        &self,
+        axis: AnyIndex,
+        keep_dims: KeepDims,
+        result: &mut SumTensor,
+    ) -> Result<()>
     where
         AnyIndex: VectorIndex,
         SumTensor: WritableTensor<Scalar::SumOutput, MAX_RANK> + ?Sized,
     {
-        self.view().sum_axis_into(axis, keep_dims, out)
+        self.view().sum_axis_into(axis, keep_dims, result)
     }
 
     /// Euclidean norm over all elements.
@@ -1125,17 +1128,17 @@ where
         &self,
         axis: AnyIndex,
         keep_dims: KeepDims,
-        out: &mut NormTensor,
+        result: &mut NormTensor,
     ) -> Result<()>
     where
         AnyIndex: VectorIndex,
         NormTensor: WritableTensor<f64, MAX_RANK> + ?Sized,
     {
-        self.view().norm_axis_into(axis, keep_dims, out)
+        self.view().norm_axis_into(axis, keep_dims, result)
     }
 }
 
-impl<Scalar: Clone + ReduceMoments, const R: usize, C: ReadableTensor<Scalar, R>> MomentsOps<Scalar, R> for C
+impl<Scalar: Clone + Moments, const R: usize, C: ReadableTensor<Scalar, R>> MomentsOps<Scalar, R> for C
 where
     Scalar::SumOutput: Clone + Default + core::ops::AddAssign,
     Scalar::SumSqOutput: Clone + Default + core::ops::AddAssign + SumSqToF64,
@@ -1143,7 +1146,7 @@ where
 }
 
 /// Extension trait: min/max reductions for any [`ReadableTensor`] implementor.
-pub trait MinMaxOps<Scalar: Clone + ReduceMinMax, const MAX_RANK: usize>: ReadableTensor<Scalar, MAX_RANK>
+pub trait MinMaxOps<Scalar: Clone + MinMax, const MAX_RANK: usize>: ReadableTensor<Scalar, MAX_RANK>
 where
     Scalar::Output: Clone + Default + PartialOrd,
 {
@@ -1169,17 +1172,17 @@ where
         &self,
         axis: AnyIndex,
         keep_dims: KeepDims,
-        min_out: &mut ValueTensor,
-        argmin_out: &mut IndexTensor,
-        max_out: &mut ValueTensor,
-        argmax_out: &mut IndexTensor,
+        min_value: &mut ValueTensor,
+        min_index: &mut IndexTensor,
+        max_value: &mut ValueTensor,
+        max_index: &mut IndexTensor,
     ) -> Result<()>
     where
         AnyIndex: VectorIndex,
         ValueTensor: WritableTensor<Scalar::Output, MAX_RANK> + ?Sized,
         IndexTensor: WritableTensor<usize, MAX_RANK> + ?Sized,
     {
-        self.view().minmax_axis_into(axis, keep_dims, min_out, argmin_out, max_out, argmax_out)
+        self.view().minmax_axis_into(axis, keep_dims, min_value, min_index, max_value, max_index)
     }
 
     /// Minimum over all elements.
@@ -1251,7 +1254,7 @@ where
     }
 }
 
-impl<Scalar: Clone + ReduceMinMax, const R: usize, C: ReadableTensor<Scalar, R>> MinMaxOps<Scalar, R> for C where
+impl<Scalar: Clone + MinMax, const R: usize, C: ReadableTensor<Scalar, R>> MinMaxOps<Scalar, R> for C where
     Scalar::Output: Clone + Default + PartialOrd
 {
 }
@@ -1264,17 +1267,17 @@ mod tests {
     use crate::testing::{TestableType, assert_close, assert_slices_close, status_of};
     use crate::types::{NumberLike, bf16, e2m3, e3m2, e4m3, e5m2, f16};
 
-    // region: ReduceMoments
+    // region: Moments
 
     fn check_reduce_moments<Scalar>(input_values: &[f32])
     where
-        Scalar: NumberLike + TestableType + ReduceMoments,
+        Scalar: NumberLike + TestableType + Moments,
         Scalar::SumOutput: NumberLike,
         Scalar::SumSqOutput: NumberLike,
     {
         let data: Vec<Scalar> = input_values.iter().map(|&v| Scalar::from_f32(v)).collect();
         let stride = core::mem::size_of::<Scalar>();
-        let (actual_sum, actual_sumsq) = Scalar::reduce_moments(&data, stride).unwrap();
+        let (actual_sum, actual_sumsq) = Scalar::moments(&data, stride).unwrap();
         let expected_sum: f64 = input_values.iter().map(|&v| v as f64).sum();
         let expected_sumsq: f64 = input_values.iter().map(|&v| (v as f64) * (v as f64)).sum();
         let sample_count = input_values.len() as f64;
@@ -1283,14 +1286,14 @@ mod tests {
             expected_sum,
             Scalar::atol() * sample_count,
             Scalar::rtol(),
-            &format!("reduce_moments<{}> sum", core::any::type_name::<Scalar>()),
+            &format!("moments<{}> sum", core::any::type_name::<Scalar>()),
         );
         assert_close(
             actual_sumsq.to_f64(),
             expected_sumsq,
             Scalar::atol() * sample_count,
             Scalar::rtol(),
-            &format!("reduce_moments<{}> sumsq", core::any::type_name::<Scalar>()),
+            &format!("moments<{}> sumsq", core::any::type_name::<Scalar>()),
         );
     }
 
@@ -1322,11 +1325,11 @@ mod tests {
 
     // endregion
 
-    // region: ReduceMinMax
+    // region: MinMax
 
     fn check_reduce_minmax<Scalar>(input_values: &[f32])
     where
-        Scalar: NumberLike + TestableType + ReduceMinMax,
+        Scalar: NumberLike + TestableType + MinMax,
         Scalar::Output: NumberLike,
     {
         let data: Vec<Scalar> = input_values.iter().map(|&v| Scalar::from_f32(v)).collect();
@@ -1336,7 +1339,7 @@ mod tests {
             min_index: actual_min_index,
             max_value: actual_max,
             max_index: actual_max_index,
-        } = Scalar::reduce_minmax(&data, stride).unwrap().expect("Expected Some for non-NaN input");
+        } = Scalar::minmax(&data, stride).unwrap().expect("Expected Some for non-NaN input");
         let (expected_min_index, expected_min) =
             input_values.iter().enumerate().min_by(|left, right| left.1.partial_cmp(right.1).unwrap()).unwrap();
         let (expected_max_index, expected_max) =
@@ -1346,27 +1349,17 @@ mod tests {
             *expected_min as f64,
             Scalar::atol(),
             0.0,
-            &format!("reduce_minmax<{}> min", core::any::type_name::<Scalar>()),
+            &format!("minmax<{}> min", core::any::type_name::<Scalar>()),
         );
-        assert_eq!(
-            actual_min_index,
-            expected_min_index,
-            "reduce_minmax<{}> min_index",
-            core::any::type_name::<Scalar>()
-        );
+        assert_eq!(actual_min_index, expected_min_index, "minmax<{}> min_index", core::any::type_name::<Scalar>());
         assert_close(
             actual_max.to_f64(),
             *expected_max as f64,
             Scalar::atol(),
             0.0,
-            &format!("reduce_minmax<{}> max", core::any::type_name::<Scalar>()),
+            &format!("minmax<{}> max", core::any::type_name::<Scalar>()),
         );
-        assert_eq!(
-            actual_max_index,
-            expected_max_index,
-            "reduce_minmax<{}> max_index",
-            core::any::type_name::<Scalar>()
-        );
+        assert_eq!(actual_max_index, expected_max_index, "minmax<{}> max_index", core::any::type_name::<Scalar>());
     }
 
     #[test]
@@ -1396,29 +1389,29 @@ mod tests {
     #[test]
     fn minmax_of_all_nan_inputs_is_none() {
         let nan_f64: Vec<f64> = vec![f64::NAN; 16];
-        assert_eq!(f64::reduce_minmax(&nan_f64, core::mem::size_of::<f64>()), Ok(None));
+        assert_eq!(f64::minmax(&nan_f64, core::mem::size_of::<f64>()), Ok(None));
 
         let nan_f32: Vec<f32> = vec![f32::NAN; 16];
-        assert_eq!(f32::reduce_minmax(&nan_f32, core::mem::size_of::<f32>()), Ok(None));
+        assert_eq!(f32::minmax(&nan_f32, core::mem::size_of::<f32>()), Ok(None));
 
         let nan_f16: Vec<f16> = vec![f16::NAN; 16];
-        assert_eq!(f16::reduce_minmax(&nan_f16, core::mem::size_of::<f16>()), Ok(None));
+        assert_eq!(f16::minmax(&nan_f16, core::mem::size_of::<f16>()), Ok(None));
 
         let nan_bf16: Vec<bf16> = vec![bf16::NAN; 16];
-        assert_eq!(bf16::reduce_minmax(&nan_bf16, core::mem::size_of::<bf16>()), Ok(None));
+        assert_eq!(bf16::minmax(&nan_bf16, core::mem::size_of::<bf16>()), Ok(None));
 
         let nan_e4m3: Vec<e4m3> = vec![e4m3::NAN; 16];
-        assert_eq!(e4m3::reduce_minmax(&nan_e4m3, core::mem::size_of::<e4m3>()), Ok(None));
+        assert_eq!(e4m3::minmax(&nan_e4m3, core::mem::size_of::<e4m3>()), Ok(None));
 
         let nan_e5m2: Vec<e5m2> = vec![e5m2::NAN; 16];
-        assert_eq!(e5m2::reduce_minmax(&nan_e5m2, core::mem::size_of::<e5m2>()), Ok(None));
+        assert_eq!(e5m2::minmax(&nan_e5m2, core::mem::size_of::<e5m2>()), Ok(None));
     }
 
     #[test]
     fn minmax_skips_nan_between_numbers() {
         let data = vec![f64::NAN, 3.0, f64::NAN, 1.0, f64::NAN, 5.0];
         let MinMaxResult { min_value, min_index, max_value, max_index } =
-            f64::reduce_minmax(&data, core::mem::size_of::<f64>()).unwrap().unwrap();
+            f64::minmax(&data, core::mem::size_of::<f64>()).unwrap().unwrap();
         assert_close(min_value, 1.0, 1e-10, 0.0, "mixed min");
         assert_eq!(min_index, 3);
         assert_close(max_value, 5.0, 1e-10, 0.0, "mixed max");
@@ -1426,7 +1419,7 @@ mod tests {
 
         let data_f32: Vec<f32> = vec![f32::NAN, 3.0, f32::NAN, 1.0, f32::NAN, 5.0];
         let MinMaxResult { min_value, min_index, max_value, max_index } =
-            f32::reduce_minmax(&data_f32, core::mem::size_of::<f32>()).unwrap().unwrap();
+            f32::minmax(&data_f32, core::mem::size_of::<f32>()).unwrap().unwrap();
         assert_close(min_value as f64, 1.0, 1e-5, 0.0, "mixed f32 min");
         assert_eq!(min_index, 3);
         assert_close(max_value as f64, 5.0, 1e-5, 0.0, "mixed f32 max");
@@ -1563,36 +1556,35 @@ mod tests {
     // endregion: tensor-shaped MomentsOps / MinMaxOps wrappers
 
     /// The `_on` verbs, their data and outputs in unified memory, write what the CPU verbs return,
-    /// on the CPU's stream and the first CUDA or ROCm one, as Metal has no reductions.
+    /// on the CPU's stream and on each vendor's first GPU, in I32, whose moments every one has.
     #[test]
     fn reductions_on_a_stream_match() {
         use crate::{Allocator, Global, StreamAllocator, capabilities::on_first_gpu};
 
         fn check<Alloc: StreamAllocator + Allocator + Copy>(unified: Alloc) {
             let stream = unified.stream();
-            let mut data = Vec::new_in(unified);
-            data.extend((0..1000).map(|i| ((i * 37 % 1009) as f32 - 500.0) * 0.25));
-            let stride = core::mem::size_of::<f32>();
-            let (mut sum, mut sum_of_squares) = (Box::new_in(f64::NAN, unified), Box::new_in(f64::NAN, unified));
-            let unset = MinMaxResult { min_value: f32::NAN, min_index: 0, max_value: f32::NAN, max_index: 0 };
+            let mut data = Vec::<i32, _>::new_in(unified);
+            data.extend((0..1000).map(|i| (i * 37 % 1009) - 500));
+            let stride = core::mem::size_of::<i32>();
+            let (mut sum, mut sum_of_squares) = (Box::new_in(-1_i64, unified), Box::new_in(1_u64, unified));
+            let unset = MinMaxResult { min_value: 0, min_index: 0, max_value: 0, max_index: 0 };
             let mut extremes = Box::new_in(unset, unified);
             stream
                 .scope(|scope| {
-                    f32::reduce_moments_on(&data, stride, &mut sum, &mut sum_of_squares, scope)?;
-                    f32::reduce_minmax_on(&data, stride, &mut extremes, scope)
+                    i32::moments_on(&data, stride, &mut sum, &mut sum_of_squares, scope)?;
+                    i32::minmax_on(&data, stride, &mut extremes, scope)
                 })
                 .unwrap();
-            let (expected_sum, expected_sum_of_squares) = f32::reduce_moments(&data, stride).unwrap();
-            assert_close(*sum, expected_sum, 0.0, 1e-12, "reduce_moments_on sum");
-            assert_close(*sum_of_squares, expected_sum_of_squares, 0.0, 1e-12, "reduce_moments_on squares");
-            assert_eq!(Some(*extremes), f32::reduce_minmax(&data, stride).unwrap());
+            let (expected_sum, expected_sum_of_squares) = i32::moments(&data, stride).unwrap();
+            assert_eq!((*sum, *sum_of_squares), (expected_sum, expected_sum_of_squares));
+            assert_eq!(Some(*extremes), i32::minmax(&data, stride).unwrap());
             // A stride past the element would read `data.len()` values past the slice.
-            assert_eq!(status_of(f32::reduce_minmax(&data, 2 * stride)), Some(Status::UnexpectedDimensions));
+            assert_eq!(status_of(i32::minmax(&data, 2 * stride)), Some(Status::UnexpectedDimensions));
             let refused =
-                stream.scope(|scope| f32::reduce_moments_on(&data, 2 * stride, &mut sum, &mut sum_of_squares, scope));
+                stream.scope(|scope| i32::moments_on(&data, 2 * stride, &mut sum, &mut sum_of_squares, scope));
             assert_eq!(status_of(refused), Some(Status::UnexpectedDimensions));
         }
         check(Global);
-        on_first_gpu(|unified| check(unified), |unified| check(unified), |_| {});
+        on_first_gpu(|unified| check(unified), |unified| check(unified), |unified| check(unified));
     }
 }

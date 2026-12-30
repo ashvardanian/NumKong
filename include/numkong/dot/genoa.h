@@ -28,25 +28,25 @@
  *  - nk_dot_through_bf16 state for FP8 inputs (e4m3, e5m2) converted to BF16.
  *
  *  @code{.c}
- *  nk_dot_bf16x32_state_genoa_t state_first, state_second, state_third, state_fourth;
+ *  nk_dot_state_bf16x32_genoa_t state_first, state_second, state_third, state_fourth;
  *  nk_b512_vec_t query_bf16x32, target_first_bf16x32, target_second_bf16x32, target_third_bf16x32, target_fourth;
- *  nk_dot_bf16x32_init_genoa(&state_first);
- *  nk_dot_bf16x32_init_genoa(&state_second);
- *  nk_dot_bf16x32_init_genoa(&state_third);
- *  nk_dot_bf16x32_init_genoa(&state_fourth);
+ *  nk_dot_init_bf16x32_genoa(&state_first);
+ *  nk_dot_init_bf16x32_genoa(&state_second);
+ *  nk_dot_init_bf16x32_genoa(&state_third);
+ *  nk_dot_init_bf16x32_genoa(&state_fourth);
  *  for (nk_size_t index = 0; index + 32 <= depth; index += 32) {
  *      query_bf16x32.zmm = _mm512_loadu_si512(query_ptr + index);
  *      target_first_bf16x32.zmm = _mm512_loadu_si512(target_first_ptr + index);
  *      target_second_bf16x32.zmm = _mm512_loadu_si512(target_second_ptr + index);
  *      target_third_bf16x32.zmm = _mm512_loadu_si512(target_third_ptr + index);
  *      target_fourth.zmm = _mm512_loadu_si512(target_fourth_ptr + index);
- *      nk_dot_bf16x32_update_genoa(&state_first, query_bf16x32, target_first_bf16x32, index, 32);
- *      nk_dot_bf16x32_update_genoa(&state_second, query_bf16x32, target_second_bf16x32, index, 32);
- *      nk_dot_bf16x32_update_genoa(&state_third, query_bf16x32, target_third_bf16x32, index, 32);
- *      nk_dot_bf16x32_update_genoa(&state_fourth, query_bf16x32, target_fourth, index, 32);
+ *      nk_dot_update_bf16x32_genoa(&state_first, query_bf16x32, target_first_bf16x32, index, 32);
+ *      nk_dot_update_bf16x32_genoa(&state_second, query_bf16x32, target_second_bf16x32, index, 32);
+ *      nk_dot_update_bf16x32_genoa(&state_third, query_bf16x32, target_third_bf16x32, index, 32);
+ *      nk_dot_update_bf16x32_genoa(&state_fourth, query_bf16x32, target_fourth, index, 32);
  *  }
  *  nk_b128_vec_t results_f32x4;
- *  nk_dot_bf16x32_finalize_genoa(&state_first, &state_second, &state_third, &state_fourth, depth, &results_f32x4);
+ *  nk_dot_finalize_bf16x32_genoa(&state_first, &state_second, &state_third, &state_fourth, depth, &results_f32x4);
  *  @endcode
  *
  *  FP8 types (e4m3, e5m2) are upcast to BF16 using Ice Lake conversion functions, then accumulated
@@ -144,21 +144,21 @@ NUMKONG_INLINE void nk_dot_through_bf16_finalize_genoa_(                        
     nk_dot_through_f32_finalize_skylake_(state_a, state_b, state_c, state_d, total_dimensions, result);
 }
 
-typedef nk_dot_through_bf16_state_genoa_t_ nk_dot_bf16x32_state_genoa_t;
+typedef nk_dot_through_bf16_state_genoa_t_ nk_dot_state_bf16x32_genoa_t;
 
-NUMKONG_INLINE void nk_dot_bf16x32_init_genoa(nk_dot_bf16x32_state_genoa_t *state) {
+NUMKONG_INLINE void nk_dot_init_bf16x32_genoa(nk_dot_state_bf16x32_genoa_t *state) {
     nk_dot_through_bf16_init_genoa_(state);
 }
 
-NUMKONG_INLINE void nk_dot_bf16x32_update_genoa(nk_dot_bf16x32_state_genoa_t *state, nk_b512_vec_t a, nk_b512_vec_t b,
+NUMKONG_INLINE void nk_dot_update_bf16x32_genoa(nk_dot_state_bf16x32_genoa_t *state, nk_b512_vec_t a, nk_b512_vec_t b,
                                                 nk_size_t depth_offset, nk_size_t active_dimensions) {
     nk_dot_through_bf16_update_genoa_(state, a, b, depth_offset, active_dimensions);
 }
 
-NUMKONG_INLINE void nk_dot_bf16x32_finalize_genoa(nk_dot_bf16x32_state_genoa_t const *state_a,
-                                                  nk_dot_bf16x32_state_genoa_t const *state_b,
-                                                  nk_dot_bf16x32_state_genoa_t const *state_c,
-                                                  nk_dot_bf16x32_state_genoa_t const *state_d,
+NUMKONG_INLINE void nk_dot_finalize_bf16x32_genoa(nk_dot_state_bf16x32_genoa_t const *state_a,
+                                                  nk_dot_state_bf16x32_genoa_t const *state_b,
+                                                  nk_dot_state_bf16x32_genoa_t const *state_c,
+                                                  nk_dot_state_bf16x32_genoa_t const *state_d,
                                                   nk_size_t total_dimensions, nk_b128_vec_t *result) {
     nk_dot_through_bf16_finalize_genoa_(state_a, state_b, state_c, state_d, total_dimensions, result);
 }

@@ -29,8 +29,8 @@ struct atan_with_stl {
 };
 
 template <typename scalar_type_, typename kernel_type_>
-nk_status_t elementwise_with_stl(scalar_type_ const *ins, nk_size_t n, scalar_type_ *outs, nk_stream_t) {
-    for (nk_size_t i = 0; i != n; ++i) outs[i] = kernel_type_ {}(ins[i]);
+nk_status_t elementwise_with_stl(scalar_type_ const *a, nk_size_t n, scalar_type_ *result, nk_stream_t) {
+    for (nk_size_t i = 0; i != n; ++i) result[i] = kernel_type_ {}(a[i]);
     return nk_success_k;
 }
 

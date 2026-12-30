@@ -8,7 +8,7 @@
 //!
 //! Matrices are row-major, `rows × columns` long. Paths are written into the caller's `path_rows`
 //! and `path_columns`, each at least `rows + columns` long, first pair first, and the dynamic
-//! programs take a workspace of [`Alignments::workspace_bytes`] bytes, aligned to
+//! programs take a workspace of the size [`Alignments::alignment_workspace`] reports, aligned to
 //! [`crate::DEFAULT_ALIGNMENT`]. Each verb has an `_on` twin, queued on the stream of a
 //! [`crate::Scope`].
 //!
@@ -18,7 +18,7 @@
 //! use numkong::{Alignments, CPUStream, DEFAULT_ALIGNMENT};
 //!
 //! let costs = [0.0_f64, 1.0, 1.0, 0.0];
-//! let bytes = f64::workspace_bytes(2, 2, &CPUStream::default()).unwrap();
+//! let bytes = f64::alignment_workspace(2, 2, &CPUStream::default()).unwrap().device.fastest_bytes;
 //! let mut backing = vec![0_u8; bytes + DEFAULT_ALIGNMENT];
 //! let offset = backing.as_ptr().align_offset(DEFAULT_ALIGNMENT);
 //! let (mut rows, mut columns) = ([0_u32; 4], [0_u32; 4]);
@@ -256,13 +256,13 @@ pub struct Superposition {
 /// than `rows + columns`, and the kernel's status when it refuses, like on a short or misaligned
 /// workspace or a pair index past its chain.
 pub trait Alignments: private::Sealed {
-    /// The workspace bytes [`Alignments::alignment`] and [`Alignments::warping`] take on the device
-    /// of `stream`, and their `_on` twins on that stream.
-    fn workspace_bytes(rows: usize, columns: usize, stream: &Stream<impl Vendor>) -> Result<usize> {
+    /// The workspace [`Alignments::alignment`] and [`Alignments::warping`] accept on the device of
+    /// `stream`, and their `_on` twins on that stream.
+    fn alignment_workspace(rows: usize, columns: usize, stream: &Stream<impl Vendor>) -> Result<Workspace> {
         let mut workspace = Workspace::default();
         unsafe { Self::WORKSPACE(rows, columns, &mut workspace, stream.capabilities().bits(), stream.as_raw()) }
             .check()?;
-        Ok(workspace.device.fastest_bytes)
+        Ok(workspace)
     }
 
     /// Aligns the rows and columns of `similarities` with gaps costing `gap_open` for their first
@@ -525,7 +525,8 @@ mod tests {
     #[test]
     fn warping_walks_the_cheap_diagonal() {
         let costs = [0.0_f64, 5.0, 5.0, 5.0, 0.0, 5.0, 5.0, 5.0, 0.0];
-        let mut storage = workspace(f64::workspace_bytes(3, 3, &CPUStream::default()).unwrap());
+        let mut storage =
+            workspace(f64::alignment_workspace(3, 3, &CPUStream::default()).unwrap().device.fastest_bytes);
         let (mut rows, mut columns) = ([0_u32; 6], [0_u32; 6]);
         let (count, cost) = f64::warping(&costs, 3, 3, &mut rows, &mut columns, aligned(&mut storage)).unwrap();
         assert_eq!(count, 3);
@@ -538,7 +539,8 @@ mod tests {
     #[test]
     fn alignment_skips_a_bad_row() {
         let similarities = [1.0_f32, -1.0, -1.0, -1.0, -1.0, 1.0];
-        let mut storage = workspace(f32::workspace_bytes(3, 2, &CPUStream::default()).unwrap());
+        let mut storage =
+            workspace(f32::alignment_workspace(3, 2, &CPUStream::default()).unwrap().device.fastest_bytes);
         let (mut rows, mut columns) = ([0_u32; 5], [0_u32; 5]);
         let (count, score) =
             f32::alignment(&similarities, 3, 2, 0.25, 0.25, &mut rows, &mut columns, aligned(&mut storage)).unwrap();
@@ -576,10 +578,14 @@ mod tests {
             path_rows.resize(rows + columns, u32::MAX);
             path_columns.resize(rows + columns, u32::MAX);
             // A tensor aligns its bytes as scratch must be, which a `Vec` of them never promises
-            let mut scratch =
-                Tensor::<u8, _>::zeros_in(&[f32::workspace_bytes(rows, columns, stream).unwrap()], unified).unwrap();
+            let mut scratch = Tensor::<u8, _>::zeros_in(
+                &[f32::alignment_workspace(rows, columns, stream).unwrap().device.fastest_bytes],
+                unified,
+            )
+            .unwrap();
             let (mut count, mut result) = (Box::new_in(usize::MAX, unified), Box::new_in(f64::NAN, unified));
-            let mut storage = workspace(f32::workspace_bytes(rows, columns, &CPUStream::default()).unwrap());
+            let mut storage =
+                workspace(f32::alignment_workspace(rows, columns, &CPUStream::default()).unwrap().device.fastest_bytes);
             let (mut expected_rows, mut expected_columns) = ([0_u32; 12], [0_u32; 12]);
 
             stream

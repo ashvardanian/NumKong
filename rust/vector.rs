@@ -1135,7 +1135,7 @@ impl<'a, Scalar: PlainDType, Alloc: Allocator> VectorSpan<'a, Scalar, Alloc> {
 
 // region: Bit Reductions on u1x8 vectors
 
-use crate::{reduce::ReduceMoments, types::u1x8};
+use crate::{reduce::Moments, types::u1x8};
 
 /// Population count of a contiguous packed-bit storage slice.
 ///
@@ -1146,7 +1146,7 @@ fn popcount_u1x8_storage(storage: &[u1x8]) -> Result<u64> {
     if storage.is_empty() {
         return Ok(0);
     }
-    let (sum, _sum_of_squares) = u1x8::reduce_moments(storage, core::mem::size_of::<u1x8>())?;
+    let (sum, _sum_of_squares) = u1x8::moments(storage, core::mem::size_of::<u1x8>())?;
     Ok(sum)
 }
 

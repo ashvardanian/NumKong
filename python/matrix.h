@@ -39,15 +39,12 @@ extern "C" {
 /**
  *  @brief Packed right operand of a matrix product or a batch of distances.
  *
- *  @c dots_pack and @c hammings_pack store the original @b [columns,depth] matrix in the layout
+ *  Calling the type and its @c assign store the original @b [columns,depth] matrix in the layout
  *  selected by the packing capabilities. The packed kernels reuse the same @c PackedBuffer for
  *  every batch of queries. The @c Tensor matrix multiplication operator calls @c dots_packed.
  */
 extern PyTypeObject *DotsPackedMatrixType;
 extern PyType_Spec DotsPackedMatrix_spec;
-
-/** Pack a matrix into hardware-optimized layout for dot-product matmul. */
-PyObject *api_dots_pack(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
 
 /** Matrix multiplication with a pre-packed B matrix. */
 PyObject *api_dots_packed(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
@@ -56,9 +53,6 @@ PyObject *api_dots_packed(PyObject *self, PyObject *const *args, Py_ssize_t narg
 PyObject *api_dots_packed_gradients(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
 PyObject *api_dots_packed_gradients_workspace(PyObject *self, PyObject *const *args, Py_ssize_t nargs,
                                               PyObject *kwnames);
-
-/** Pack a matrix into hardware-optimized layout for Hamming distance. */
-PyObject *api_hammings_pack(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
 
 /** Hamming distance computation with a pre-packed B matrix. */
 PyObject *api_hammings_packed(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
@@ -118,11 +112,9 @@ PyObject *api_hammings_symmetric_workspace(PyObject *self, PyObject *const *args
 /** The workspace record jaccards_symmetric takes. */
 PyObject *api_jaccards_symmetric_workspace(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
 
-extern char const doc_dots_pack[];
 extern char const doc_dots_packed_gradients[];
 extern char const doc_dots_packed_gradients_workspace[];
 extern char const doc_dots_packed[];
-extern char const doc_hammings_pack[];
 extern char const doc_hammings_packed[];
 extern char const doc_jaccards_packed[];
 extern char const doc_angulars_packed[];

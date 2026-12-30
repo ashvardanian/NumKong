@@ -45,13 +45,13 @@ struct Workload: Sendable, CustomTestStringConvertible {
 }
 
 /// Draws `count` values uniformly from [-1, 1] and converts each to the benchmarked type.
-private func uniform<T: SendableMetatype>(_ convert: @escaping @Sendable (Float32) -> T) -> @Sendable (Int) -> [T] {
-    { count in (0..<count).map { _ in convert(Float32.random(in: -1...1)) } }
+private func uniform<T: SendableMetatype>(_ convert: @escaping @Sendable (F32) -> T) -> @Sendable (Int) -> [T] {
+    { count in (0..<count).map { _ in convert(F32.random(in: -1...1)) } }
 }
 
 /// Draws `count` random bytes and reinterprets each as the benchmarked type.
-private func bytes<T: SendableMetatype>(_ convert: @escaping @Sendable (UInt8) -> T) -> @Sendable (Int) -> [T] {
-    { count in (0..<count).map { _ in convert(UInt8.random(in: .min ... .max)) } }
+private func bytes<T: SendableMetatype>(_ convert: @escaping @Sendable (U8) -> T) -> @Sendable (Int) -> [T] {
+    { count in (0..<count).map { _ in convert(U8.random(in: .min ... .max)) } }
 }
 
 private func pairwise<T: SendableMetatype>(
@@ -65,14 +65,14 @@ private func pairwise<T: SendableMetatype>(
     }
 }
 
-private func packed<T: NumKongDotsMatrixElement & SendableMetatype>(
+private func packed<T: Dots & SendableMetatype>(
     _ name: String, _ depth: Int, _ make: @escaping @Sendable (Int) -> [T],
     _ op: @escaping @Sendable (Tensor<T>, DotsPackedMatrix<T>) -> Any
 ) -> Workload {
     Workload(testDescription: "\(name) packed") { () throws(Error) in
         let a = try Tensor<T>.fromArray(make(matrixHeight * depth), rows: matrixHeight, columns: depth)
         let b = try Tensor<T>.fromArray(make(matrixWidth * depth), rows: matrixWidth, columns: depth)
-        let packed = try b.dotsPack()
+        let packed = try DotsPackedMatrix(packing: b)
         return { _ = op(a, packed) }
     }
 }
@@ -88,7 +88,7 @@ private func symmetric<T: SendableMetatype>(
 }
 
 /// Every spatial kernel on one type: pairwise, packed and symmetric.
-private func spatial<T: NumKongSpatial & NumKongSpatialsMatrixElement & SendableMetatype>(
+private func spatial<T: SpatialSimilarity & Spatials & SendableMetatype>(
     _ name: String, _ make: @escaping @Sendable (Int) -> [T]
 ) -> [Workload] {
     [
@@ -106,7 +106,7 @@ private func spatial<T: NumKongSpatial & NumKongSpatialsMatrixElement & Sendable
 }
 
 /// Every binary kernel on one bit-packed type, whose values each hold eight dimensions.
-private func binary<T: NumKongDot & NumKongHamming & NumKongJaccard & NumKongSetsMatrixElement & SendableMetatype>(
+private func binary<T: Dot & Hamming & Jaccard & Sets & SendableMetatype>(
     _ name: String, _ make: @escaping @Sendable (Int) -> [T]
 ) -> [Workload] {
     let width = denseDims / 8
@@ -126,11 +126,11 @@ private func binary<T: NumKongDot & NumKongHamming & NumKongJaccard & NumKongSet
 
 let workloads: [Workload] = {
     var families = [
-        spatial("Float64", uniform { Float64($0) }),
-        spatial("Float32", uniform { $0 }),
-        spatial("BFloat16", uniform { BFloat16(float: $0) }),
-        spatial("Int8", bytes { Int8(bitPattern: $0) }),
-        spatial("UInt8", bytes { $0 }),
+        spatial("F64", uniform { F64($0) }),
+        spatial("F32", uniform { $0 }),
+        spatial("BF16", uniform { BF16(float: $0) }),
+        spatial("I8", bytes { I8(bitPattern: $0) }),
+        spatial("U8", bytes { $0 }),
         spatial("E4M3", uniform { E4M3(float: $0) }),
         spatial("E5M2", uniform { E5M2(float: $0) }),
         spatial("E2M3", uniform { E2M3(float: $0) }),
@@ -138,7 +138,7 @@ let workloads: [Workload] = {
         binary("U1x8", bytes { U1x8($0) }),
     ]
     #if !((os(macOS) || targetEnvironment(macCatalyst)) && arch(x86_64))
-    families.append(spatial("Float16", uniform { Float16($0) }))
+    families.append(spatial("F16", uniform { F16($0) }))
     #endif
     return families.flatMap { $0 }
 }()

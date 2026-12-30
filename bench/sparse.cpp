@@ -131,7 +131,7 @@ void measure_sparse_dot(loop_t &loop, bench_settings_t const &env, kernel_type_ 
 
     using index_t = typename nk::type_for<index_dtype_>::type;
     using weight_t = typename nk::type_for<weight_dtype_>::type;
-    using product_t = typename weight_t::dot_result_t;
+    using product_t = typename weight_t::dot_output_t;
     using index_vector_t = nk::vector<index_t>;
     using weight_vector_t = nk::vector<weight_t>;
 

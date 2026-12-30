@@ -936,12 +936,12 @@ def test_swiglu_and_silu_match_the_float64_reference(capabilities, shape, with_u
     gate_scale, output_scale = (0.75, 0.5) if dtype == "e4m3" else (1.0, 1.0)
 
     result = nk.swiglu(nk_gate, nk_up, gate_scale=gate_scale, output_scale=output_scale, capabilities=capabilities)
-    y = np.asarray(result if dtype == "float32" else result.astype("float32"))
+    y = np.asarray(result if dtype == "float32" else result.cast("f32"))
 
     expected = baseline_swiglu(gate_base, up_base, gate_scale, output_scale)
     if dtype != "float32":  # round the reference through the lossy output dtype (matches what the kernel stores)
         expected = np.asarray(
-            nk.Tensor(np.ascontiguousarray(expected.astype(np.float32))).astype(dtype).astype("float32")
+            nk.Tensor(np.ascontiguousarray(expected.astype(np.float32))).cast(dtype).cast("f32")
         ).astype(np.float64)
     atol, rtol = tolerances_for_dtype(dtype)
     assert_allclose(y, expected, atol=atol, rtol=rtol)
@@ -966,12 +966,12 @@ def test_rmsnorm_matches_the_float64_reference(
     gamma, _ = make_random((columns,), "float32", np_rng) if with_gamma else (None, None)
 
     result = nk.rmsnorm(nk_x, gamma, groups=groups, epsilon=1e-6, capabilities=capabilities)
-    y = np.asarray(result if dtype == "float32" else result.astype("float32"))
+    y = np.asarray(result if dtype == "float32" else result.cast("f32"))
 
     expected = baseline_rmsnorm(x_base, gamma, groups, 1e-6)
     if dtype != "float32":  # round the reference through the lossy output dtype (matches what the kernel stores)
         expected = np.asarray(
-            nk.Tensor(np.ascontiguousarray(expected.astype(np.float32))).astype(dtype).astype("float32")
+            nk.Tensor(np.ascontiguousarray(expected.astype(np.float32))).cast(dtype).cast("f32")
         ).astype(np.float64)
     atol, rtol = tolerances_for_dtype(dtype)
     assert_allclose(y, expected, atol=atol, rtol=rtol)
@@ -996,7 +996,7 @@ def test_rmscast_int8_rounds_and_saturates():
     """
     x = np.array([[8, -8, 8, -8, 8, -8, 8, -8]], dtype=np.int32)
     gamma = np.array([0.25, 1.75, 2.25, -2.25, 126.25, 127.75, 300.0, -300.0], dtype=np.float32)
-    y = np.asarray(nk.rmscast(x, gamma, dtype="int8"))
+    y = np.asarray(nk.rmscast(x, gamma, dtype="i8"))
     np.testing.assert_array_equal(y, np.array([[0, -2, 2, 2, 126, -128, 127, 127]], dtype=np.int8))
 
 
@@ -1019,7 +1019,7 @@ def test_elementwise_verbs_on_a_gpu_match_the_cpu(verb: str, np_rng: np.random.G
         "blend": lambda put, **kw: nk.blend(put(a), put(b), alpha=put(0.5), beta=put(-2.0), **kw),
         "fma": lambda put, **kw: nk.fma(put(a), put(b), put(c), alpha=put(0.5), beta=put(-2.0), **kw),
         "rmsnorm": lambda put, **kw: nk.rmsnorm(put(a), **kw),
-        "rmscast": lambda put, **kw: nk.rmscast(put(a), dtype="bfloat16", **kw),
+        "rmscast": lambda put, **kw: nk.rmscast(put(a), dtype="bf16", **kw),
         "swiglu": lambda put, **kw: nk.swiglu(put(a), put(b), **kw),
     }
     expected = calls[verb](lambda value: value)
@@ -1027,9 +1027,9 @@ def test_elementwise_verbs_on_a_gpu_match_the_cpu(verb: str, np_rng: np.random.G
     calls[verb](
         lambda value: nk.Tensor(np.asarray(value, dtype=np.float32)).copy(capabilities=GPU), out=out, capabilities=GPU
     )
-    nk.synchronize(GPU)
+    nk.stream_synchronize(GPU)
     tolerance = 1e-2 if verb == "rmscast" else 1e-5
-    assert_allclose(np.asarray(out.astype("float32")), np.asarray(expected.astype("float32")), tolerance, tolerance)
+    assert_allclose(np.asarray(out.cast("f32")), np.asarray(expected.cast("f32")), tolerance, tolerance)
 
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
@@ -1097,7 +1097,7 @@ def test_packed_out_must_be_contiguous(dtype: str, distinct_values: int):
 
     packed_out = nk.zeros(first.shape, dtype=dtype)
     nk.add(first, 0, out=packed_out)
-    assert_allclose(np.asarray(nk.astype(packed_out, "uint8")), first, atol=NUMKONG_ATOL, rtol=NUMKONG_RTOL)
+    assert_allclose(np.asarray(nk.cast(packed_out, "u8")), first, atol=NUMKONG_ATOL, rtol=NUMKONG_RTOL)
 
     rows, spaced_out = np.stack([first, first]), nk.zeros((4, first.size), dtype=dtype)
     with pytest.raises(ValueError, match="C-contiguous"):

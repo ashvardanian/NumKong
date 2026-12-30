@@ -9,7 +9,7 @@
 #include <numeric> // `std::iota`
 
 #include "harness.hpp"        // `error_stats_t`
-#include "numkong/shapes.hpp" // `nk::chamfers_packed`, `nk::shapes_pack`
+#include "numkong/shapes.hpp" // `nk::chamfers_packed`, `nk::shapes_packed_matrix`
 #include "shapes.hpp"         // `shapes_nearest_reference`, `shapes_storage_bound`
 
 namespace ashvardanian::numkong::test {
@@ -579,8 +579,8 @@ error_stats_t test_shapes_pack(typename scalar_type_::shapes_pack_size_kernel_t 
         nk::matrix_view<scalar_t> const clouds(coordinates.values_data(), n + n / 2 + 1, 3);
         std::uint32_t const offsets[] = {0, static_cast<std::uint32_t>(n), static_cast<std::uint32_t>(n + n / 2 + 1)};
         nk::shapes_packed_matrix<scalar_t> owned;
-        auto const packed_status = kind_ == pack_k ? nk::shapes_pack(clouds, {offsets, 3u}, owned)
-                                                   : nk::shapes_pack_normalized(clouds, {offsets, 3u}, owned);
+        auto const packed_status = kind_ == pack_k ? owned.assign(clouds, {offsets, 3u})
+                                                   : owned.assign_normalized(clouds, {offsets, 3u});
         if (!stats.expect_status(packed_status)) return stats;
         auto const [second_shape, shape_status] = nk::shapes_packed_poses(owned, 1);
         std::size_t const largest = nk::shapes_packed_shape(owned).largest_points;
@@ -633,16 +633,15 @@ error_stats_t test_shapes_pack(typename scalar_type_::shapes_pack_size_kernel_t 
             stats.expect_true(scored, "a verb failed on a batch that never packed");
         }
         std::uint32_t const no_clouds[] = {0};
-        stats.expect_status(
-            nk::shapes_pack(nk::matrix_view<scalar_t>(coordinates.values_data(), 0, 3), {no_clouds, 1u}, owned));
+        stats.expect_status(owned.assign(nk::matrix_view<scalar_t>(coordinates.values_data(), 0, 3), {no_clouds, 1u}));
         stats.expect_true(owned.size() == 0, "packing an empty batch kept a cloud");
         std::uint32_t const descending[] = {0, offsets[2], offsets[1], offsets[2]};
-        stats.expect_true(nk::shapes_pack(clouds, {descending, 4u}, owned) == nk::status_t::unexpected_dimensions_k,
+        stats.expect_true(owned.assign(clouds, {descending, 4u}) == nk::status_t::unexpected_dimensions_k,
                           "a descending offsets table was accepted");
         std::uint32_t const spread[] = {0, 0, offsets[1], 0, offsets[2]};
         nk::vector_view<std::uint32_t> const strided(reinterpret_cast<nk::byte_t const *>(spread), 3u,
                                                      2 * sizeof(std::uint32_t));
-        stats.expect_true(nk::shapes_pack(clouds, strided, owned) == nk::status_t::unexpected_dimensions_k,
+        stats.expect_true(owned.assign(clouds, strided) == nk::status_t::unexpected_dimensions_k,
                           "a strided offsets view was read as one run");
     }
 

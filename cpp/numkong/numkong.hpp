@@ -36,8 +36,8 @@
  *  @code{.cpp}
  *  auto [b_matrix, b_status] = nk::matrix<nk::f32_t>::zeros({256, 512});
  *  if (nk::failed(b_status)) return b_status;
- *  nk::dots_packed_matrix<nk::f32_t> packed;
- *  return nk::dots_pack(b_matrix, packed);
+ *  auto [packed, status] = nk::dots_packed_matrix<nk::f32_t>::make(b_matrix);
+ *  return status;
  *  @endcode
  *
  *  The containers and scalar types live in the header-only @c numkong::types layer, and the verbs
@@ -68,15 +68,15 @@
 #include "numkong/each.hpp"         // `add`
 #include "numkong/reduce.hpp"       // `sum`
 #include "numkong/curved.hpp"       // `bilinear`
-#include "numkong/geospatial.hpp"   // `terrain_pack`
+#include "numkong/geospatial.hpp"   // `terrain_packed_matrix`
 #include "numkong/sparse.hpp"       // `sparse_dot`
 #include "numkong/set.hpp"          // `hamming`
-#include "numkong/shapes.hpp"       // `shapes_pack`
+#include "numkong/shapes.hpp"       // `shapes_packed_matrix`
 #include "numkong/alignments.hpp"   // `warping`
 #include "numkong/trigonometry.hpp" // `sin`
-#include "numkong/dots.hpp"         // `dots_pack`
-#include "numkong/attention.hpp"    // `attention_pack`
-#include "numkong/maxsim.hpp"       // `maxsim`
+#include "numkong/dots.hpp"         // `dots_packed_matrix`
+#include "numkong/attention.hpp"    // `attention_packed_matrix`
+#include "numkong/maxsim.hpp"       // `maxsim_packed`
 #include "numkong/tensor.hpp"       // `row`
 
 #endif // NUMKONG_NUMKONG_HPP

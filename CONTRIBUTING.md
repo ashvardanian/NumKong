@@ -907,6 +907,40 @@ These rules are shared by every sibling library too, and hold in each language's
   Rust and Mojo types say `CUDAStream` and `EachSwiGLU`.
   Checked by `check_acronyms_capitalized`.
 
+## Shared Vocabulary
+
+Every SDK spells one concept with one name, in its own casing, and the pre-commit hook enforces each rule that names a check.
+
+- One concept, one name.
+  C says `nk_sqeuclidean_f32_best`, Python, Rust, JavaScript and Swift `sqeuclidean`, and Go `SqEuclideanU8`.
+  No SDK borrows a name from its language's library instead, like `indexOf`, `LastIndex`, `findFirst` or `find_first_of`.
+  Checked by `check_sdk_names_use_shared_words`.
+- `r` marks the reversed form.
+  It stands before the verb, as in `rfind`, `rsplit` and `rmatches`, and no name says `first` or `last`.
+- A set of bytes is a `byteset`.
+  Its complement is a `not_byteset`, as in `find_byteset` and `rfind_not_byteset`.
+- `find` is light and `search` is stateful.
+  `find` takes plain bytes, while `search` takes prepared state, such as an engine.
+- Interface names stay.
+  A name an interface of the language demands keeps its spelling, like `Error` and `String` in Go, Python's dunder methods and Rust's standard traits.
+- The module tells shared names apart.
+  A name shared with a language's standard library is told apart by the module, as `Swift.Error` is, never by a prefix.
+  Checked by `check_sdk_names_use_shared_words`.
+- Constructors follow the language.
+  A thing that may fail to be made takes the form its SDK already has: a static `make` returning `expected` in C++, `new`, `new_in` and `new_on` in Rust, calling the type in Python, `init` with a label in Swift, a static `from` in JavaScript, `New<Type>` in Go and `__init__` in Mojo.
+  No method is named `new` or `new_in` outside Rust, and none `make` outside C++.
+  Checked by `check_sdk_names_use_shared_words`.
+- A pack is made by that form and refilled by `assign`.
+  JavaScript and Swift say `assign` and Go `Assign<DType>`, with `assign_transposed` where C has `nk_dots_pack_transposed_f32_best`.
+  No SDK keeps a free `dots_pack` beside them, as it would be a second name for `assign`.
+- One base name, one signature.
+  A C function without a capability suffix shares its base name with a kernel family only as its dispatch point, taking its kernels' arguments.
+  Checked by `check_base_names_have_one_signature`.
+- A list of capabilities takes one line per architecture: `best` and `serial`, then x86, Arm, RISC-V, WASM, LoongArch, POWER.
+- Benchmarks and tests add no external symbols.
+  A harness template takes a kernel by its own name, and a constant stays `static`, `constexpr` or in an unnamed namespace.
+  Checked by `check_harness_adds_no_externs`.
+
 ## Wording & Styling
 
 A lot of effort goes into keeping the wording and styling of the code consistent.

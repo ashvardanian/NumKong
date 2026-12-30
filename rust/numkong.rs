@@ -95,14 +95,14 @@
 //! - `jensenshannon(a, b)`: Computes Jensen-Shannon distance.
 //! - `kullbackleibler(a, b)`: Computes Kullback-Leibler divergence.
 //!
-//! The elementwise traits, including `EachScale`, `EachSum`, `EachBlend`, `EachFMA`, cover:
+//! The elementwise traits, including `Scale`, `Add`, `Blend`, `FMA`, cover:
 //!
 //! - `scale(a, alpha, beta, result)`: Element-wise `result[i] = α × a[i] + β`.
 //! - `sum(a, b, result)`: Element-wise `result[i] = a[i] + b[i]`.
 //! - `blend(a, b, alpha, beta, result)`: Blend `result[i] = α × a[i] + β × b[i]`.
 //! - `fma(a, b, c, alpha, beta, result)`: FMA `result[i] = α × a[i] × b[i] + β × c[i]`.
 //!
-//! The `Trigonometry` trait, combining `TrigSin`, `TrigCos`, `TrigAtan`, covers:
+//! The `Trigonometry` trait, combining `Sin`, `Cos`, `Atan`, covers:
 //!
 //! - `sin(input, result)`: Element-wise sine.
 //! - `cos(input, result)`: Element-wise cosine.
@@ -173,13 +173,10 @@ pub use set::{BinarySimilarity, Hamming, Jaccard};
 pub use probability::{JensenShannon, KullbackLeibler, ProbabilitySimilarity};
 
 // Re-export elementwise and trig traits
-pub use each::{
-    AllCloseOps, BlendOps, EachBlend, EachFMA, EachRMSCast, EachRMSNorm, EachScale, EachSum, EachSwiGLU, FMAOps,
-    ScaleOps, SumOps,
-};
+pub use each::{Add, AddOps, AllCloseOps, Blend, BlendOps, FMA, FMAOps, RMSCast, RMSNorm, Scale, ScaleOps, SwiGLU};
 
-pub use reduce::{BitwiseReductionsOps, MinMaxOps, MomentsOps, ReduceMinMax, ReduceMoments, Reductions};
-pub use trigonometry::{TrigAtan, TrigAtanOps, TrigCos, TrigCosOps, TrigSin, TrigSinOps, Trigonometry};
+pub use reduce::{BitwiseReductionsOps, MinMax, MinMaxOps, Moments, MomentsOps, Reductions};
+pub use trigonometry::{Atan, AtanOps, Cos, CosOps, Sin, SinOps, Trigonometry};
 
 // Re-export curved metric traits
 pub use curved::{Bilinear, Mahalanobis};
@@ -229,19 +226,19 @@ pub use tensor::{
 #[cfg_attr(docsrs, doc(cfg(feature = "parallel")))]
 pub use dots::DotsPackedParallelOps;
 pub use dots::{
-    Dots, DotsGradients, DotsPackedGradientsOps, DotsPackedMatrix, DotsPackedOps, DotsPackedShape, SymmetricDotsOps,
+    Dots, DotsGradients, DotsPackedGradientsOps, DotsPackedMatrix, DotsPackedOps, DotsPackedShape, DotsSymmetricOps,
 };
 
 // Re-export batched spatial-distance types
 pub use spatials::{
-    Angulars, AngularsPackedOps, Euclideans, EuclideansPackedOps, SymmetricAngularsOps, SymmetricEuclideansOps,
+    Angulars, AngularsPackedOps, AngularsSymmetricOps, Euclideans, EuclideansPackedOps, EuclideansSymmetricOps,
 };
 #[cfg(feature = "parallel")]
 #[cfg_attr(docsrs, doc(cfg(feature = "parallel")))]
 pub use spatials::{AngularsPackedParallelOps, EuclideansPackedParallelOps};
 
 // Re-export batched binary/set-metric types
-pub use sets::{Hammings, HammingsPackedOps, Jaccards, JaccardsPackedOps, SymmetricHammingsOps, SymmetricJaccardsOps};
+pub use sets::{Hammings, HammingsPackedOps, HammingsSymmetricOps, Jaccards, JaccardsPackedOps, JaccardsSymmetricOps};
 #[cfg(feature = "parallel")]
 #[cfg_attr(docsrs, doc(cfg(feature = "parallel")))]
 pub use sets::{HammingsPackedParallelOps, JaccardsPackedParallelOps};
@@ -259,13 +256,12 @@ pub use maxsim::{MaxSim, MaxSimPackedMatrix, MaxSimPackedShape};
 /// name.
 pub mod prelude {
     pub use crate::{
-        AllCloseOps, AngularsPackedOps, AttentionPackedOps, AttentionRope, BitwiseReductionsOps, BlendOps,
-        BlockScaledTensor, CastOps, CastToBlockScaledOps, DotOps, DotsPackedGradientsOps, DotsPackedMatrix,
-        DotsPackedOps, EachRMSCast, EachRMSNorm, EachSwiGLU, EuclideansPackedOps, FMAOps, HammingsPackedOps,
-        JaccardsPackedOps, Matrix, MinMaxOps, MomentsOps, ReadableTensor, Reductions, ScaleOps, SumOps,
-        SymmetricAngularsOps, SymmetricDotsOps, SymmetricEuclideansOps, SymmetricHammingsOps, SymmetricJaccardsOps,
-        Tensor, TensorSpan, TensorView, TrigAtanOps, TrigCosOps, TrigSinOps, Vector, VectorSpan, VectorView,
-        WritableTensor,
+        AddOps, AllCloseOps, AngularsPackedOps, AngularsSymmetricOps, AtanOps, AttentionPackedOps, AttentionRope,
+        BitwiseReductionsOps, BlendOps, BlockScaledTensor, CastOps, CastToBlockScaledOps, CosOps, DotOps,
+        DotsPackedGradientsOps, DotsPackedMatrix, DotsPackedOps, DotsSymmetricOps, EuclideansPackedOps,
+        EuclideansSymmetricOps, FMAOps, HammingsPackedOps, HammingsSymmetricOps, JaccardsPackedOps,
+        JaccardsSymmetricOps, Matrix, MinMaxOps, MomentsOps, RMSCast, RMSNorm, ReadableTensor, Reductions, ScaleOps,
+        SinOps, SwiGLU, Tensor, TensorSpan, TensorView, Vector, VectorSpan, VectorView, WritableTensor,
     };
 
     #[cfg(feature = "parallel")]
@@ -320,7 +316,7 @@ mod tests {
         let docs_packed = MaxSimPackedMatrix::new(&docs_view).unwrap();
         assert_eq!(queries_packed.shape().unwrap(), MaxSimPackedShape { vectors: 4, depth: 16 });
         assert_eq!(docs_packed.shape().unwrap(), MaxSimPackedShape { vectors: 8, depth: 16 });
-        let score = queries_packed.score(&docs_packed).unwrap();
+        let score = queries_packed.maxsim_packed(&docs_packed).unwrap();
         assert!(score.is_finite(), "MaxSim score must be finite, got {score}");
     }
 
@@ -338,7 +334,7 @@ mod tests {
         assert_eq!(kv.tokens().unwrap(), tokens);
 
         // With constant V, softmax weights sum to 1 → every output equals V's value.
-        let outputs = keys.view().attention(&kv, heads, depth, &offsets, None, usize::MAX, usize::MAX).unwrap();
+        let outputs = keys.view().attention_packed(&kv, heads, depth, &offsets, None, usize::MAX, usize::MAX).unwrap();
         assert_eq!(outputs.shape(), [tokens, heads * depth]);
         for &x in outputs.as_slice() {
             assert!((x - 0.5).abs() < 1e-2, "expected 0.5, got {x}");
@@ -359,12 +355,12 @@ mod tests {
         assert!(cap0 > 0);
 
         // Same geometry repacked in place → allocation reused, capacity unchanged.
-        kv.pack_into(&small.view(), &small.view(), depth, &small_off, None).unwrap();
+        kv.assign(&small.view(), &small.view(), depth, &small_off, None).unwrap();
         assert_eq!(kv.capacity(), cap0, "same-size repack must reuse the buffer");
         assert_eq!(kv.tokens().unwrap(), 10);
 
         // Larger geometry → capacity grows, never shrinks.
-        kv.pack_into(&big.view(), &big.view(), depth, &big_off, None).unwrap();
+        kv.assign(&big.view(), &big.view(), depth, &big_off, None).unwrap();
         assert!(kv.capacity() >= cap0, "grow must not shrink capacity");
         assert_eq!(kv.tokens().unwrap(), 24);
         assert_eq!(kv.shape().unwrap().segments, 2);
@@ -375,15 +371,16 @@ mod tests {
         assert!(kv.tokens().is_err());
         assert_eq!(kv.capacity(), cap_big, "clear keeps the allocation");
 
-        kv.pack_into(&small.view(), &small.view(), depth, &small_off, None).unwrap();
-        let outputs = small.view().attention(&kv, heads, depth, &small_off, None, usize::MAX, usize::MAX).unwrap();
+        kv.assign(&small.view(), &small.view(), depth, &small_off, None).unwrap();
+        let outputs =
+            small.view().attention_packed(&kv, heads, depth, &small_off, None, usize::MAX, usize::MAX).unwrap();
         assert_eq!(outputs.shape(), [10, heads * depth]);
     }
 
     #[cfg(feature = "parallel")]
     #[cfg_attr(docsrs, doc(cfg(feature = "parallel")))]
     #[test]
-    fn attention_parallel_matches_serial() {
+    fn attention_packed_parallel_matches_sequential() {
         capabilities::configure_cpu_thread().unwrap();
         let (heads, depth) = (4usize, 64usize);
         let lengths = [7u32, 250, 0, 33, 129]; // ragged mix: tiny, sub-panel, pad, odd
@@ -400,12 +397,13 @@ mod tests {
         let values = Tensor::<bf16>::from_slice(&rows, &[tokens, heads * depth]).unwrap();
         let kv = AttentionPackedMatrix::new(&keys.view(), &values.view(), depth, &offsets, None).unwrap();
 
-        let sequential = keys.view().attention(&kv, heads, depth, &offsets, None, usize::MAX, usize::MAX).unwrap();
+        let sequential =
+            keys.view().attention_packed(&kv, heads, depth, &offsets, None, usize::MAX, usize::MAX).unwrap();
         let topology = fu::Topology::new().unwrap();
         let mut pool = fu::ThreadPool::spawn(&topology, 4).unwrap();
         let mut parallel = Tensor::<f32>::full(&[tokens, heads * depth], f32::NAN).unwrap();
         keys.view()
-            .attention_parallel_into(
+            .attention_packed_parallel_into(
                 &kv,
                 heads,
                 depth,
@@ -419,10 +417,10 @@ mod tests {
             .unwrap();
 
         // Tasks are independent and write disjoint rows, each the mean token index of its segment
-        assert_slices_close(parallel.as_slice(), sequential.as_slice(), "attention_parallel_into");
+        assert_slices_close(parallel.as_slice(), sequential.as_slice(), "attention_packed_parallel_into");
         // An empty task grid still reaches the kernel, which refuses offsets short of the rows
         for malformed in [[0u32; 6], [0u32, 7, 0, 0, 0, 0]] {
-            let refused = keys.view().attention_parallel_into(
+            let refused = keys.view().attention_packed_parallel_into(
                 &kv,
                 heads,
                 depth,
@@ -437,8 +435,9 @@ mod tests {
         }
     }
 
-    /// Exercises the Wave 2 attention surface: the `pack_size` query, the `new` / `attention` /
-    /// `attention_parallel` entry points, and the allocating `new_parallel` / `attention_parallel`.
+    /// Exercises the Wave 2 attention surface: the `pack_size` query, the `new` /
+    /// `attention_packed` / `attention_packed_parallel` entry points, and the allocating
+    /// `new_parallel` / `attention_packed_parallel`.
     /// Parallel packing must reproduce the serial blob byte-for-byte, and every compute path must
     /// land within the output type's tolerance of the serial one.
     #[cfg(feature = "parallel")]
@@ -474,12 +473,12 @@ mod tests {
 
         // Serial and parallel attention must agree within the output type's tolerance.
         let serial =
-            keys.view().attention(&kv_sequential, heads, depth, &offsets, None, usize::MAX, usize::MAX).unwrap();
+            keys.view().attention_packed(&kv_sequential, heads, depth, &offsets, None, usize::MAX, usize::MAX).unwrap();
         let par_alloc = keys
             .view()
-            .attention_parallel(&kv_parallel, heads, depth, &offsets, None, usize::MAX, usize::MAX, &mut pool)
+            .attention_packed_parallel(&kv_parallel, heads, depth, &offsets, None, usize::MAX, usize::MAX, &mut pool)
             .unwrap();
-        assert_slices_close(par_alloc.as_slice(), serial.as_slice(), "attention_parallel");
+        assert_slices_close(par_alloc.as_slice(), serial.as_slice(), "attention_packed_parallel");
     }
 
     #[test]

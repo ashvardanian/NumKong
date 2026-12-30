@@ -15,7 +15,7 @@ from std.sys.info import size_of
 
 from numkong.library import Library
 from numkong.types import (
-    Capabilities,
+    Capability,
     Error,
     Output,
     Size,
@@ -34,10 +34,10 @@ from numkong.types import (
 comptime CountDevices = def(Pointer[Size, MutAnyOrigin]) thin abi("C") -> c_int
 """`nk_count_devices_*`."""
 
-comptime DeviceCapabilities = def(Size, Pointer[Capabilities, MutAnyOrigin]) thin abi("C") -> c_int
+comptime DeviceCapabilities = def(Size, Pointer[Capability, MutAnyOrigin]) thin abi("C") -> c_int
 """`nk_capabilities_enabled_*` of a GPU vendor, by the device's ordinal."""
 
-comptime HostCapabilities = def(Pointer[Capabilities, MutAnyOrigin]) thin abi("C") -> c_int
+comptime HostCapabilities = def(Pointer[Capability, MutAnyOrigin]) thin abi("C") -> c_int
 """`nk_capabilities_enabled_cpu` and its twins."""
 
 comptime StreamInit = def(Size, Pointer[StreamHandle, MutAnyOrigin]) thin abi("C") -> c_int
@@ -46,10 +46,10 @@ comptime StreamInit = def(Size, Pointer[StreamHandle, MutAnyOrigin]) thin abi("C
 comptime StreamFree = def(StreamHandle) thin abi("C") -> None
 """`nk_stream_free_*`."""
 
-comptime StreamSynchronize = def(Capabilities, StreamHandle) thin abi("C") -> c_int
+comptime StreamSynchronize = def(Capability, StreamHandle) thin abi("C") -> c_int
 """`nk_stream_synchronize_best`."""
 
-comptime ConfigureThread = def(Capabilities) thin abi("C") -> c_int
+comptime ConfigureThread = def(Capability) thin abi("C") -> c_int
 """`nk_configure_thread_cpu`."""
 
 comptime Allocate = def(Size, Int, StreamHandle) thin abi("C") -> Optional[Pointer[UInt8, MutUntrackedOrigin]]
@@ -58,10 +58,10 @@ comptime Allocate = def(Size, Int, StreamHandle) thin abi("C") -> Optional[Point
 comptime Free = def(Pointer[UInt8, MutUntrackedOrigin], Size, Int, StreamHandle) thin abi("C") -> None
 """`nk_free_t`."""
 
-comptime AllocatorInit = def(Pointer[AllocatorCallbacks, MutAnyOrigin], Capabilities) thin abi("C") -> c_int
+comptime AllocatorInit = def(Pointer[AllocatorCallbacks, MutAnyOrigin], Capability) thin abi("C") -> c_int
 """`nk_allocator_init_{device,pinned,unified}_best`."""
 
-comptime MemoryCopy = def(Output, Pointer[NoneType, ImmAnyOrigin], Size, Capabilities, StreamHandle) thin abi(
+comptime MemoryCopy = def(Output, Pointer[NoneType, ImmAnyOrigin], Size, Capability, StreamHandle) thin abi(
     "C"
 ) -> c_int
 """`nk_memory_copy_best`: the target, the source, and their bytes."""
@@ -72,7 +72,7 @@ comptime MemoryCopy = def(Output, Pointer[NoneType, ImmAnyOrigin], Size, Capabil
 
 
 @fieldwise_init
-struct _Queue[vendor: Capabilities](Movable):
+struct _Queue[vendor: Capability](Movable):
     """One vendor stream, shared by a `Stream` and its allocators, as Mojo may destroy a borrowed `Stream` first."""
 
     var library: Library
@@ -87,19 +87,19 @@ struct _Queue[vendor: Capabilities](Movable):
 
 
 @fieldwise_init
-struct Stream[vendor: Capabilities](Movable):
+struct Stream[vendor: Capability](Movable):
     """Where a verb runs: this thread, or a queue of one GPU, with the capabilities it may use.
 
     Parameters:
-        vendor: `Capabilities.CPUS`, `CUDA`, `ROCM` or `METAL`.
+        vendor: `Capability.CPUS`, `CUDA`, `ROCM` or `METAL`.
     """
 
     var _library: Library
-    var _capabilities: Capabilities
+    var _capabilities: Capability
     var _queue: ArcPointer[_Queue[Self.vendor]]
 
     def __init__(
-        out self, library: Library, ordinal: Int = 0, *, capabilities: Capabilities = Capabilities.ANY
+        out self, library: Library, ordinal: Int = 0, *, capabilities: Capability = Capability.ANY
     ) raises Error:
         """Creates a stream of one device.
 
@@ -116,13 +116,13 @@ struct Stream[vendor: Capabilities](Movable):
         var handle: StreamHandle = 0
         var free: Optional[StreamFree] = None
         ref symbols = library.symbols()
-        comptime if Self.vendor == Capabilities.CUDA:
+        comptime if Self.vendor == Capability.CUDA:
             _check(symbols.stream_init_cuda(ordinal, _slot(handle)), "nk_stream_init_cuda")
             free = symbols.stream_free_cuda
-        elif Self.vendor == Capabilities.ROCM:
+        elif Self.vendor == Capability.ROCM:
             _check(symbols.stream_init_rocm(ordinal, _slot(handle)), "nk_stream_init_rocm")
             free = symbols.stream_free_rocm
-        elif Self.vendor == Capabilities.METAL:
+        elif Self.vendor == Capability.METAL:
             _check(symbols.stream_init_metal(ordinal, _slot(handle)), "nk_stream_init_metal")
             free = symbols.stream_free_metal
         self._queue = ArcPointer(_Queue[Self.vendor](library, handle, free))
@@ -142,7 +142,7 @@ struct Stream[vendor: Capabilities](Movable):
         Raises:
             `MISSING_GPU` when no such device answers.
         """
-        comptime assert Self.vendor != Capabilities.CPUS, "the CPU has no streams to adopt"
+        comptime assert Self.vendor != Capability.CPUS, "the CPU has no streams to adopt"
         var capabilities = library.capabilities_enabled[Self.vendor](ordinal)
         return Self(library, capabilities, ArcPointer(_Queue[Self.vendor](library, unsafe_vendor_stream, None)))
 
@@ -156,7 +156,7 @@ struct Stream[vendor: Capabilities](Movable):
         return self._library
 
     @inline(.always)
-    def capabilities(self) -> Capabilities:
+    def capabilities(self) -> Capability:
         """The capabilities kernels are picked from.
 
         Returns:
@@ -188,13 +188,13 @@ struct Stream[vendor: Capabilities](Movable):
         _check(self._library.symbols().configure_thread(self._capabilities), "nk_configure_thread_cpu")
 
 
-comptime CPUStream = Stream[Capabilities.CPUS]
+comptime CPUStream = Stream[Capability.CPUS]
 """This thread, where every verb finishes before it returns."""
-comptime CUDAStream = Stream[Capabilities.CUDA]
+comptime CUDAStream = Stream[Capability.CUDA]
 """A `cudaStream_t`."""
-comptime HIPStream = Stream[Capabilities.ROCM]
+comptime HIPStream = Stream[Capability.ROCM]
 """A `hipStream_t`."""
-comptime MetalStream = Stream[Capabilities.METAL]
+comptime MetalStream = Stream[Capability.METAL]
 """A Metal command queue."""
 
 # endregion Streams
@@ -217,12 +217,12 @@ struct AllocatorCallbacks(ImplicitlyCopyable, TrivialRegisterPassable):
 trait Allocator(Deinitable, Movable):
     """Where a `Vector` or a pack keeps its bytes."""
 
-    comptime vendor: Capabilities
+    comptime vendor: Capability
     """Whose streams reach the memory."""
     comptime host_accessible: Bool
     """Whether Mojo may read and write it."""
 
-    def capabilities(self, library: Library) raises Error -> Capabilities:
+    def capabilities(self, library: Library) raises Error -> Capability:
         """Those a pack in this memory is laid out for.
 
         Args:
@@ -257,14 +257,14 @@ trait Allocator(Deinitable, Movable):
 struct HeapAllocator(Allocator, Defaultable, ImplicitlyCopyable):
     """Host memory for CPU streams."""
 
-    comptime vendor = Capabilities.CPUS
+    comptime vendor = Capability.CPUS
     comptime host_accessible = True
 
     def __init__(out self):
         """An allocator without state."""
         pass
 
-    def capabilities(self, library: Library) raises Error -> Capabilities:
+    def capabilities(self, library: Library) raises Error -> Capability:
         """Every capability enabled on the CPU, as the heap belongs to no stream.
 
         Args:
@@ -273,7 +273,7 @@ struct HeapAllocator(Allocator, Defaultable, ImplicitlyCopyable):
         Returns:
             The mask of a `CPUStream` nothing narrowed.
         """
-        return library.capabilities_enabled[Capabilities.CPUS]()
+        return library.capabilities_enabled[Capability.CPUS]()
 
     def allocate(self, bytes: Int) raises Error -> Pointer[UInt8, MutUntrackedOrigin]:
         """Allocates on the largest default alignment of any platform.
@@ -287,7 +287,7 @@ struct HeapAllocator(Allocator, Defaultable, ImplicitlyCopyable):
         var pointer: Optional[Pointer[UInt8, MutUntrackedOrigin]] = None
         var code = external_call["posix_memalign", c_int](_slot(pointer), 256, bytes)
         if code != 0 or not pointer:
-            raise Error(Status.OUT_OF_MEMORY, "HeapAllocator.allocate")
+            raise Error(Status.BAD_ALLOC, "HeapAllocator.allocate")
         return pointer.value()
 
     def free(self, pointer: Pointer[UInt8, MutUntrackedOrigin], bytes: Int):
@@ -314,7 +314,7 @@ struct _MemoryKind(Equatable, ImplicitlyCopyable, TrivialRegisterPassable):
     """Memory migrating between both."""
 
 
-struct _StreamAllocator[stream_vendor: Capabilities, kind: _MemoryKind](Allocator, ImplicitlyCopyable):
+struct _StreamAllocator[stream_vendor: Capability, kind: _MemoryKind](Allocator, ImplicitlyCopyable):
     """Memory of one stream's device, allocated and freed in the order of that stream.
 
     Parameters:
@@ -323,10 +323,10 @@ struct _StreamAllocator[stream_vendor: Capabilities, kind: _MemoryKind](Allocato
     """
 
     comptime vendor = Self.stream_vendor
-    comptime host_accessible = Self.kind != _MemoryKind.DEVICE or Self.stream_vendor == Capabilities.CPUS
+    comptime host_accessible = Self.kind != _MemoryKind.DEVICE or Self.stream_vendor == Capability.CPUS
 
     var _queue: ArcPointer[_Queue[Self.stream_vendor]]
-    var _capabilities: Capabilities
+    var _capabilities: Capability
     var _callbacks: AllocatorCallbacks
 
     def __init__(out self, stream: Stream[Self.stream_vendor]) raises Error:
@@ -353,7 +353,7 @@ struct _StreamAllocator[stream_vendor: Capabilities, kind: _MemoryKind](Allocato
             _check(symbols.allocator_init_unified(callbacks, Self.vendor), "nk_allocator_init_unified_best")
         self._callbacks = callbacks[]
 
-    def capabilities(self, library: Library) raises Error -> Capabilities:
+    def capabilities(self, library: Library) raises Error -> Capability:
         """Those of the stream it shares.
 
         Args:
@@ -374,7 +374,7 @@ struct _StreamAllocator[stream_vendor: Capabilities, kind: _MemoryKind](Allocato
             Uninitialized memory.
         """
         guard case .some(pointer) = self._callbacks.allocate(bytes, self._callbacks.handle, self._queue[].handle) else:
-            raise Error(Status.OUT_OF_MEMORY, "_StreamAllocator.allocate")
+            raise Error(Status.BAD_ALLOC, "_StreamAllocator.allocate")
         return pointer
 
     def free(self, pointer: Pointer[UInt8, MutUntrackedOrigin], bytes: Int):
@@ -387,23 +387,23 @@ struct _StreamAllocator[stream_vendor: Capabilities, kind: _MemoryKind](Allocato
         self._callbacks.free(pointer, bytes, self._callbacks.handle, self._queue[].handle)
 
 
-comptime CUDADeviceAllocator = _StreamAllocator[Capabilities.CUDA, _MemoryKind.DEVICE]
+comptime CUDADeviceAllocator = _StreamAllocator[Capability.CUDA, _MemoryKind.DEVICE]
 """Device memory from CUDA's pool."""
-comptime CUDAPinnedAllocator = _StreamAllocator[Capabilities.CUDA, _MemoryKind.PINNED]
+comptime CUDAPinnedAllocator = _StreamAllocator[Capability.CUDA, _MemoryKind.PINNED]
 """Page-locked host memory CUDA reaches."""
-comptime CUDAUnifiedAllocator = _StreamAllocator[Capabilities.CUDA, _MemoryKind.UNIFIED]
+comptime CUDAUnifiedAllocator = _StreamAllocator[Capability.CUDA, _MemoryKind.UNIFIED]
 """Unified memory of CUDA."""
-comptime HIPDeviceAllocator = _StreamAllocator[Capabilities.ROCM, _MemoryKind.DEVICE]
+comptime HIPDeviceAllocator = _StreamAllocator[Capability.ROCM, _MemoryKind.DEVICE]
 """Device memory from ROCm's pool."""
-comptime HIPPinnedAllocator = _StreamAllocator[Capabilities.ROCM, _MemoryKind.PINNED]
+comptime HIPPinnedAllocator = _StreamAllocator[Capability.ROCM, _MemoryKind.PINNED]
 """Page-locked host memory ROCm reaches."""
-comptime HIPUnifiedAllocator = _StreamAllocator[Capabilities.ROCM, _MemoryKind.UNIFIED]
+comptime HIPUnifiedAllocator = _StreamAllocator[Capability.ROCM, _MemoryKind.UNIFIED]
 """Unified memory of ROCm."""
-comptime MetalDeviceAllocator = _StreamAllocator[Capabilities.METAL, _MemoryKind.DEVICE]
+comptime MetalDeviceAllocator = _StreamAllocator[Capability.METAL, _MemoryKind.DEVICE]
 """Buffers of a Metal device."""
-comptime MetalPinnedAllocator = _StreamAllocator[Capabilities.METAL, _MemoryKind.PINNED]
+comptime MetalPinnedAllocator = _StreamAllocator[Capability.METAL, _MemoryKind.PINNED]
 """Shared buffers of a Metal device."""
-comptime MetalUnifiedAllocator = _StreamAllocator[Capabilities.METAL, _MemoryKind.UNIFIED]
+comptime MetalUnifiedAllocator = _StreamAllocator[Capability.METAL, _MemoryKind.UNIFIED]
 """Shared buffers of a Metal device."""
 
 # endregion Allocators
@@ -506,8 +506,8 @@ def _require_packed(storage: Vector[DType.uint8, _], stream: Stream[_], verb: St
         raise Error(Status.MISSING_KERNEL, verb)
 
 
-def copy[
-    vendor: Capabilities, T: TrivialRegisterPassable, target_origin: MutOrigin, source_origin: ImmOrigin, //
+def memory_copy[
+    vendor: Capability, T: TrivialRegisterPassable, target_origin: MutOrigin, source_origin: ImmOrigin, //
 ](target: Span[T, target_origin], source: Span[T, source_origin], stream: Stream[vendor]) raises Error:
     """Copies between any two sides of a device. Calls `nk_memory_copy_best`.
 

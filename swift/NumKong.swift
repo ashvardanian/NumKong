@@ -18,7 +18,7 @@ public struct GeospatialPackedShape: Equatable, Sendable {
 /// Owns points packed once as unit vectors on the mean sphere, for great-circle distances.
 public final class HaversinesPackedMatrix: @unchecked Sendable {
     @usableFromInline
-    let storage: UnsafeMutableRawBufferPointer
+    var storage: UnsafeMutableRawBufferPointer
 
     @usableFromInline
     init(storage: UnsafeMutableRawBufferPointer) {
@@ -37,15 +37,21 @@ public final class HaversinesPackedMatrix: @unchecked Sendable {
     }
 
     /// Packs the points at `latitudes` and `longitudes`, in radians, one value per point in each.
-    public convenience init(latitudes: Span<Float64>, longitudes: Span<Float64>) throws(Error) {
+    public convenience init(latitudes: Span<F64>, longitudes: Span<F64>) throws(Error) {
+        self.init(storage: UnsafeMutableRawBufferPointer(start: nil, count: 0))
+        try assign(latitudes: latitudes, longitudes: longitudes)
+    }
+
+    /// Repacks the points at `latitudes` and `longitudes` into this pack, in place when the packed
+    /// size is unchanged. A failed refill leaves the contents unspecified.
+    public func assign(latitudes: Span<F64>, longitudes: Span<F64>) throws(Error) {
         guard latitudes.count > 0 && latitudes.count == longitudes.count else {
             throw fail(.unexpectedDimensions, "latitudes and longitudes must hold the same positive count")
         }
-        let capabilities = Capabilities.cpus.native
+        let capabilities = Capability.cpus.native
         var workspace = nk_workspace_t()
         try _nkCheck(nk_haversines_pack_size_f64_best(nk_size_t(latitudes.count), &workspace, capabilities))
-        let bytes = Int(workspace.device.fastest_bytes)
-        self.init(storage: .allocate(byteCount: bytes, alignment: Int(nk_default_alignment_k)))
+        _nkResizePack(&storage, Int(workspace.device.fastest_bytes))
         try latitudes.withUnsafeBufferPointer { (latitudes) throws(Error) in
             try longitudes.withUnsafeBufferPointer { (longitudes) throws(Error) in
                 try _nkCheck(
@@ -61,15 +67,15 @@ public final class HaversinesPackedMatrix: @unchecked Sendable {
         get throws(Error) {
             var points: nk_size_t = 0
             try _nkCheck(
-                nk_haversines_packed_shape_f64_best(storage.baseAddress, &points, Capabilities.cpus.native, nil))
+                nk_haversines_packed_shape_f64_best(storage.baseAddress, &points, Capability.cpus.native, nil))
             return GeospatialPackedShape(points: Int(points))
         }
     }
 
     /// Computes great-circle distances in meters from every point of `self` to every point of
     /// `columns`, owning the result.
-    public func haversinesPacked(_ columns: HaversinesPackedMatrix) throws(Error) -> Tensor<Float64> {
-        let result = try Tensor<Float64>._zeroInitialized(rows: shape.points, columns: columns.shape.points)
+    public func haversinesPacked(_ columns: HaversinesPackedMatrix) throws(Error) -> Tensor<F64> {
+        let result = try Tensor<F64>._zeroInitialized(rows: shape.points, columns: columns.shape.points)
         var resultSpan = result.span
         try NumKong.haversinesPacked(self, columns, &resultSpan)
         return result
@@ -79,20 +85,20 @@ public final class HaversinesPackedMatrix: @unchecked Sendable {
 /// Computes great-circle distances in meters from every point of `rows` to every point of `columns`
 /// into `result`, one row per point of `rows`.
 public func haversinesPacked(
-    _ rows: HaversinesPackedMatrix, _ columns: HaversinesPackedMatrix, _ result: inout MatrixSpan<Float64>
+    _ rows: HaversinesPackedMatrix, _ columns: HaversinesPackedMatrix, _ result: inout MatrixSpan<F64>
 ) throws(Error) {
     try _nkValidateMatrixSpan(result)
     try _nkCheck(
         nk_haversines_packed_f64_best(
             rows.storage.baseAddress, nk_size_t(result.rows),
             columns.storage.baseAddress, nk_size_t(result.columns),
-            result.baseAddress, nk_size_t(result.rowStrideBytes), Capabilities.cpus.native, nil))
+            result.baseAddress, nk_size_t(result.rowStrideBytes), Capability.cpus.native, nil))
 }
 
 /// Owns points packed once on the WGS-84 ellipsoid, for Vincenty geodesic distances.
 public final class VincentysPackedMatrix: @unchecked Sendable {
     @usableFromInline
-    let storage: UnsafeMutableRawBufferPointer
+    var storage: UnsafeMutableRawBufferPointer
 
     @usableFromInline
     init(storage: UnsafeMutableRawBufferPointer) {
@@ -111,15 +117,21 @@ public final class VincentysPackedMatrix: @unchecked Sendable {
     }
 
     /// Packs the points at `latitudes` and `longitudes`, in radians, one value per point in each.
-    public convenience init(latitudes: Span<Float64>, longitudes: Span<Float64>) throws(Error) {
+    public convenience init(latitudes: Span<F64>, longitudes: Span<F64>) throws(Error) {
+        self.init(storage: UnsafeMutableRawBufferPointer(start: nil, count: 0))
+        try assign(latitudes: latitudes, longitudes: longitudes)
+    }
+
+    /// Repacks the points at `latitudes` and `longitudes` into this pack, in place when the packed
+    /// size is unchanged. A failed refill leaves the contents unspecified.
+    public func assign(latitudes: Span<F64>, longitudes: Span<F64>) throws(Error) {
         guard latitudes.count > 0 && latitudes.count == longitudes.count else {
             throw fail(.unexpectedDimensions, "latitudes and longitudes must hold the same positive count")
         }
-        let capabilities = Capabilities.cpus.native
+        let capabilities = Capability.cpus.native
         var workspace = nk_workspace_t()
         try _nkCheck(nk_vincentys_pack_size_f64_best(nk_size_t(latitudes.count), &workspace, capabilities))
-        let bytes = Int(workspace.device.fastest_bytes)
-        self.init(storage: .allocate(byteCount: bytes, alignment: Int(nk_default_alignment_k)))
+        _nkResizePack(&storage, Int(workspace.device.fastest_bytes))
         try latitudes.withUnsafeBufferPointer { (latitudes) throws(Error) in
             try longitudes.withUnsafeBufferPointer { (longitudes) throws(Error) in
                 try _nkCheck(
@@ -135,15 +147,15 @@ public final class VincentysPackedMatrix: @unchecked Sendable {
         get throws(Error) {
             var points: nk_size_t = 0
             try _nkCheck(
-                nk_vincentys_packed_shape_f64_best(storage.baseAddress, &points, Capabilities.cpus.native, nil))
+                nk_vincentys_packed_shape_f64_best(storage.baseAddress, &points, Capability.cpus.native, nil))
             return GeospatialPackedShape(points: Int(points))
         }
     }
 
     /// Computes Vincenty geodesic distances in meters from every point of `self` to every point of
     /// `columns`, owning the result.
-    public func vincentysPacked(_ columns: VincentysPackedMatrix) throws(Error) -> Tensor<Float64> {
-        let result = try Tensor<Float64>._zeroInitialized(rows: shape.points, columns: columns.shape.points)
+    public func vincentysPacked(_ columns: VincentysPackedMatrix) throws(Error) -> Tensor<F64> {
+        let result = try Tensor<F64>._zeroInitialized(rows: shape.points, columns: columns.shape.points)
         var resultSpan = result.span
         try NumKong.vincentysPacked(self, columns, &resultSpan)
         return result
@@ -153,88 +165,88 @@ public final class VincentysPackedMatrix: @unchecked Sendable {
 /// Computes Vincenty geodesic distances in meters from every point of `rows` to every point of
 /// `columns` into `result`, one row per point of `rows`.
 public func vincentysPacked(
-    _ rows: VincentysPackedMatrix, _ columns: VincentysPackedMatrix, _ result: inout MatrixSpan<Float64>
+    _ rows: VincentysPackedMatrix, _ columns: VincentysPackedMatrix, _ result: inout MatrixSpan<F64>
 ) throws(Error) {
     try _nkValidateMatrixSpan(result)
     try _nkCheck(
         nk_vincentys_packed_f64_best(
             rows.storage.baseAddress, nk_size_t(result.rows),
             columns.storage.baseAddress, nk_size_t(result.columns),
-            result.baseAddress, nk_size_t(result.rowStrideBytes), Capabilities.cpus.native, nil))
+            result.baseAddress, nk_size_t(result.rowStrideBytes), Capability.cpus.native, nil))
 }
 
 // MARK: - Capabilities and Devices
 
 /// A set of capabilities of a CPU or a GPU, as a ``Device`` reports them.
-public struct Capabilities: OptionSet, Sendable, CustomStringConvertible {
+public struct Capability: OptionSet, Sendable, CustomStringConvertible {
     public let rawValue: UInt64
     public init(rawValue: UInt64) { self.rawValue = rawValue }
 
     /// The C API's mask: `UInt` on Linux arm64, where `nk_capability_t` is `unsigned long`.
     @usableFromInline var native: nk_capability_t { nk_capability_t(rawValue) }
 
-    public static let serial = Capabilities(rawValue: 1 << 0)
-    public static let neon = Capabilities(rawValue: 1 << 1)
-    public static let neonHalf = Capabilities(rawValue: 1 << 2)
-    public static let neonBFDot = Capabilities(rawValue: 1 << 3)
-    public static let neonFHM = Capabilities(rawValue: 1 << 4)
-    public static let neonSDot = Capabilities(rawValue: 1 << 5)
-    public static let neonFP8 = Capabilities(rawValue: 1 << 6)
-    public static let sve = Capabilities(rawValue: 1 << 7)
-    public static let sveHalf = Capabilities(rawValue: 1 << 8)
-    public static let sveSDot = Capabilities(rawValue: 1 << 9)
-    public static let sveBFDot = Capabilities(rawValue: 1 << 10)
-    public static let sve2 = Capabilities(rawValue: 1 << 11)
-    public static let sme = Capabilities(rawValue: 1 << 12)
-    public static let smeF64 = Capabilities(rawValue: 1 << 13)
-    public static let smeBI32 = Capabilities(rawValue: 1 << 14)
-    public static let haswell = Capabilities(rawValue: 1 << 15)
-    public static let alder = Capabilities(rawValue: 1 << 16)
-    public static let sierra = Capabilities(rawValue: 1 << 17)
-    public static let skylake = Capabilities(rawValue: 1 << 18)
-    public static let iceLake = Capabilities(rawValue: 1 << 19)
-    public static let genoa = Capabilities(rawValue: 1 << 20)
-    public static let turin = Capabilities(rawValue: 1 << 21)
-    public static let sapphire = Capabilities(rawValue: 1 << 22)
-    public static let diamond = Capabilities(rawValue: 1 << 23)
-    public static let sapphireAMX = Capabilities(rawValue: 1 << 24)
-    public static let graniteAMX = Capabilities(rawValue: 1 << 25)
-    public static let diamondAMX = Capabilities(rawValue: 1 << 26)
-    public static let rvv = Capabilities(rawValue: 1 << 27)
-    public static let rvvBF16 = Capabilities(rawValue: 1 << 28)
-    public static let rvvHalf = Capabilities(rawValue: 1 << 29)
-    public static let rvvBB = Capabilities(rawValue: 1 << 30)
-    public static let v128 = Capabilities(rawValue: 1 << 31)
-    public static let v128Relaxed = Capabilities(rawValue: 1 << 32)
-    public static let powerVSX = Capabilities(rawValue: 1 << 33)
-    public static let loongsonASX = Capabilities(rawValue: 1 << 34)
-    public static let powerMMA = Capabilities(rawValue: 1 << 35)
+    public static let serial = Capability(rawValue: 1 << 0)
+    public static let neon = Capability(rawValue: 1 << 1)
+    public static let neonHalf = Capability(rawValue: 1 << 2)
+    public static let neonBFDot = Capability(rawValue: 1 << 3)
+    public static let neonFHM = Capability(rawValue: 1 << 4)
+    public static let neonSDot = Capability(rawValue: 1 << 5)
+    public static let neonFP8 = Capability(rawValue: 1 << 6)
+    public static let sve = Capability(rawValue: 1 << 7)
+    public static let sveHalf = Capability(rawValue: 1 << 8)
+    public static let sveSDot = Capability(rawValue: 1 << 9)
+    public static let sveBFDot = Capability(rawValue: 1 << 10)
+    public static let sve2 = Capability(rawValue: 1 << 11)
+    public static let sme = Capability(rawValue: 1 << 12)
+    public static let smeF64 = Capability(rawValue: 1 << 13)
+    public static let smeBI32 = Capability(rawValue: 1 << 14)
+    public static let haswell = Capability(rawValue: 1 << 15)
+    public static let alder = Capability(rawValue: 1 << 16)
+    public static let sierra = Capability(rawValue: 1 << 17)
+    public static let skylake = Capability(rawValue: 1 << 18)
+    public static let iceLake = Capability(rawValue: 1 << 19)
+    public static let genoa = Capability(rawValue: 1 << 20)
+    public static let turin = Capability(rawValue: 1 << 21)
+    public static let sapphire = Capability(rawValue: 1 << 22)
+    public static let diamond = Capability(rawValue: 1 << 23)
+    public static let sapphireAMX = Capability(rawValue: 1 << 24)
+    public static let graniteAMX = Capability(rawValue: 1 << 25)
+    public static let diamondAMX = Capability(rawValue: 1 << 26)
+    public static let rvv = Capability(rawValue: 1 << 27)
+    public static let rvvBF16 = Capability(rawValue: 1 << 28)
+    public static let rvvHalf = Capability(rawValue: 1 << 29)
+    public static let rvvBB = Capability(rawValue: 1 << 30)
+    public static let v128 = Capability(rawValue: 1 << 31)
+    public static let v128Relaxed = Capability(rawValue: 1 << 32)
+    public static let powerVSX = Capability(rawValue: 1 << 33)
+    public static let loongsonASX = Capability(rawValue: 1 << 34)
+    public static let powerMMA = Capability(rawValue: 1 << 35)
 
-    public static let cuda = Capabilities(rawValue: 1 << 48)
-    public static let ampere = Capabilities(rawValue: 1 << 49)
-    public static let ada = Capabilities(rawValue: 1 << 50)
-    public static let hopper = Capabilities(rawValue: 1 << 51)
-    public static let blackwell = Capabilities(rawValue: 1 << 52)
-    public static let blackwellRTX = Capabilities(rawValue: 1 << 53)
-    public static let blackwellUltra = Capabilities(rawValue: 1 << 54)
-    public static let rocm = Capabilities(rawValue: 1 << 56)
-    public static let cdna3 = Capabilities(rawValue: 1 << 57)
-    public static let cdna4 = Capabilities(rawValue: 1 << 58)
-    public static let cdna5 = Capabilities(rawValue: 1 << 59)
-    public static let metal = Capabilities(rawValue: 1 << 60)
-    public static let apple9 = Capabilities(rawValue: 1 << 61)
-    public static let apple10 = Capabilities(rawValue: 1 << 62)
+    public static let cuda = Capability(rawValue: 1 << 48)
+    public static let ampere = Capability(rawValue: 1 << 49)
+    public static let ada = Capability(rawValue: 1 << 50)
+    public static let hopper = Capability(rawValue: 1 << 51)
+    public static let blackwell = Capability(rawValue: 1 << 52)
+    public static let blackwellRTX = Capability(rawValue: 1 << 53)
+    public static let blackwellUltra = Capability(rawValue: 1 << 54)
+    public static let rocm = Capability(rawValue: 1 << 56)
+    public static let cdna3 = Capability(rawValue: 1 << 57)
+    public static let cdna4 = Capability(rawValue: 1 << 58)
+    public static let cdna5 = Capability(rawValue: 1 << 59)
+    public static let metal = Capability(rawValue: 1 << 60)
+    public static let apple9 = Capability(rawValue: 1 << 61)
+    public static let apple10 = Capability(rawValue: 1 << 62)
 
     /// Every CPU capability, the bits below the first GPU vendor's, which every CPU kernel call
     /// passes, as the library clamps it to ``Device/capabilitiesEnabled``.
-    public static let cpus = Capabilities(rawValue: (1 << 48) - 1)
+    public static let cpus = Capability(rawValue: (1 << 48) - 1)
     /// Every GPU capability.
-    public static let gpus: Capabilities = [
+    public static let gpus: Capability = [
         .cuda, .ampere, .ada, .hopper, .blackwell, .blackwellRTX, .blackwellUltra, .rocm, .cdna3, .cdna4, .cdna5,
         .metal, .apple9, .apple10,
     ]
     /// Every capability.
-    public static let any = Capabilities(rawValue: .max)
+    public static let any = Capability(rawValue: .max)
 
     /// The capability names, comma-separated, like "serial,haswell".
     public var description: String {
@@ -252,8 +264,8 @@ public enum DeviceKind: Sendable {
 }
 
 /// Why a call failed, one case per failing `nk_status_t`, which `nk_status_name` spells.
-public enum Status: Int32, Sendable {
-    case badAllocation = -10
+public enum Status: I32, Sendable {
+    case badAlloc = -10
     case unexpectedDimensions = -15
     case missingGPU = -16
     case deviceCodeMismatch = -17
@@ -305,7 +317,7 @@ public struct Device: Sendable, Equatable {
     /// Device `ordinal` of `kind`.
     /// - Throws: ``Error`` past the last device of `kind`.
     public init(kind: DeviceKind, ordinal: Int) throws(Error) {
-        guard ordinal >= 0, ordinal < (try Device.count(kind)) else {
+        guard ordinal >= 0, ordinal < (try Device.countDevices(kind)) else {
             throw fail(.missingGPU, "no \(kind) device \(ordinal)")
         }
         self.init(kind: kind, unchecked: ordinal)
@@ -314,7 +326,7 @@ public struct Device: Sendable, Equatable {
     /// How many devices of `kind` the process sees: one CPU, or the GPUs its runtime counts,
     /// zero without one.
     /// - Throws: ``Error`` when the runtime can't be queried.
-    public static func count(_ kind: DeviceKind) throws(Error) -> Int {
+    public static func countDevices(_ kind: DeviceKind) throws(Error) -> Int {
         var count: nk_size_t = 1
         var status = nk_success_k
         switch kind {
@@ -332,7 +344,7 @@ public struct Device: Sendable, Equatable {
     private func query(
         _ cpu: (UnsafeMutablePointer<nk_capability_t>?) -> nk_status_t, _ cuda: GPUQuery, _ rocm: GPUQuery,
         _ metal: GPUQuery
-    ) throws(Error) -> Capabilities {
+    ) throws(Error) -> Capability {
         var mask: nk_capability_t = 0
         let device = nk_size_t(ordinal)
         switch kind {
@@ -341,13 +353,13 @@ public struct Device: Sendable, Equatable {
         case .rocm: try _nkCheck(rocm(device, &mask))
         case .metal: try _nkCheck(metal(device, &mask))
         }
-        return Capabilities(rawValue: UInt64(mask))
+        return Capability(rawValue: UInt64(mask))
     }
 
     private typealias GPUQuery = (nk_size_t, UnsafeMutablePointer<nk_capability_t>?) -> nk_status_t
 
     /// What this device runs, whether or not this binary holds kernels for it.
-    public var capabilitiesDetected: Capabilities {
+    public var capabilitiesDetected: Capability {
         get throws(Error) {
             try query(
                 nk_capabilities_detected_cpu, nk_capabilities_detected_cuda,
@@ -357,7 +369,7 @@ public struct Device: Sendable, Equatable {
 
     /// What this binary holds kernels for, on a GPU only the code this one runs, whether or not it
     /// offers them.
-    public var capabilitiesCompiled: Capabilities {
+    public var capabilitiesCompiled: Capability {
         get throws(Error) {
             try query(
                 nk_capabilities_compiled_cpu, nk_capabilities_compiled_cuda,
@@ -367,8 +379,8 @@ public struct Device: Sendable, Equatable {
 
     /// What this device's kernel calls run within: ``capabilitiesDetected`` and
     /// ``capabilitiesCompiled`` at once. On the CPU the library settles it as it loads, and it always
-    /// contains ``Capabilities/serial``.
-    public var capabilitiesEnabled: Capabilities {
+    /// contains ``Capability/serial``.
+    public var capabilitiesEnabled: Capability {
         get throws(Error) {
             try query(
                 nk_capabilities_enabled_cpu, nk_capabilities_enabled_cuda,
@@ -379,7 +391,7 @@ public struct Device: Sendable, Equatable {
     /// Configures the current thread for `capabilities`, usually ``capabilitiesEnabled``, e.g. AMX
     /// tile state on x86. Must be called once per thread before using AMX operations.
     /// - Throws: ``Error`` on a GPU, which has no thread state to configure.
-    public func configureThread(_ capabilities: Capabilities) throws(Error) {
+    public func configureThread(_ capabilities: Capability) throws(Error) {
         guard kind == .cpu else { throw fail(.missingKernel, "GPUs have no thread state to configure") }
         try _nkCheck(nk_configure_thread_cpu(capabilities.native))
     }

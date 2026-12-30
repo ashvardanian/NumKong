@@ -14,50 +14,50 @@ import (
 )
 
 func TestAngularI8(t *testing.T) {
-	a := []int8{1, 0}
-	b := []int8{0, 1}
+	a := []numkong.I8{1, 0}
+	b := []numkong.I8{0, 1}
 
 	result, err := numkong.AngularI8(a, b)
 	if err != nil {
 		t.Fatal(err)
 	}
-	expected := float32(1.0) // Angular distance of orthogonal vectors is 1
-	if math.Abs(float64(result-expected)) > 1e-3 {
+	expected := numkong.F32(1.0) // Angular distance of orthogonal vectors is 1
+	if math.Abs(numkong.F64(result-expected)) > 1e-3 {
 		t.Errorf("Expected %v, got %v", expected, result)
 	}
 }
 
 func TestAngularF32(t *testing.T) {
-	a := []float32{1, 0}
-	b := []float32{0, 1}
+	a := []numkong.F32{1, 0}
+	b := []numkong.F32{0, 1}
 
 	result, err := numkong.AngularF32(a, b)
 	if err != nil {
 		t.Fatal(err)
 	}
-	expected := float64(1.0) // Angular distance of orthogonal vectors is 1
+	expected := numkong.F64(1.0) // Angular distance of orthogonal vectors is 1
 	if math.Abs(result-expected) > 1e-3 {
 		t.Errorf("Expected %v, got %v", expected, result)
 	}
 }
 
 func TestAngularF64(t *testing.T) {
-	a := []float64{1, 0}
-	b := []float64{0, 1}
+	a := []numkong.F64{1, 0}
+	b := []numkong.F64{0, 1}
 
 	result, err := numkong.AngularF64(a, b)
 	if err != nil {
 		t.Fatal(err)
 	}
-	expected := float64(1.0)
+	expected := numkong.F64(1.0)
 	if math.Abs(result-expected) > 1e-6 {
 		t.Errorf("Expected %v, got %v", expected, result)
 	}
 }
 
 func TestAngularIdentical(t *testing.T) {
-	a := []float32{1, 2, 3}
-	b := []float32{1, 2, 3}
+	a := []numkong.F32{1, 2, 3}
+	b := []numkong.F32{1, 2, 3}
 
 	result, err := numkong.AngularF32(a, b)
 	if err != nil {
@@ -70,22 +70,22 @@ func TestAngularIdentical(t *testing.T) {
 }
 
 func TestAngularU8(t *testing.T) {
-	a := []uint8{1, 0}
-	b := []uint8{0, 1}
+	a := []numkong.U8{1, 0}
+	b := []numkong.U8{0, 1}
 
 	result, err := numkong.AngularU8(a, b)
 	if err != nil {
 		t.Fatal(err)
 	}
-	expected := float32(1.0)
-	if math.Abs(float64(result-expected)) > 1e-3 {
+	expected := numkong.F32(1.0)
+	if math.Abs(numkong.F64(result-expected)) > 1e-3 {
 		t.Errorf("Expected %v, got %v", expected, result)
 	}
 }
 
 func TestEuclideanF64(t *testing.T) {
-	a := []float64{1, 2, 3}
-	b := []float64{4, 5, 6}
+	a := []numkong.F64{1, 2, 3}
+	b := []numkong.F64{4, 5, 6}
 	result, err := numkong.EuclideanF64(a, b)
 	if err != nil {
 		t.Fatal(err)
@@ -98,8 +98,8 @@ func TestEuclideanF64(t *testing.T) {
 }
 
 func TestEuclideanF32(t *testing.T) {
-	a := []float32{1, 2, 3}
-	b := []float32{4, 5, 6}
+	a := []numkong.F32{1, 2, 3}
+	b := []numkong.F32{4, 5, 6}
 	result, err := numkong.EuclideanF32(a, b)
 	if err != nil {
 		t.Fatal(err)
@@ -111,78 +111,78 @@ func TestEuclideanF32(t *testing.T) {
 }
 
 func TestEuclideanI8(t *testing.T) {
-	a := []int8{1, 2, 3}
-	b := []int8{4, 5, 6}
+	a := []numkong.I8{1, 2, 3}
+	b := []numkong.I8{4, 5, 6}
 	result, err := numkong.EuclideanI8(a, b)
 	if err != nil {
 		t.Fatal(err)
 	}
-	expected := float32(math.Sqrt(27))
-	if math.Abs(float64(result-expected)) > 0.01 {
+	expected := numkong.F32(math.Sqrt(27))
+	if math.Abs(numkong.F64(result-expected)) > 0.01 {
 		t.Errorf("Expected %v, got %v", expected, result)
 	}
 }
 
 func TestEuclideanU8(t *testing.T) {
-	a := []uint8{1, 2, 3}
-	b := []uint8{4, 5, 6}
+	a := []numkong.U8{1, 2, 3}
+	b := []numkong.U8{4, 5, 6}
 	result, err := numkong.EuclideanU8(a, b)
 	if err != nil {
 		t.Fatal(err)
 	}
-	expected := float32(math.Sqrt(27))
-	if math.Abs(float64(result-expected)) > 0.01 {
+	expected := numkong.F32(math.Sqrt(27))
+	if math.Abs(numkong.F64(result-expected)) > 0.01 {
 		t.Errorf("Expected %v, got %v", expected, result)
 	}
 }
 
 func TestSqEuclideanF64(t *testing.T) {
-	a := []float64{1, 2, 3}
-	b := []float64{4, 5, 6}
+	a := []numkong.F64{1, 2, 3}
+	b := []numkong.F64{4, 5, 6}
 	result, err := numkong.SqEuclideanF64(a, b)
 	if err != nil {
 		t.Fatal(err)
 	}
-	expected := float64(27) // (4-1)^2 + (5-2)^2 + (6-3)^2 = 27
+	expected := numkong.F64(27) // (4-1)^2 + (5-2)^2 + (6-3)^2 = 27
 	if math.Abs(result-expected) > 1e-6 {
 		t.Errorf("Expected %v, got %v", expected, result)
 	}
 }
 
 func TestSqEuclideanF32(t *testing.T) {
-	a := []float32{1, 2, 3}
-	b := []float32{4, 5, 6}
+	a := []numkong.F32{1, 2, 3}
+	b := []numkong.F32{4, 5, 6}
 	result, err := numkong.SqEuclideanF32(a, b)
 	if err != nil {
 		t.Fatal(err)
 	}
-	expected := float64(27)
+	expected := numkong.F64(27)
 	if math.Abs(result-expected) > 1e-3 {
 		t.Errorf("Expected %v, got %v", expected, result)
 	}
 }
 
 func TestSqEuclideanI8(t *testing.T) {
-	a := []int8{1, 2, 3}
-	b := []int8{4, 5, 6}
+	a := []numkong.I8{1, 2, 3}
+	b := []numkong.I8{4, 5, 6}
 	result, err := numkong.SqEuclideanI8(a, b)
 	if err != nil {
 		t.Fatal(err)
 	}
-	expected := uint32(27)
+	expected := numkong.U32(27)
 	if result != expected {
 		t.Errorf("Expected %v, got %v", expected, result)
 	}
 }
 
 func TestSqEuclideanU8(t *testing.T) {
-	a := []uint8{1, 2, 3}
-	b := []uint8{4, 5, 6}
+	a := []numkong.U8{1, 2, 3}
+	b := []numkong.U8{4, 5, 6}
 	result, err := numkong.SqEuclideanU8(a, b)
 	if err != nil {
 		t.Fatal(err)
 	}
-	expected := uint32(27)
+	expected := numkong.U32(27)
 	if result != expected {
 		t.Errorf("Expected %v, got %v", expected, result)
 	}
@@ -190,10 +190,10 @@ func TestSqEuclideanU8(t *testing.T) {
 
 // One is 0x3C00 in float16 and 0x3F80 in bfloat16, so both pairs are orthogonal unit vectors.
 func TestSpatialHalfPrecision(t *testing.T) {
-	f16s := [][]numkong.Float16{{0x3C00, 0}, {0, 0x3C00}}
-	bf16s := [][]numkong.BFloat16{{0x3F80, 0}, {0, 0x3F80}}
-	check := func(name string, result float32, err error, expected float64) {
-		if err != nil || math.Abs(float64(result)-expected) > 1e-3 {
+	f16s := [][]numkong.F16{{0x3C00, 0}, {0, 0x3C00}}
+	bf16s := [][]numkong.BF16{{0x3F80, 0}, {0, 0x3F80}}
+	check := func(name string, result numkong.F32, err error, expected numkong.F64) {
+		if err != nil || math.Abs(numkong.F64(result)-expected) > 1e-3 {
 			t.Errorf("%s: expected %v, got %v, %v", name, expected, result, err)
 		}
 	}
@@ -212,20 +212,20 @@ func TestSpatialHalfPrecision(t *testing.T) {
 }
 
 func TestSqEuclideanU1(t *testing.T) {
-	result, err := numkong.SqEuclideanU1([]byte{0x0F, 0x00}, []byte{0xFF, 0x01}, 16)
+	result, err := numkong.SqEuclideanU1([]numkong.U1x8{0x0F, 0x00}, []numkong.U1x8{0xFF, 0x01}, 16)
 	if err != nil || result != 5 {
 		t.Errorf("Expected 5 differing bits, got %v, %v", result, err)
 	}
 }
 
 func TestVectorLengthMismatch(t *testing.T) {
-	if _, err := numkong.AngularI8([]int8{1, 0}, []int8{0}); err == nil {
+	if _, err := numkong.AngularI8([]numkong.I8{1, 0}, []numkong.I8{0}); err == nil {
 		t.Errorf("Expected an error for mismatched lengths")
 	}
-	if _, err := numkong.HammingU1([]byte{0xFF}, []byte{0xFF}, 7); err == nil {
+	if _, err := numkong.HammingU1([]numkong.U1x8{0xFF}, []numkong.U1x8{0xFF}, 7); err == nil {
 		t.Errorf("Expected an error for a depth that splits a byte")
 	}
-	if _, err := numkong.SqEuclideanU1([]byte{0xFF}, []byte{0xFF}, 16); err == nil {
+	if _, err := numkong.SqEuclideanU1([]numkong.U1x8{0xFF}, []numkong.U1x8{0xFF}, 16); err == nil {
 		t.Errorf("Expected an error for a depth past the bytes")
 	}
 }

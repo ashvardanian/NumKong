@@ -33,11 +33,11 @@ namespace ashvardanian::numkong {
  */
 template <typename dtype_ = void, a_readable_vector_of<dtype_> a_type_,
           typename value_type_ = dtype_of<a_type_, dtype_>, nk_capability_t vendor_ = nk_cap_cpus_k>
-expected<typename value_type_::euclidean_result_t> euclidean(a_type_ const &a,
+expected<typename value_type_::euclidean_output_t> euclidean(a_type_ const &a,
                                                              a_readable_vector_of<value_type_> auto const &b,
                                                              stream<vendor_> const &stream = {}) noexcept {
     auto const call = [&a, &b, &stream](auto kernel) {
-        return invoke_pairwise_<value_type_, typename value_type_::euclidean_result_t>(a, b, kernel, stream);
+        return invoke_pairwise_<value_type_, typename value_type_::euclidean_output_t>(a, b, kernel, stream);
     };
     if constexpr (std::is_same_v<value_type_, f64_t>) return call(nk_euclidean_f64_best);
     else if constexpr (std::is_same_v<value_type_, f32_t>) return call(nk_euclidean_f32_best);
@@ -72,11 +72,11 @@ expected<typename value_type_::euclidean_result_t> euclidean(a_type_ const &a,
  */
 template <typename dtype_ = void, a_readable_vector_of<dtype_> a_type_,
           typename value_type_ = dtype_of<a_type_, dtype_>, nk_capability_t vendor_ = nk_cap_cpus_k>
-expected<typename value_type_::sqeuclidean_result_t> sqeuclidean(a_type_ const &a,
+expected<typename value_type_::sqeuclidean_output_t> sqeuclidean(a_type_ const &a,
                                                                  a_readable_vector_of<value_type_> auto const &b,
                                                                  stream<vendor_> const &stream = {}) noexcept {
     auto const call = [&a, &b, &stream](auto kernel) {
-        return invoke_pairwise_<value_type_, typename value_type_::sqeuclidean_result_t>(a, b, kernel, stream);
+        return invoke_pairwise_<value_type_, typename value_type_::sqeuclidean_output_t>(a, b, kernel, stream);
     };
     if constexpr (std::is_same_v<value_type_, f64_t>) return call(nk_sqeuclidean_f64_best);
     else if constexpr (std::is_same_v<value_type_, f32_t>) return call(nk_sqeuclidean_f32_best);
@@ -112,11 +112,11 @@ expected<typename value_type_::sqeuclidean_result_t> sqeuclidean(a_type_ const &
  */
 template <typename dtype_ = void, a_readable_vector_of<dtype_> a_type_,
           typename value_type_ = dtype_of<a_type_, dtype_>, nk_capability_t vendor_ = nk_cap_cpus_k>
-expected<typename value_type_::angular_result_t> angular(a_type_ const &a,
+expected<typename value_type_::angular_output_t> angular(a_type_ const &a,
                                                          a_readable_vector_of<value_type_> auto const &b,
                                                          stream<vendor_> const &stream = {}) noexcept {
     auto const call = [&a, &b, &stream](auto kernel) {
-        return invoke_pairwise_<value_type_, typename value_type_::angular_result_t>(a, b, kernel, stream);
+        return invoke_pairwise_<value_type_, typename value_type_::angular_output_t>(a, b, kernel, stream);
     };
     if constexpr (std::is_same_v<value_type_, f64_t>) return call(nk_angular_f64_best);
     else if constexpr (std::is_same_v<value_type_, f32_t>) return call(nk_angular_f32_best);

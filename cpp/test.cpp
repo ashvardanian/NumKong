@@ -19,7 +19,7 @@
 #include <span>            // `std::span` - an operand every verb takes as itself
 #include <vector>          // `std::vector` - the input vectors
 
-#include "numkong/numkong.hpp" // `nk::tensor`, `nk::vector`, `nk::dot`, `nk::cast`, `nk::dots_pack`
+#include "numkong/numkong.hpp" // `nk::tensor`, `nk::vector`, `nk::dot`, `nk::cast`, `nk::dots_packed_matrix`
 
 namespace nk = ashvardanian::numkong;
 
@@ -223,18 +223,21 @@ static void test_cast() noexcept {
 }
 
 /** Ones times a packed matrix of twos over a depth of 4 is a matrix of eights, one row per
- *  left-hand row and one column per packed row, and so is the pack of the transpose of B. The
- *  gradient of B for a gradient of C of ones sums the two rows of ones of A into twos. */
+ *  left-hand row and one column per packed row, and so is the pack of the transpose of B. Packing
+ *  B again reuses the buffer of its pack. The gradient of B for a gradient of C of ones sums the
+ *  two rows of ones of A into twos. */
 static void test_dots_pack() noexcept {
     auto [a, a_status] = nk::tensor<nk::f32_t>::full({2, 4}, nk::f32_t {1});
     auto [b, b_status] = nk::tensor<nk::f32_t>::full({3, 4}, nk::f32_t {2});
     if (!expect_true(nk::succeeded(a_status) && nk::succeeded(b_status))) return;
-    nk::dots_packed_matrix<nk::f32_t> packed;
-    if (!expect_true(nk::succeeded(nk::dots_pack(b, packed)))) return;
+    auto [packed, packed_status] = nk::dots_packed_matrix<nk::f32_t>::make(b);
+    if (!expect_true(nk::succeeded(packed_status))) return;
+    void const *const packed_bytes = packed.data();
+    if (!expect_true(nk::succeeded(packed.assign(b)) && packed.data() == packed_bytes)) return;
     auto const [shape, shape_status] = nk::dots_packed_shape(packed);
     expect_true(nk::succeeded(shape_status) && shape.columns == 3 && shape.depth == 4);
 
-    auto [products, products_status] = nk::matrix<nk::f32_t::dot_result_t>::zeros({a.extent(0), shape.columns});
+    auto [products, products_status] = nk::matrix<nk::f32_t::dot_output_t>::zeros({a.extent(0), shape.columns});
     if (!expect_true(nk::succeeded(products_status))) return;
     if (!expect_true(nk::succeeded(nk::dots_packed(a, packed, products.span(), {})))) return;
     expect_true(products.extent(0) == 2 && products.extent(1) == 3);
@@ -243,8 +246,8 @@ static void test_dots_pack() noexcept {
 
     auto [b_transpose, b_transpose_status] = nk::tensor<nk::f32_t>::full({4, 3}, nk::f32_t {2});
     if (!expect_true(nk::succeeded(b_transpose_status))) return;
-    nk::dots_packed_matrix<nk::f32_t> transposed;
-    if (!expect_true(nk::succeeded(nk::dots_pack(b_transpose.as_matrix().transpose(), transposed)))) return;
+    auto [transposed, transposed_status] = nk::dots_packed_matrix<nk::f32_t>::make_transposed(b_transpose);
+    if (!expect_true(nk::succeeded(transposed_status))) return;
     if (!expect_true(nk::succeeded(nk::dots_packed(a, transposed, products.span(), {})))) return;
     for (std::size_t row = 0; row != 2; ++row)
         for (std::size_t column = 0; column != 3; ++column) expect_true(double(products[row, column]) == 8);
@@ -270,7 +273,7 @@ int main() {
     run_test_case("test_scaled_pairwise", test_scaled_pairwise);
     run_test_case("nk::cast<f32_t, f16_t>, nk::order, nk::sqrt", test_scalar_verbs);
     run_test_case("nk::cast", test_cast);
-    run_test_case("nk::dots_pack", test_dots_pack);
+    run_test_case("nk::dots_packed_matrix::make", test_dots_pack);
 
     if (test_run.failed_checks != 0) {
         std::fprintf(stderr, "%zu check(s) failed\n", test_run.failed_checks);

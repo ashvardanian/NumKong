@@ -13,7 +13,7 @@ from std.sys.info import size_of
 from numkong.devices import CPUStream, Stream
 from numkong.library import KernelName
 from numkong.types import (
-    Capabilities,
+    Capability,
     Error,
     Input,
     MatrixSpan,
@@ -22,7 +22,7 @@ from numkong.types import (
     ScalarKind,
     Size,
     StreamHandle,
-    dot_result,
+    dot_output,
     _WritableMatrix,
     _check,
     _input,
@@ -35,18 +35,18 @@ from numkong.types import (
 
 # region Signatures
 
-comptime EachScaleKernel = def(Input, Size, Input, Input, Output, Capabilities, StreamHandle) thin abi("C") -> c_int
+comptime EachScaleKernel = def(Input, Size, Input, Input, Output, Capability, StreamHandle) thin abi("C") -> c_int
 """The elements, their count, the factor, the addend, and as many results."""
 
-comptime EachSumKernel = def(Input, Input, Size, Output, Capabilities, StreamHandle) thin abi("C") -> c_int
+comptime EachAddKernel = def(Input, Input, Size, Output, Capability, StreamHandle) thin abi("C") -> c_int
 """Both sides, their count, and as many results."""
 
-comptime EachBlendKernel = def(Input, Input, Size, Input, Input, Output, Capabilities, StreamHandle) thin abi(
+comptime EachBlendKernel = def(Input, Input, Size, Input, Input, Output, Capability, StreamHandle) thin abi(
     "C"
 ) -> c_int
 """Both sides, their count, both factors, and as many results."""
 
-comptime EachFMAKernel = def(Input, Input, Input, Size, Input, Input, Output, Capabilities, StreamHandle) thin abi(
+comptime EachFMAKernel = def(Input, Input, Input, Size, Input, Input, Output, Capability, StreamHandle) thin abi(
     "C"
 ) -> c_int
 """Both sides, the addend, their count, both factors, and as many results."""
@@ -62,7 +62,7 @@ comptime EachSwiGLUKernel = def(
     Size,
     c_float,
     c_float,
-    Capabilities,
+    Capability,
     StreamHandle,
 ) thin abi("C") -> c_int
 """The gate, the values or null, the output, the shape, three strides, and both scales."""
@@ -82,7 +82,7 @@ comptime EachSwiGLUGradientsKernel = def(
     Size,
     c_float,
     c_float,
-    Capabilities,
+    Capability,
     StreamHandle,
 ) thin abi("C") -> c_int
 """The gate, the values or null, the output's gradient, both gradients to write, the shape, five strides, and both
@@ -98,7 +98,7 @@ comptime EachRMSNormKernel = def(
     Size,
     Size,
     c_float,
-    Capabilities,
+    Capability,
     StreamHandle,
 ) thin abi("C") -> c_int
 """The input, the gains or null, the output, the rows, groups and columns, both strides, and the epsilon."""
@@ -116,7 +116,7 @@ comptime EachRMSNormGradientsKernel = def(
     Size,
     Size,
     c_float,
-    Capabilities,
+    Capability,
     StreamHandle,
 ) thin abi("C") -> c_int
 """The input, the gains or null, the output's gradient, both gradients to write, the rows, groups and columns, three
@@ -133,7 +133,7 @@ comptime EachCrossentropyKernel = def(
     Size,
     Size,
     c_float,
-    Capabilities,
+    Capability,
     StreamHandle,
 ) thin abi("C") -> c_int
 """The logits, the targets, the losses, the log-sum-exp and the gradient, each or null, the shape, both strides, and
@@ -163,27 +163,27 @@ comptime EACH_SCALE_KERNELS: List[KernelName] = [
 ]
 """`nk_each_scale_*_best`."""
 
-comptime EACH_SUM_KERNELS: List[KernelName] = [
-    KernelName(ScalarKind.F64C, "nk_each_sum_f64c_best"),
-    KernelName(ScalarKind.F32C, "nk_each_sum_f32c_best"),
-    KernelName(ScalarKind.F64, "nk_each_sum_f64_best"),
-    KernelName(ScalarKind.F32, "nk_each_sum_f32_best"),
-    KernelName(ScalarKind.BF16, "nk_each_sum_bf16_best"),
-    KernelName(ScalarKind.F16, "nk_each_sum_f16_best"),
-    KernelName(ScalarKind.E5M2, "nk_each_sum_e5m2_best"),
-    KernelName(ScalarKind.E4M3, "nk_each_sum_e4m3_best"),
-    KernelName(ScalarKind.E3M2, "nk_each_sum_e3m2_best"),
-    KernelName(ScalarKind.E2M3, "nk_each_sum_e2m3_best"),
-    KernelName(ScalarKind.I64, "nk_each_sum_i64_best"),
-    KernelName(ScalarKind.U64, "nk_each_sum_u64_best"),
-    KernelName(ScalarKind.I32, "nk_each_sum_i32_best"),
-    KernelName(ScalarKind.U32, "nk_each_sum_u32_best"),
-    KernelName(ScalarKind.I16, "nk_each_sum_i16_best"),
-    KernelName(ScalarKind.U16, "nk_each_sum_u16_best"),
-    KernelName(ScalarKind.I8, "nk_each_sum_i8_best"),
-    KernelName(ScalarKind.U8, "nk_each_sum_u8_best"),
+comptime EACH_ADD_KERNELS: List[KernelName] = [
+    KernelName(ScalarKind.F64C, "nk_each_add_f64c_best"),
+    KernelName(ScalarKind.F32C, "nk_each_add_f32c_best"),
+    KernelName(ScalarKind.F64, "nk_each_add_f64_best"),
+    KernelName(ScalarKind.F32, "nk_each_add_f32_best"),
+    KernelName(ScalarKind.BF16, "nk_each_add_bf16_best"),
+    KernelName(ScalarKind.F16, "nk_each_add_f16_best"),
+    KernelName(ScalarKind.E5M2, "nk_each_add_e5m2_best"),
+    KernelName(ScalarKind.E4M3, "nk_each_add_e4m3_best"),
+    KernelName(ScalarKind.E3M2, "nk_each_add_e3m2_best"),
+    KernelName(ScalarKind.E2M3, "nk_each_add_e2m3_best"),
+    KernelName(ScalarKind.I64, "nk_each_add_i64_best"),
+    KernelName(ScalarKind.U64, "nk_each_add_u64_best"),
+    KernelName(ScalarKind.I32, "nk_each_add_i32_best"),
+    KernelName(ScalarKind.U32, "nk_each_add_u32_best"),
+    KernelName(ScalarKind.I16, "nk_each_add_i16_best"),
+    KernelName(ScalarKind.U16, "nk_each_add_u16_best"),
+    KernelName(ScalarKind.I8, "nk_each_add_i8_best"),
+    KernelName(ScalarKind.U8, "nk_each_add_u8_best"),
 ]
-"""`nk_each_sum_*_best`."""
+"""`nk_each_add_*_best`."""
 
 comptime EACH_BLEND_KERNELS: List[KernelName] = [
     KernelName(ScalarKind.F64C, "nk_each_blend_f64c_best"),
@@ -620,7 +620,7 @@ def add[
     output: Span[Scalar[dtype], output_origin],
     stream: Stream[_],
 ) raises Error:
-    """Writes lhsᵢ + rhsᵢ, saturating integers. Calls `nk_each_sum_*_best`.
+    """Writes lhsᵢ + rhsᵢ, saturating integers. Calls `nk_each_add_*_best`.
 
     Parameters:
         dtype: The type the elements are stored in, inferred.
@@ -639,11 +639,11 @@ def add[
         `UNEXPECTED_DIMENSIONS` when the lengths differ.
     """
     comptime assert _is_plain(kind), "complex and block-scaled vectors have overloads of their own"
-    _require(len(lhs) == len(output) and len(rhs) == len(output), "nk_each_sum")
+    _require(len(lhs) == len(output) and len(rhs) == len(output), "nk_each_add")
     _check(
         stream.library()
         .symbols()
-        .each_sum.kernel[kind]()(
+        .each_add.kernel[kind]()(
             _input(lhs),
             _input(rhs),
             kind.dimensions_in(len(output) * size_of[Scalar[dtype]]()),
@@ -651,14 +651,14 @@ def add[
             stream.capabilities(),
             stream.handle(),
         ),
-        "nk_each_sum",
+        "nk_each_add",
     )
 
 
 def add_inplace[
     dtype: DType, rhs_origin: ImmOrigin, data_origin: MutOrigin, //, kind: ScalarKind = ScalarKind.of[dtype]()
 ](data: Span[Scalar[dtype], data_origin], rhs: Span[Scalar[dtype], rhs_origin], stream: Stream[_],) raises Error:
-    """Writes dataᵢ + rhsᵢ, saturating integers, in place. Calls `nk_each_sum_*_best`.
+    """Writes dataᵢ + rhsᵢ, saturating integers, in place. Calls `nk_each_add_*_best`.
 
     Parameters:
         dtype: The type the elements are stored in, inferred.
@@ -675,11 +675,11 @@ def add_inplace[
         `UNEXPECTED_DIMENSIONS` when the lengths differ.
     """
     comptime assert _is_plain(kind), "complex and block-scaled vectors have overloads of their own"
-    _require(len(data) == len(rhs), "nk_each_sum")
+    _require(len(data) == len(rhs), "nk_each_add")
     _check(
         stream.library()
         .symbols()
-        .each_sum.kernel[kind]()(
+        .each_add.kernel[kind]()(
             _input(data),
             _input(rhs),
             kind.dimensions_in(len(data) * size_of[Scalar[dtype]]()),
@@ -687,7 +687,7 @@ def add_inplace[
             stream.capabilities(),
             stream.handle(),
         ),
-        "nk_each_sum",
+        "nk_each_add",
     )
 
 
@@ -699,7 +699,7 @@ def add[
     output: Span[ComplexScalar[dtype], output_origin],
     stream: Stream[_],
 ) raises Error:
-    """Writes lhsᵢ + rhsᵢ of complex numbers. Calls `nk_each_sum_*_best`.
+    """Writes lhsᵢ + rhsᵢ of complex numbers. Calls `nk_each_add_*_best`.
 
     Parameters:
         dtype: The type of either part, inferred.
@@ -717,11 +717,11 @@ def add[
         `UNEXPECTED_DIMENSIONS` when the lengths differ.
     """
     comptime kind = ScalarKind.of_complex[dtype]()
-    _require(len(lhs) == len(output) and len(rhs) == len(output), "nk_each_sum")
+    _require(len(lhs) == len(output) and len(rhs) == len(output), "nk_each_add")
     _check(
         stream.library()
         .symbols()
-        .each_sum.kernel[kind]()(
+        .each_add.kernel[kind]()(
             _input(lhs),
             _input(rhs),
             len(output),
@@ -729,7 +729,7 @@ def add[
             stream.capabilities(),
             stream.handle(),
         ),
-        "nk_each_sum",
+        "nk_each_add",
     )
 
 
@@ -740,7 +740,7 @@ def add_inplace[
     rhs: Span[ComplexScalar[dtype], rhs_origin],
     stream: Stream[_],
 ) raises Error:
-    """Writes dataᵢ + rhsᵢ of complex numbers in place. Calls `nk_each_sum_*_best`.
+    """Writes dataᵢ + rhsᵢ of complex numbers in place. Calls `nk_each_add_*_best`.
 
     Parameters:
         dtype: The type of either part, inferred.
@@ -756,11 +756,11 @@ def add_inplace[
         `UNEXPECTED_DIMENSIONS` when the lengths differ.
     """
     comptime kind = ScalarKind.of_complex[dtype]()
-    _require(len(data) == len(rhs), "nk_each_sum")
+    _require(len(data) == len(rhs), "nk_each_add")
     _check(
         stream.library()
         .symbols()
-        .each_sum.kernel[kind]()(
+        .each_add.kernel[kind]()(
             _input(data),
             _input(rhs),
             len(data),
@@ -768,7 +768,7 @@ def add_inplace[
             stream.capabilities(),
             stream.handle(),
         ),
-        "nk_each_sum",
+        "nk_each_add",
     )
 
 
@@ -1710,7 +1710,7 @@ def rmscast[
     """Normalizes products like `rmsnorm` and rounds once into any kind. Calls `nk_each_rmscast_*_best`.
 
     Parameters:
-        kind: What products of the output's kind add up in, as `dot_result` answers, inferred.
+        kind: What products of the output's kind add up in, as `dot_output` answers, inferred.
         Results: A plain or block-scaled span of the kind to store, inferred.
         gamma_origin: Where the gains live, inferred.
 
@@ -1726,7 +1726,7 @@ def rmscast[
         `UNEXPECTED_DIMENSIONS` when the shapes differ.
     """
     comptime output_kind = Results.stored
-    comptime assert kind == ScalarKind.of[dot_result(output_kind)](), "the input is of the kind products add up in"
+    comptime assert kind == ScalarKind.of[dot_output(output_kind)](), "the input is of the kind products add up in"
     var output_shape = output._shape()
     _require(
         input.rows == output_shape.rows

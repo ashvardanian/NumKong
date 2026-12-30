@@ -118,7 +118,10 @@ def test_haversines_match_unit_vectors_over_the_sphere(stats, capabilities, np_r
     b_latitudes, b_longitudes = random_points(np_rng, COLUMNS - 2, angle / 2, angle)
     b_latitudes = np.concatenate([b_latitudes, a_latitudes[:1], -a_latitudes[:1]]).astype(np.float32)
     b_longitudes = np.concatenate([b_longitudes, a_longitudes[:1], a_longitudes[:1] + np.pi]).astype(np.float32)
-    a_packed, b_packed = nk.haversines_pack(a_latitudes, a_longitudes), nk.haversines_pack(b_latitudes, b_longitudes)
+    a_packed, b_packed = (
+        nk.HaversinesPackedMatrix(a_latitudes, a_longitudes),
+        nk.HaversinesPackedMatrix(b_latitudes, b_longitudes),
+    )
     result_ns, result = timed_call(nk.haversines_packed, a_packed, b_packed, capabilities=capabilities)
     result = np.asarray(result)
     accurate_ns, expected = timed_call(
@@ -138,7 +141,10 @@ def test_vincentys_match_the_inverse_formula(stats, capabilities, np_rng: np.ran
     half_span = min(SETTINGS.max_coord_angle_degrees, 160.0) / 2
     a_latitudes, a_longitudes = random_points(np_rng, ROWS, half_span, half_span)
     b_latitudes, b_longitudes = random_points(np_rng, COLUMNS, half_span, half_span)
-    a_packed, b_packed = nk.vincentys_pack(a_latitudes, a_longitudes), nk.vincentys_pack(b_latitudes, b_longitudes)
+    a_packed, b_packed = (
+        nk.VincentysPackedMatrix(a_latitudes, a_longitudes),
+        nk.VincentysPackedMatrix(b_latitudes, b_longitudes),
+    )
     result_ns, result = timed_call(nk.vincentys_packed, a_packed, b_packed, capabilities=capabilities)
     result = np.asarray(result)
     accurate_ns, expected = timed_call(reference_vincentys, a_latitudes, a_longitudes, b_latitudes, b_longitudes)
@@ -153,8 +159,8 @@ def test_vincentys_matches_the_flinders_peak_to_buninyong_survey(capabilities):
     """Vincenty's own worked example in the 1975 Survey Review, 54,972.271 m, from the kernel and the reference."""
     latitudes = -np.radians([37 + 57 / 60 + 3.72030 / 3600, 37 + 39 / 60 + 10.15610 / 3600])
     longitudes = np.radians([144 + 25 / 60 + 29.52440 / 3600, 143 + 55 / 60 + 35.38390 / 3600])
-    flinders_peak = nk.vincentys_pack(latitudes[:1], longitudes[:1])
-    buninyong = nk.vincentys_pack(latitudes[1:], longitudes[1:])
+    flinders_peak = nk.VincentysPackedMatrix(latitudes[:1], longitudes[:1])
+    buninyong = nk.VincentysPackedMatrix(latitudes[1:], longitudes[1:])
     result = np.asarray(nk.vincentys_packed(flinders_peak, buninyong, capabilities=capabilities))
     expected = reference_vincentys(latitudes[:1], longitudes[:1], latitudes[1:], longitudes[1:])
     assert_allclose(result, [[54972.2711]], atol=1e-3, rtol=0)
@@ -164,8 +170,8 @@ def test_vincentys_matches_the_flinders_peak_to_buninyong_survey(capabilities):
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
 def test_vincentys_keep_the_poles_a_meridian_apart(capabilities):
     """The poles are antipodes half a WGS-84 meridian apart, 20,003,931.4586 m, which no kernel may zero."""
-    north = nk.vincentys_pack(np.radians([90.0]), np.zeros(1))
-    south = nk.vincentys_pack(np.radians([-90.0]), np.zeros(1))
+    north = nk.VincentysPackedMatrix(np.radians([90.0]), np.zeros(1))
+    south = nk.VincentysPackedMatrix(np.radians([-90.0]), np.zeros(1))
     result = np.asarray(nk.vincentys_packed(north, south, capabilities=capabilities))
     assert_allclose(result, [[20003931.4586]], atol=1e-3, rtol=0)
 
@@ -203,7 +209,10 @@ def test_sqeuclideans3d_square_coordinates_exactly(stats, capabilities, dtype: s
 def test_geospatial_handles_empty_and_single_points(capabilities):
     """An empty side yields an empty matrix, and a single point lies within a nanometre of itself."""
     empty, latitudes, longitudes = np.empty(0), np.radians([51.5007]), np.radians([-0.1246])
-    for pack, packed in ((nk.haversines_pack, nk.haversines_packed), (nk.vincentys_pack, nk.vincentys_packed)):
+    for pack, packed in (
+        (nk.HaversinesPackedMatrix, nk.haversines_packed),
+        (nk.VincentysPackedMatrix, nk.vincentys_packed),
+    ):
         nothing, single = pack(empty, empty), pack(latitudes, longitudes)
         assert len(nothing) == 0
         assert nothing.shape == (0,)
@@ -235,9 +244,9 @@ def test_sqeuclideans3d_threads_match_serial(capabilities, dtype: str, threads: 
 @pytest.mark.parametrize("kind", ["haversines", "vincentys"])
 def test_geospatial_packs_report_their_shape(kind: str, np_rng: np.random.Generator):
     """A pack and its unified copy report their point count, shape and size, which the header and planar arrays fix."""
-    pack, packed_type = getattr(nk, f"{kind}_pack"), getattr(nk, f"{kind.capitalize()}PackedMatrix")
+    packed_type = getattr(nk, f"{kind.capitalize()}PackedMatrix")
     latitudes, longitudes = random_points(np_rng, 5, 90.0, 180.0)
-    packed, single = pack(latitudes, longitudes), pack(latitudes[:1], longitudes[:1])
+    packed, single = packed_type(latitudes, longitudes), packed_type(latitudes[:1], longitudes[:1])
     assert type(packed) is packed_type
     assert len(packed) == packed.shape.points == 5
     assert packed.shape == (5,)
@@ -257,15 +266,16 @@ def test_geospatial_packs_report_their_shape(kind: str, np_rng: np.random.Genera
 def test_geospatial_packs_copied_to_a_gpu_match_the_cpu(kind: str, np_rng: np.random.Generator):
     """Packs copied to or packed on a GPU score there into `out=`, as on the CPU, which Metal has no kernels for."""
     latitudes, longitudes = random_points(np_rng, 9, 90.0, 180.0)
-    pack, packed = getattr(nk, f"{kind}_pack")(latitudes, longitudes), getattr(nk, f"{kind}_packed")
+    packed_type, packed = getattr(nk, f"{kind.capitalize()}PackedMatrix"), getattr(nk, f"{kind}_packed")
+    pack = packed_type(latitudes, longitudes)
     expected = np.asarray(packed(pack, pack))
     on_gpu = (nk.Tensor(np.ascontiguousarray(points)).copy(capabilities=GPU) for points in (latitudes, longitudes))
-    packed_there = getattr(nk, f"{kind}_pack")(*on_gpu, capabilities=GPU)
-    assert packed_there.nbytes == type(pack).pack_size(9, capabilities=GPU)
+    packed_there = packed_type(*on_gpu, capabilities=GPU)
+    assert packed_there.nbytes == packed_type.pack_size(9, capabilities=GPU)
     for device in (pack.copy(GPU), packed_there):
-        out = nk.zeros((9, 9), dtype="float64").copy(capabilities=GPU)
+        out = nk.zeros((9, 9), dtype="f64").copy(capabilities=GPU)
         assert packed(device, device, out=out, capabilities=GPU) is out
-        nk.synchronize(GPU)
+        nk.stream_synchronize(GPU)
         assert_allclose(np.asarray(out), expected, atol=1e-6, rtol=1e-9)
         assert device.shape == (9,)
 
@@ -275,10 +285,10 @@ def test_geospatial_refuses_malformed_inputs():
     """Malformed coordinates, mixed packs and mismatched dtypes raise before any kernel runs."""
     zeros = np.zeros(3)
     with pytest.raises(ValueError, match="must have the same length"):
-        nk.haversines_pack(zeros, zeros[:2])
+        nk.HaversinesPackedMatrix(zeros, zeros[:2])
     with pytest.raises(ValueError, match="latitudes and longitudes must be"):
-        nk.vincentys_pack(zeros.reshape(3, 1), zeros.reshape(3, 1))
-    haversines, vincentys = nk.haversines_pack(zeros, zeros), nk.vincentys_pack(zeros, zeros)
+        nk.VincentysPackedMatrix(zeros.reshape(3, 1), zeros.reshape(3, 1))
+    haversines, vincentys = nk.HaversinesPackedMatrix(zeros, zeros), nk.VincentysPackedMatrix(zeros, zeros)
     with pytest.raises(TypeError):
         nk.haversines_packed(haversines, vincentys)
     with pytest.raises(TypeError):

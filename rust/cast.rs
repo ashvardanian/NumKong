@@ -213,8 +213,8 @@ impl CastDType for u64 {
 /// operations when available.
 ///
 /// # Arguments
-/// - `source` - Source slice of elements to cast
-/// - `dest` - Destination slice to receive cast elements; must be same length as source
+/// - `from` - Source slice of elements to cast
+/// - `to` - Destination slice to receive cast elements; must be same length as source
 ///
 /// # Errors
 /// - [`Status::UnexpectedDimensions`] if slices have different lengths
@@ -228,20 +228,20 @@ impl CastDType for u64 {
 /// let mut f32_data: Vec<f32> = vec![0.0; f16_data.len()];
 /// cast(&f16_data, &mut f32_data);
 /// ```
-pub fn cast<S: CastDType, D: CastDType>(source: &[S], dest: &mut [D]) -> Result<()> {
-    cast_with(source, dest, &CPUStream::default())
+pub fn cast<S: CastDType, D: CastDType>(from: &[S], to: &mut [D]) -> Result<()> {
+    cast_with(from, to, &CPUStream::default())
 }
 
 /// [`cast`] queued on the stream of `scope`, with its capabilities.
 ///
-/// On a GPU, `source` and `dest` must lie in memory the device reaches, like blocks of a
+/// On a GPU, `from` and `to` must lie in memory the device reaches, like blocks of a
 /// [`CUDAUnifiedAllocator`](crate::CUDAUnifiedAllocator).
 pub fn cast_on<'scope, S: CastDType, D: CastDType>(
-    source: &'scope [S],
-    dest: &'scope mut [D],
+    from: &'scope [S],
+    to: &'scope mut [D],
     scope: &'scope Scope<'scope, '_, impl Vendor>,
 ) -> Result<()> {
-    cast_with(source, dest, scope.stream())
+    cast_with(from, to, scope.stream())
 }
 
 /// [`cast`] queued on `stream`.
@@ -277,12 +277,12 @@ pub trait CastOps<Source: Clone + CastDType, const MAX_RANK: usize>: ReadableTen
 
     /// Cast into a pre-allocated sink. The destination may be a `&mut Tensor<...>` or a `&mut
     /// TensorSpan<...>`, any [`WritableTensor`]; a strided sub-span works too.
-    fn cast_into<Destination, OutputTensor>(&self, out: &mut OutputTensor) -> Result<()>
+    fn cast_into<Destination, OutputTensor>(&self, to: &mut OutputTensor) -> Result<()>
     where
         Destination: Clone + CastDType,
         OutputTensor: WritableTensor<Destination, MAX_RANK> + ?Sized,
     {
-        self.view().cast_into(out)
+        self.view().cast_into(to)
     }
 }
 

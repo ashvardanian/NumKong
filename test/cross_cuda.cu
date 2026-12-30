@@ -165,7 +165,7 @@ error_stats_t test_dots_packs_in_stream_order(pack_size_kernel_type_ packed_size
                                               dots_kernel_type_ dots_fn) {
     constexpr nk_block_scaled_format_t format = nk_block_scaled_format_of_dtype(scalar_type_::dtype());
     using scalar_t = typename nk::type_for<format.element_dtype>::type;
-    using result_t = typename scalar_type_::dot_result_t;
+    using result_t = typename scalar_type_::dot_output_t;
     struct operands_t {
         std::size_t rows, columns, depth, stride;
         backend_vector<scalar_t, cuda_backend_t> a, b;
@@ -260,7 +260,7 @@ error_stats_t test_attention_packs_in_stream_order(pack_size_kernel_type_ packed
                                                    attention_kernel_type_ attention_fn) {
     constexpr nk_block_scaled_format_t format = nk_block_scaled_format_of_dtype(scalar_type_::dtype());
     using scalar_t = typename nk::type_for<format.element_dtype>::type;
-    using result_t = typename scalar_type_::attention_result_t;
+    using result_t = typename scalar_type_::attention_output_t;
     struct operands_t {
         attention_layout_t layout;
         attention_segments<cuda_backend_t> segments;
@@ -338,8 +338,8 @@ error_stats_t test_dots_warmed_calls(pack_size_kernel_type_ packed_size_fn, pack
                                      angulars_kernel_type_ angulars_fn) {
     constexpr nk_block_scaled_format_t format = nk_block_scaled_format_of_dtype(scalar_type_::dtype());
     using scalar_t = typename nk::type_for<format.element_dtype>::type;
-    using result_t = typename scalar_type_::dot_result_t;
-    using angular_result_t = typename scalar_type_::angular_result_t;
+    using result_t = typename scalar_type_::dot_output_t;
+    using angular_output_t = typename scalar_type_::angular_output_t;
     error_stats_t stats(comparison_family_t::exact_k);
     auto backend = make_backend<cuda_backend_t>();
     split_mix_generator_t generator(case_stream_key());
@@ -352,7 +352,7 @@ error_stats_t test_dots_warmed_calls(pack_size_kernel_type_ packed_size_fn, pack
     auto packed = make_vector<nk::byte_t>(backend, pack_size_bytes(stats, packed_size_fn, columns, depth));
     auto products = make_vector<result_t>(backend, rows * columns),
          gram = make_vector<result_t>(backend, columns * columns);
-    auto angulars = make_vector<angular_result_t>(backend, rows * columns);
+    auto angulars = make_vector<angular_output_t>(backend, rows * columns);
     nk_workspace_t const dots_workspace = workspace_of(stats, backend, dots_fn, rows, columns, depth),
                          symmetric_workspace = workspace_of(stats, backend, symmetric_fn, columns, depth, 0, columns),
                          angulars_workspace = workspace_of(stats, backend, angulars_fn, rows, columns, depth);
@@ -376,7 +376,7 @@ error_stats_t test_dots_warmed_calls(pack_size_kernel_type_ packed_size_fn, pack
     });
     expect_warmed_calls_clean(stats, backend, "angulars", [&] {
         backend.call(kernel_of(angulars_fn), a_scales.operand(a.raw_values_data()), packed.raw_values_data(),
-                     angulars.raw_values_data(), rows, columns, depth, stride, columns * sizeof(angular_result_t),
+                     angulars.raw_values_data(), rows, columns, depth, stride, columns * sizeof(angular_output_t),
                      angulars_scratch.raw_values_data(), angulars_workspace.device.fastest_bytes);
     });
     return stats;
@@ -391,7 +391,7 @@ error_stats_t test_attention_warmed_calls(pack_size_kernel_type_ packed_size_fn,
                                           gradients_kernel_types_... gradients_fns) {
     constexpr nk_block_scaled_format_t format = nk_block_scaled_format_of_dtype(scalar_type_::dtype());
     using scalar_t = typename nk::type_for<format.element_dtype>::type;
-    using result_t = typename scalar_type_::attention_result_t;
+    using result_t = typename scalar_type_::attention_output_t;
     error_stats_t stats(comparison_family_t::exact_k);
     auto backend = make_backend<cuda_backend_t>();
     split_mix_generator_t generator(case_stream_key());

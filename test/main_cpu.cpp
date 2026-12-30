@@ -15,7 +15,7 @@
 
 #include "numkong/capabilities.h" // `nk_capabilities_detected_cpu`, `nk_configure_thread_cpu`
 #include "numkong/devices.hpp"    // `nk::stream`, `nk::cuda_device_allocator`
-#include "numkong/dots.hpp"       // `nk::dots_pack`
+#include "numkong/dots.hpp"       // `nk::dots_packed_matrix`
 #include "numkong/random.hpp"     // `nk::fill_uniform`
 
 #include "harness.hpp" // `error_stats_t`, `expect_true`
@@ -162,7 +162,7 @@ static error_stats_t test_find_kernel() {
         nk_kernel_sparse_dot_k,
         nk_kernel_sparse_intersect_k,
         nk_kernel_each_scale_k,
-        nk_kernel_each_sum_k,
+        nk_kernel_each_add_k,
         nk_kernel_each_blend_k,
         nk_kernel_each_fma_k,
         nk_kernel_each_swiglu_k,
@@ -381,7 +381,7 @@ static error_stats_t test_memory_cpu() {
     }
     char const source[] = "copied at once";
     char target[sizeof(source)] = {};
-    stats.expect_status(nk::copy(target, source, sizeof(source)));
+    stats.expect_status(nk::memory_copy(target, source, sizeof(source)));
     stats.expect_true(std::memcmp(target, source, sizeof(source)) == 0, "a CPU copy left its target unchanged");
     return stats;
 }
@@ -421,8 +421,8 @@ static error_stats_t test_memory_copy(std::size_t ordinal) {
         !stats.expect_status(staged_status))
         return stats;
     for (std::size_t index = 0; index != bytes; ++index) sent[index] = static_cast<nk::byte_t>(index * 131 + 7);
-    stats.expect_status(nk::copy(staged.raw_values_data(), sent.raw_values_data(), bytes, stream));
-    stats.expect_status(nk::copy(received.raw_values_data(), staged.raw_values_data(), bytes, stream));
+    stats.expect_status(nk::memory_copy(staged.raw_values_data(), sent.raw_values_data(), bytes, stream));
+    stats.expect_status(nk::memory_copy(received.raw_values_data(), staged.raw_values_data(), bytes, stream));
     stats.expect_status(nk_stream_synchronize_best(stream.capabilities(), stream.get()));
     stats.expect_true(std::memcmp(sent.raw_values_data(), received.raw_values_data(), bytes) == 0,
                       "copies queued on one stream lost bytes");
@@ -451,9 +451,9 @@ static error_stats_t test_device_pack(std::size_t ordinal) {
 
     nk::dots_packed_matrix<nk::i8_t, device_allocator_<nk::byte_t>> packed(device_memory.value);
     nk::matrix_view<nk::i8_t> const first_row(b.data(), 1, 16);
-    if (!stats.expect_status(nk::dots_pack(first_row, packed))) return stats;
+    if (!stats.expect_status(packed.assign(first_row))) return stats;
     std::size_t const narrow_bytes = packed.capacity_bytes();
-    if (!stats.expect_status(nk::dots_pack(b.as_matrix(), packed))) return stats;
+    if (!stats.expect_status(packed.assign(b.as_matrix()))) return stats;
     stats.expect_true(packed.capacity_bytes() > narrow_bytes, "1024 columns fit where one did");
     auto const [shape, shape_status] = nk::dots_packed_shape(packed);
     stats.expect_status(shape_status);

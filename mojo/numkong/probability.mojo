@@ -18,7 +18,7 @@ from numkong.types import (
     _output_slot,
     _require,
     _is_plain,
-    widened,
+    widened_output,
 )
 
 comptime KULLBACKLEIBLER_KERNELS: List[KernelName] = [
@@ -41,7 +41,7 @@ comptime JENSENSHANNON_KERNELS: List[KernelName] = [
 def kullbackleibler[
     dtype: DType, a_origin: ImmOrigin, b_origin: ImmOrigin, //, kind: ScalarKind = ScalarKind.of[dtype]()
 ](a: Span[Scalar[dtype], a_origin], b: Span[Scalar[dtype], b_origin], stream: CPUStream) raises Error -> Scalar[
-    widened(kind)
+    widened_output(kind)
 ]:
     """Measures the Kullback-Leibler divergence of `a` from `b`. Calls `nk_kullbackleibler_*_best`.
 
@@ -64,7 +64,7 @@ def kullbackleibler[
     """
     comptime assert _is_plain(kind), "complex and block-scaled vectors have overloads of their own"
     _require(len(a) == len(b), "nk_kullbackleibler")
-    var result = Scalar[widened(kind)](0)
+    var result = Scalar[widened_output(kind)](0)
     _check(
         stream.library()
         .symbols()
@@ -84,7 +84,7 @@ def kullbackleibler[
 def jensenshannon[
     dtype: DType, a_origin: ImmOrigin, b_origin: ImmOrigin, //, kind: ScalarKind = ScalarKind.of[dtype]()
 ](a: Span[Scalar[dtype], a_origin], b: Span[Scalar[dtype], b_origin], stream: CPUStream) raises Error -> Scalar[
-    widened(kind)
+    widened_output(kind)
 ]:
     """Measures the Jensen-Shannon distance between two distributions. Calls `nk_jensenshannon_*_best`.
 
@@ -107,7 +107,7 @@ def jensenshannon[
     """
     comptime assert _is_plain(kind), "complex and block-scaled vectors have overloads of their own"
     _require(len(a) == len(b), "nk_jensenshannon")
-    var result = Scalar[widened(kind)](0)
+    var result = Scalar[widened_output(kind)](0)
     _check(
         stream.library()
         .symbols()

@@ -53,7 +53,7 @@ extern "C" {
 NUMKONG_INLINE void nk_add_f64_skylake_(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n, nk_f64_t *result) {
     __m512d a_vec, b_vec, sum_vec;
     __mmask8 mask_m8 = 0xFF;
-nk_each_sum_f64_skylake_cycle:
+nk_each_add_f64_skylake_cycle:
     if (n < 8) {
         mask_m8 = (__mmask8)_bzhi_u32(0xFFFFFFFF, n);
         a_vec = _mm512_maskz_loadu_pd(mask_m8, a);
@@ -68,7 +68,7 @@ nk_each_sum_f64_skylake_cycle:
     sum_vec = _mm512_add_pd(a_vec, b_vec);
     _mm512_mask_storeu_pd(result, mask_m8, sum_vec);
     result += 8;
-    if (n) goto nk_each_sum_f64_skylake_cycle;
+    if (n) goto nk_each_add_f64_skylake_cycle;
 }
 
 /** Computes <tt>alpha * a + beta</tt> over @p n F64 values. */
@@ -101,7 +101,7 @@ NUMKONG_INLINE void nk_add_f32_skylake_(nk_f32_t const *a, nk_f32_t const *b, nk
     __m512 a_vec, b_vec, sum_vec;
     __mmask16 mask_m16 = 0xFFFF;
 
-nk_each_sum_f32_skylake_cycle:
+nk_each_add_f32_skylake_cycle:
     if (n < 16) {
         mask_m16 = (__mmask16)_bzhi_u32(0xFFFFFFFF, n);
         a_vec = _mm512_maskz_loadu_ps(mask_m16, a);
@@ -116,7 +116,7 @@ nk_each_sum_f32_skylake_cycle:
     sum_vec = _mm512_add_ps(a_vec, b_vec);
     _mm512_mask_storeu_ps(result, mask_m16, sum_vec);
     result += 16;
-    if (n) goto nk_each_sum_f32_skylake_cycle;
+    if (n) goto nk_each_add_f32_skylake_cycle;
 }
 
 /** Computes <tt>alpha * a + beta</tt> over @p n F32 values. */
@@ -150,7 +150,7 @@ NUMKONG_INLINE void nk_add_bf16_skylake_(nk_bf16_t const *a, nk_bf16_t const *b,
     __m256i a_bf16_vec, b_bf16_vec, sum_bf16_vec;
     __m512 a_vec, b_vec, sum_vec;
     __mmask16 mask_m16 = 0xFFFF;
-nk_each_sum_bf16_skylake_cycle:
+nk_each_add_bf16_skylake_cycle:
     if (n < 16) {
         mask_m16 = (__mmask16)_bzhi_u32(0xFFFFFFFF, n);
         a_bf16_vec = _mm256_maskz_loadu_epi16(mask_m16, a);
@@ -168,7 +168,7 @@ nk_each_sum_bf16_skylake_cycle:
     sum_bf16_vec = nk_f32x16_to_bf16x16_skylake_(sum_vec);
     _mm256_mask_storeu_epi16(result, mask_m16, sum_bf16_vec);
     result += 16;
-    if (n) goto nk_each_sum_bf16_skylake_cycle;
+    if (n) goto nk_each_add_bf16_skylake_cycle;
 }
 
 /** Computes <tt>alpha * a + beta</tt> over @p n BF16 values, in F32. */
@@ -1443,7 +1443,7 @@ NUMKONG_INLINE nk_f64_t nk_each_sumsq_f64_skylake_(nk_f64_t const *data, nk_size
 #if NUMKONG_TARGET_SKYLAKE
 #if NUMKONG_FAMILY_EACH
 
-NUMKONG_API nk_status_t nk_each_sum_f64_skylake(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n, nk_f64_t *result,
+NUMKONG_API nk_status_t nk_each_add_f64_skylake(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n, nk_f64_t *result,
                                                 nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
@@ -1508,7 +1508,7 @@ nk_each_blend_f64_skylake_cycle:
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_each_sum_f32_skylake(nk_f32_t const *a, nk_f32_t const *b, nk_size_t n, nk_f32_t *result,
+NUMKONG_API nk_status_t nk_each_add_f32_skylake(nk_f32_t const *a, nk_f32_t const *b, nk_size_t n, nk_f32_t *result,
                                                 nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
@@ -1573,7 +1573,7 @@ nk_each_blend_f32_skylake_cycle:
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_each_sum_bf16_skylake(nk_bf16_t const *a, nk_bf16_t const *b, nk_size_t n, nk_bf16_t *result,
+NUMKONG_API nk_status_t nk_each_add_bf16_skylake(nk_bf16_t const *a, nk_bf16_t const *b, nk_size_t n, nk_bf16_t *result,
                                                  nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
@@ -2476,14 +2476,14 @@ nk_each_fma_u64_skylake_cycle:
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_each_sum_e4m3_skylake(nk_e4m3_t const *a, nk_e4m3_t const *b, nk_size_t n, nk_e4m3_t *result,
+NUMKONG_API nk_status_t nk_each_add_e4m3_skylake(nk_e4m3_t const *a, nk_e4m3_t const *b, nk_size_t n, nk_e4m3_t *result,
                                                  nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     __m128i a_e4m3x16, b_e4m3x16, result_e4m3x16;
     __m512 a_f32x16, b_f32x16, result_f32x16;
     __mmask16 mask_m16 = 0xFFFF;
-nk_each_sum_e4m3_skylake_cycle:
+nk_each_add_e4m3_skylake_cycle:
     if (n < 16) {
         mask_m16 = (__mmask16)_bzhi_u32(0xFFFF, (unsigned int)n);
         a_e4m3x16 = _mm_maskz_loadu_epi8(mask_m16, a);
@@ -2501,18 +2501,18 @@ nk_each_sum_e4m3_skylake_cycle:
     result_e4m3x16 = nk_f32x16_to_e4m3x16_skylake_(result_f32x16);
     _mm_mask_storeu_epi8(result, mask_m16, result_e4m3x16);
     result += 16;
-    if (n) goto nk_each_sum_e4m3_skylake_cycle;
+    if (n) goto nk_each_add_e4m3_skylake_cycle;
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_each_sum_e5m2_skylake(nk_e5m2_t const *a, nk_e5m2_t const *b, nk_size_t n, nk_e5m2_t *result,
+NUMKONG_API nk_status_t nk_each_add_e5m2_skylake(nk_e5m2_t const *a, nk_e5m2_t const *b, nk_size_t n, nk_e5m2_t *result,
                                                  nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E5M2) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     __m128i a_e5m2x16, b_e5m2x16, result_e5m2x16;
     __m512 a_f32x16, b_f32x16, result_f32x16;
     __mmask16 mask_m16 = 0xFFFF;
-nk_each_sum_e5m2_skylake_cycle:
+nk_each_add_e5m2_skylake_cycle:
     if (n < 16) {
         mask_m16 = (__mmask16)_bzhi_u32(0xFFFF, (unsigned int)n);
         a_e5m2x16 = _mm_maskz_loadu_epi8(mask_m16, a);
@@ -2530,7 +2530,7 @@ nk_each_sum_e5m2_skylake_cycle:
     result_e5m2x16 = nk_f32x16_to_e5m2x16_skylake_(result_f32x16);
     _mm_mask_storeu_epi8(result, mask_m16, result_e5m2x16);
     result += 16;
-    if (n) goto nk_each_sum_e5m2_skylake_cycle;
+    if (n) goto nk_each_add_e5m2_skylake_cycle;
     return nk_success_k;
 }
 

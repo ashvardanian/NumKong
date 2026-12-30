@@ -16,11 +16,11 @@ namespace ashvardanian::numkong::bench {
 
 void bench_each_rocm([[maybe_unused]] bench_settings_t const &env, [[maybe_unused]] rocm_backend_t const &backend,
                      [[maybe_unused]] nk_capability_t enabled) {
-    [[maybe_unused]] constexpr nk_kernel_kind_t sum_k = nk_kernel_each_sum_k;
+    [[maybe_unused]] constexpr nk_kernel_kind_t add_k = nk_kernel_each_add_k;
 #if NUMKONG_TARGET_ROCM
     if (enabled & nk_cap_rocm_k) {
-        run_each<nk_f32_k, sum_k>(env, "each_sum_f32_rocm", nk_each_sum_f32_rocm, backend);
-        run_each<nk_bf16_k, sum_k>(env, "each_sum_bf16_rocm", nk_each_sum_bf16_rocm, backend);
+        run_each<nk_f32_k, add_k>(env, "each_add_f32_rocm", nk_each_add_f32_rocm, backend);
+        run_each<nk_bf16_k, add_k>(env, "each_add_bf16_rocm", nk_each_add_bf16_rocm, backend);
         run_rmsnorm<nk_f32_k>(env, "each_rmsnorm_f32_rocm", nk_each_rmsnorm_f32_rocm, backend);
         run_rmsnorm<nk_bf16_k>(env, "each_rmsnorm_bf16_rocm", nk_each_rmsnorm_bf16_rocm, backend);
         run_rmsnorm<nk_e4m3_k>(env, "each_rmsnorm_e4m3_rocm", nk_each_rmsnorm_e4m3_rocm, backend);

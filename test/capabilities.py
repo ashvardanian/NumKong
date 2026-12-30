@@ -118,38 +118,38 @@ def test_gpu_producers_refuse_an_ordinal_they_do_not_see(vendor: str):
             compiled(ordinal)
     if count:
         assert enabled(count - 1) == detected(count - 1) & compiled(count - 1)
-        nk.synchronize(enabled(count - 1))
+        nk.stream_synchronize(enabled(count - 1))
     else:
         with pytest.raises(RuntimeError):
-            nk.synchronize(1 << {"cuda": 48, "rocm": 56, "metal": 60}[vendor])
+            nk.stream_synchronize(1 << {"cuda": 48, "rocm": 56, "metal": 60}[vendor])
 
 
 def test_synchronize_on_the_cpu_returns():
     """The CPU has nothing queued, so its synchronization returns at once, and a stream must be a `Stream`."""
-    nk.synchronize(nk.capabilities_enabled_cpu)
-    nk.synchronize(nk.capabilities_enabled_cpu, stream=None)
-    assert nk.synchronize(stream=None, capabilities=nk.capabilities_enabled_cpu) is None
+    nk.stream_synchronize(nk.capabilities_enabled_cpu)
+    nk.stream_synchronize(nk.capabilities_enabled_cpu, stream=None)
+    assert nk.stream_synchronize(stream=None, capabilities=nk.capabilities_enabled_cpu) is None
     for handle in ("not a stream", 0):
         with pytest.raises(TypeError):
-            nk.synchronize(nk.capabilities_enabled_cpu, stream=handle)
+            nk.stream_synchronize(nk.capabilities_enabled_cpu, stream=handle)
 
 
 def test_cpu_streams_refuse_a_gpu_mask():
     """A CPU stream, even of one thread, serves CPU calls alone, and never falls back to a GPU's default stream."""
-    rows, stream, gpu = nk.ones((4, 8), dtype="float32"), nk.Stream.cpu(1), 1 << 48
-    nk.synchronize(nk.capabilities_enabled_cpu, stream=stream)
+    rows, stream, gpu = nk.ones((4, 8), dtype="f32"), nk.Stream.cpu(1), 1 << 48
+    nk.stream_synchronize(nk.capabilities_enabled_cpu, stream=stream)
     assert rows.copy(stream=stream).shape == nk.empty((4, 8), stream=stream).shape
     for refused, arguments in (
-        (nk.synchronize, (gpu,)),
+        (nk.stream_synchronize, (gpu,)),
         (nk.dots_symmetric, (rows,)),
-        (nk.dots_pack, (rows,)),
+        (nk.DotsPackedMatrix, (rows,)),
         (nk.dots_symmetric_workspace, (rows,)),
         (nk.alignment_workspace, (4, 8, "float32")),
         (nk.empty, ((4, 8),)),
         (rows.copy, ()),
         (nk.sum, (rows,)),
     ):
-        mask = {} if refused is nk.synchronize else {"capabilities": gpu}
+        mask = {} if refused is nk.stream_synchronize else {"capabilities": gpu}
         with pytest.raises(BufferError):
             refused(*arguments, stream=stream, **mask)
 
@@ -158,8 +158,8 @@ def test_cpu_streams_refuse_a_gpu_mask():
 def test_cpu_streams_refuse_gpu_data():
     """Operands on a GPU name the device of their call, so a CPU stream of one thread raises there too."""
     device = {"capabilities": GPU, "memory": nk.MemoryKind.DEVICE, "stream": open_stream()}
-    source = nk.ones((4, 8), dtype="float32").copy(**device)
-    out = nk.empty((4, 4), dtype="float64", **device)
+    source = nk.ones((4, 8), dtype="f32").copy(**device)
+    out = nk.empty((4, 4), dtype="f64", **device)
     for refused in (
         lambda **keywords: nk.dots_symmetric(source, out=out, **keywords),
         lambda **keywords: nk.dots_symmetric_workspace(source, **keywords),
@@ -172,8 +172,8 @@ def test_cpu_streams_refuse_gpu_data():
 @requires_gpu
 def test_gpu_streams_refuse_cpu_data():
     """Operands on the CPU name the device of their call, so a GPU stream raises instead of being ignored."""
-    rows, stream = nk.ones((4, 8), dtype="float32"), open_stream()
-    for refused in (nk.dots_symmetric, nk.dots_pack, nk.sum, nk.dots_symmetric_workspace, nk.Tensor.copy):
+    rows, stream = nk.ones((4, 8), dtype="f32"), open_stream()
+    for refused in (nk.dots_symmetric, nk.DotsPackedMatrix, nk.sum, nk.dots_symmetric_workspace, nk.Tensor.copy):
         with pytest.raises(BufferError):
             refused(rows, stream=stream)
 
@@ -200,20 +200,20 @@ def test_packs_refuse_a_mask_of_another_pack_kernel():
     """Packing and the verbs over packs take the masks that select this process's own pack kernel alone."""
     enabled, serial = nk.capabilities_enabled_cpu, nk.Capability.SERIAL
     vectors = memoryview(array("f", [float(i % 7) for i in range(8 * 64)])).cast("B").cast("f", [8, 64])
-    keys = nk.Tensor(vectors).astype("bfloat16")
+    keys = nk.Tensor(vectors).cast("bf16")
     offsets = array("I", [0, 3, 8])
-    packed, transposed = nk.dots_pack(keys), nk.dots_pack(keys, transposed=True)
-    maxsim, kv = nk.maxsim_pack(keys), nk.attention_pack(keys, keys, key_offsets=offsets, depth=32)
+    packed, transposed = nk.DotsPackedMatrix(keys), nk.DotsPackedMatrix.transposed(keys)
+    maxsim, kv = nk.MaxSimPackedMatrix(keys), nk.AttentionPackedMatrix(keys, keys, key_offsets=offsets, depth=32)
     assert (packed.shape, maxsim.shape, kv.shape) == ((8, 64), (8, 64), (2, 32, 2))
-    a, c_gradient = nk.zeros((2, 64), dtype="bfloat16"), nk.zeros((2, 8))
+    a, c_gradient = nk.zeros((2, 64), dtype="bf16"), nk.zeros((2, 8))
     calls = [
-        lambda mask: nk.dots_pack(keys, capabilities=mask),
-        lambda mask: nk.dots_pack(keys, transposed=True, capabilities=mask),
+        lambda mask: nk.DotsPackedMatrix(keys, capabilities=mask),
+        lambda mask: nk.DotsPackedMatrix.transposed(keys, capabilities=mask),
         lambda mask: nk.dots_packed(keys, packed, capabilities=mask),
         lambda mask: nk.dots_packed_gradients(a, transposed, c_gradient, capabilities=mask),
-        lambda mask: nk.maxsim_pack(keys, capabilities=mask),
+        lambda mask: nk.MaxSimPackedMatrix(keys, capabilities=mask),
         lambda mask: nk.maxsim_packed(maxsim, maxsim, capabilities=mask),
-        lambda mask: nk.attention_pack(keys, keys, key_offsets=offsets, depth=32, capabilities=mask),
+        lambda mask: nk.AttentionPackedMatrix(keys, keys, key_offsets=offsets, depth=32, capabilities=mask),
         lambda mask: nk.attention_packed(
             keys, kv, query_offsets=offsets, key_value_head_count=2, depth=32, capabilities=mask
         ),
@@ -232,36 +232,36 @@ def test_gpu_bits_of_the_mask_pick_the_device():
     No verb allocates, so a Metal mask over a host matrix refuses rather than quietly running on the CPU.
     A verb without GPU kernels refuses the mask, whichever CPU bits come with it.
     """
-    rows = nk.ones((4, 16), dtype="float32")
+    rows = nk.ones((4, 16), dtype="f32")
     metal = 1 << 60
     with pytest.raises(ValueError):
-        nk.dots_pack(rows, capabilities=metal)
+        nk.DotsPackedMatrix(rows, capabilities=metal)
     with pytest.raises(ValueError):
         nk.dots_symmetric(rows, capabilities=metal)
     with pytest.raises(ValueError, match="out="):
         nk.scale(rows, capabilities=metal)
     with pytest.raises(ValueError, match="out="):
-        rows.astype("float16", capabilities=metal)
+        rows.cast("f16", capabilities=metal)
     with pytest.raises(ValueError, match="out="):
-        nk.astype(rows, "float16", capabilities=metal)
+        nk.cast(rows, "f16", capabilities=metal)
     with pytest.raises(ValueError, match="out="):
         rows.moments(capabilities=metal)
     with pytest.raises(ValueError, match="out="):
         nk.alignment(rows, capabilities=metal)
     with pytest.raises(ValueError, match="contiguous a and b"):
-        nk.add(rows, rows.astype("float16"), out=rows, capabilities=metal)
+        nk.add(rows, rows.cast("f16"), out=rows, capabilities=metal)
     with pytest.raises(ValueError, match="contiguous a and b"):
-        nk.add(rows[:, ::2], rows[:, ::2], out=nk.zeros((4, 8), dtype="float32"), capabilities=metal)
+        nk.add(rows[:, ::2], rows[:, ::2], out=nk.zeros((4, 8), dtype="f32"), capabilities=metal)
     row, mask = rows[0], nk.capabilities_enabled_cpu | metal
-    vectors, offsets = nk.ones((4, 3), dtype="float32"), array("I", [0, 4])
+    vectors, offsets = nk.ones((4, 3), dtype="f32"), array("I", [0, 4])
     for refused in (
         lambda: nk.add(rows, 1.0, out=rows, capabilities=metal),
         lambda: nk.multiply(rows, rows, out=rows, capabilities=metal),
         lambda: nk.cdist(rows, rows, "dot", capabilities=mask),
         lambda: nk.dot(row, row, capabilities=mask),
         lambda: nk.sin(row, capabilities=mask),
-        lambda: nk.maxsim(rows, rows, capabilities=mask),
-        lambda: nk.shapes_pack(vectors, offsets, capabilities=mask),
+        lambda: nk.MaxSimPackedMatrix(rows, capabilities=mask),
+        lambda: nk.ShapesPackedMatrix(vectors, offsets, capabilities=mask),
         lambda: rows.argmax(capabilities=mask),
     ):
         with pytest.raises(BufferError):
@@ -284,13 +284,13 @@ def test_adopting_a_stream_takes_a_device_and_a_handle(vendor: str):
 def test_an_adopted_stream_serves_like_an_owned_one():
     """The device's default stream, PyTorch's own, queues the same casts as one of the library's, and
     no function of the CPU alone takes it."""
-    source, results = nk.ones((4, 8), dtype="float32", capabilities=GPU), []
+    source, results = nk.ones((4, 8), dtype="f32", capabilities=GPU), []
     for stream in (open_stream(), getattr(nk.Stream, f"adopt_{GPU_VENDOR}")(0, 0)):
-        results.append(nk.empty((4, 8), dtype="float16", capabilities=GPU, stream=stream))
-        source.astype("float16", out=results[-1], capabilities=GPU, stream=stream)
-        nk.synchronize(GPU, stream=stream)
-        heap = nk.ones((4, 3), dtype="float32")
-        refusals = ((heap[0].copy, ()), (nk.sin, (heap[0],)), (nk.shapes_pack, (heap, array("I", [0, 4]))))
+        results.append(nk.empty((4, 8), dtype="f16", capabilities=GPU, stream=stream))
+        source.cast("f16", out=results[-1], capabilities=GPU, stream=stream)
+        nk.stream_synchronize(GPU, stream=stream)
+        heap = nk.ones((4, 3), dtype="f32")
+        refusals = ((heap[0].copy, ()), (nk.sin, (heap[0],)), (nk.ShapesPackedMatrix, (heap, array("I", [0, 4]))))
         for refused, arguments in refusals:
             with pytest.raises(BufferError):
                 refused(*arguments, stream=stream)
@@ -304,12 +304,12 @@ def test_copies_round_trip_through_device_memory():
     source = array("B", ((index * 131 + 7) % 256 for index in range(4096)))
     pinned = nk.Tensor(source).copy(capabilities=capabilities, stream=stream)
     staged = nk.Tensor(source).copy(capabilities=capabilities, memory=nk.MemoryKind.DEVICE, stream=stream)
-    received = nk.empty((4096,), dtype="uint8", capabilities=capabilities, stream=stream)
+    received = nk.empty((4096,), dtype="u8", capabilities=capabilities, stream=stream)
     assert staged.copy(out=received, stream=stream) is received
     assert bytes(memoryview(received)) == source.tobytes(), "a pinned target is ready at once"
     columns = received.reshape(64, 64).T.copy(stream=stream)
     assert bytes(memoryview(columns)) == b"".join(source[start::64].tobytes() for start in range(64)), "strides wait"
-    head = nk.zeros((61,), dtype="uint8")
+    head = nk.zeros((61,), dtype="u8")
     assert pinned[3:64].copy(out=head, stream=stream) is head
     assert bytes(memoryview(head)) == source[3:64].tobytes(), "a copy into the heap is done at once"
     with pytest.raises(TypeError):
@@ -321,23 +321,23 @@ def test_copies_round_trip_through_device_memory():
 @requires_cuda_or_rocm
 def test_host_memory_of_a_vendor_passes_beside_its_device_memory():
     """Verbs take pinned and unified operands beside device ones, in any position, and refuse heap ones there."""
-    stream, host = open_stream(), nk.ones((4, 8), dtype="float32")
+    stream, host = open_stream(), nk.ones((4, 8), dtype="f32")
     pinned, device, unified = (
         host.copy(capabilities=GPU, memory=kind, stream=stream)
         for kind in (nk.MemoryKind.PINNED, nk.MemoryKind.DEVICE, nk.MemoryKind.UNIFIED)
     )
     capacity = nk.DotsPackedMatrix.pack_size(4, 8, "float32", capabilities=GPU)
-    storage = nk.empty((capacity,), dtype="uint8", capabilities=GPU, stream=stream)
-    products = nk.empty((4, 4), dtype="float64", capabilities=GPU, stream=stream)
-    packed = nk.dots_pack(device, out=storage, stream=stream)
+    storage = nk.empty((capacity,), dtype="u8", capabilities=GPU, stream=stream)
+    products = nk.empty((4, 4), dtype="f64", capabilities=GPU, stream=stream)
+    packed = nk.DotsPackedMatrix(device, out=storage, stream=stream)
     for rows in (pinned[:, :], device, unified):
         nk.dots_packed(rows, packed, out=products, capabilities=GPU, stream=stream)
-        nk.synchronize(GPU, stream=stream)
+        nk.stream_synchronize(GPU, stream=stream)
         assert float(products[3, 3]) == 8
     nk.add(pinned, device, out=unified, stream=stream)
-    degrees = nk.zeros((4,), dtype="float64").copy(capabilities=GPU, memory=nk.MemoryKind.DEVICE, stream=stream)
-    nk.haversines_pack(degrees, nk.zeros((4,), dtype="float64", capabilities=GPU), stream=stream)
-    nk.synchronize(GPU, stream=stream)
+    degrees = nk.zeros((4,), dtype="f64").copy(capabilities=GPU, memory=nk.MemoryKind.DEVICE, stream=stream)
+    nk.HaversinesPackedMatrix(degrees, nk.zeros((4,), dtype="f64", capabilities=GPU), stream=stream)
+    nk.stream_synchronize(GPU, stream=stream)
     assert float(unified[3, 7]) == 2
     for mixed in (lambda: nk.dots_packed(host, packed, out=device), lambda: nk.add(device, host, out=pinned)):
         with pytest.raises(ValueError, match="one device"):
@@ -346,7 +346,7 @@ def test_host_memory_of_a_vendor_passes_beside_its_device_memory():
 
 def test_copy_takes_one_memory_kind_beside_capabilities():
     """`memory=` is a `MemoryKind` beside `capabilities`, and CUDA or ROCm device memory stays off the host."""
-    tensor, cpu = nk.zeros((4,), dtype="uint8"), nk.capabilities_enabled_cpu
+    tensor, cpu = nk.zeros((4,), dtype="u8"), nk.capabilities_enabled_cpu
     for memory in (*nk.MemoryKind, None):
         assert bytes(memoryview(tensor.copy(capabilities=cpu, memory=memory))) == bytes(4), "the CPU copies to its heap"
     for not_a_kind in ("pinned", 0):
@@ -375,11 +375,11 @@ def test_device_memory_names_its_gpu(ordinal):
 @requires_cuda_or_rocm
 def test_block_scaled_casts_refuse_device_memory():
     """The CPU decodes and transcodes codes and scales, so it raises for the ones only a GPU reaches."""
-    scaled = nk.ones((2, 32), dtype="float32").astype("mxfp4")
+    scaled = nk.ones((2, 32), dtype="f32").cast("mxfp4")
     staged = scaled.copy(capabilities=GPU, memory=nk.MemoryKind.DEVICE, stream=open_stream())
     for target in ("float32", "nvfp4"):
         with pytest.raises(BufferError, match="host code cannot read"):
-            staged.astype(target)
+            staged.cast(target)
 
 
 def test_constructors_take_the_memory_of_copies():
@@ -392,10 +392,10 @@ def test_constructors_take_the_memory_of_copies():
         assert bytes(memoryview(nk.ones((4,), **placed))) == bytes([1]) * 4
         assert bytes(memoryview(nk.full((4,), 7, **placed))) == sevens
     device = {"dtype": "uint8", "capabilities": capabilities, "memory": nk.MemoryKind.DEVICE, "stream": stream}
-    source, received = (nk.full((4,), value, dtype="uint8", capabilities=capabilities) for value in (7, 0))
+    source, received = (nk.full((4,), value, dtype="u8", capabilities=capabilities) for value in (7, 0))
     staged = source.copy(out=nk.empty((4,), **device), stream=stream)
     staged.copy(out=received, stream=stream)
-    nk.synchronize(capabilities, stream=stream)
+    nk.stream_synchronize(capabilities, stream=stream)
     assert bytes(memoryview(received)) == sevens, "device memory from `empty` holds what was copied in"
     if GPU_VENDOR in ("cuda", "rocm"):
         for fill in (nk.zeros, nk.ones, lambda shape, **placed: nk.full(shape, 7, **placed)):

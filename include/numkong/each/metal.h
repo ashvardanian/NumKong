@@ -233,21 +233,21 @@ NUMKONG_INLINE nk_status_t nk_each_rmsnorm_launch_metal_(char const *scaled_kern
 #if NUMKONG_TARGET_METAL
 #if NUMKONG_FAMILY_EACH
 #if NUMKONG_DTYPE_F32
-NUMKONG_API nk_status_t nk_each_sum_f32_metal(nk_f32_t const *a, nk_f32_t const *b, nk_size_t n, nk_f32_t *result,
+NUMKONG_API nk_status_t nk_each_add_f32_metal(nk_f32_t const *a, nk_f32_t const *b, nk_size_t n, nk_f32_t *result,
                                               nk_stream_t stream) {
     return nk_each_sum_launch_metal_("nk_each_sum_f32_metal_kernel_", sizeof(nk_f32_t), a, b, n, result, stream);
 }
 #endif
 
 #if NUMKONG_DTYPE_F16
-NUMKONG_API nk_status_t nk_each_sum_f16_metal(nk_f16_t const *a, nk_f16_t const *b, nk_size_t n, nk_f16_t *result,
+NUMKONG_API nk_status_t nk_each_add_f16_metal(nk_f16_t const *a, nk_f16_t const *b, nk_size_t n, nk_f16_t *result,
                                               nk_stream_t stream) {
     return nk_each_sum_launch_metal_("nk_each_sum_f16_metal_kernel_", sizeof(nk_f16_t), a, b, n, result, stream);
 }
 #endif
 
 #if NUMKONG_DTYPE_BF16
-NUMKONG_API nk_status_t nk_each_sum_bf16_metal(nk_bf16_t const *a, nk_bf16_t const *b, nk_size_t n, nk_bf16_t *result,
+NUMKONG_API nk_status_t nk_each_add_bf16_metal(nk_bf16_t const *a, nk_bf16_t const *b, nk_size_t n, nk_bf16_t *result,
                                                nk_stream_t stream) {
     return nk_each_sum_launch_metal_("nk_each_sum_bf16_metal_kernel_", sizeof(nk_bf16_t), a, b, n, result, stream);
 }

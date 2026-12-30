@@ -12,8 +12,8 @@
 #if NUMKONG_ARCH_WASM_
 #if NUMKONG_ARCH_WASM_V128RELAXED_
 
-#include "numkong/spatial/v128relaxed.h" // `nk_dot_nvfp4x128_operand_v128relaxed_t`
-#include "numkong/dots/v128relaxed.h" // `nk_dot_scaled_f32_state_v128relaxed_t`
+#include "numkong/spatial/v128relaxed.h" // `nk_dot_operand_nvfp4x128_v128relaxed_t`
+#include "numkong/dots/v128relaxed.h"    // `nk_dot_state_scaled_f32_v128relaxed_t`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -29,8 +29,8 @@ extern "C" {
 #endif
 
 #if NUMKONG_DTYPE_NVFP4
-nk_define_cross_scaled_packed_tile_(angulars, nvfp4, v128relaxed, u16, nk_dot_nvfp4x128_operand_v128relaxed_t,
-                                    nk_dot_nvfp4x128_state_v128relaxed_t, nk_dot_scaled_nvfp4x128_init_v128relaxed_,
+nk_define_cross_scaled_packed_tile_(angulars, nvfp4, v128relaxed, u16, nk_dot_operand_nvfp4x128_v128relaxed_t,
+                                    nk_dot_state_nvfp4x128_v128relaxed_t, nk_dot_scaled_nvfp4x128_init_v128relaxed_,
                                     nk_load_scaled_nvfp4x128_v128relaxed_, nk_dot_scaled_nvfp4x128_update_v128relaxed_,
                                     nk_dot_scaled_nvfp4x128_reduce_v128relaxed_,
                                     nk_angular_f32x4_from_prepared_v128relaxed_,
@@ -40,8 +40,8 @@ nk_define_cross_scaled_packed_tile_(angulars, nvfp4, v128relaxed, u16, nk_dot_nv
                                     /*dimensions_per_value=*/2, /*scale_bytes=*/1, /*register_rows=*/4,
                                     /*register_columns=*/8)
 
-nk_define_cross_scaled_packed_tile_(euclideans, nvfp4, v128relaxed, u16, nk_dot_nvfp4x128_operand_v128relaxed_t,
-                                    nk_dot_nvfp4x128_state_v128relaxed_t, nk_dot_scaled_nvfp4x128_init_v128relaxed_,
+nk_define_cross_scaled_packed_tile_(euclideans, nvfp4, v128relaxed, u16, nk_dot_operand_nvfp4x128_v128relaxed_t,
+                                    nk_dot_state_nvfp4x128_v128relaxed_t, nk_dot_scaled_nvfp4x128_init_v128relaxed_,
                                     nk_load_scaled_nvfp4x128_v128relaxed_, nk_dot_scaled_nvfp4x128_update_v128relaxed_,
                                     nk_dot_scaled_nvfp4x128_reduce_v128relaxed_,
                                     nk_euclidean_f32x4_from_relative_v128relaxed_,
@@ -53,8 +53,8 @@ nk_define_cross_scaled_packed_tile_(euclideans, nvfp4, v128relaxed, u16, nk_dot_
 #endif
 
 #if NUMKONG_DTYPE_MXFP4
-nk_define_cross_scaled_packed_tile_(angulars, mxfp4, v128relaxed, u16, nk_dot_nvfp4x128_operand_v128relaxed_t,
-                                    nk_dot_nvfp4x128_state_v128relaxed_t, nk_dot_scaled_mxfp4x128_init_v128relaxed_,
+nk_define_cross_scaled_packed_tile_(angulars, mxfp4, v128relaxed, u16, nk_dot_operand_nvfp4x128_v128relaxed_t,
+                                    nk_dot_state_nvfp4x128_v128relaxed_t, nk_dot_scaled_mxfp4x128_init_v128relaxed_,
                                     nk_load_scaled_mxfp4x128_v128relaxed_, nk_dot_scaled_nvfp4x128_update_v128relaxed_,
                                     nk_dot_scaled_mxfp4x128_reduce_v128relaxed_,
                                     nk_angular_f32x4_from_prepared_v128relaxed_,
@@ -64,8 +64,8 @@ nk_define_cross_scaled_packed_tile_(angulars, mxfp4, v128relaxed, u16, nk_dot_nv
                                     /*dimensions_per_value=*/2, /*scale_bytes=*/1, /*register_rows=*/4,
                                     /*register_columns=*/8)
 
-nk_define_cross_scaled_packed_tile_(euclideans, mxfp4, v128relaxed, u16, nk_dot_nvfp4x128_operand_v128relaxed_t,
-                                    nk_dot_nvfp4x128_state_v128relaxed_t, nk_dot_scaled_mxfp4x128_init_v128relaxed_,
+nk_define_cross_scaled_packed_tile_(euclideans, mxfp4, v128relaxed, u16, nk_dot_operand_nvfp4x128_v128relaxed_t,
+                                    nk_dot_state_nvfp4x128_v128relaxed_t, nk_dot_scaled_mxfp4x128_init_v128relaxed_,
                                     nk_load_scaled_mxfp4x128_v128relaxed_, nk_dot_scaled_nvfp4x128_update_v128relaxed_,
                                     nk_dot_scaled_mxfp4x128_reduce_v128relaxed_,
                                     nk_euclidean_f32x4_from_relative_v128relaxed_,
@@ -77,8 +77,8 @@ nk_define_cross_scaled_packed_tile_(euclideans, mxfp4, v128relaxed, u16, nk_dot_
 #endif
 
 #if NUMKONG_DTYPE_MXFP6E2M3
-nk_define_cross_scaled_packed_tile_(angulars, mxfp6e2m3, v128relaxed, i8, nk_dot_scaled_e2m3x32_operand_v128relaxed_t,
-                                    nk_dot_scaled_f32_state_v128relaxed_t, nk_dot_scaled_f32_init_v128relaxed_,
+nk_define_cross_scaled_packed_tile_(angulars, mxfp6e2m3, v128relaxed, i8, nk_dot_operand_scaled_e2m3x32_v128relaxed_t,
+                                    nk_dot_state_scaled_f32_v128relaxed_t, nk_dot_scaled_f32_init_v128relaxed_,
                                     nk_load_scaled_mxfp6e2m3x32_v128relaxed_, nk_dot_scaled_e2m3x32_update_v128relaxed_,
                                     nk_dot_scaled_f32_reduce_v128relaxed_, nk_angular_f32x4_from_prepared_v128relaxed_,
                                     nk_cross_scaled_exact_wide_mxfp6e2m3_v128relaxed_, nk_angular_from_wide_f32_serial_,
@@ -87,8 +87,8 @@ nk_define_cross_scaled_packed_tile_(angulars, mxfp6e2m3, v128relaxed, i8, nk_dot
                                     /*dimensions_per_value=*/1, /*scale_bytes=*/1, /*register_rows=*/4,
                                     /*register_columns=*/8)
 
-nk_define_cross_scaled_packed_tile_(euclideans, mxfp6e2m3, v128relaxed, i8, nk_dot_scaled_e2m3x32_operand_v128relaxed_t,
-                                    nk_dot_scaled_f32_state_v128relaxed_t, nk_dot_scaled_f32_init_v128relaxed_,
+nk_define_cross_scaled_packed_tile_(euclideans, mxfp6e2m3, v128relaxed, i8, nk_dot_operand_scaled_e2m3x32_v128relaxed_t,
+                                    nk_dot_state_scaled_f32_v128relaxed_t, nk_dot_scaled_f32_init_v128relaxed_,
                                     nk_load_scaled_mxfp6e2m3x32_v128relaxed_, nk_dot_scaled_e2m3x32_update_v128relaxed_,
                                     nk_dot_scaled_f32_reduce_v128relaxed_,
                                     nk_euclidean_f32x4_from_relative_v128relaxed_,
@@ -100,8 +100,8 @@ nk_define_cross_scaled_packed_tile_(euclideans, mxfp6e2m3, v128relaxed, i8, nk_d
 #endif
 
 #if NUMKONG_DTYPE_MXFP6E3M2
-nk_define_cross_scaled_packed_tile_(angulars, mxfp6e3m2, v128relaxed, i16, nk_dot_scaled_e3m2x32_operand_v128relaxed_t,
-                                    nk_dot_scaled_f32_state_v128relaxed_t, nk_dot_scaled_f32_init_v128relaxed_,
+nk_define_cross_scaled_packed_tile_(angulars, mxfp6e3m2, v128relaxed, i16, nk_dot_operand_scaled_e3m2x32_v128relaxed_t,
+                                    nk_dot_state_scaled_f32_v128relaxed_t, nk_dot_scaled_f32_init_v128relaxed_,
                                     nk_load_scaled_mxfp6e3m2x32_v128relaxed_, nk_dot_scaled_e3m2x32_update_v128relaxed_,
                                     nk_dot_scaled_f32_reduce_v128relaxed_, nk_angular_f32x4_from_prepared_v128relaxed_,
                                     nk_cross_scaled_exact_wide_mxfp6e3m2_v128relaxed_, nk_angular_from_wide_f32_serial_,
@@ -111,7 +111,7 @@ nk_define_cross_scaled_packed_tile_(angulars, mxfp6e3m2, v128relaxed, i16, nk_do
                                     /*register_columns=*/8)
 
 nk_define_cross_scaled_packed_tile_(euclideans, mxfp6e3m2, v128relaxed, i16,
-                                    nk_dot_scaled_e3m2x32_operand_v128relaxed_t, nk_dot_scaled_f32_state_v128relaxed_t,
+                                    nk_dot_operand_scaled_e3m2x32_v128relaxed_t, nk_dot_state_scaled_f32_v128relaxed_t,
                                     nk_dot_scaled_f32_init_v128relaxed_, nk_load_scaled_mxfp6e3m2x32_v128relaxed_,
                                     nk_dot_scaled_e3m2x32_update_v128relaxed_, nk_dot_scaled_f32_reduce_v128relaxed_,
                                     nk_euclidean_f32x4_from_relative_v128relaxed_,
@@ -123,8 +123,8 @@ nk_define_cross_scaled_packed_tile_(euclideans, mxfp6e3m2, v128relaxed, i16,
 #endif
 
 #if NUMKONG_DTYPE_MXFP8E4M3
-nk_define_cross_scaled_packed_tile_(angulars, mxfp8e4m3, v128relaxed, bf16, nk_dot_scaled_f32x32_operand_v128relaxed_t,
-                                    nk_dot_scaled_f32_state_v128relaxed_t, nk_dot_scaled_f32_init_v128relaxed_,
+nk_define_cross_scaled_packed_tile_(angulars, mxfp8e4m3, v128relaxed, bf16, nk_dot_operand_scaled_f32x32_v128relaxed_t,
+                                    nk_dot_state_scaled_f32_v128relaxed_t, nk_dot_scaled_f32_init_v128relaxed_,
                                     nk_load_scaled_bf16x32_v128relaxed_, nk_dot_scaled_f32x32_update_v128relaxed_,
                                     nk_dot_scaled_f32_reduce_v128relaxed_, nk_angular_f32x4_from_prepared_v128relaxed_,
                                     nk_cross_scaled_exact_wide_mxfp8e4m3_v128relaxed_, nk_angular_from_wide_f32_serial_,
@@ -134,7 +134,7 @@ nk_define_cross_scaled_packed_tile_(angulars, mxfp8e4m3, v128relaxed, bf16, nk_d
                                     /*register_columns=*/8)
 
 nk_define_cross_scaled_packed_tile_(euclideans, mxfp8e4m3, v128relaxed, bf16,
-                                    nk_dot_scaled_f32x32_operand_v128relaxed_t, nk_dot_scaled_f32_state_v128relaxed_t,
+                                    nk_dot_operand_scaled_f32x32_v128relaxed_t, nk_dot_state_scaled_f32_v128relaxed_t,
                                     nk_dot_scaled_f32_init_v128relaxed_, nk_load_scaled_bf16x32_v128relaxed_,
                                     nk_dot_scaled_f32x32_update_v128relaxed_, nk_dot_scaled_f32_reduce_v128relaxed_,
                                     nk_euclidean_f32x4_from_relative_v128relaxed_,
@@ -146,8 +146,8 @@ nk_define_cross_scaled_packed_tile_(euclideans, mxfp8e4m3, v128relaxed, bf16,
 #endif
 
 #if NUMKONG_DTYPE_MXFP8E5M2
-nk_define_cross_scaled_packed_tile_(angulars, mxfp8e5m2, v128relaxed, bf16, nk_dot_scaled_f32x32_operand_v128relaxed_t,
-                                    nk_dot_scaled_f32_state_v128relaxed_t, nk_dot_scaled_f32_init_v128relaxed_,
+nk_define_cross_scaled_packed_tile_(angulars, mxfp8e5m2, v128relaxed, bf16, nk_dot_operand_scaled_f32x32_v128relaxed_t,
+                                    nk_dot_state_scaled_f32_v128relaxed_t, nk_dot_scaled_f32_init_v128relaxed_,
                                     nk_load_scaled_bf16x32_v128relaxed_, nk_dot_scaled_f32x32_update_v128relaxed_,
                                     nk_dot_scaled_f32_reduce_v128relaxed_, nk_angular_f32x4_from_prepared_v128relaxed_,
                                     nk_cross_scaled_exact_wide_mxfp8e5m2_v128relaxed_, nk_angular_from_wide_f32_serial_,
@@ -157,7 +157,7 @@ nk_define_cross_scaled_packed_tile_(angulars, mxfp8e5m2, v128relaxed, bf16, nk_d
                                     /*register_columns=*/8)
 
 nk_define_cross_scaled_packed_tile_(euclideans, mxfp8e5m2, v128relaxed, bf16,
-                                    nk_dot_scaled_f32x32_operand_v128relaxed_t, nk_dot_scaled_f32_state_v128relaxed_t,
+                                    nk_dot_operand_scaled_f32x32_v128relaxed_t, nk_dot_state_scaled_f32_v128relaxed_t,
                                     nk_dot_scaled_f32_init_v128relaxed_, nk_load_scaled_bf16x32_v128relaxed_,
                                     nk_dot_scaled_f32x32_update_v128relaxed_, nk_dot_scaled_f32_reduce_v128relaxed_,
                                     nk_euclidean_f32x4_from_relative_v128relaxed_,

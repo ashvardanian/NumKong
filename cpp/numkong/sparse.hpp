@@ -53,21 +53,21 @@ expected<std::size_t> sparse_intersect(a_type_ const &a, a_readable_vector_of<in
 }
 
 /**
- *  @brief Writes the indices two sorted runs of unique indices share into @p output.
+ *  @brief Writes the indices two sorted runs of unique indices share into @p result.
  *  @param[in] a First sorted index run, ascending and unique.
  *  @param[in] b Second sorted index run, ascending and unique.
- *  @param[out] output Contiguous room for the shorter run's size of shared indices.
+ *  @param[out] result Contiguous room for the shorter run's size of shared indices.
  *  @param[in] stream The CPU by default, or the stream of the GPU to run on.
  *  @return The count written, or @c unexpected_dimensions_k before writing when a run is strided or
- *      @p output is too short.
+ *      @p result is too short.
  */
 template <typename dtype_ = void, a_readable_vector_of<dtype_> a_type_,
           a_plain_dtype index_type_ = dtype_of<a_type_, dtype_>, nk_capability_t vendor_ = nk_cap_cpus_k>
 expected<std::size_t> sparse_intersect(a_type_ const &a, a_readable_vector_of<index_type_> auto const &b,
-                                       vector_span<index_type_> output, stream<vendor_> const &stream = {}) noexcept {
+                                       vector_span<index_type_> result, stream<vendor_> const &stream = {}) noexcept {
     auto const [a_values, a_status] = values_of<index_type_ const>(a);
     auto const [b_values, b_status] = values_of<index_type_ const>(b);
-    auto const [shared, shared_status] = values_of<index_type_>(output);
+    auto const [shared, shared_status] = values_of<index_type_>(result);
     if (failed(a_status) || failed(b_status) || failed(shared_status) ||
         (shared.size() < a_values.size() && shared.size() < b_values.size()))
         return {0, status_t::unexpected_dimensions_k};
@@ -104,12 +104,12 @@ template <
     typename index_dtype_ = void, typename weight_dtype_ = void, a_readable_vector_of<index_dtype_> a_type_,
     a_readable_vector_of<weight_dtype_> a_weights_type_, a_plain_dtype index_type_ = dtype_of<a_type_, index_dtype_>,
     a_plain_dtype weight_type_ = dtype_of<a_weights_type_, weight_dtype_>, nk_capability_t vendor_ = nk_cap_cpus_k>
-expected<typename weight_type_::dot_result_t> sparse_dot(a_type_ const &a,
+expected<typename weight_type_::dot_output_t> sparse_dot(a_type_ const &a,
                                                          a_readable_vector_of<index_type_> auto const &b,
                                                          a_weights_type_ const &a_weights,
                                                          a_readable_vector_of<weight_type_> auto const &b_weights,
                                                          stream<vendor_> const &stream = {}) noexcept {
-    using result_t = typename weight_type_::dot_result_t;
+    using result_t = typename weight_type_::dot_output_t;
     auto const [a_values, a_status] = values_of<index_type_ const>(a);
     auto const [b_values, b_status] = values_of<index_type_ const>(b);
     auto const [a_weights_values, a_weights_status] = values_of<weight_type_ const>(a_weights);

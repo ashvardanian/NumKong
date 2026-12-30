@@ -239,7 +239,7 @@ requires_second_gpu = pytest.mark.skipif(
     not GPU_VENDOR or getattr(nk, f"count_devices_{GPU_VENDOR}")() < 2, reason="needs a second visible GPU"
 )
 requires_numpy_dtype_registration = pytest.mark.skipif(
-    not hasattr(nk.bfloat16, "dtype"), reason="needs NumPy dtype registration"
+    not hasattr(nk.bf16, "dtype"), reason="needs NumPy dtype registration"
 )
 
 

@@ -485,7 +485,7 @@ typedef enum {
     nk_kernel_each_scale_k = '*',
 
     /** Element-wise Sum. */
-    nk_kernel_each_sum_k = '+',
+    nk_kernel_each_add_k = '+',
 
     /** Element-wise Weighted Sum. */
     nk_kernel_each_blend_k = 'w',
@@ -762,7 +762,7 @@ NUMKONG_CONSTEXPR char const *nk_kernel_name(nk_kernel_kind_t kind) {
     case nk_kernel_sparse_dot_k: return "sparse_dot";
     case nk_kernel_sparse_intersect_k: return "sparse_intersect";
     case nk_kernel_each_scale_k: return "each_scale";
-    case nk_kernel_each_sum_k: return "each_sum";
+    case nk_kernel_each_add_k: return "each_add";
     case nk_kernel_each_blend_k: return "each_blend";
     case nk_kernel_each_fma_k: return "each_fma";
     case nk_kernel_each_swiglu_k: return "each_swiglu";
@@ -869,7 +869,7 @@ NUMKONG_CONSTEXPR nk_kernel_kind_t nk_kernel_named(char const *name, nk_size_t l
     if (nk_same_literal_(name, length, "sparse_dot")) return nk_kernel_sparse_dot_k;
     if (nk_same_literal_(name, length, "sparse_intersect")) return nk_kernel_sparse_intersect_k;
     if (nk_same_literal_(name, length, "each_scale")) return nk_kernel_each_scale_k;
-    if (nk_same_literal_(name, length, "each_sum")) return nk_kernel_each_sum_k;
+    if (nk_same_literal_(name, length, "each_add")) return nk_kernel_each_add_k;
     if (nk_same_literal_(name, length, "each_blend")) return nk_kernel_each_blend_k;
     if (nk_same_literal_(name, length, "each_fma")) return nk_kernel_each_fma_k;
     if (nk_same_literal_(name, length, "each_swiglu")) return nk_kernel_each_swiglu_k;
@@ -1013,7 +1013,7 @@ typedef nk_status_t (*nk_clearances_packed_punned_t)(void const *heights, void c
 typedef nk_status_t (*nk_each_scale_punned_t)(void const *a, nk_size_t count, void const *alpha, void const *beta,
                                               void *y, nk_stream_t stream);
 
-typedef nk_status_t (*nk_each_sum_punned_t)(void const *a, void const *b, nk_size_t count, void *y, nk_stream_t stream);
+typedef nk_status_t (*nk_each_add_punned_t)(void const *a, void const *b, nk_size_t count, void *y, nk_stream_t stream);
 
 typedef nk_status_t (*nk_each_blend_punned_t)(void const *a, void const *b, nk_size_t count, void const *alpha,
                                               void const *beta, void *y, nk_stream_t stream);

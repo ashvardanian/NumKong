@@ -24,7 +24,7 @@ void measure_maxsim_packed(                                                     
 
     using input_t = typename nk::type_for<input_dtype_>::type;
     using raw_input_t = typename input_t::raw_t;
-    using result_t = typename input_t::maxsim_result_t;
+    using result_t = typename input_t::maxsim_output_t;
 
     nk_size_t stride = depth * sizeof(raw_input_t);
     nk_workspace_t query_workspace {};

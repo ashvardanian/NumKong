@@ -37,8 +37,8 @@ extern "C" {
 #endif
 
 #if NUMKONG_DTYPE_NVFP4
-nk_define_cross_scaled_packed_tile_(angulars, nvfp4, icelake, u16, nk_dot_nvfp4x128_operand_skylake_t,
-                                    nk_dot_nvfp4x128_state_skylake_t, nk_dot_scaled_nvfp4x128_init_skylake_,
+nk_define_cross_scaled_packed_tile_(angulars, nvfp4, icelake, u16, nk_dot_operand_nvfp4x128_skylake_t,
+                                    nk_dot_state_nvfp4x128_skylake_t, nk_dot_scaled_nvfp4x128_init_skylake_,
                                     nk_load_scaled_nvfp4x128_skylake_, nk_dot_scaled_nvfp4x128_update_icelake_,
                                     nk_dot_scaled_nvfp4x128_reduce_skylake_, nk_angular_f32x4_from_prepared_haswell_,
                                     nk_cross_scaled_exact_wide_nvfp4_haswell_, nk_angular_from_wide_f32_serial_,
@@ -47,8 +47,8 @@ nk_define_cross_scaled_packed_tile_(angulars, nvfp4, icelake, u16, nk_dot_nvfp4x
                                     /*dimensions_per_value=*/2, /*scale_bytes=*/1, /*register_rows=*/2,
                                     /*register_columns=*/4)
 
-nk_define_cross_scaled_packed_tile_(euclideans, nvfp4, icelake, u16, nk_dot_nvfp4x128_operand_skylake_t,
-                                    nk_dot_nvfp4x128_state_skylake_t, nk_dot_scaled_nvfp4x128_init_skylake_,
+nk_define_cross_scaled_packed_tile_(euclideans, nvfp4, icelake, u16, nk_dot_operand_nvfp4x128_skylake_t,
+                                    nk_dot_state_nvfp4x128_skylake_t, nk_dot_scaled_nvfp4x128_init_skylake_,
                                     nk_load_scaled_nvfp4x128_skylake_, nk_dot_scaled_nvfp4x128_update_icelake_,
                                     nk_dot_scaled_nvfp4x128_reduce_skylake_, nk_euclidean_f32x4_from_relative_skylake_,
                                     nk_cross_scaled_exact_wide_nvfp4_haswell_, nk_euclidean_from_wide_f32_serial_,
@@ -59,8 +59,8 @@ nk_define_cross_scaled_packed_tile_(euclideans, nvfp4, icelake, u16, nk_dot_nvfp
 #endif
 
 #if NUMKONG_DTYPE_MXFP4
-nk_define_cross_scaled_packed_tile_(angulars, mxfp4, icelake, u16, nk_dot_nvfp4x128_operand_skylake_t,
-                                    nk_dot_nvfp4x128_state_skylake_t, nk_dot_scaled_mxfp4x128_init_skylake_,
+nk_define_cross_scaled_packed_tile_(angulars, mxfp4, icelake, u16, nk_dot_operand_nvfp4x128_skylake_t,
+                                    nk_dot_state_nvfp4x128_skylake_t, nk_dot_scaled_mxfp4x128_init_skylake_,
                                     nk_load_scaled_mxfp4x128_skylake_, nk_dot_scaled_nvfp4x128_update_icelake_,
                                     nk_dot_scaled_mxfp4x128_reduce_skylake_, nk_angular_f32x4_from_prepared_haswell_,
                                     nk_cross_scaled_exact_wide_mxfp4_haswell_, nk_angular_from_wide_f32_serial_,
@@ -69,8 +69,8 @@ nk_define_cross_scaled_packed_tile_(angulars, mxfp4, icelake, u16, nk_dot_nvfp4x
                                     /*dimensions_per_value=*/2, /*scale_bytes=*/1, /*register_rows=*/2,
                                     /*register_columns=*/4)
 
-nk_define_cross_scaled_packed_tile_(euclideans, mxfp4, icelake, u16, nk_dot_nvfp4x128_operand_skylake_t,
-                                    nk_dot_nvfp4x128_state_skylake_t, nk_dot_scaled_mxfp4x128_init_skylake_,
+nk_define_cross_scaled_packed_tile_(euclideans, mxfp4, icelake, u16, nk_dot_operand_nvfp4x128_skylake_t,
+                                    nk_dot_state_nvfp4x128_skylake_t, nk_dot_scaled_mxfp4x128_init_skylake_,
                                     nk_load_scaled_mxfp4x128_skylake_, nk_dot_scaled_nvfp4x128_update_icelake_,
                                     nk_dot_scaled_mxfp4x128_reduce_skylake_, nk_euclidean_f32x4_from_relative_skylake_,
                                     nk_cross_scaled_exact_wide_mxfp4_haswell_, nk_euclidean_from_wide_f32_serial_,
@@ -81,7 +81,7 @@ nk_define_cross_scaled_packed_tile_(euclideans, mxfp4, icelake, u16, nk_dot_nvfp
 #endif
 
 #if NUMKONG_DTYPE_MXFP6E2M3
-nk_define_cross_scaled_packed_tile_(angulars, mxfp6e2m3, icelake, i8, nk_dot_scaled_e2m3x64_operand_skylake_t,
+nk_define_cross_scaled_packed_tile_(angulars, mxfp6e2m3, icelake, i8, nk_dot_operand_scaled_e2m3x64_skylake_t,
                                     nk_dot_through_f32_state_skylake_t_, nk_dot_scaled_f32_init_skylake_,
                                     nk_load_scaled_mxfp6e2m3x64_skylake_, nk_dot_scaled_e2m3x64_update_icelake_,
                                     nk_dot_scaled_f32_reduce_skylake_, nk_angular_f32x4_from_prepared_haswell_,
@@ -91,7 +91,7 @@ nk_define_cross_scaled_packed_tile_(angulars, mxfp6e2m3, icelake, i8, nk_dot_sca
                                     /*dimensions_per_value=*/1, /*scale_bytes=*/1, /*register_rows=*/2,
                                     /*register_columns=*/4)
 
-nk_define_cross_scaled_packed_tile_(euclideans, mxfp6e2m3, icelake, i8, nk_dot_scaled_e2m3x64_operand_skylake_t,
+nk_define_cross_scaled_packed_tile_(euclideans, mxfp6e2m3, icelake, i8, nk_dot_operand_scaled_e2m3x64_skylake_t,
                                     nk_dot_through_f32_state_skylake_t_, nk_dot_scaled_f32_init_skylake_,
                                     nk_load_scaled_mxfp6e2m3x64_skylake_, nk_dot_scaled_e2m3x64_update_icelake_,
                                     nk_dot_scaled_f32_reduce_skylake_, nk_euclidean_f32x4_from_relative_skylake_,

@@ -98,7 +98,7 @@ template <nk_dtype_t input_dtype_, typename kernel_type_ = void>
 void measure_curved(loop_t &loop, bench_settings_t const &env, kernel_type_ kernel, std::size_t dimensions) {
 
     using input_t = typename nk::type_for<input_dtype_>::type;
-    using output_t = typename input_t::curved_result_t;
+    using output_t = typename input_t::curved_output_t;
     using input_vector_t = nk::vector<input_t>;
 
     // Preallocate inputs: pairs of vectors + metric tensors (dimensions x dimensions)

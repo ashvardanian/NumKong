@@ -1,7 +1,7 @@
 # NumKong for C++
 
 The C++ SDK dispatches through the [C ABI](../c/README.md) using the fastest enabled capability that supports each call.
-The input dtype determines the result type through aliases such as `nk::f32_t::dot_result_t`.
+The input dtype determines the result type through aliases such as `nk::f32_t::dot_output_t`.
 The [tests](../test/README.md) compare these results against wider references.
 
 The scalars, allocators, vectors and tensors in `include/numkong/{types,memory,vector,tensor}.hpp` need only the C headers.
@@ -49,7 +49,7 @@ namespace nk = ashvardanian::numkong;
 
 int main() {
     std::vector<nk::f32_t> a {1, 2, 3}, b {4, 5, 6};
-    auto [dot, status] = nk::dot(a, b); // nk::f32_t::dot_result_t == nk::f64_t
+    auto [dot, status] = nk::dot(a, b); // nk::f32_t::dot_output_t == nk::f64_t
     if (nk::failed(status)) return 1;
 
     std::vector<nk::f32_t> sums(a.size());
@@ -66,7 +66,7 @@ For raw storage, specify the dtype explicitly, as in `nk::dot<nk::f32_t>(raw_a, 
 Calls with a destination return `nk::status_t`.
 For example, `nk::scale(a, 2.0f, 1.0f, out)` takes a mutable run of the same size as `a`.
 The metric for `nk::bilinear(a, b, metric)` and `nk::mahalanobis(a, b, metric)` must be a rank-two square matrix with contiguous rows, no padding and one row per vector dimension.
-Scalar reductions return small structs, including `{sum, sumsq}` for `nk::moments(a)` and a `minmax_result` for `nk::minmax(a)`.
+Scalar reductions return small structs, including `{sum, sumsq}` for `nk::moments(a)` and a `minmax_output` for `nk::minmax(a)`.
 For an axis reduction such as `nk::sum(input, axis, output)`, provide the reduced shape or retain the axis with extent one.
 
 ## Statuses & Devices
@@ -98,11 +98,11 @@ The scalar types in `include/numkong/types.hpp` are storage tags over the C scal
 Each holds its raw layout, its `dtype()`, `from_raw`, the default output types, and the kernel function pointer signatures for each family.
 
 Default promotions are encoded on the type.
-For example, `f32_t::dot_result_t` is wider than `f32_t`.
-`i8_t::dot_result_t` is `i32_t`.
-`u1x8_t::dot_result_t` is `u32_t`.
+For example, `f32_t::dot_output_t` is wider than `f32_t`.
+`i8_t::dot_output_t` is `i32_t`.
+`u1x8_t::dot_output_t` is `u32_t`.
 
-Every wrapper writes the alias of its input type, like `typename in_type_::dot_result_t`, which is what its C kernel writes, so the result type is never a template argument.
+Every wrapper writes the alias of its input type, like `typename in_type_::dot_output_t`, which is what its C kernel writes, so the result type is never a template argument.
 
 An operation a multiversioned kernel of NumKong backs is a verb in `cpp/numkong/`, and its spelling on the type is deleted, naming the verb in its declaration.
 That covers converting a narrow float to or from `float`, comparing and ordering the narrow floats, `sqrt`, `rsqrt` and `fma` of `f32_t`, `f64_t` and `f16_t`, the saturating integer arithmetic, and decoding a block-scaled block:
@@ -257,10 +257,10 @@ namespace nk = ashvardanian::numkong;
 auto [a, a_status] = nk::tensor<nk::f32_t>::full({2, 4}, nk::f32_t {1});
 auto [b, b_status] = nk::tensor<nk::f32_t>::full({3, 4}, nk::f32_t {2});
 if (nk::failed(a_status) || nk::failed(b_status)) return nk::failed(a_status) ? a_status : b_status;
-nk::dots_packed_matrix<nk::f32_t> packed;
-if (auto status = nk::dots_pack(b, packed); nk::failed(status)) return status;
+auto [packed, packed_status] = nk::dots_packed_matrix<nk::f32_t>::make(b);
+if (nk::failed(packed_status)) return packed_status;
 
-auto [c, c_status] = nk::matrix<nk::f32_t::dot_result_t>::zeros({a.extent(0), b.extent(0)});
+auto [c, c_status] = nk::matrix<nk::f32_t::dot_output_t>::zeros({a.extent(0), b.extent(0)});
 if (nk::failed(c_status)) return c_status;
 auto [workspace, workspace_status] = nk::dots_packed_workspace<nk::f32_t>(a.extent(0), b.extent(0), b.extent(1));
 if (nk::failed(workspace_status)) return workspace_status;
@@ -270,7 +270,7 @@ auto status = nk::dots_packed(a, packed, c.span(), scratch);
 ```
 
 The owner holds the bytes and the allocator.
-To reuse that allocation for new data, call `nk::dots_pack(b, packed)` again after all outstanding reads finish.
+To reuse that allocation for new data, call `packed.assign(b)` after all outstanding reads finish.
 Packing grows the storage when the new pack exceeds `packed.capacity_bytes()`, and `packed.reserve(bytes)` grows it ahead of time.
 Growing a live pack copies the bytes on the host, so a pack in [GPU memory](#external-memory) has no `reserve`: pack the widest operand first instead.
 A packing kernel failure leaves the owner empty with its storage available for retry.
@@ -281,12 +281,12 @@ Keep the pack, inputs, outputs and workspace alive through completion.
 For a kernel that needs scratch space, query its workspace requirements and pass an aligned `std::span<nk::byte_t>` after the output.
 The same pack can feed `nk::angulars_packed` and `nk::euclideans_packed` with destinations of their respective result types.
 
-For training through C = A × Wᵀ, `nk::dots_pack` also takes a view with contiguous columns, like `w.as_matrix().transpose()`, and packs Wᵀ without a copy, so the gradient of A is `nk::dots_packed` of the gradient of C narrowed to the dtype of A.
+For training through C = A × Wᵀ, `make_transposed(w)` packs Wᵀ without a copy, as `make` does from a view with contiguous columns like `w.as_matrix().transpose()`, so the gradient of A is `nk::dots_packed` of the gradient of C narrowed to the dtype of A.
 `nk::dots_packed_gradients` writes the `f32` gradient of W for `bf16` and `f16` inputs, with scratch that `nk::dots_packed_gradients_workspace` sizes.
 
 ```cpp
-nk::dots_packed_matrix<nk::bf16_t> w_transposed; // for the gradient of A
-if (auto status = nk::dots_pack(w.as_matrix().transpose(), w_transposed); nk::failed(status)) return status;
+auto [w_transposed, w_transposed_status] = nk::dots_packed_matrix<nk::bf16_t>::make_transposed(w); // for the gradient of A
+if (nk::failed(w_transposed_status)) return w_transposed_status;
 auto [w_gradient, w_gradient_status] = nk::matrix<nk::f32_t>::zeros({w.extent(0), w.extent(1)});
 if (nk::failed(w_gradient_status)) return w_gradient_status;
 auto [workspace, workspace_status] = nk::dots_packed_gradients_workspace<nk::bf16_t>(a.extent(0), w.extent(0), w.extent(1));
@@ -304,8 +304,8 @@ They compute self-similarity or self-distance without paying for both triangles 
 ```cpp
 auto [vectors, vectors_status] = nk::tensor<nk::f32_t>::full({100, 768}, nk::f32_t {1});
 if (nk::failed(vectors_status)) return vectors_status;
-auto [gram, gram_status] = nk::matrix<nk::f32_t::dot_result_t>::zeros({100, 100});
-auto [angular_dists, angular_status] = nk::matrix<nk::f32_t::angular_result_t>::zeros({100, 100});
+auto [gram, gram_status] = nk::matrix<nk::f32_t::dot_output_t>::zeros({100, 100});
+auto [angular_dists, angular_status] = nk::matrix<nk::f32_t::angular_output_t>::zeros({100, 100});
 if (nk::failed(gram_status)) return gram_status;
 if (nk::failed(angular_status)) return angular_status;
 auto status = nk::dots_symmetric(vectors.as_matrix(), gram.span());
@@ -325,14 +325,13 @@ That cuts the pair count almost in half before any micro-kernel details matter.
 The `nk::shapes_packed_matrix` owner packs every cloud in one call of the [C shape kernels](../c/README.md#many-to-many-shape-distances), and owns the host and device block they fill.
 The C verbs take a range of row clouds against every column cloud, so concurrent calls over disjoint row ranges of one result matrix are safe.
 Call `nk::shapes_packed_poses(packs, index)` to inspect a cloud once the pack's stream is done, checking its status, and `nk::shapes_packed_shape(packs).largest_points` to size a workspace.
-Use `nk::shapes_pack_normalized` to normalize each cloud during packing.
+Use `make_normalized` or `assign_normalized` to normalize each cloud during packing.
 
 ```cpp
 nk::f32_t const points[] = {0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1,            // query: rows 0-3
                             0, 0, 0, 0, 2, 0, 0, 0, 2, 2, 0, 0, 1, 1, 1};  // candidate: rows 4-8
 std::uint32_t const offsets[] = {0, 4, 9};
-nk::shapes_packed_matrix<nk::f32_t> packs;
-nk::status_t status = nk::shapes_pack(nk::matrix_view<nk::f32_t>(points, 9, 3), {offsets, 3u}, packs);
+auto [packs, status] = nk::shapes_packed_matrix<nk::f32_t>::make({points, 9, 3}, {offsets, 3u});
 if (nk::failed(status)) return status;
 nk::f64_t distances[4];
 status = nk::hausdorffs_packed(packs, packs, {distances, 2, 2}, {}, nk::f64_t::positive_infinity());
@@ -340,7 +339,7 @@ status = nk::hausdorffs_packed(packs, packs, {distances, 2, 2}, {}, nk::f64_t::p
 
 The result span must have one row per cloud in the first pack and one column per cloud in the second.
 For rotations, pass a contiguous `[rows, columns, 3, 3]` span in place of `{}`.
-The geodesic calls `nk::haversines_packed(a, b, distances)` and `nk::vincentys_packed(a, b, distances)` take two `nk::haversines_packed_matrix` or `nk::vincentys_packed_matrix` owners, filled by `nk::haversines_pack` or `nk::vincentys_pack`, and an F64 distance matrix.
+The geodesic calls `nk::haversines_packed(a, b, distances)` and `nk::vincentys_packed(a, b, distances)` take two `nk::haversines_packed_matrix` or `nk::vincentys_packed_matrix` owners, each from its own `make(latitudes, longitudes)`, and an F64 distance matrix.
 Match its dimensions to the point counts of the two packs before a GPU launch.
 
 ## Chain Alignments
@@ -373,10 +372,10 @@ auto [queries, queries_status] = nk::tensor<nk::bf16_t>::full({32, 128}, nk::bf1
 auto [docs, docs_status] = nk::tensor<nk::bf16_t>::full({192, 128}, nk::bf16_t::one());
 if (nk::failed(queries_status) || nk::failed(docs_status)) return nk::failed(queries_status) ? queries_status : docs_status;
 
-nk::maxsim_packed_matrix<nk::bf16_t> q, d;
-if (auto status = nk::maxsim_pack(queries, q); nk::failed(status)) return status;
-if (auto status = nk::maxsim_pack(docs, d); nk::failed(status)) return status;
-auto [score, score_status] = nk::maxsim(q, d);
+auto [q, q_status] = nk::maxsim_packed_matrix<nk::bf16_t>::make(queries);
+auto [d, d_status] = nk::maxsim_packed_matrix<nk::bf16_t>::make(docs);
+if (nk::failed(q_status) || nk::failed(d_status)) return nk::failed(q_status) ? q_status : d_status;
+auto [score, score_status] = nk::maxsim_packed(q, d);
 ```
 
 The two `maxsim_packed_matrix` operands may use different allocators.
@@ -405,8 +404,7 @@ for (nk::status_t made : {keys_status, values_status, queries_status, output_sta
 nk_u32_t const offsets[] = {0, 32, 96}, lengths[] = {32, 64};
 
 nk::vector_view<nk_u32_t> const boundaries(offsets, 3u);
-nk::attention_packed_matrix<nk::bf16_t> packed;
-nk::status_t status = nk::attention_pack(keys.view(), values.view(), boundaries, {lengths, 2u}, packed);
+auto [packed, status] = nk::attention_packed_matrix<nk::bf16_t>::make(keys.view(), values.view(), boundaries, {lengths, 2u});
 if (nk::failed(status)) return status;
 std::size_t const all_keys = std::numeric_limits<std::size_t>::max(), causal = 0;
 status = nk::attention_packed(queries.view(), packed, boundaries, output.span(), {}, keys.extent(1), 0.125f,
@@ -485,7 +483,7 @@ GPU memory has one allocator type per vendor and kind, declared in `<numkong/dev
 `make(stream)` binds an allocator to the stream whose device holds its blocks, and returns `missing_gpu_k` in a build without that vendor or, for device memory, on a stream with a null handle.
 Another vendor's stream doesn't compile.
 It must outlive device blocks, which are allocated in its order and freed behind the work queued on it without waiting.
-`dots_pack` and `attention_pack` run on the allocator's stream and lay the pack out for its capabilities, so join it before another stream reads the pack.
+`make` and `assign` of a `dots_packed_matrix` or an `attention_packed_matrix` run on the allocator's stream and lay the pack out for its capabilities, so join it before another stream reads the pack.
 The geospatial packs have one layout on every device and take a stream of their own, which for device memory must be the allocator's, or they answer `device_memory_mismatch_k`.
 Pinned and unified blocks may outlive it, as freeing them waits for all work on their device.
 
@@ -500,8 +498,8 @@ if (nk::failed(unified_status) || nk::failed(memory_status)) return nk::failed(u
 
 auto [b, b_status] = nk::tensor<nk::f32_t, nk::cuda_unified_allocator<nk::f32_t>>::full({256, 512}, nk::f32_t::one(), unified);
 if (nk::failed(b_status)) return b_status;
-nk::dots_packed_matrix<nk::f32_t, nk::cuda_device_allocator_t> packed {memory};
-if (auto status = nk::dots_pack(b, packed); nk::failed(status)) return status;
+auto [packed, packed_status] = nk::dots_packed_matrix<nk::f32_t, nk::cuda_device_allocator_t>::make(b, memory);
+if (nk::failed(packed_status)) return packed_status;
 ```
 
 A container over a device allocator has `uninitialized`, its shape and its raw pointers, while `zeros`, `full`, indexing, iteration, `reserve` and the implicit `std::span` don't compile, on Metal too.

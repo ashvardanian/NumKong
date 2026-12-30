@@ -88,8 +88,8 @@
     <script type="module">
       // Import WASM wrapper and Emscripten module
       import * as numkongWrapper from "../javascript/dist/esm/numkong-wasm.js";
-      import { detectWASMTier } from "../javascript/dist/esm/wasm-probes.js";
-      const { default: NumKongModule } = await import(`../wasm/numkong-wasm32-${detectWASMTier()}.js`);
+      import { detectWASMCapability } from "../javascript/dist/esm/wasm-probes.js";
+      const { default: NumKongModule } = await import(`../wasm/numkong-wasm32-${detectWASMCapability()}.js`);
 
       const results = [];
       let capabilities = null;
@@ -126,15 +126,15 @@
 
       // Run test suite
       test("Distance from itself", () => {
-        const f32s = new Float32Array([1.0, 2.0, 3.0]);
+        const f32s = new numkong.F32Array([1.0, 2.0, 3.0]);
         assertAlmostEqual(numkong.sqeuclidean(f32s, f32s), 0.0, 0.01);
         assertAlmostEqual(numkong.angular(f32s, f32s), 0.0, 0.01);
 
-        const f64s = new Float64Array([1.0, 2.0, 3.0]);
+        const f64s = new numkong.F64Array([1.0, 2.0, 3.0]);
         assertAlmostEqual(numkong.sqeuclidean(f64s, f64s), 0.0, 0.01);
         assertAlmostEqual(numkong.angular(f64s, f64s), 0.0, 0.01);
 
-        const f32sNormalized = new Float32Array([
+        const f32sNormalized = new numkong.F32Array([
           1 / Math.sqrt(14),
           2 / Math.sqrt(14),
           3 / Math.sqrt(14),
@@ -145,7 +145,7 @@
           0.01,
         );
 
-        const f32sHistogram = new Float32Array([1.0 / 6, 2.0 / 6, 3.0 / 6]);
+        const f32sHistogram = new numkong.F32Array([1.0 / 6, 2.0 / 6, 3.0 / 6]);
         assertAlmostEqual(
           numkong.kullbackleibler(f32sHistogram, f32sHistogram),
           0.0,
@@ -157,29 +157,29 @@
           0.01,
         );
 
-        const u8s = new Uint8Array([1, 2, 3]);
+        const u8s = new numkong.U8Array([1, 2, 3]);
         assertAlmostEqual(numkong.hamming(u8s, u8s), 0.0, 0.01);
         assertAlmostEqual(numkong.jaccard(u8s, u8s), 0.0, 0.01);
       });
 
       test("Orthogonal vectors", () => {
-        const a = new Float32Array([1.0, 0.0, 0.0]);
-        const b = new Float32Array([0.0, 1.0, 0.0]);
+        const a = new numkong.F32Array([1.0, 0.0, 0.0]);
+        const b = new numkong.F32Array([0.0, 1.0, 0.0]);
 
         assertAlmostEqual(numkong.dot(a, b), 0.0, 0.01);
         assertAlmostEqual(numkong.angular(a, b), 1.0, 0.01);
       });
 
       test("Opposite vectors", () => {
-        const a = new Float32Array([1.0, 2.0, 3.0]);
-        const b = new Float32Array([-1.0, -2.0, -3.0]);
+        const a = new numkong.F32Array([1.0, 2.0, 3.0]);
+        const b = new numkong.F32Array([-1.0, -2.0, -3.0]);
 
         assertAlmostEqual(numkong.angular(a, b), 2.0, 0.01);
       });
 
       test("Euclidean distance", () => {
-        const a = new Float32Array([0.0, 0.0, 0.0]);
-        const b = new Float32Array([3.0, 4.0, 0.0]);
+        const a = new numkong.F32Array([0.0, 0.0, 0.0]);
+        const b = new numkong.F32Array([3.0, 4.0, 0.0]);
 
         assertAlmostEqual(numkong.euclidean(a, b), 5.0, 0.01);
         assertAlmostEqual(numkong.sqeuclidean(a, b), 25.0, 0.01);
@@ -211,15 +211,15 @@
 
       function randomVector(dtype, len) {
         const rand = () => Math.random() * 2 - 1;
-        if (dtype === "f64") return Float64Array.from({ length: len }, rand);
-        if (dtype === "f32") return Float32Array.from({ length: len }, rand);
+        if (dtype === "f64") return numkong.F64Array.from({ length: len }, rand);
+        if (dtype === "f32") return numkong.F32Array.from({ length: len }, rand);
         if (dtype === "i8")
-          return Int8Array.from(
+          return numkong.I8Array.from(
             { length: len },
             () => (Math.random() * 256 - 128) | 0,
           );
         if (dtype === "u8")
-          return Uint8Array.from(
+          return numkong.U8Array.from(
             { length: len },
             () => (Math.random() * 256) | 0,
           );

@@ -35,9 +35,9 @@ bounded_reference_for<scalar_type_, result_type_> squared_distance_reference(nk:
  *  one. Clamp a negative rounding residue to zero without masking a NaN.
  */
 template <typename scalar_type_>
-bounded_reference_for<scalar_type_, typename scalar_type_::angular_result_t> angular_reference(
+bounded_reference_for<scalar_type_, typename scalar_type_::angular_output_t> angular_reference(
     nk::vector_view<scalar_type_> a, nk::vector_view<scalar_type_> b) noexcept {
-    using result_type_ = bounded_reference_for<scalar_type_, typename scalar_type_::angular_result_t>;
+    using result_type_ = bounded_reference_for<scalar_type_, typename scalar_type_::angular_output_t>;
     result_type_ ab {}, aa {}, bb {};
     for (std::size_t i = 0; i < a.size(); ++i) {
         ab = fma_reference(a[i], b[i], ab);
@@ -61,7 +61,7 @@ template <typename scalar_type_>
 error_stats_t test_sqeuclidean(typename scalar_type_::sqeuclidean_kernel_t kernel) {
     using scalar_t = scalar_type_;
     using raw_t = typename scalar_t::raw_t;
-    using result_t = typename scalar_t::sqeuclidean_result_t;
+    using result_t = typename scalar_t::sqeuclidean_output_t;
     using reference_t = bounded_reference_for<scalar_t, result_t>;
 
     std::size_t const dims_per_value = nk::dimensions_per_value<scalar_t>();
@@ -146,7 +146,7 @@ template <typename scalar_type_>
 error_stats_t test_angular(typename scalar_type_::angular_kernel_t kernel) {
     using scalar_t = scalar_type_;
     using raw_t = typename scalar_t::raw_t;
-    using result_t = typename scalar_t::angular_result_t;
+    using result_t = typename scalar_t::angular_output_t;
     using reference_t = bounded_reference_for<scalar_t, result_t>;
 
     std::size_t const dims_per_value = nk::dimensions_per_value<scalar_t>();
@@ -202,7 +202,7 @@ void expect_euclidean_range(error_stats_t &stats, typename scalar_type_::euclide
     std::size_t const n = a.size();
     using scalar_t = scalar_type_;
     using raw_t = typename scalar_t::raw_t;
-    using result_t = typename scalar_t::euclidean_result_t;
+    using result_t = typename scalar_t::euclidean_output_t;
     using reference_t = bounded_reference_for<scalar_t, result_t>;
     raw_t *const a_values = a.raw_values_data(), *const b_values = b.raw_values_data();
     raw_t const zero = narrow<scalar_t>(0.0).raw_;
@@ -317,7 +317,7 @@ template <typename scalar_type_>
 error_stats_t test_euclidean(typename scalar_type_::euclidean_kernel_t kernel) {
     using scalar_t = scalar_type_;
     using raw_t = typename scalar_t::raw_t;
-    using result_t = typename scalar_t::euclidean_result_t;
+    using result_t = typename scalar_t::euclidean_output_t;
 
     std::size_t const dims_per_value = nk::dimensions_per_value<scalar_t>();
     std::size_t const n = nk::divide_round_up(test_run.settings.dense_dimensions, dims_per_value) * dims_per_value;
@@ -357,9 +357,9 @@ error_stats_t test_spatial_block_scaled(typename scalar_type_::angular_kernel_t 
                                         typename scalar_type_::euclidean_kernel_t euclidean_kernel,
                                         typename scalar_type_::sqeuclidean_kernel_t sqeuclidean_kernel) {
     using reference_t = tracked<reference_for<scalar_type_>>;
-    using angular_t = typename scalar_type_::angular_result_t;
-    using euclidean_t = typename scalar_type_::euclidean_result_t;
-    using sqeuclidean_t = typename scalar_type_::sqeuclidean_result_t;
+    using angular_t = typename scalar_type_::angular_output_t;
+    using euclidean_t = typename scalar_type_::euclidean_output_t;
+    using sqeuclidean_t = typename scalar_type_::sqeuclidean_output_t;
     using cref_t = typename scalar_type_::cref_t;
     using scale_t = typename scalar_type_::scale_t;
     constexpr std::size_t block = scalar_type_::dimensions_per_value();

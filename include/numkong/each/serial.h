@@ -35,7 +35,7 @@ extern "C" {
         return nk_success_k;                                                                      \
     }
 #define nk_define_each_sum_(input_type, accumulator_type, load_and_convert, convert_and_store)                   \
-    NUMKONG_API nk_status_t nk_each_sum_##input_type##_serial(nk_##input_type##_t const *a,                      \
+    NUMKONG_API nk_status_t nk_each_add_##input_type##_serial(nk_##input_type##_t const *a,                      \
                                                               nk_##input_type##_t const *b, nk_size_t n,         \
                                                               nk_##input_type##_t *result, nk_stream_t stream) { \
         if (stream) return nk_device_memory_mismatch_k;                                                          \
@@ -313,49 +313,49 @@ NUMKONG_INLINE void nk_each_crossentropy_saturate_bf16_serial_(nk_bf16_t const *
 #endif
 
 #if NUMKONG_DTYPE_F64
-nk_define_each_sum_(f64, f64, nk_assign_from_to_, nk_assign_from_to_)          // nk_each_sum_f64_serial
+nk_define_each_sum_(f64, f64, nk_assign_from_to_, nk_assign_from_to_) // nk_each_add_f64_serial
 #endif
 #if NUMKONG_DTYPE_F32
-nk_define_each_sum_(f32, f32, nk_assign_from_to_, nk_assign_from_to_)          // nk_each_sum_f32_serial
+nk_define_each_sum_(f32, f32, nk_assign_from_to_, nk_assign_from_to_) // nk_each_add_f32_serial
 #endif
 #if NUMKONG_DTYPE_F16
-nk_define_each_sum_(f16, f32, nk_f16_to_f32_serial_, nk_f32_to_f16_serial_)    // nk_each_sum_f16_serial
+nk_define_each_sum_(f16, f32, nk_f16_to_f32_serial_, nk_f32_to_f16_serial_) // nk_each_add_f16_serial
 #endif
 #if NUMKONG_DTYPE_BF16
-nk_define_each_sum_(bf16, f32, nk_bf16_to_f32_serial_, nk_f32_to_bf16_serial_) // nk_each_sum_bf16_serial
+nk_define_each_sum_(bf16, f32, nk_bf16_to_f32_serial_, nk_f32_to_bf16_serial_) // nk_each_add_bf16_serial
 #endif
 #if NUMKONG_DTYPE_E4M3
-nk_define_each_sum_(e4m3, f32, nk_e4m3_to_f32_serial_, nk_f32_to_e4m3_serial_) // nk_each_sum_e4m3_serial
+nk_define_each_sum_(e4m3, f32, nk_e4m3_to_f32_serial_, nk_f32_to_e4m3_serial_) // nk_each_add_e4m3_serial
 #endif
 #if NUMKONG_DTYPE_E5M2
-nk_define_each_sum_(e5m2, f32, nk_e5m2_to_f32_serial_, nk_f32_to_e5m2_serial_) // nk_each_sum_e5m2_serial
+nk_define_each_sum_(e5m2, f32, nk_e5m2_to_f32_serial_, nk_f32_to_e5m2_serial_) // nk_each_add_e5m2_serial
 #endif
 #if NUMKONG_DTYPE_E2M3
-nk_define_each_sum_(e2m3, f32, nk_e2m3_to_f32_serial_, nk_f32_to_e2m3_serial_) // nk_each_sum_e2m3_serial
+nk_define_each_sum_(e2m3, f32, nk_e2m3_to_f32_serial_, nk_f32_to_e2m3_serial_) // nk_each_add_e2m3_serial
 #endif
 #if NUMKONG_DTYPE_E3M2
-nk_define_each_sum_(e3m2, f32, nk_e3m2_to_f32_serial_, nk_f32_to_e3m2_serial_) // nk_each_sum_e3m2_serial
+nk_define_each_sum_(e3m2, f32, nk_e3m2_to_f32_serial_, nk_f32_to_e3m2_serial_) // nk_each_add_e3m2_serial
 #endif
 #if NUMKONG_DTYPE_I8
-nk_define_each_sum_(i8, i64, nk_assign_from_to_, nk_i64_to_i8_serial_)         // nk_each_sum_i8_serial
+nk_define_each_sum_(i8, i64, nk_assign_from_to_, nk_i64_to_i8_serial_) // nk_each_add_i8_serial
 #endif
 #if NUMKONG_DTYPE_U8
-nk_define_each_sum_(u8, i64, nk_assign_from_to_, nk_i64_to_u8_serial_)         // nk_each_sum_u8_serial
+nk_define_each_sum_(u8, i64, nk_assign_from_to_, nk_i64_to_u8_serial_) // nk_each_add_u8_serial
 #endif
 #if NUMKONG_DTYPE_I16
-nk_define_each_sum_(i16, i64, nk_assign_from_to_, nk_i64_to_i16_serial_)       // nk_each_sum_i16_serial
+nk_define_each_sum_(i16, i64, nk_assign_from_to_, nk_i64_to_i16_serial_) // nk_each_add_i16_serial
 #endif
 #if NUMKONG_DTYPE_U16
-nk_define_each_sum_(u16, i64, nk_assign_from_to_, nk_i64_to_u16_serial_)       // nk_each_sum_u16_serial
+nk_define_each_sum_(u16, i64, nk_assign_from_to_, nk_i64_to_u16_serial_) // nk_each_add_u16_serial
 #endif
 #if NUMKONG_DTYPE_I32
-nk_define_each_sum_(i32, i64, nk_assign_from_to_, nk_i64_to_i32_serial_)       // nk_each_sum_i32_serial
+nk_define_each_sum_(i32, i64, nk_assign_from_to_, nk_i64_to_i32_serial_) // nk_each_add_i32_serial
 #endif
 #if NUMKONG_DTYPE_U32
-nk_define_each_sum_(u32, i64, nk_assign_from_to_, nk_i64_to_u32_serial_)       // nk_each_sum_u32_serial
+nk_define_each_sum_(u32, i64, nk_assign_from_to_, nk_i64_to_u32_serial_) // nk_each_add_u32_serial
 #endif
 
-NUMKONG_API nk_status_t nk_each_sum_i64_serial(nk_i64_t const *a, nk_i64_t const *b, nk_size_t n, nk_i64_t *result,
+NUMKONG_API nk_status_t nk_each_add_i64_serial(nk_i64_t const *a, nk_i64_t const *b, nk_size_t n, nk_i64_t *result,
                                                nk_stream_t stream) {
     if (!NUMKONG_DTYPE_I64) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
@@ -363,7 +363,7 @@ NUMKONG_API nk_status_t nk_each_sum_i64_serial(nk_i64_t const *a, nk_i64_t const
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_each_sum_u64_serial(nk_u64_t const *a, nk_u64_t const *b, nk_size_t n, nk_u64_t *result,
+NUMKONG_API nk_status_t nk_each_add_u64_serial(nk_u64_t const *a, nk_u64_t const *b, nk_size_t n, nk_u64_t *result,
                                                nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U64) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
@@ -523,7 +523,7 @@ nk_define_each_fma_(u64, f64, nk_f64_from_u64_, nk_f64_to_u64_serial_)         /
 #undef nk_define_each_blend_
 #undef nk_define_each_fma_
 
-NUMKONG_API nk_status_t nk_each_sum_f32c_serial(nk_f32c_t const *a, nk_f32c_t const *b, nk_size_t n, nk_f32c_t *result,
+NUMKONG_API nk_status_t nk_each_add_f32c_serial(nk_f32c_t const *a, nk_f32c_t const *b, nk_size_t n, nk_f32c_t *result,
                                                 nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32C) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
@@ -533,7 +533,7 @@ NUMKONG_API nk_status_t nk_each_sum_f32c_serial(nk_f32c_t const *a, nk_f32c_t co
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_each_sum_f64c_serial(nk_f64c_t const *a, nk_f64c_t const *b, nk_size_t n, nk_f64c_t *result,
+NUMKONG_API nk_status_t nk_each_add_f64c_serial(nk_f64c_t const *a, nk_f64c_t const *b, nk_size_t n, nk_f64c_t *result,
                                                 nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64C) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;

@@ -11,21 +11,21 @@ from std.ffi import c_int
 from numkong.devices import CPUStream
 from numkong.library import KernelName
 from numkong.types import (
-    Capabilities,
+    Capability,
     Error,
     Input,
     Output,
     ScalarKind,
     Size,
     StreamHandle,
-    widened,
+    widened_output,
     _check,
     _input,
     _output_slot,
     _require,
 )
 
-comptime CurvedKernel = def(Input, Input, Input, Size, Output, Capabilities, StreamHandle) thin abi("C") -> c_int
+comptime CurvedKernel = def(Input, Input, Input, Size, Output, Capability, StreamHandle) thin abi("C") -> c_int
 """`a`, `b`, the metric, the dimensions, and where the result lands."""
 
 comptime BILINEAR_KERNELS: List[KernelName] = [
@@ -56,7 +56,7 @@ def bilinear[
     b: Span[Scalar[dtype], b_origin],
     metric: Span[Scalar[dtype], metric_origin],
     stream: CPUStream,
-) raises Error -> Scalar[widened(ScalarKind.of[dtype]())]:
+) raises Error -> Scalar[widened_output(ScalarKind.of[dtype]())]:
     """Weighs the products of two vectors by a metric: aᵀ × C × b. Calls `nk_bilinear_*_best`.
 
     Parameters:
@@ -79,7 +79,7 @@ def bilinear[
     """
     comptime kind = ScalarKind.of[dtype]()
     _require(len(a) == len(b) and len(metric) == len(a) * len(a), "nk_bilinear")
-    var result = Scalar[widened(kind)](0)
+    var result = Scalar[widened_output(kind)](0)
     _check(
         stream.library()
         .symbols()
@@ -98,7 +98,7 @@ def mahalanobis[
     b: Span[Scalar[dtype], b_origin],
     metric: Span[Scalar[dtype], metric_origin],
     stream: CPUStream,
-) raises Error -> Scalar[widened(ScalarKind.of[dtype]())]:
+) raises Error -> Scalar[widened_output(ScalarKind.of[dtype]())]:
     """Measures the distance between two points under a metric: √((a − b)ᵀ × C × (a − b)).
 
     Calls `nk_mahalanobis_*_best`.
@@ -123,7 +123,7 @@ def mahalanobis[
     """
     comptime kind = ScalarKind.of[dtype]()
     _require(len(a) == len(b) and len(metric) == len(a) * len(a), "nk_mahalanobis")
-    var result = Scalar[widened(kind)](0)
+    var result = Scalar[widened_output(kind)](0)
     _check(
         stream.library()
         .symbols()
@@ -142,7 +142,7 @@ def bilinear[
     b: Span[ComplexScalar[dtype], b_origin],
     metric: Span[ComplexScalar[dtype], metric_origin],
     stream: CPUStream,
-) raises Error -> ComplexScalar[widened(ScalarKind.of_complex[dtype]())]:
+) raises Error -> ComplexScalar[widened_output(ScalarKind.of_complex[dtype]())]:
     """Weighs the products of two complex vectors by a metric, conjugating neither. Calls `nk_bilinear_*_best`.
 
     Parameters:
@@ -165,7 +165,7 @@ def bilinear[
     """
     comptime kind = ScalarKind.of_complex[dtype]()
     _require(len(a) == len(b) and len(metric) == len(a) * len(a), "nk_bilinear")
-    var result = ComplexScalar[widened(kind)](0, 0)
+    var result = ComplexScalar[widened_output(kind)](0, 0)
     _check(
         stream.library()
         .symbols()

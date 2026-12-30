@@ -10,7 +10,7 @@ from std.ffi import c_int
 from numkong.devices import Stream
 from numkong.library import KernelName
 from numkong.types import (
-    Capabilities,
+    Capability,
     Error,
     Input,
     Output,
@@ -23,7 +23,7 @@ from numkong.types import (
     _require,
 )
 
-comptime TrigonometryKernel = def(Input, Size, Output, Capabilities, StreamHandle) thin abi("C") -> c_int
+comptime TrigonometryKernel = def(Input, Size, Output, Capability, StreamHandle) thin abi("C") -> c_int
 """The angles or ratios, their count, and as many results."""
 
 comptime TRIG_SIN_KERNELS: List[KernelName] = [

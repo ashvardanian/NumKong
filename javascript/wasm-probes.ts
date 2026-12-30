@@ -43,10 +43,10 @@ export const memory64Probe = new Uint8Array([
 ]);
 
 /** The SIMD capabilities a WebAssembly module is built for, from the fastest down. */
-export type WASMTier = 'v128relaxed' | 'v128' | 'serial';
+export type WASMCapability = 'v128relaxed' | 'v128' | 'serial';
 
 /** The best capability this engine validates; `serial` where it validates neither probe. */
-export function detectWASMTier(): WASMTier {
+export function detectWASMCapability(): WASMCapability {
     if (WebAssembly.validate(relaxedProbe)) return 'v128relaxed';
     if (WebAssembly.validate(simd128Probe)) return 'v128';
     return 'serial';

@@ -677,116 +677,116 @@ NUMKONG_INLINE vfloat32m2_t nk_f32m2_atan_for_f16_rvv_(vfloat32m2_t inputs_f32m2
 #if NUMKONG_TARGET_RVV
 #if NUMKONG_FAMILY_TRIGONOMETRY
 
-NUMKONG_API nk_status_t nk_trig_sin_f32_rvv(nk_f32_t const *ins, nk_size_t n, nk_f32_t *outs, nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_trig_sin_f32_rvv(nk_f32_t const *a, nk_size_t n, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    for (nk_size_t vector_length; n > 0; n -= vector_length, ins += vector_length, outs += vector_length) {
+    for (nk_size_t vector_length; n > 0; n -= vector_length, a += vector_length, result += vector_length) {
         vector_length = __riscv_vsetvl_e32m4(n);
-        vfloat32m4_t angles_f32m4 = __riscv_vle32_v_f32m4(ins, vector_length);
+        vfloat32m4_t angles_f32m4 = __riscv_vle32_v_f32m4(a, vector_length);
         vfloat32m4_t results_f32m4 = nk_f32m4_sin_rvv_(angles_f32m4, vector_length);
-        __riscv_vse32_v_f32m4(outs, results_f32m4, vector_length);
+        __riscv_vse32_v_f32m4(result, results_f32m4, vector_length);
     }
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_trig_cos_f32_rvv(nk_f32_t const *ins, nk_size_t n, nk_f32_t *outs, nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_trig_cos_f32_rvv(nk_f32_t const *a, nk_size_t n, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    for (nk_size_t vector_length; n > 0; n -= vector_length, ins += vector_length, outs += vector_length) {
+    for (nk_size_t vector_length; n > 0; n -= vector_length, a += vector_length, result += vector_length) {
         vector_length = __riscv_vsetvl_e32m4(n);
-        vfloat32m4_t angles_f32m4 = __riscv_vle32_v_f32m4(ins, vector_length);
+        vfloat32m4_t angles_f32m4 = __riscv_vle32_v_f32m4(a, vector_length);
         vfloat32m4_t results_f32m4 = nk_f32m4_cos_rvv_(angles_f32m4, vector_length);
-        __riscv_vse32_v_f32m4(outs, results_f32m4, vector_length);
+        __riscv_vse32_v_f32m4(result, results_f32m4, vector_length);
     }
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_trig_atan_f32_rvv(nk_f32_t const *ins, nk_size_t n, nk_f32_t *outs, nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_trig_atan_f32_rvv(nk_f32_t const *a, nk_size_t n, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    for (nk_size_t vector_length; n > 0; n -= vector_length, ins += vector_length, outs += vector_length) {
+    for (nk_size_t vector_length; n > 0; n -= vector_length, a += vector_length, result += vector_length) {
         vector_length = __riscv_vsetvl_e32m4(n);
-        vfloat32m4_t values_f32m4 = __riscv_vle32_v_f32m4(ins, vector_length);
+        vfloat32m4_t values_f32m4 = __riscv_vle32_v_f32m4(a, vector_length);
         vfloat32m4_t results_f32m4 = nk_f32m4_atan_rvv_(values_f32m4, vector_length);
-        __riscv_vse32_v_f32m4(outs, results_f32m4, vector_length);
+        __riscv_vse32_v_f32m4(result, results_f32m4, vector_length);
     }
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_trig_sin_f64_rvv(nk_f64_t const *ins, nk_size_t n, nk_f64_t *outs, nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_trig_sin_f64_rvv(nk_f64_t const *a, nk_size_t n, nk_f64_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    for (nk_size_t vector_length; n > 0; n -= vector_length, ins += vector_length, outs += vector_length) {
+    for (nk_size_t vector_length; n > 0; n -= vector_length, a += vector_length, result += vector_length) {
         vector_length = __riscv_vsetvl_e64m4(n);
-        vfloat64m4_t angles_f64m4 = __riscv_vle64_v_f64m4(ins, vector_length);
+        vfloat64m4_t angles_f64m4 = __riscv_vle64_v_f64m4(a, vector_length);
         vfloat64m4_t results_f64m4 = nk_f64m4_sin_rvv_(angles_f64m4, vector_length);
-        __riscv_vse64_v_f64m4(outs, results_f64m4, vector_length);
+        __riscv_vse64_v_f64m4(result, results_f64m4, vector_length);
     }
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_trig_cos_f64_rvv(nk_f64_t const *ins, nk_size_t n, nk_f64_t *outs, nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_trig_cos_f64_rvv(nk_f64_t const *a, nk_size_t n, nk_f64_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    for (nk_size_t vector_length; n > 0; n -= vector_length, ins += vector_length, outs += vector_length) {
+    for (nk_size_t vector_length; n > 0; n -= vector_length, a += vector_length, result += vector_length) {
         vector_length = __riscv_vsetvl_e64m4(n);
-        vfloat64m4_t angles_f64m4 = __riscv_vle64_v_f64m4(ins, vector_length);
+        vfloat64m4_t angles_f64m4 = __riscv_vle64_v_f64m4(a, vector_length);
         vfloat64m4_t results_f64m4 = nk_f64m4_cos_rvv_(angles_f64m4, vector_length);
-        __riscv_vse64_v_f64m4(outs, results_f64m4, vector_length);
+        __riscv_vse64_v_f64m4(result, results_f64m4, vector_length);
     }
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_trig_atan_f64_rvv(nk_f64_t const *ins, nk_size_t n, nk_f64_t *outs, nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_trig_atan_f64_rvv(nk_f64_t const *a, nk_size_t n, nk_f64_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    for (nk_size_t vector_length; n > 0; n -= vector_length, ins += vector_length, outs += vector_length) {
+    for (nk_size_t vector_length; n > 0; n -= vector_length, a += vector_length, result += vector_length) {
         vector_length = __riscv_vsetvl_e64m4(n);
-        vfloat64m4_t values_f64m4 = __riscv_vle64_v_f64m4(ins, vector_length);
+        vfloat64m4_t values_f64m4 = __riscv_vle64_v_f64m4(a, vector_length);
         vfloat64m4_t results_f64m4 = nk_f64m4_atan_rvv_(values_f64m4, vector_length);
-        __riscv_vse64_v_f64m4(outs, results_f64m4, vector_length);
+        __riscv_vse64_v_f64m4(result, results_f64m4, vector_length);
     }
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_trig_sin_f16_rvv(nk_f16_t const *ins, nk_size_t n, nk_f16_t *outs, nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_trig_sin_f16_rvv(nk_f16_t const *a, nk_size_t n, nk_f16_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    for (nk_size_t vector_length; n > 0; n -= vector_length, ins += vector_length, outs += vector_length) {
+    for (nk_size_t vector_length; n > 0; n -= vector_length, a += vector_length, result += vector_length) {
         vector_length = __riscv_vsetvl_e16m1(n);
-        vuint16m1_t f16_u16m1 = __riscv_vle16_v_u16m1((nk_u16_t const *)ins, vector_length);
+        vuint16m1_t f16_u16m1 = __riscv_vle16_v_u16m1((nk_u16_t const *)a, vector_length);
         vfloat32m2_t values_f32m2 = nk_f16m1_to_f32m2_rvv_(f16_u16m1, vector_length);
         vfloat32m2_t results_f32m2 = nk_f32m2_sin_for_f16_rvv_(values_f32m2, vector_length);
         vuint16m1_t f16_results_u16m1 = nk_f32m2_to_f16m1_rvv_(results_f32m2, vector_length);
-        __riscv_vse16_v_u16m1((nk_u16_t *)outs, f16_results_u16m1, vector_length);
+        __riscv_vse16_v_u16m1((nk_u16_t *)result, f16_results_u16m1, vector_length);
     }
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_trig_cos_f16_rvv(nk_f16_t const *ins, nk_size_t n, nk_f16_t *outs, nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_trig_cos_f16_rvv(nk_f16_t const *a, nk_size_t n, nk_f16_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    for (nk_size_t vector_length; n > 0; n -= vector_length, ins += vector_length, outs += vector_length) {
+    for (nk_size_t vector_length; n > 0; n -= vector_length, a += vector_length, result += vector_length) {
         vector_length = __riscv_vsetvl_e16m1(n);
-        vuint16m1_t f16_u16m1 = __riscv_vle16_v_u16m1((nk_u16_t const *)ins, vector_length);
+        vuint16m1_t f16_u16m1 = __riscv_vle16_v_u16m1((nk_u16_t const *)a, vector_length);
         vfloat32m2_t values_f32m2 = nk_f16m1_to_f32m2_rvv_(f16_u16m1, vector_length);
         vfloat32m2_t results_f32m2 = nk_f32m2_cos_for_f16_rvv_(values_f32m2, vector_length);
         vuint16m1_t f16_results_u16m1 = nk_f32m2_to_f16m1_rvv_(results_f32m2, vector_length);
-        __riscv_vse16_v_u16m1((nk_u16_t *)outs, f16_results_u16m1, vector_length);
+        __riscv_vse16_v_u16m1((nk_u16_t *)result, f16_results_u16m1, vector_length);
     }
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_trig_atan_f16_rvv(nk_f16_t const *ins, nk_size_t n, nk_f16_t *outs, nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_trig_atan_f16_rvv(nk_f16_t const *a, nk_size_t n, nk_f16_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    for (nk_size_t vector_length; n > 0; n -= vector_length, ins += vector_length, outs += vector_length) {
+    for (nk_size_t vector_length; n > 0; n -= vector_length, a += vector_length, result += vector_length) {
         vector_length = __riscv_vsetvl_e16m1(n);
-        vuint16m1_t f16_u16m1 = __riscv_vle16_v_u16m1((nk_u16_t const *)ins, vector_length);
+        vuint16m1_t f16_u16m1 = __riscv_vle16_v_u16m1((nk_u16_t const *)a, vector_length);
         vfloat32m2_t values_f32m2 = nk_f16m1_to_f32m2_rvv_(f16_u16m1, vector_length);
         vfloat32m2_t results_f32m2 = nk_f32m2_atan_for_f16_rvv_(values_f32m2, vector_length);
         vuint16m1_t f16_results_u16m1 = nk_f32m2_to_f16m1_rvv_(results_f32m2, vector_length);
-        __riscv_vse16_v_u16m1((nk_u16_t *)outs, f16_results_u16m1, vector_length);
+        __riscv_vse16_v_u16m1((nk_u16_t *)result, f16_results_u16m1, vector_length);
     }
     return nk_success_k;
 }

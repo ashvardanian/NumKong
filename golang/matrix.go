@@ -96,7 +96,7 @@ func divideRoundUp(dividend, divisor int) int { return (dividend + divisor - 1) 
 // DotsF64WithPool splits the input rows of [DotsPackedF64] across pool. For columns and depth from
 // [DotsPackedMatrix.Shape], a holds at least rows * depth values and c holds at least rows *
 // columns values. Each worker writes a disjoint range of rows.
-func (pm DotsPackedMatrix) DotsF64WithPool(a []float64, c []float64, rows int, pool *WorkerPool) error {
+func (pm DotsPackedMatrix) DotsF64WithPool(a []F64, c []F64, rows int, pool *WorkerPool) error {
 	columns, depth, err := pm.checkedShape(C.nk_f64_k, rows, len(a), len(c))
 	if err != nil || rows == 0 {
 		return err
@@ -109,7 +109,7 @@ func (pm DotsPackedMatrix) DotsF64WithPool(a []float64, c []float64, rows int, p
 // DotsF32WithPool splits the input rows of [DotsPackedF32] across pool. For columns and depth from
 // [DotsPackedMatrix.Shape], a holds at least rows * depth values and c holds at least rows *
 // columns values. Each worker writes a disjoint range of rows.
-func (pm DotsPackedMatrix) DotsF32WithPool(a []float32, c []float64, rows int, pool *WorkerPool) error {
+func (pm DotsPackedMatrix) DotsF32WithPool(a []F32, c []F64, rows int, pool *WorkerPool) error {
 	columns, depth, err := pm.checkedShape(C.nk_f32_k, rows, len(a), len(c))
 	if err != nil || rows == 0 {
 		return err
@@ -122,7 +122,7 @@ func (pm DotsPackedMatrix) DotsF32WithPool(a []float32, c []float64, rows int, p
 // DotsI8WithPool splits the input rows of [DotsPackedI8] across pool. For columns and depth from
 // [DotsPackedMatrix.Shape], a holds at least rows * depth values and c holds at least rows *
 // columns values. Each worker writes a disjoint range of rows.
-func (pm DotsPackedMatrix) DotsI8WithPool(a []int8, c []int32, rows int, pool *WorkerPool) error {
+func (pm DotsPackedMatrix) DotsI8WithPool(a []I8, c []I32, rows int, pool *WorkerPool) error {
 	columns, depth, err := pm.checkedShape(C.nk_i8_k, rows, len(a), len(c))
 	if err != nil || rows == 0 {
 		return err
@@ -135,7 +135,7 @@ func (pm DotsPackedMatrix) DotsI8WithPool(a []int8, c []int32, rows int, pool *W
 // DotsU8WithPool splits the input rows of [DotsPackedU8] across pool. For columns and depth from
 // [DotsPackedMatrix.Shape], a holds at least rows * depth values and c holds at least rows *
 // columns values. Each worker writes a disjoint range of rows.
-func (pm DotsPackedMatrix) DotsU8WithPool(a []uint8, c []uint32, rows int, pool *WorkerPool) error {
+func (pm DotsPackedMatrix) DotsU8WithPool(a []U8, c []U32, rows int, pool *WorkerPool) error {
 	columns, depth, err := pm.checkedShape(C.nk_u8_k, rows, len(a), len(c))
 	if err != nil || rows == 0 {
 		return err
@@ -148,7 +148,7 @@ func (pm DotsPackedMatrix) DotsU8WithPool(a []uint8, c []uint32, rows int, pool 
 // AngularsF64WithPool splits the input rows of [AngularsPackedF64] across pool. For columns and
 // depth from [DotsPackedMatrix.Shape], a holds at least rows * depth values and c holds at least
 // rows * columns values. Each worker writes a disjoint range of rows.
-func (pm DotsPackedMatrix) AngularsF64WithPool(a []float64, c []float64, rows int, pool *WorkerPool) error {
+func (pm DotsPackedMatrix) AngularsF64WithPool(a []F64, c []F64, rows int, pool *WorkerPool) error {
 	columns, depth, err := pm.checkedShape(C.nk_f64_k, rows, len(a), len(c))
 	if err != nil || rows == 0 {
 		return err
@@ -161,7 +161,7 @@ func (pm DotsPackedMatrix) AngularsF64WithPool(a []float64, c []float64, rows in
 // AngularsF32WithPool splits the input rows of [AngularsPackedF32] across pool. For columns and
 // depth from [DotsPackedMatrix.Shape], a holds at least rows * depth values and c holds at least
 // rows * columns values. Each worker writes a disjoint range of rows.
-func (pm DotsPackedMatrix) AngularsF32WithPool(a []float32, c []float64, rows int, pool *WorkerPool) error {
+func (pm DotsPackedMatrix) AngularsF32WithPool(a []F32, c []F64, rows int, pool *WorkerPool) error {
 	columns, depth, err := pm.checkedShape(C.nk_f32_k, rows, len(a), len(c))
 	if err != nil || rows == 0 {
 		return err
@@ -174,7 +174,7 @@ func (pm DotsPackedMatrix) AngularsF32WithPool(a []float32, c []float64, rows in
 // AngularsI8WithPool splits the input rows of [AngularsPackedI8] across pool. For columns and depth
 // from [DotsPackedMatrix.Shape], a holds at least rows * depth values and c holds at least rows *
 // columns values. Each worker writes a disjoint range of rows.
-func (pm DotsPackedMatrix) AngularsI8WithPool(a []int8, c []float32, rows int, pool *WorkerPool) error {
+func (pm DotsPackedMatrix) AngularsI8WithPool(a []I8, c []F32, rows int, pool *WorkerPool) error {
 	columns, depth, err := pm.checkedShape(C.nk_i8_k, rows, len(a), len(c))
 	if err != nil || rows == 0 {
 		return err
@@ -187,7 +187,7 @@ func (pm DotsPackedMatrix) AngularsI8WithPool(a []int8, c []float32, rows int, p
 // AngularsU8WithPool splits the input rows of [AngularsPackedU8] across pool. For columns and depth
 // from [DotsPackedMatrix.Shape], a holds at least rows * depth values and c holds at least rows *
 // columns values. Each worker writes a disjoint range of rows.
-func (pm DotsPackedMatrix) AngularsU8WithPool(a []uint8, c []float32, rows int, pool *WorkerPool) error {
+func (pm DotsPackedMatrix) AngularsU8WithPool(a []U8, c []F32, rows int, pool *WorkerPool) error {
 	columns, depth, err := pm.checkedShape(C.nk_u8_k, rows, len(a), len(c))
 	if err != nil || rows == 0 {
 		return err
@@ -200,7 +200,7 @@ func (pm DotsPackedMatrix) AngularsU8WithPool(a []uint8, c []float32, rows int, 
 // EuclideansF64WithPool splits the input rows of [EuclideansPackedF64] across pool. For columns and
 // depth from [DotsPackedMatrix.Shape], a holds at least rows * depth values and c holds at least
 // rows * columns values. Each worker writes a disjoint range of rows.
-func (pm DotsPackedMatrix) EuclideansF64WithPool(a []float64, c []float64, rows int, pool *WorkerPool) error {
+func (pm DotsPackedMatrix) EuclideansF64WithPool(a []F64, c []F64, rows int, pool *WorkerPool) error {
 	columns, depth, err := pm.checkedShape(C.nk_f64_k, rows, len(a), len(c))
 	if err != nil || rows == 0 {
 		return err
@@ -213,7 +213,7 @@ func (pm DotsPackedMatrix) EuclideansF64WithPool(a []float64, c []float64, rows 
 // EuclideansF32WithPool splits the input rows of [EuclideansPackedF32] across pool. For columns and
 // depth from [DotsPackedMatrix.Shape], a holds at least rows * depth values and c holds at least
 // rows * columns values. Each worker writes a disjoint range of rows.
-func (pm DotsPackedMatrix) EuclideansF32WithPool(a []float32, c []float64, rows int, pool *WorkerPool) error {
+func (pm DotsPackedMatrix) EuclideansF32WithPool(a []F32, c []F64, rows int, pool *WorkerPool) error {
 	columns, depth, err := pm.checkedShape(C.nk_f32_k, rows, len(a), len(c))
 	if err != nil || rows == 0 {
 		return err
@@ -226,7 +226,7 @@ func (pm DotsPackedMatrix) EuclideansF32WithPool(a []float32, c []float64, rows 
 // EuclideansI8WithPool splits the input rows of [EuclideansPackedI8] across pool. For columns and
 // depth from [DotsPackedMatrix.Shape], a holds at least rows * depth values and c holds at least
 // rows * columns values. Each worker writes a disjoint range of rows.
-func (pm DotsPackedMatrix) EuclideansI8WithPool(a []int8, c []float32, rows int, pool *WorkerPool) error {
+func (pm DotsPackedMatrix) EuclideansI8WithPool(a []I8, c []F32, rows int, pool *WorkerPool) error {
 	columns, depth, err := pm.checkedShape(C.nk_i8_k, rows, len(a), len(c))
 	if err != nil || rows == 0 {
 		return err
@@ -239,7 +239,7 @@ func (pm DotsPackedMatrix) EuclideansI8WithPool(a []int8, c []float32, rows int,
 // EuclideansU8WithPool splits the input rows of [EuclideansPackedU8] across pool. For columns and
 // depth from [DotsPackedMatrix.Shape], a holds at least rows * depth values and c holds at least
 // rows * columns values. Each worker writes a disjoint range of rows.
-func (pm DotsPackedMatrix) EuclideansU8WithPool(a []uint8, c []float32, rows int, pool *WorkerPool) error {
+func (pm DotsPackedMatrix) EuclideansU8WithPool(a []U8, c []F32, rows int, pool *WorkerPool) error {
 	columns, depth, err := pm.checkedShape(C.nk_u8_k, rows, len(a), len(c))
 	if err != nil || rows == 0 {
 		return err
@@ -252,7 +252,7 @@ func (pm DotsPackedMatrix) EuclideansU8WithPool(a []uint8, c []float32, rows int
 // HammingsU1WithPool splits the input rows of [HammingsPackedU1] across pool. For columns and depth
 // from [DotsPackedMatrix.Shape], vectors holds at least rows * (depth / 8) bytes and c holds at
 // least rows * columns values. Each worker writes a disjoint range of rows.
-func (pm DotsPackedMatrix) HammingsU1WithPool(vectors []byte, c []uint32, rows int, pool *WorkerPool) error {
+func (pm DotsPackedMatrix) HammingsU1WithPool(vectors []U1x8, c []U32, rows int, pool *WorkerPool) error {
 	columns, depth, err := pm.checkedShape(C.nk_u1_k, rows, len(vectors), len(c))
 	if err != nil || rows == 0 {
 		return err
@@ -266,7 +266,7 @@ func (pm DotsPackedMatrix) HammingsU1WithPool(vectors []byte, c []uint32, rows i
 // JaccardsU1WithPool splits the input rows of [JaccardsPackedU1] across pool. For columns and depth
 // from [DotsPackedMatrix.Shape], vectors holds at least rows * (depth / 8) bytes and c holds at
 // least rows * columns values. Each worker writes a disjoint range of rows.
-func (pm DotsPackedMatrix) JaccardsU1WithPool(vectors []byte, c []float32, rows int, pool *WorkerPool) error {
+func (pm DotsPackedMatrix) JaccardsU1WithPool(vectors []U1x8, c []F32, rows int, pool *WorkerPool) error {
 	columns, depth, err := pm.checkedShape(C.nk_u1_k, rows, len(vectors), len(c))
 	if err != nil || rows == 0 {
 		return err
@@ -281,171 +281,171 @@ func (pm DotsPackedMatrix) JaccardsU1WithPool(vectors []byte, c []float32, rows 
 
 // region Symmetric WithPool functions
 
-// DotsSymmetricF64WithPool is [DotsSymmetricF64] with the nVectors rows split across pool, the
+// DotsSymmetricF64WithPool is [DotsSymmetricF64] with the vectorCount rows split across pool, the
 // vectors stored row-major; only entries with row <= column are written into result, which holds at
-// least nVectors * nVectors entries.
-func DotsSymmetricF64WithPool(vectors []float64, nVectors, depth int, result []float64, pool *WorkerPool) error {
-	if err := checkRows(C.nk_f64_k, nVectors, depth, nVectors, len(vectors), len(result)); err != nil || nVectors == 0 {
+// least vectorCount * vectorCount entries.
+func DotsSymmetricF64WithPool(vectors []F64, vectorCount, depth int, result []F64, pool *WorkerPool) error {
+	if err := checkRows(C.nk_f64_k, vectorCount, depth, vectorCount, len(vectors), len(result)); err != nil || vectorCount == 0 {
 		return err
 	}
-	return pool.run(nVectors, func(lo, hi int) error {
-		return dotsSymmetricF64(vectors, nVectors, depth, result, lo, hi)
+	return pool.run(vectorCount, func(lo, hi int) error {
+		return dotsSymmetricF64(vectors, vectorCount, depth, result, lo, hi)
 	})
 }
 
-// DotsSymmetricF32WithPool is [DotsSymmetricF32] with the nVectors rows split across pool, the
+// DotsSymmetricF32WithPool is [DotsSymmetricF32] with the vectorCount rows split across pool, the
 // vectors stored row-major; only entries with row <= column are written into result, which holds at
-// least nVectors * nVectors entries.
-func DotsSymmetricF32WithPool(vectors []float32, nVectors, depth int, result []float64, pool *WorkerPool) error {
-	if err := checkRows(C.nk_f32_k, nVectors, depth, nVectors, len(vectors), len(result)); err != nil || nVectors == 0 {
+// least vectorCount * vectorCount entries.
+func DotsSymmetricF32WithPool(vectors []F32, vectorCount, depth int, result []F64, pool *WorkerPool) error {
+	if err := checkRows(C.nk_f32_k, vectorCount, depth, vectorCount, len(vectors), len(result)); err != nil || vectorCount == 0 {
 		return err
 	}
-	return pool.run(nVectors, func(lo, hi int) error {
-		return dotsSymmetricF32(vectors, nVectors, depth, result, lo, hi)
+	return pool.run(vectorCount, func(lo, hi int) error {
+		return dotsSymmetricF32(vectors, vectorCount, depth, result, lo, hi)
 	})
 }
 
-// DotsSymmetricI8WithPool is [DotsSymmetricI8] with the nVectors rows split across pool, the
+// DotsSymmetricI8WithPool is [DotsSymmetricI8] with the vectorCount rows split across pool, the
 // vectors stored row-major; only entries with row <= column are written into result, which holds at
-// least nVectors * nVectors entries.
-func DotsSymmetricI8WithPool(vectors []int8, nVectors, depth int, result []int32, pool *WorkerPool) error {
-	if err := checkRows(C.nk_i8_k, nVectors, depth, nVectors, len(vectors), len(result)); err != nil || nVectors == 0 {
+// least vectorCount * vectorCount entries.
+func DotsSymmetricI8WithPool(vectors []I8, vectorCount, depth int, result []I32, pool *WorkerPool) error {
+	if err := checkRows(C.nk_i8_k, vectorCount, depth, vectorCount, len(vectors), len(result)); err != nil || vectorCount == 0 {
 		return err
 	}
-	return pool.run(nVectors, func(lo, hi int) error {
-		return dotsSymmetricI8(vectors, nVectors, depth, result, lo, hi)
+	return pool.run(vectorCount, func(lo, hi int) error {
+		return dotsSymmetricI8(vectors, vectorCount, depth, result, lo, hi)
 	})
 }
 
-// DotsSymmetricU8WithPool is [DotsSymmetricU8] with the nVectors rows split across pool, the
+// DotsSymmetricU8WithPool is [DotsSymmetricU8] with the vectorCount rows split across pool, the
 // vectors stored row-major; only entries with row <= column are written into result, which holds at
-// least nVectors * nVectors entries.
-func DotsSymmetricU8WithPool(vectors []uint8, nVectors, depth int, result []uint32, pool *WorkerPool) error {
-	if err := checkRows(C.nk_u8_k, nVectors, depth, nVectors, len(vectors), len(result)); err != nil || nVectors == 0 {
+// least vectorCount * vectorCount entries.
+func DotsSymmetricU8WithPool(vectors []U8, vectorCount, depth int, result []U32, pool *WorkerPool) error {
+	if err := checkRows(C.nk_u8_k, vectorCount, depth, vectorCount, len(vectors), len(result)); err != nil || vectorCount == 0 {
 		return err
 	}
-	return pool.run(nVectors, func(lo, hi int) error {
-		return dotsSymmetricU8(vectors, nVectors, depth, result, lo, hi)
+	return pool.run(vectorCount, func(lo, hi int) error {
+		return dotsSymmetricU8(vectors, vectorCount, depth, result, lo, hi)
 	})
 }
 
-// AngularsSymmetricF64WithPool is [AngularsSymmetricF64] with the nVectors rows split across pool,
-// the vectors stored row-major; only entries with row <= column are written into result, which
-// holds at least nVectors * nVectors entries.
-func AngularsSymmetricF64WithPool(vectors []float64, nVectors, depth int, result []float64, pool *WorkerPool) error {
-	if err := checkRows(C.nk_f64_k, nVectors, depth, nVectors, len(vectors), len(result)); err != nil || nVectors == 0 {
-		return err
-	}
-	return pool.run(nVectors, func(lo, hi int) error {
-		return angularsSymmetricF64(vectors, nVectors, depth, result, lo, hi)
-	})
-}
-
-// AngularsSymmetricF32WithPool is [AngularsSymmetricF32] with the nVectors rows split across pool,
-// the vectors stored row-major; only entries with row <= column are written into result, which
-// holds at least nVectors * nVectors entries.
-func AngularsSymmetricF32WithPool(vectors []float32, nVectors, depth int, result []float64, pool *WorkerPool) error {
-	if err := checkRows(C.nk_f32_k, nVectors, depth, nVectors, len(vectors), len(result)); err != nil || nVectors == 0 {
-		return err
-	}
-	return pool.run(nVectors, func(lo, hi int) error {
-		return angularsSymmetricF32(vectors, nVectors, depth, result, lo, hi)
-	})
-}
-
-// AngularsSymmetricI8WithPool is [AngularsSymmetricI8] with the nVectors rows split across pool,
-// the vectors stored row-major; only entries with row <= column are written into result, which
-// holds at least nVectors * nVectors entries.
-func AngularsSymmetricI8WithPool(vectors []int8, nVectors, depth int, result []float32, pool *WorkerPool) error {
-	if err := checkRows(C.nk_i8_k, nVectors, depth, nVectors, len(vectors), len(result)); err != nil || nVectors == 0 {
-		return err
-	}
-	return pool.run(nVectors, func(lo, hi int) error {
-		return angularsSymmetricI8(vectors, nVectors, depth, result, lo, hi)
-	})
-}
-
-// AngularsSymmetricU8WithPool is [AngularsSymmetricU8] with the nVectors rows split across pool,
-// the vectors stored row-major; only entries with row <= column are written into result, which
-// holds at least nVectors * nVectors entries.
-func AngularsSymmetricU8WithPool(vectors []uint8, nVectors, depth int, result []float32, pool *WorkerPool) error {
-	if err := checkRows(C.nk_u8_k, nVectors, depth, nVectors, len(vectors), len(result)); err != nil || nVectors == 0 {
-		return err
-	}
-	return pool.run(nVectors, func(lo, hi int) error {
-		return angularsSymmetricU8(vectors, nVectors, depth, result, lo, hi)
-	})
-}
-
-// EuclideansSymmetricF64WithPool is [EuclideansSymmetricF64] with the nVectors rows split across
+// AngularsSymmetricF64WithPool is [AngularsSymmetricF64] with the vectorCount rows split across
 // pool, the vectors stored row-major; only entries with row <= column are written into result,
-// which holds at least nVectors * nVectors entries.
-func EuclideansSymmetricF64WithPool(vectors []float64, nVectors, depth int, result []float64, pool *WorkerPool) error {
-	if err := checkRows(C.nk_f64_k, nVectors, depth, nVectors, len(vectors), len(result)); err != nil || nVectors == 0 {
+// which holds at least vectorCount * vectorCount entries.
+func AngularsSymmetricF64WithPool(vectors []F64, vectorCount, depth int, result []F64, pool *WorkerPool) error {
+	if err := checkRows(C.nk_f64_k, vectorCount, depth, vectorCount, len(vectors), len(result)); err != nil || vectorCount == 0 {
 		return err
 	}
-	return pool.run(nVectors, func(lo, hi int) error {
-		return euclideansSymmetricF64(vectors, nVectors, depth, result, lo, hi)
+	return pool.run(vectorCount, func(lo, hi int) error {
+		return angularsSymmetricF64(vectors, vectorCount, depth, result, lo, hi)
 	})
 }
 
-// EuclideansSymmetricF32WithPool is [EuclideansSymmetricF32] with the nVectors rows split across
+// AngularsSymmetricF32WithPool is [AngularsSymmetricF32] with the vectorCount rows split across
 // pool, the vectors stored row-major; only entries with row <= column are written into result,
-// which holds at least nVectors * nVectors entries.
-func EuclideansSymmetricF32WithPool(vectors []float32, nVectors, depth int, result []float64, pool *WorkerPool) error {
-	if err := checkRows(C.nk_f32_k, nVectors, depth, nVectors, len(vectors), len(result)); err != nil || nVectors == 0 {
+// which holds at least vectorCount * vectorCount entries.
+func AngularsSymmetricF32WithPool(vectors []F32, vectorCount, depth int, result []F64, pool *WorkerPool) error {
+	if err := checkRows(C.nk_f32_k, vectorCount, depth, vectorCount, len(vectors), len(result)); err != nil || vectorCount == 0 {
 		return err
 	}
-	return pool.run(nVectors, func(lo, hi int) error {
-		return euclideansSymmetricF32(vectors, nVectors, depth, result, lo, hi)
+	return pool.run(vectorCount, func(lo, hi int) error {
+		return angularsSymmetricF32(vectors, vectorCount, depth, result, lo, hi)
 	})
 }
 
-// EuclideansSymmetricI8WithPool is [EuclideansSymmetricI8] with the nVectors rows split across
+// AngularsSymmetricI8WithPool is [AngularsSymmetricI8] with the vectorCount rows split across pool,
+// the vectors stored row-major; only entries with row <= column are written into result, which
+// holds at least vectorCount * vectorCount entries.
+func AngularsSymmetricI8WithPool(vectors []I8, vectorCount, depth int, result []F32, pool *WorkerPool) error {
+	if err := checkRows(C.nk_i8_k, vectorCount, depth, vectorCount, len(vectors), len(result)); err != nil || vectorCount == 0 {
+		return err
+	}
+	return pool.run(vectorCount, func(lo, hi int) error {
+		return angularsSymmetricI8(vectors, vectorCount, depth, result, lo, hi)
+	})
+}
+
+// AngularsSymmetricU8WithPool is [AngularsSymmetricU8] with the vectorCount rows split across pool,
+// the vectors stored row-major; only entries with row <= column are written into result, which
+// holds at least vectorCount * vectorCount entries.
+func AngularsSymmetricU8WithPool(vectors []U8, vectorCount, depth int, result []F32, pool *WorkerPool) error {
+	if err := checkRows(C.nk_u8_k, vectorCount, depth, vectorCount, len(vectors), len(result)); err != nil || vectorCount == 0 {
+		return err
+	}
+	return pool.run(vectorCount, func(lo, hi int) error {
+		return angularsSymmetricU8(vectors, vectorCount, depth, result, lo, hi)
+	})
+}
+
+// EuclideansSymmetricF64WithPool is [EuclideansSymmetricF64] with the vectorCount rows split across
 // pool, the vectors stored row-major; only entries with row <= column are written into result,
-// which holds at least nVectors * nVectors entries.
-func EuclideansSymmetricI8WithPool(vectors []int8, nVectors, depth int, result []float32, pool *WorkerPool) error {
-	if err := checkRows(C.nk_i8_k, nVectors, depth, nVectors, len(vectors), len(result)); err != nil || nVectors == 0 {
+// which holds at least vectorCount * vectorCount entries.
+func EuclideansSymmetricF64WithPool(vectors []F64, vectorCount, depth int, result []F64, pool *WorkerPool) error {
+	if err := checkRows(C.nk_f64_k, vectorCount, depth, vectorCount, len(vectors), len(result)); err != nil || vectorCount == 0 {
 		return err
 	}
-	return pool.run(nVectors, func(lo, hi int) error {
-		return euclideansSymmetricI8(vectors, nVectors, depth, result, lo, hi)
+	return pool.run(vectorCount, func(lo, hi int) error {
+		return euclideansSymmetricF64(vectors, vectorCount, depth, result, lo, hi)
 	})
 }
 
-// EuclideansSymmetricU8WithPool is [EuclideansSymmetricU8] with the nVectors rows split across
+// EuclideansSymmetricF32WithPool is [EuclideansSymmetricF32] with the vectorCount rows split across
 // pool, the vectors stored row-major; only entries with row <= column are written into result,
-// which holds at least nVectors * nVectors entries.
-func EuclideansSymmetricU8WithPool(vectors []uint8, nVectors, depth int, result []float32, pool *WorkerPool) error {
-	if err := checkRows(C.nk_u8_k, nVectors, depth, nVectors, len(vectors), len(result)); err != nil || nVectors == 0 {
+// which holds at least vectorCount * vectorCount entries.
+func EuclideansSymmetricF32WithPool(vectors []F32, vectorCount, depth int, result []F64, pool *WorkerPool) error {
+	if err := checkRows(C.nk_f32_k, vectorCount, depth, vectorCount, len(vectors), len(result)); err != nil || vectorCount == 0 {
 		return err
 	}
-	return pool.run(nVectors, func(lo, hi int) error {
-		return euclideansSymmetricU8(vectors, nVectors, depth, result, lo, hi)
+	return pool.run(vectorCount, func(lo, hi int) error {
+		return euclideansSymmetricF32(vectors, vectorCount, depth, result, lo, hi)
 	})
 }
 
-// HammingsSymmetricU1WithPool is [HammingsSymmetricU1] with the nVectors rows split across pool.
+// EuclideansSymmetricI8WithPool is [EuclideansSymmetricI8] with the vectorCount rows split across
+// pool, the vectors stored row-major; only entries with row <= column are written into result,
+// which holds at least vectorCount * vectorCount entries.
+func EuclideansSymmetricI8WithPool(vectors []I8, vectorCount, depth int, result []F32, pool *WorkerPool) error {
+	if err := checkRows(C.nk_i8_k, vectorCount, depth, vectorCount, len(vectors), len(result)); err != nil || vectorCount == 0 {
+		return err
+	}
+	return pool.run(vectorCount, func(lo, hi int) error {
+		return euclideansSymmetricI8(vectors, vectorCount, depth, result, lo, hi)
+	})
+}
+
+// EuclideansSymmetricU8WithPool is [EuclideansSymmetricU8] with the vectorCount rows split across
+// pool, the vectors stored row-major; only entries with row <= column are written into result,
+// which holds at least vectorCount * vectorCount entries.
+func EuclideansSymmetricU8WithPool(vectors []U8, vectorCount, depth int, result []F32, pool *WorkerPool) error {
+	if err := checkRows(C.nk_u8_k, vectorCount, depth, vectorCount, len(vectors), len(result)); err != nil || vectorCount == 0 {
+		return err
+	}
+	return pool.run(vectorCount, func(lo, hi int) error {
+		return euclideansSymmetricU8(vectors, vectorCount, depth, result, lo, hi)
+	})
+}
+
+// HammingsSymmetricU1WithPool is [HammingsSymmetricU1] with the vectorCount rows split across pool.
 // The depth is a multiple of 8, and only entries with row <= column are written into result, which
-// holds at least nVectors * nVectors entries.
-func HammingsSymmetricU1WithPool(vectors []byte, nVectors, depth int, result []uint32, pool *WorkerPool) error {
-	if err := checkRows(C.nk_u1_k, nVectors, depth, nVectors, len(vectors), len(result)); err != nil || nVectors == 0 {
+// holds at least vectorCount * vectorCount entries.
+func HammingsSymmetricU1WithPool(vectors []U1x8, vectorCount, depth int, result []U32, pool *WorkerPool) error {
+	if err := checkRows(C.nk_u1_k, vectorCount, depth, vectorCount, len(vectors), len(result)); err != nil || vectorCount == 0 {
 		return err
 	}
-	return pool.run(nVectors, func(lo, hi int) error {
-		return hammingsSymmetricU1(vectors, nVectors, depth, result, lo, hi)
+	return pool.run(vectorCount, func(lo, hi int) error {
+		return hammingsSymmetricU1(vectors, vectorCount, depth, result, lo, hi)
 	})
 }
 
-// JaccardsSymmetricU1WithPool is [JaccardsSymmetricU1] with the nVectors rows split across pool.
+// JaccardsSymmetricU1WithPool is [JaccardsSymmetricU1] with the vectorCount rows split across pool.
 // The depth is a multiple of 8, and only entries with row <= column are written into result, which
-// holds at least nVectors * nVectors entries.
-func JaccardsSymmetricU1WithPool(vectors []byte, nVectors, depth int, result []float32, pool *WorkerPool) error {
-	if err := checkRows(C.nk_u1_k, nVectors, depth, nVectors, len(vectors), len(result)); err != nil || nVectors == 0 {
+// holds at least vectorCount * vectorCount entries.
+func JaccardsSymmetricU1WithPool(vectors []U1x8, vectorCount, depth int, result []F32, pool *WorkerPool) error {
+	if err := checkRows(C.nk_u1_k, vectorCount, depth, vectorCount, len(vectors), len(result)); err != nil || vectorCount == 0 {
 		return err
 	}
-	return pool.run(nVectors, func(lo, hi int) error {
-		return jaccardsSymmetricU1(vectors, nVectors, depth, result, lo, hi)
+	return pool.run(vectorCount, func(lo, hi int) error {
+		return jaccardsSymmetricU1(vectors, vectorCount, depth, result, lo, hi)
 	})
 }
 

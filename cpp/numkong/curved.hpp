@@ -37,10 +37,10 @@ constexpr bool tight_square_metric_(matrix_type_ const &metric, std::size_t dime
  *  @brief Bilinear form: aᵀ × C × b where C is a d × d matrix, row-major.
  *  @param[in] a First input vector, contiguous and filling whole values.
  *  @param[in] b Second input vector, of as many dimensions as @p a.
- *  @param[in] metric Row-major d × d matrix with contiguous rows and no padding.
+ *  @param[in] c Row-major d × d matrix with contiguous rows and no padding.
  *  @param[in] stream The CPU by default, or the stream of the GPU to run on.
  *  @return The form, or @c unexpected_dimensions_k when the vectors differ in length, either is
- *      strided or ends mid-value, or @p metric is not a contiguous square of their dimensions.
+ *      strided or ends mid-value, or @p c is not a contiguous square of their dimensions.
  *
  *  Weighs inner products, as Mahalanobis distances do.
  *
@@ -48,21 +48,21 @@ constexpr bool tight_square_metric_(matrix_type_ const &metric, std::size_t dime
  */
 template <typename dtype_ = void, a_readable_vector_of<dtype_> a_type_,
           a_plain_dtype value_type_ = dtype_of<a_type_, dtype_>, nk_capability_t vendor_ = nk_cap_cpus_k>
-expected<typename value_type_::curved_result_t> bilinear(a_type_ const &a,
+expected<typename value_type_::curved_output_t> bilinear(a_type_ const &a,
                                                          a_readable_vector_of<value_type_> auto const &b,
-                                                         a_readable_tensor_of<value_type_> auto const &metric,
+                                                         a_readable_tensor_of<value_type_> auto const &c,
                                                          stream<vendor_> const &stream = {}) noexcept {
-    using result_t = typename value_type_::curved_result_t;
+    using result_t = typename value_type_::curved_output_t;
     auto const [a_values, a_status] = values_of<value_type_ const>(a);
     auto const [b_values, b_status] = values_of<value_type_ const>(b);
     std::size_t const dimensions = a_values.size() * dimensions_per_value<value_type_>();
     if (failed(a_status) || failed(b_status) || a_values.size() != b_values.size() ||
-        !tight_square_metric_(metric, dimensions))
+        !tight_square_metric_(c, dimensions))
         return {{}, status_t::unexpected_dimensions_k};
-    auto const call = [&a_values, &b_values, &metric, dimensions, &stream](auto kernel) {
+    auto const call = [&a_values, &b_values, &c, dimensions, &stream](auto kernel) {
         result_t result {};
         status_t const status = static_cast<status_t>(kernel(&a_values.data()->raw_, &b_values.data()->raw_,
-                                                             metric.raw_values_data(), dimensions, &result.raw_,
+                                                             c.raw_values_data(), dimensions, &result.raw_,
                                                              stream.capabilities(), stream.get()));
         return expected<result_t> {result, status};
     };
@@ -82,7 +82,7 @@ expected<typename value_type_::curved_result_t> bilinear(a_type_ const &a,
  *      d × d matrix.
  *  @param[in] a First input vector, contiguous and filling whole values.
  *  @param[in] b Second input vector, of as many dimensions as @p a.
- *  @param[in] metric Row-major d × d matrix with contiguous rows and no padding.
+ *  @param[in] c Row-major d × d matrix with contiguous rows and no padding.
  *  @param[in] stream The CPU by default, or the stream of the GPU to run on.
  *  @return The distance, refusing like @c bilinear.
  *
@@ -90,21 +90,21 @@ expected<typename value_type_::curved_result_t> bilinear(a_type_ const &a,
  */
 template <typename dtype_ = void, a_readable_vector_of<dtype_> a_type_,
           a_plain_dtype value_type_ = dtype_of<a_type_, dtype_>, nk_capability_t vendor_ = nk_cap_cpus_k>
-expected<typename value_type_::curved_result_t> mahalanobis(a_type_ const &a,
+expected<typename value_type_::curved_output_t> mahalanobis(a_type_ const &a,
                                                             a_readable_vector_of<value_type_> auto const &b,
-                                                            a_readable_tensor_of<value_type_> auto const &metric,
+                                                            a_readable_tensor_of<value_type_> auto const &c,
                                                             stream<vendor_> const &stream = {}) noexcept {
-    using result_t = typename value_type_::curved_result_t;
+    using result_t = typename value_type_::curved_output_t;
     auto const [a_values, a_status] = values_of<value_type_ const>(a);
     auto const [b_values, b_status] = values_of<value_type_ const>(b);
     std::size_t const dimensions = a_values.size() * dimensions_per_value<value_type_>();
     if (failed(a_status) || failed(b_status) || a_values.size() != b_values.size() ||
-        !tight_square_metric_(metric, dimensions))
+        !tight_square_metric_(c, dimensions))
         return {{}, status_t::unexpected_dimensions_k};
-    auto const call = [&a_values, &b_values, &metric, dimensions, &stream](auto kernel) {
+    auto const call = [&a_values, &b_values, &c, dimensions, &stream](auto kernel) {
         result_t result {};
         status_t const status = static_cast<status_t>(kernel(&a_values.data()->raw_, &b_values.data()->raw_,
-                                                             metric.raw_values_data(), dimensions, &result.raw_,
+                                                             c.raw_values_data(), dimensions, &result.raw_,
                                                              stream.capabilities(), stream.get()));
         return expected<result_t> {result, status};
     };

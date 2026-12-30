@@ -23,14 +23,10 @@ extern PyTypeObject *VincentysPackedMatrixType;
 extern PyType_Spec VincentysPackedMatrix_spec;
 
 PyObject *api_sqeuclideans3d(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
-PyObject *api_haversines_pack(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
-PyObject *api_vincentys_pack(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
 PyObject *api_haversines_packed(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
 PyObject *api_vincentys_packed(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
 
 extern char const doc_sqeuclideans3d[];
-extern char const doc_haversines_pack[];
-extern char const doc_vincentys_pack[];
 extern char const doc_haversines_packed[];
 extern char const doc_vincentys_packed[];
 

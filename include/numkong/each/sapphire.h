@@ -41,14 +41,14 @@ extern "C" {
 #pragma GCC target("avx2", "avx512f", "avx512vl", "avx512bw", "avx512dq", "avx512fp16", "f16c", "fma", "bmi", "bmi2")
 #endif
 
-NUMKONG_API nk_status_t nk_each_sum_f16_sapphire(nk_f16_t const *a, nk_f16_t const *b, nk_size_t n, nk_f16_t *result,
+NUMKONG_API nk_status_t nk_each_add_f16_sapphire(nk_f16_t const *a, nk_f16_t const *b, nk_size_t n, nk_f16_t *result,
                                                  nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     __mmask32 mask_m32 = 0xFFFFFFFF;
     __m512h a_f16_vec, b_f16_vec;
     __m512h sum_f16_vec;
-nk_each_sum_f16_sapphire_cycle:
+nk_each_add_f16_sapphire_cycle:
     if (n < 32) {
         mask_m32 = (__mmask32)_bzhi_u32(0xFFFFFFFF, n);
         a_f16_vec = _mm512_castsi512_ph(_mm512_maskz_loadu_epi16(mask_m32, a));
@@ -63,11 +63,11 @@ nk_each_sum_f16_sapphire_cycle:
     sum_f16_vec = _mm512_add_ph(a_f16_vec, b_f16_vec);
     _mm512_mask_storeu_epi16(result, mask_m32, _mm512_castph_si512(sum_f16_vec));
     result += 32;
-    if (n) goto nk_each_sum_f16_sapphire_cycle;
+    if (n) goto nk_each_add_f16_sapphire_cycle;
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_each_sum_e4m3_sapphire(nk_e4m3_t const *a, nk_e4m3_t const *b, nk_size_t n,
+NUMKONG_API nk_status_t nk_each_add_e4m3_sapphire(nk_e4m3_t const *a, nk_e4m3_t const *b, nk_size_t n,
                                                   nk_e4m3_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E4M3) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
@@ -76,7 +76,7 @@ NUMKONG_API nk_status_t nk_each_sum_e4m3_sapphire(nk_e4m3_t const *a, nk_e4m3_t 
     __m256h sum_low_f16x16, sum_high_f16x16;
     __m128i result_low_e4m3x16, result_high_e4m3x16;
     __mmask32 mask_m32 = 0xFFFFFFFF;
-nk_each_sum_e4m3_sapphire_cycle:
+nk_each_add_e4m3_sapphire_cycle:
     if (n < 32) {
         mask_m32 = (__mmask32)_bzhi_u32(0xFFFFFFFF, (unsigned int)n);
         a_e4m3x32 = _mm256_maskz_loadu_epi8(mask_m32, a);
@@ -108,7 +108,7 @@ nk_each_sum_e4m3_sapphire_cycle:
                                                      1);
     _mm256_mask_storeu_epi8(result, mask_m32, result_e4m3x32);
     result += 32;
-    if (n) goto nk_each_sum_e4m3_sapphire_cycle;
+    if (n) goto nk_each_add_e4m3_sapphire_cycle;
     return nk_success_k;
 }
 

@@ -31,20 +31,20 @@ extern "C" {
 #endif
 
 #if NUMKONG_DTYPE_MXFP8E4M3
-nk_define_cross_scaled_packed_tile_(angulars, mxfp8e4m3, neonfhm, f16, nk_dot_scaled_f16x32_operand_neon_t,
-                                    nk_dot_scaled_f32_state_neon_t, nk_dot_scaled_f32_init_neon,
-                                    nk_load_scaled_f16x32_neon_, nk_dot_scaled_f16x32_update_neonfhm,
-                                    nk_dot_scaled_f32_finalize_neon, nk_angular_f32x4_from_relative_neon_,
+nk_define_cross_scaled_packed_tile_(angulars, mxfp8e4m3, neonfhm, f16, nk_dot_operand_scaled_f16x32_neon_t,
+                                    nk_dot_state_scaled_f32_neon_t, nk_dot_init_scaled_f32_neon,
+                                    nk_load_scaled_f16x32_neon_, nk_dot_update_scaled_f16x32_neonfhm,
+                                    nk_dot_finalize_scaled_f32_neon, nk_angular_f32x4_from_relative_neon_,
                                     nk_cross_scaled_exact_wide_mxfp8e4m3_neon_, nk_angular_from_wide_f32_serial_,
                                     nk_cross_scales_to_f32_neon_, /*normalized=*/1,
                                     /*prepare_norms=*/0,
                                     /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1, /*scale_bytes=*/1,
                                     /*register_rows=*/2, /*register_columns=*/4)
 
-nk_define_cross_scaled_packed_tile_(euclideans, mxfp8e4m3, neonfhm, f16, nk_dot_scaled_f16x32_operand_neon_t,
-                                    nk_dot_scaled_f32_state_neon_t, nk_dot_scaled_f32_init_neon,
-                                    nk_load_scaled_f16x32_neon_, nk_dot_scaled_f16x32_update_neonfhm,
-                                    nk_dot_scaled_f32_finalize_neon, nk_euclidean_f32x4_from_relative_neon_,
+nk_define_cross_scaled_packed_tile_(euclideans, mxfp8e4m3, neonfhm, f16, nk_dot_operand_scaled_f16x32_neon_t,
+                                    nk_dot_state_scaled_f32_neon_t, nk_dot_init_scaled_f32_neon,
+                                    nk_load_scaled_f16x32_neon_, nk_dot_update_scaled_f16x32_neonfhm,
+                                    nk_dot_finalize_scaled_f32_neon, nk_euclidean_f32x4_from_relative_neon_,
                                     nk_cross_scaled_exact_wide_mxfp8e4m3_neon_, nk_euclidean_from_wide_f32_serial_,
                                     nk_cross_scales_to_f32_neon_, /*normalized=*/1,
                                     /*prepare_norms=*/0,
@@ -53,20 +53,20 @@ nk_define_cross_scaled_packed_tile_(euclideans, mxfp8e4m3, neonfhm, f16, nk_dot_
 #endif
 
 #if NUMKONG_DTYPE_MXFP8E5M2
-nk_define_cross_scaled_packed_tile_(angulars, mxfp8e5m2, neonfhm, f16, nk_dot_scaled_f16x32_operand_neon_t,
-                                    nk_dot_scaled_f32_state_neon_t, nk_dot_scaled_f32_init_neon,
-                                    nk_load_scaled_f16x32_neon_, nk_dot_scaled_f16x32_update_neonfhm,
-                                    nk_dot_scaled_f32_finalize_neon, nk_angular_f32x4_from_relative_neon_,
+nk_define_cross_scaled_packed_tile_(angulars, mxfp8e5m2, neonfhm, f16, nk_dot_operand_scaled_f16x32_neon_t,
+                                    nk_dot_state_scaled_f32_neon_t, nk_dot_init_scaled_f32_neon,
+                                    nk_load_scaled_f16x32_neon_, nk_dot_update_scaled_f16x32_neonfhm,
+                                    nk_dot_finalize_scaled_f32_neon, nk_angular_f32x4_from_relative_neon_,
                                     nk_cross_scaled_exact_wide_mxfp8e5m2_neon_, nk_angular_from_wide_f32_serial_,
                                     nk_cross_scales_to_f32_neon_, /*normalized=*/1,
                                     /*prepare_norms=*/0,
                                     /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1, /*scale_bytes=*/1,
                                     /*register_rows=*/2, /*register_columns=*/4)
 
-nk_define_cross_scaled_packed_tile_(euclideans, mxfp8e5m2, neonfhm, f16, nk_dot_scaled_f16x32_operand_neon_t,
-                                    nk_dot_scaled_f32_state_neon_t, nk_dot_scaled_f32_init_neon,
-                                    nk_load_scaled_f16x32_neon_, nk_dot_scaled_f16x32_update_neonfhm,
-                                    nk_dot_scaled_f32_finalize_neon, nk_euclidean_f32x4_from_relative_neon_,
+nk_define_cross_scaled_packed_tile_(euclideans, mxfp8e5m2, neonfhm, f16, nk_dot_operand_scaled_f16x32_neon_t,
+                                    nk_dot_state_scaled_f32_neon_t, nk_dot_init_scaled_f32_neon,
+                                    nk_load_scaled_f16x32_neon_, nk_dot_update_scaled_f16x32_neonfhm,
+                                    nk_dot_finalize_scaled_f32_neon, nk_euclidean_f32x4_from_relative_neon_,
                                     nk_cross_scaled_exact_wide_mxfp8e5m2_neon_, nk_euclidean_from_wide_f32_serial_,
                                     nk_cross_scales_to_f32_neon_, /*normalized=*/1,
                                     /*prepare_norms=*/0,

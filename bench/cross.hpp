@@ -38,7 +38,7 @@
 
 #include "numkong/attention.hpp" // `nk::attention_packed_workspace`
 #include "numkong/cast.h"        // `nk_cast_serial`
-#include "numkong/shapes.hpp"    // `nk::shapes_pack`
+#include "numkong/shapes.hpp"    // `nk::shapes_packed_matrix`
 
 #include "harness.hpp"     // `bench_settings_t`
 #include "backend_cpu.hpp" // `host_backend_t`, the drivers' default backend
@@ -469,7 +469,7 @@ template <nk_dtype_t input_dtype_, typename backend_type_ = host_backend_t, type
           typename pack_kernel_type_, typename kernel_type_>
 void run_dots_packed(bench_settings_t const &env, std::string const &name, pack_size_kernel_type_ packed_size_fn,
                      pack_kernel_type_ pack_fn, kernel_type_ kernel, backend_type_ backend = {}) {
-    run_packed<input_dtype_, typename nk::type_for<input_dtype_>::type::dot_result_t, backend_type_>(
+    run_packed<input_dtype_, typename nk::type_for<input_dtype_>::type::dot_output_t, backend_type_>(
         env, name, dot_compensated_f64, packed_size_fn, pack_fn, kernel, backend);
 }
 
@@ -522,7 +522,7 @@ template <nk_dtype_t input_dtype_, typename backend_type_ = host_backend_t, type
           typename pack_kernel_type_, typename kernel_type_>
 void run_angulars_packed(bench_settings_t const &env, std::string const &name, pack_size_kernel_type_ packed_size_fn,
                          pack_kernel_type_ pack_fn, kernel_type_ kernel, backend_type_ backend = {}) {
-    run_packed<input_dtype_, typename nk::type_for<input_dtype_>::type::angular_result_t, backend_type_>(
+    run_packed<input_dtype_, typename nk::type_for<input_dtype_>::type::angular_output_t, backend_type_>(
         env, name, angular_compensated_f64, packed_size_fn, pack_fn, kernel, backend);
 }
 
@@ -530,28 +530,28 @@ template <nk_dtype_t input_dtype_, typename backend_type_ = host_backend_t, type
           typename pack_kernel_type_, typename kernel_type_>
 void run_euclideans_packed(bench_settings_t const &env, std::string const &name, pack_size_kernel_type_ packed_size_fn,
                            pack_kernel_type_ pack_fn, kernel_type_ kernel, backend_type_ backend = {}) {
-    run_packed<input_dtype_, typename nk::type_for<input_dtype_>::type::euclidean_result_t, backend_type_>(
+    run_packed<input_dtype_, typename nk::type_for<input_dtype_>::type::euclidean_output_t, backend_type_>(
         env, name, euclidean_compensated_f64, packed_size_fn, pack_fn, kernel, backend);
 }
 
 template <nk_dtype_t input_dtype_, typename backend_type_ = host_backend_t, typename kernel_type_>
 void run_dots_symmetric(bench_settings_t const &env, std::string const &name, kernel_type_ kernel,
                         backend_type_ backend = {}) {
-    run_symmetric<input_dtype_, typename nk::type_for<input_dtype_>::type::dot_result_t, backend_type_>(
+    run_symmetric<input_dtype_, typename nk::type_for<input_dtype_>::type::dot_output_t, backend_type_>(
         env, name, dot_compensated_f64, written_entries_t::upper_triangle_k, kernel, backend);
 }
 
 template <nk_dtype_t input_dtype_, typename backend_type_ = host_backend_t, typename kernel_type_>
 void run_angulars_symmetric(bench_settings_t const &env, std::string const &name, kernel_type_ kernel,
                             backend_type_ backend = {}) {
-    run_symmetric<input_dtype_, typename nk::type_for<input_dtype_>::type::angular_result_t, backend_type_>(
+    run_symmetric<input_dtype_, typename nk::type_for<input_dtype_>::type::angular_output_t, backend_type_>(
         env, name, angular_compensated_f64, written_entries_t::strict_upper_triangle_k, kernel, backend);
 }
 
 template <nk_dtype_t input_dtype_, typename backend_type_ = host_backend_t, typename kernel_type_>
 void run_euclideans_symmetric(bench_settings_t const &env, std::string const &name, kernel_type_ kernel,
                               backend_type_ backend = {}) {
-    run_symmetric<input_dtype_, typename nk::type_for<input_dtype_>::type::euclidean_result_t, backend_type_>(
+    run_symmetric<input_dtype_, typename nk::type_for<input_dtype_>::type::euclidean_output_t, backend_type_>(
         env, name, euclidean_compensated_f64, written_entries_t::strict_upper_triangle_k, kernel, backend);
 }
 
@@ -559,7 +559,7 @@ template <nk_dtype_t input_dtype_, typename backend_type_ = host_backend_t, type
           typename pack_kernel_type_, typename kernel_type_>
 void run_hammings_packed(bench_settings_t const &env, std::string const &name, pack_size_kernel_type_ packed_size_fn,
                          pack_kernel_type_ pack_fn, kernel_type_ kernel, backend_type_ backend = {}) {
-    run_packed<input_dtype_, typename nk::type_for<input_dtype_>::type::hamming_result_t, backend_type_>(
+    run_packed<input_dtype_, typename nk::type_for<input_dtype_>::type::hamming_output_t, backend_type_>(
         env, name, hamming_f64, packed_size_fn, pack_fn, kernel, backend);
 }
 
@@ -567,21 +567,21 @@ template <nk_dtype_t input_dtype_, typename backend_type_ = host_backend_t, type
           typename pack_kernel_type_, typename kernel_type_>
 void run_jaccards_packed(bench_settings_t const &env, std::string const &name, pack_size_kernel_type_ packed_size_fn,
                          pack_kernel_type_ pack_fn, kernel_type_ kernel, backend_type_ backend = {}) {
-    run_packed<input_dtype_, typename nk::type_for<input_dtype_>::type::jaccard_result_t, backend_type_>(
+    run_packed<input_dtype_, typename nk::type_for<input_dtype_>::type::jaccard_output_t, backend_type_>(
         env, name, jaccard_f64, packed_size_fn, pack_fn, kernel, backend);
 }
 
 template <nk_dtype_t input_dtype_, typename backend_type_ = host_backend_t, typename kernel_type_>
 void run_hammings_symmetric(bench_settings_t const &env, std::string const &name, kernel_type_ kernel,
                             backend_type_ backend = {}) {
-    run_symmetric<input_dtype_, typename nk::type_for<input_dtype_>::type::hamming_result_t, backend_type_>(
+    run_symmetric<input_dtype_, typename nk::type_for<input_dtype_>::type::hamming_output_t, backend_type_>(
         env, name, hamming_f64, written_entries_t::upper_triangle_k, kernel, backend);
 }
 
 template <nk_dtype_t input_dtype_, typename backend_type_ = host_backend_t, typename kernel_type_>
 void run_jaccards_symmetric(bench_settings_t const &env, std::string const &name, kernel_type_ kernel,
                             backend_type_ backend = {}) {
-    run_symmetric<input_dtype_, typename nk::type_for<input_dtype_>::type::jaccard_result_t, backend_type_>(
+    run_symmetric<input_dtype_, typename nk::type_for<input_dtype_>::type::jaccard_output_t, backend_type_>(
         env, name, jaccard_f64, written_entries_t::upper_triangle_k, kernel, backend);
 }
 
@@ -1051,7 +1051,7 @@ void measure_each(loop_t &loop, bench_settings_t const &env, backend_type_ backe
     }
     bool const timed = time_rotating(loop, backend, sets.size(), [&](std::size_t index) {
         auto &set = sets[index];
-        if constexpr (kernel_kind_ == nk_kernel_each_sum_k)
+        if constexpr (kernel_kind_ == nk_kernel_each_add_k)
             return backend.call(kernel, set[0].raw_values_data(), set[1].raw_values_data(), count,
                                 set[3].raw_values_data());
         else if constexpr (kernel_kind_ == nk_kernel_each_scale_k)

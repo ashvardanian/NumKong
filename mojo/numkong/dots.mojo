@@ -10,7 +10,7 @@ from std.ffi import c_int
 from numkong.devices import Allocator, Stream, Vector, _require_packed
 from numkong.library import KernelName
 from numkong.types import (
-    Capabilities,
+    Capability,
     Error,
     Input,
     MatrixSpan,
@@ -20,7 +20,7 @@ from numkong.types import (
     Size,
     StreamHandle,
     Workspace,
-    dot_result,
+    dot_output,
     _ReadableMatrix,
     _check,
     _input,
@@ -31,21 +31,21 @@ from numkong.types import (
 
 # region Signatures
 
-comptime DotsPackSizeKernel = def(Size, Size, Pointer[Workspace, MutAnyOrigin], Capabilities) thin abi("C") -> c_int
+comptime DotsPackSizeKernel = def(Size, Size, Pointer[Workspace, MutAnyOrigin], Capability) thin abi("C") -> c_int
 """The rows, their depth, and the size of their pack as its device part."""
 
 comptime DotsPackedShapeKernel = def(
-    Input, Pointer[Size, MutAnyOrigin], Pointer[Size, MutAnyOrigin], Capabilities, StreamHandle
+    Input, Pointer[Size, MutAnyOrigin], Pointer[Size, MutAnyOrigin], Capability, StreamHandle
 ) thin abi("C") -> c_int
 """A pack, its rows, and their depth."""
 
-comptime DotsPackKernel = def(Input, Size, Size, Size, Output, Size, Size, Capabilities, StreamHandle) thin abi(
+comptime DotsPackKernel = def(Input, Size, Size, Size, Output, Size, Size, Capability, StreamHandle) thin abi(
     "C"
 ) -> c_int
 """The rows, their count, depth and stride, the pack, and the range of rows to pack."""
 
 comptime PackedWorkspaceKernel = def(
-    Size, Size, Size, Pointer[Workspace, MutAnyOrigin], Capabilities, StreamHandle
+    Size, Size, Size, Pointer[Workspace, MutAnyOrigin], Capability, StreamHandle
 ) thin abi("C") -> c_int
 """The rows, the packed rows, their depth, and the scratch they take."""
 
@@ -60,13 +60,13 @@ comptime PackedKernel = def(
     Size,
     Output,
     Size,
-    Capabilities,
+    Capability,
     StreamHandle,
 ) thin abi("C") -> c_int
 """The rows, the pack, the results, the shape, both strides, and the scratch with its bytes."""
 
 comptime SymmetricWorkspaceKernel = def(
-    Size, Size, Size, Size, Pointer[Workspace, MutAnyOrigin], Capabilities, StreamHandle
+    Size, Size, Size, Size, Pointer[Workspace, MutAnyOrigin], Capability, StreamHandle
 ) thin abi("C") -> c_int
 """The vectors, their depth, the range of rows, and the scratch they take."""
 
@@ -81,7 +81,7 @@ comptime SymmetricKernel = def(
     Size,
     Output,
     Size,
-    Capabilities,
+    Capability,
     StreamHandle,
 ) thin abi("C") -> c_int
 """The vectors, their count, depth and stride, the results and their stride, the range of rows, and the scratch."""
@@ -98,7 +98,7 @@ comptime DotsPackedGradientsKernel = def(
     Size,
     Output,
     Size,
-    Capabilities,
+    Capability,
     StreamHandle,
 ) thin abi("C") -> c_int
 """The products' gradient, the rows, the packed side's gradient, the shape, three strides, and the scratch."""
@@ -306,12 +306,28 @@ struct DotsPackedMatrix[kind: ScalarKind, A: Allocator](Movable):
     var _storage: Vector[DType.uint8, Self.A]
 
     def __init__(out self, var allocator: Self.A):
-        """A pack `dots_pack` fills.
+        """A pack `assign` fills.
 
         Args:
             allocator: Where its bytes live.
         """
         self._storage = Vector[DType.uint8](allocator^)
+
+    def __init__[
+        Rows: _ReadableMatrix, //
+    ](out self, b: Rows, var allocator: Self.A, stream: Stream[Self.A.vendor]) raises Error:
+        """A pack of every row. Calls `nk_dots_pack_*_best`.
+
+        Parameters:
+            Rows: A plain or block-scaled view, inferred.
+
+        Args:
+            b: The rows, not needed once the stream is done.
+            allocator: Where its bytes live.
+            stream: Where the pack will be used.
+        """
+        self = Self(allocator^)
+        self.assign(b, stream)
 
     def bytes(ref self) -> Span[UInt8, origin_of(self._storage)]:
         """The pack itself, to save or to send.
@@ -322,12 +338,101 @@ struct DotsPackedMatrix[kind: ScalarKind, A: Allocator](Movable):
         return self._storage.span()
 
     def resize_uninitialized(mut self, bytes: Int) raises Error:
-        """Makes room for the bytes of another pack, or for `dots_pack` over ranges of rows.
+        """Makes room for the bytes of another pack, or for `assign` over ranges of rows.
 
         Args:
             bytes: The size of the pack.
         """
         self._storage.resize_uninitialized(bytes)
+
+    def assign[Rows: _ReadableMatrix, //](mut self, b: Rows, stream: Stream[Self.A.vendor]) raises Error:
+        """Packs every row, resizing the pack to fit. Calls `nk_dots_pack_*_best`.
+
+        Parameters:
+            Rows: A plain or block-scaled view, inferred.
+
+        Args:
+            b: The rows, not needed once the stream is done.
+            stream: Where the pack will be used.
+        """
+        var shape = b._shape()
+        self.resize_uninitialized(dots_pack_size[Self.kind](shape.rows, shape.columns, stream))
+        try:
+            self.assign(b, 0, shape.rows, stream)
+        except error:
+            self.resize_uninitialized(0)
+            raise error
+
+    def assign[
+        Rows: _ReadableMatrix, //
+    ](self, b: Rows, columns_begin: Int, columns_end: Int, stream: Stream[Self.A.vendor]) raises Error:
+        """Packs some rows, as each thread does over a range of its own. Calls `nk_dots_pack_*_best`.
+
+        Parameters:
+            Rows: A plain or block-scaled view, inferred.
+
+        Args:
+            b: Every row of the pack, which is already of `dots_pack_size` bytes.
+            columns_begin: The first row to pack.
+            columns_end: The row after the last.
+            stream: Where the pack will be used.
+        """
+        comptime assert Rows.stored == Self.kind, "the rows and the pack hold different kinds"
+        var shape = b._shape()
+        _require_packed(self._storage, stream, "nk_dots_pack")
+        _require(0 <= columns_begin <= columns_end <= shape.rows, "nk_dots_pack")
+        _check(
+            stream.library()
+            .symbols()
+            .dots_pack.kernel[Self.kind]()(
+                b._address(),
+                shape.rows,
+                shape.columns,
+                shape.stride_bytes,
+                _pack_output(self),
+                columns_begin,
+                columns_end,
+                stream.capabilities(),
+                stream.handle(),
+            ),
+            "nk_dots_pack",
+        )
+
+    def assign_transposed[
+        stored: ScalarKind, //
+    ](mut self, b: MatrixView[stored, _], stream: Stream[Self.A.vendor]) raises Error:
+        """Packs every column instead of every row, resizing the pack to fit. Calls `nk_dots_pack_transposed_*_best`.
+
+        Parameters:
+            stored: The kind of the rows, inferred.
+
+        Args:
+            b: The matrix whose columns to pack, as many dimensions deep as it has rows.
+            stream: Where the pack will be used.
+        """
+        comptime assert stored == Self.kind, "the rows and the pack hold different kinds"
+        self.resize_uninitialized(dots_pack_size[Self.kind](b.columns, b.rows, stream))
+        try:
+            _require_packed(self._storage, stream, "nk_dots_pack_transposed")
+            _check(
+                stream.library()
+                .symbols()
+                .dots_pack_transposed.kernel[Self.kind]()(
+                    b._address(),
+                    b.columns,
+                    b.rows,
+                    b.stride_bytes,
+                    _pack_output(self),
+                    0,
+                    b.columns,
+                    stream.capabilities(),
+                    stream.handle(),
+                ),
+                "nk_dots_pack_transposed",
+            )
+        except error:
+            self.resize_uninitialized(0)
+            raise error
 
 
 @fieldwise_init
@@ -381,7 +486,7 @@ def dots_packed_shape[
         The shape.
 
     Raises:
-        `UNEXPECTED_DIMENSIONS` before the first `dots_pack`.
+        `UNEXPECTED_DIMENSIONS` before the first `assign`.
         `MISSING_KERNEL` for a pack made for other capabilities.
     """
     _require_packed(packed._storage, stream, "nk_dots_packed_shape")
@@ -396,115 +501,6 @@ def dots_packed_shape[
         "nk_dots_packed_shape",
     )
     return DotsPackedShape(Int(columns), Int(depth))
-
-
-def dots_pack[
-    Rows: _ReadableMatrix, kind: ScalarKind, A: Allocator, //
-](b: Rows, mut packed: DotsPackedMatrix[kind, A], stream: Stream[A.vendor]) raises Error:
-    """Packs every row. Calls `nk_dots_pack_*_best`.
-
-    Parameters:
-        Rows: A plain or block-scaled view, inferred.
-        kind: The kind of the pack, inferred.
-        A: Where the pack lives, inferred.
-
-    Args:
-        b: The rows, not needed once the stream is done.
-        packed: The pack, resized to fit.
-        stream: Where the pack will be used.
-    """
-    var shape = b._shape()
-    packed.resize_uninitialized(dots_pack_size[kind](shape.rows, shape.columns, stream))
-    try:
-        dots_pack(b, packed, 0, shape.rows, stream)
-    except error:
-        packed.resize_uninitialized(0)
-        raise error
-
-
-def dots_pack[
-    Rows: _ReadableMatrix, kind: ScalarKind, A: Allocator, //
-](
-    b: Rows,
-    packed: DotsPackedMatrix[kind, A],
-    columns_begin: Int,
-    columns_end: Int,
-    stream: Stream[A.vendor],
-) raises Error:
-    """Packs some rows, as each thread does over a range of its own. Calls `nk_dots_pack_*_best`.
-
-    Parameters:
-        Rows: A plain or block-scaled view, inferred.
-        kind: The kind of the pack, inferred.
-        A: Where the pack lives, inferred.
-
-    Args:
-        b: Every row of the pack.
-        packed: The pack, already of `dots_pack_size` bytes.
-        columns_begin: The first row to pack.
-        columns_end: The row after the last.
-        stream: Where the pack will be used.
-    """
-    comptime assert Rows.stored == kind, "the rows and the pack hold different kinds"
-    var shape = b._shape()
-    _require_packed(packed._storage, stream, "nk_dots_pack")
-    _require(0 <= columns_begin <= columns_end <= shape.rows, "nk_dots_pack")
-    _check(
-        stream.library()
-        .symbols()
-        .dots_pack.kernel[kind]()(
-            b._address(),
-            shape.rows,
-            shape.columns,
-            shape.stride_bytes,
-            _pack_output(packed),
-            columns_begin,
-            columns_end,
-            stream.capabilities(),
-            stream.handle(),
-        ),
-        "nk_dots_pack",
-    )
-
-
-def dots_pack_transposed[
-    stored: ScalarKind, kind: ScalarKind, A: Allocator, //
-](b: MatrixView[stored, _], mut packed: DotsPackedMatrix[kind, A], stream: Stream[A.vendor]) raises Error:
-    """Packs every column instead of every row. Calls `nk_dots_pack_transposed_*_best`.
-
-    Parameters:
-        stored: The kind of the rows, inferred.
-        kind: The kind of the pack, inferred.
-        A: Where the pack lives, inferred.
-
-    Args:
-        b: The matrix whose columns to pack, as many dimensions deep as it has rows.
-        packed: The pack, resized to fit.
-        stream: Where the pack will be used.
-    """
-    comptime assert stored == kind, "the rows and the pack hold different kinds"
-    packed.resize_uninitialized(dots_pack_size[kind](b.columns, b.rows, stream))
-    try:
-        _require_packed(packed._storage, stream, "nk_dots_pack_transposed")
-        _check(
-            stream.library()
-            .symbols()
-            .dots_pack_transposed.kernel[kind]()(
-                b._address(),
-                b.columns,
-                b.rows,
-                b.stride_bytes,
-                _pack_output(packed),
-                0,
-                b.columns,
-                stream.capabilities(),
-                stream.handle(),
-            ),
-            "nk_dots_pack_transposed",
-        )
-    except error:
-        packed.resize_uninitialized(0)
-        raise error
 
 
 @inline(.always)
@@ -567,7 +563,7 @@ def dots_packed[
 
     Args:
         a: The rows, of the pack's depth.
-        packed: The columns, packed by `dots_pack`.
+        packed: The columns, packed by `assign`.
         results: One row per row of `a`, and one column per packed row.
         workspace: Scratch as `dots_packed_workspace` sizes it, aligned as every allocator here aligns.
         stream: Where to compute.
@@ -577,7 +573,7 @@ def dots_packed[
         `MISSING_KERNEL` for a pack made for other capabilities.
     """
     comptime assert Rows.stored == kind, "the rows and the pack hold different kinds"
-    comptime assert result_kind == ScalarKind.of[dot_result(kind)](), "the results are of another kind"
+    comptime assert result_kind == ScalarKind.of[dot_output(kind)](), "the results are of another kind"
     var shape = a._shape()
     _require_packed(packed._storage, stream, "nk_dots_packed")
     _require(shape.rows == results.rows, "nk_dots_packed")
@@ -664,7 +660,7 @@ def dots_symmetric[
         `UNEXPECTED_DIMENSIONS` when the shapes disagree.
     """
     comptime kind = Vectors.stored
-    comptime assert result_kind == ScalarKind.of[dot_result(kind)](), "the results are of another kind"
+    comptime assert result_kind == ScalarKind.of[dot_output(kind)](), "the results are of another kind"
     var shape = vectors._shape()
     _require(results.rows == shape.rows and results.columns == shape.rows, "nk_dots_symmetric")
     _check(

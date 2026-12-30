@@ -103,7 +103,7 @@ error_stats_t test_sparse_dot(typename weight_type_::sparse_dot_kernel_t kernel)
         fill_random(generator, a_weights);
         fill_random(generator, b_weights);
 
-        typename weight_t::dot_result_t result;
+        typename weight_t::dot_output_t result;
         stats.expect_status(kernel(a_idx.raw_values_data(), b_idx.raw_values_data(), a_weights.raw_values_data(),
                                    b_weights.raw_values_data(), dim, dim, &result.raw_, nullptr));
 

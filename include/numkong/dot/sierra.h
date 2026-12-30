@@ -29,49 +29,49 @@
  *  Each state struct contains only a single accumulator field (no correction terms needed).
  *
  *  @code{.c}
- *  nk_dot_i8x32_state_sierra_t state_first, state_second, state_third, state_fourth;
+ *  nk_dot_state_i8x32_sierra_t state_first, state_second, state_third, state_fourth;
  *  nk_b256_vec_t query_i8x32, target_first_i8x32, target_second_i8x32, target_third_i8x32, target_fourth_i8x32;
- *  nk_dot_i8x32_init_sierra(&state_first);
- *  nk_dot_i8x32_init_sierra(&state_second);
- *  nk_dot_i8x32_init_sierra(&state_third);
- *  nk_dot_i8x32_init_sierra(&state_fourth);
+ *  nk_dot_init_i8x32_sierra(&state_first);
+ *  nk_dot_init_i8x32_sierra(&state_second);
+ *  nk_dot_init_i8x32_sierra(&state_third);
+ *  nk_dot_init_i8x32_sierra(&state_fourth);
  *  for (nk_size_t index = 0; index + 32 <= depth; index += 32) {
  *      query_i8x32.ymm = _mm256_loadu_si256(query_ptr + index);
  *      target_first_i8x32.ymm = _mm256_loadu_si256(target_first_ptr + index);
  *      target_second_i8x32.ymm = _mm256_loadu_si256(target_second_ptr + index);
  *      target_third_i8x32.ymm = _mm256_loadu_si256(target_third_ptr + index);
  *      target_fourth_i8x32.ymm = _mm256_loadu_si256(target_fourth_ptr + index);
- *      nk_dot_i8x32_update_sierra(&state_first, query_i8x32, target_first_i8x32, index, 32);
- *      nk_dot_i8x32_update_sierra(&state_second, query_i8x32, target_second_i8x32, index, 32);
- *      nk_dot_i8x32_update_sierra(&state_third, query_i8x32, target_third_i8x32, index, 32);
- *      nk_dot_i8x32_update_sierra(&state_fourth, query_i8x32, target_fourth_i8x32, index, 32);
+ *      nk_dot_update_i8x32_sierra(&state_first, query_i8x32, target_first_i8x32, index, 32);
+ *      nk_dot_update_i8x32_sierra(&state_second, query_i8x32, target_second_i8x32, index, 32);
+ *      nk_dot_update_i8x32_sierra(&state_third, query_i8x32, target_third_i8x32, index, 32);
+ *      nk_dot_update_i8x32_sierra(&state_fourth, query_i8x32, target_fourth_i8x32, index, 32);
  *  }
  *  nk_b128_vec_t results_i32x4;
- *  nk_dot_i8x32_finalize_sierra(&state_first, &state_second, &state_third, &state_fourth, depth, &results_i32x4);
+ *  nk_dot_finalize_i8x32_sierra(&state_first, &state_second, &state_third, &state_fourth, depth, &results_i32x4);
  *  @endcode
  *
  *  The unsigned variant follows the same pattern with appropriate type changes:
  *
  *  @code{.c}
- *  nk_dot_u8x32_state_sierra_t state_first, state_second, state_third, state_fourth;
+ *  nk_dot_state_u8x32_sierra_t state_first, state_second, state_third, state_fourth;
  *  nk_b256_vec_t query_u8x32, target_first_u8x32, target_second_u8x32, target_third_u8x32, target_fourth_u8x32;
- *  nk_dot_u8x32_init_sierra(&state_first);
- *  nk_dot_u8x32_init_sierra(&state_second);
- *  nk_dot_u8x32_init_sierra(&state_third);
- *  nk_dot_u8x32_init_sierra(&state_fourth);
+ *  nk_dot_init_u8x32_sierra(&state_first);
+ *  nk_dot_init_u8x32_sierra(&state_second);
+ *  nk_dot_init_u8x32_sierra(&state_third);
+ *  nk_dot_init_u8x32_sierra(&state_fourth);
  *  for (nk_size_t index = 0; index + 32 <= depth; index += 32) {
  *      query_u8x32.ymm = _mm256_loadu_si256(query_ptr + index);
  *      target_first_u8x32.ymm = _mm256_loadu_si256(target_first_ptr + index);
  *      target_second_u8x32.ymm = _mm256_loadu_si256(target_second_ptr + index);
  *      target_third_u8x32.ymm = _mm256_loadu_si256(target_third_ptr + index);
  *      target_fourth_u8x32.ymm = _mm256_loadu_si256(target_fourth_ptr + index);
- *      nk_dot_u8x32_update_sierra(&state_first, query_u8x32, target_first_u8x32, index, 32);
- *      nk_dot_u8x32_update_sierra(&state_second, query_u8x32, target_second_u8x32, index, 32);
- *      nk_dot_u8x32_update_sierra(&state_third, query_u8x32, target_third_u8x32, index, 32);
- *      nk_dot_u8x32_update_sierra(&state_fourth, query_u8x32, target_fourth_u8x32, index, 32);
+ *      nk_dot_update_u8x32_sierra(&state_first, query_u8x32, target_first_u8x32, index, 32);
+ *      nk_dot_update_u8x32_sierra(&state_second, query_u8x32, target_second_u8x32, index, 32);
+ *      nk_dot_update_u8x32_sierra(&state_third, query_u8x32, target_third_u8x32, index, 32);
+ *      nk_dot_update_u8x32_sierra(&state_fourth, query_u8x32, target_fourth_u8x32, index, 32);
  *  }
  *  nk_b128_vec_t results_u32x4;
- *  nk_dot_u8x32_finalize_sierra(&state_first, &state_second, &state_third, &state_fourth, depth, &results_u32x4);
+ *  nk_dot_finalize_u8x32_sierra(&state_first, &state_second, &state_third, &state_fourth, depth, &results_u32x4);
  *  @endcode
  */
 #ifndef NUMKONG_DOT_SIERRA_H
@@ -83,7 +83,7 @@
 #include "numkong/types.h"          // `nk_size_t`
 #include "numkong/cast/haswell.h"   // `nk_partial_load_b8x32_haswell_`
 #include "numkong/reduce/haswell.h" // `nk_reduce_add_i32x8_haswell_`
-#include "numkong/dot/haswell.h"    // `nk_dot_nvfp4x128_operand_haswell_t`
+#include "numkong/dot/haswell.h"    // `nk_dot_operand_nvfp4x128_haswell_t`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -96,24 +96,24 @@ extern "C" {
 #pragma GCC target("avx2", "f16c", "fma", "bmi", "bmi2", "avxvnni", "avxvnniint8")
 #endif
 
-typedef struct nk_dot_i8x32_state_sierra_t {
+typedef struct nk_dot_state_i8x32_sierra_t {
     __m256i sum_i32x8; // DPBSSD accumulator: i8 × i8 → i32
-} nk_dot_i8x32_state_sierra_t;
+} nk_dot_state_i8x32_sierra_t;
 
-NUMKONG_INLINE void nk_dot_i8x32_init_sierra(nk_dot_i8x32_state_sierra_t *state) {
+NUMKONG_INLINE void nk_dot_init_i8x32_sierra(nk_dot_state_i8x32_sierra_t *state) {
     state->sum_i32x8 = _mm256_setzero_si256();
 }
 
-NUMKONG_INLINE void nk_dot_i8x32_update_sierra(nk_dot_i8x32_state_sierra_t *state, nk_b256_vec_t a, nk_b256_vec_t b,
+NUMKONG_INLINE void nk_dot_update_i8x32_sierra(nk_dot_state_i8x32_sierra_t *state, nk_b256_vec_t a, nk_b256_vec_t b,
                                                nk_size_t depth_offset, nk_size_t active_dimensions) {
     nk_unused_(depth_offset);
     nk_unused_(active_dimensions);
     state->sum_i32x8 = _mm256_dpbssd_epi32(state->sum_i32x8, a.ymm, b.ymm);
 }
 
-NUMKONG_INLINE void nk_dot_i8x32_finalize_sierra(                                           //
-    nk_dot_i8x32_state_sierra_t const *state_a, nk_dot_i8x32_state_sierra_t const *state_b, //
-    nk_dot_i8x32_state_sierra_t const *state_c, nk_dot_i8x32_state_sierra_t const *state_d, //
+NUMKONG_INLINE void nk_dot_finalize_i8x32_sierra(                                           //
+    nk_dot_state_i8x32_sierra_t const *state_a, nk_dot_state_i8x32_sierra_t const *state_b, //
+    nk_dot_state_i8x32_sierra_t const *state_c, nk_dot_state_i8x32_sierra_t const *state_d, //
     nk_size_t total_dimensions, nk_b128_vec_t *results) {
     nk_unused_(total_dimensions);
 
@@ -139,24 +139,24 @@ NUMKONG_INLINE void nk_dot_i8x32_finalize_sierra(                               
     results->xmm = _mm_add_epi32(_mm_add_epi32(lane0_i32x4, lane1_i32x4), _mm_add_epi32(lane2_i32x4, lane3_i32x4));
 }
 
-typedef struct nk_dot_u8x32_state_sierra_t {
+typedef struct nk_dot_state_u8x32_sierra_t {
     __m256i sum_u32x8; // DPBUUD accumulator: u8 × u8 → u32
-} nk_dot_u8x32_state_sierra_t;
+} nk_dot_state_u8x32_sierra_t;
 
-NUMKONG_INLINE void nk_dot_u8x32_init_sierra(nk_dot_u8x32_state_sierra_t *state) {
+NUMKONG_INLINE void nk_dot_init_u8x32_sierra(nk_dot_state_u8x32_sierra_t *state) {
     state->sum_u32x8 = _mm256_setzero_si256();
 }
 
-NUMKONG_INLINE void nk_dot_u8x32_update_sierra(nk_dot_u8x32_state_sierra_t *state, nk_b256_vec_t a, nk_b256_vec_t b,
+NUMKONG_INLINE void nk_dot_update_u8x32_sierra(nk_dot_state_u8x32_sierra_t *state, nk_b256_vec_t a, nk_b256_vec_t b,
                                                nk_size_t depth_offset, nk_size_t active_dimensions) {
     nk_unused_(depth_offset);
     nk_unused_(active_dimensions);
     state->sum_u32x8 = _mm256_dpbuud_epi32(state->sum_u32x8, a.ymm, b.ymm);
 }
 
-NUMKONG_INLINE void nk_dot_u8x32_finalize_sierra(                                           //
-    nk_dot_u8x32_state_sierra_t const *state_a, nk_dot_u8x32_state_sierra_t const *state_b, //
-    nk_dot_u8x32_state_sierra_t const *state_c, nk_dot_u8x32_state_sierra_t const *state_d, //
+NUMKONG_INLINE void nk_dot_finalize_u8x32_sierra(                                           //
+    nk_dot_state_u8x32_sierra_t const *state_a, nk_dot_state_u8x32_sierra_t const *state_b, //
+    nk_dot_state_u8x32_sierra_t const *state_c, nk_dot_state_u8x32_sierra_t const *state_d, //
     nk_size_t total_dimensions, nk_b128_vec_t *result) {
     nk_unused_(total_dimensions);
 
@@ -181,15 +181,15 @@ NUMKONG_INLINE void nk_dot_u8x32_finalize_sierra(                               
     result->xmm = _mm_add_epi32(_mm_add_epi32(lane0_i32x4, lane1_i32x4), _mm_add_epi32(lane2_i32x4, lane3_i32x4));
 }
 
-typedef struct nk_dot_e2m3x32_state_sierra_t {
+typedef struct nk_dot_state_e2m3x32_sierra_t {
     __m256i sum_i32x8; // DPBSSD accumulator: i8_signed × i8_signed → i32
-} nk_dot_e2m3x32_state_sierra_t;
+} nk_dot_state_e2m3x32_sierra_t;
 
-NUMKONG_INLINE void nk_dot_e2m3x32_init_sierra(nk_dot_e2m3x32_state_sierra_t *state) {
+NUMKONG_INLINE void nk_dot_init_e2m3x32_sierra(nk_dot_state_e2m3x32_sierra_t *state) {
     state->sum_i32x8 = _mm256_setzero_si256();
 }
 
-NUMKONG_INLINE void nk_dot_e2m3x32_update_sierra(nk_dot_e2m3x32_state_sierra_t *state, nk_b256_vec_t a, nk_b256_vec_t b,
+NUMKONG_INLINE void nk_dot_update_e2m3x32_sierra(nk_dot_state_e2m3x32_sierra_t *state, nk_b256_vec_t a, nk_b256_vec_t b,
                                                  nk_size_t depth_offset, nk_size_t active_dimensions) {
     nk_unused_(depth_offset);
     nk_unused_(active_dimensions);
@@ -234,9 +234,9 @@ NUMKONG_INLINE void nk_dot_e2m3x32_update_sierra(nk_dot_e2m3x32_state_sierra_t *
     state->sum_i32x8 = _mm256_dpbssd_epi32(state->sum_i32x8, a_signed_i8x32, b_signed_i8x32);
 }
 
-NUMKONG_INLINE void nk_dot_e2m3x32_finalize_sierra(                                             //
-    nk_dot_e2m3x32_state_sierra_t const *state_a, nk_dot_e2m3x32_state_sierra_t const *state_b, //
-    nk_dot_e2m3x32_state_sierra_t const *state_c, nk_dot_e2m3x32_state_sierra_t const *state_d, //
+NUMKONG_INLINE void nk_dot_finalize_e2m3x32_sierra(                                             //
+    nk_dot_state_e2m3x32_sierra_t const *state_a, nk_dot_state_e2m3x32_sierra_t const *state_b, //
+    nk_dot_state_e2m3x32_sierra_t const *state_c, nk_dot_state_e2m3x32_sierra_t const *state_d, //
     nk_size_t total_dimensions, nk_b128_vec_t *results) {
     nk_unused_(total_dimensions);
 
@@ -268,16 +268,16 @@ NUMKONG_INLINE void nk_dot_e2m3x32_finalize_sierra(                             
 
 /** Integer LUT batch state for e2m1 dot-products on Sierra Forest (AVX-VNNI-INT8), 64 nibbles per
  *  update. */
-typedef struct nk_dot_e2m1x64_state_sierra_t {
+typedef struct nk_dot_state_e2m1x64_sierra_t {
     __m256i sum_i32x8;
-} nk_dot_e2m1x64_state_sierra_t;
+} nk_dot_state_e2m1x64_sierra_t;
 
-NUMKONG_INLINE void nk_dot_e2m1x64_init_sierra(nk_dot_e2m1x64_state_sierra_t *state) {
+NUMKONG_INLINE void nk_dot_init_e2m1x64_sierra(nk_dot_state_e2m1x64_sierra_t *state) {
     state->sum_i32x8 = _mm256_setzero_si256();
 }
 
 /** Looks up twice every E2M1 value by its full nibble, sign bit included. */
-NUMKONG_INLINE void nk_dot_e2m1x64_update_sierra(nk_dot_e2m1x64_state_sierra_t *state, nk_b256_vec_t a, nk_b256_vec_t b,
+NUMKONG_INLINE void nk_dot_update_e2m1x64_sierra(nk_dot_state_e2m1x64_sierra_t *state, nk_b256_vec_t a, nk_b256_vec_t b,
                                                  nk_size_t depth_offset, nk_size_t active_dimensions) {
     nk_unused_(depth_offset);
     nk_unused_(active_dimensions);
@@ -295,9 +295,9 @@ NUMKONG_INLINE void nk_dot_e2m1x64_update_sierra(nk_dot_e2m1x64_state_sierra_t *
     state->sum_i32x8 = _mm256_dpbssd_epi32(state->sum_i32x8, a_high_i8x32, b_high_i8x32);
 }
 
-NUMKONG_INLINE void nk_dot_e2m1x64_finalize_sierra(                                             //
-    nk_dot_e2m1x64_state_sierra_t const *state_a, nk_dot_e2m1x64_state_sierra_t const *state_b, //
-    nk_dot_e2m1x64_state_sierra_t const *state_c, nk_dot_e2m1x64_state_sierra_t const *state_d, //
+NUMKONG_INLINE void nk_dot_finalize_e2m1x64_sierra(                                             //
+    nk_dot_state_e2m1x64_sierra_t const *state_a, nk_dot_state_e2m1x64_sierra_t const *state_b, //
+    nk_dot_state_e2m1x64_sierra_t const *state_c, nk_dot_state_e2m1x64_sierra_t const *state_d, //
     nk_size_t total_dimensions, nk_b128_vec_t *results) {
     nk_unused_(total_dimensions);
     __m128i sum_a_i32x4 = _mm_add_epi32(_mm256_castsi256_si128(state_a->sum_i32x8),
@@ -322,9 +322,9 @@ NUMKONG_INLINE void nk_dot_e2m1x64_finalize_sierra(                             
 }
 
 /** VPDPBSSD multiplies signed by signed, so no sign transfer: lane j of a half sums block j / 2. */
-NUMKONG_INLINE void nk_dot_nvfp4x128_update_sierra(nk_dot_nvfp4x128_state_haswell_t *state,
-                                                   nk_dot_nvfp4x128_operand_haswell_t a,
-                                                   nk_dot_nvfp4x128_operand_haswell_t b, nk_size_t depth_offset,
+NUMKONG_INLINE void nk_dot_update_nvfp4x128_sierra(nk_dot_state_nvfp4x128_haswell_t *state,
+                                                   nk_dot_operand_nvfp4x128_haswell_t a,
+                                                   nk_dot_operand_nvfp4x128_haswell_t b, nk_size_t depth_offset,
                                                    nk_size_t active_dimensions) {
     nk_unused_(depth_offset), nk_unused_(active_dimensions);
     __m256i const zero_i32x8 = _mm256_setzero_si256();
@@ -487,18 +487,18 @@ NUMKONG_API nk_status_t nk_dot_e2m1_sierra(nk_e2m1x2_t const *a, nk_e2m1x2_t con
                                            nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E2M1) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    nk_dot_e2m1x64_state_sierra_t state;
-    nk_dot_e2m1x64_init_sierra(&state);
+    nk_dot_state_e2m1x64_sierra_t state;
+    nk_dot_init_e2m1x64_sierra(&state);
     nk_b256_vec_t a_vec, b_vec;
     for (; n >= 64; n -= 64, a += 32, b += 32) {
         a_vec.ymm = _mm256_loadu_si256((__m256i const *)a);
         b_vec.ymm = _mm256_loadu_si256((__m256i const *)b);
-        nk_dot_e2m1x64_update_sierra(&state, a_vec, b_vec, 0, 64);
+        nk_dot_update_e2m1x64_sierra(&state, a_vec, b_vec, 0, 64);
     }
     if (n) {
         nk_partial_load_b4x64_haswell_(a, &a_vec, n);
         nk_partial_load_b4x64_haswell_(b, &b_vec, n);
-        nk_dot_e2m1x64_update_sierra(&state, a_vec, b_vec, 0, n);
+        nk_dot_update_e2m1x64_sierra(&state, a_vec, b_vec, 0, n);
     }
     *result = (nk_f32_t)nk_reduce_add_i32x8_haswell_(state.sum_i32x8) * 0.25f;
     return nk_success_k;
@@ -511,10 +511,10 @@ NUMKONG_API nk_status_t nk_dot_nvfp4_sierra(nk_nvfp4_cref_t const *a, nk_nvfp4_c
     if (!NUMKONG_DTYPE_NVFP4) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_nvfp4_k);
-    nk_dot_nvfp4x128_state_haswell_t state;
-    nk_dot_nvfp4x128_operand_haswell_t a_operand, b_operand;
+    nk_dot_state_nvfp4x128_haswell_t state;
+    nk_dot_operand_nvfp4x128_haswell_t a_operand, b_operand;
     nk_b128_vec_t sums_vec;
-    nk_dot_nvfp4x128_init_haswell(&state);
+    nk_dot_init_nvfp4x128_haswell(&state);
     for (nk_size_t dimensions = 0; dimensions < n; dimensions += 128) {
         nk_size_t const active_dimensions = n - dimensions < 128 ? n - dimensions : 128;
         if (active_dimensions == 128) {
@@ -525,9 +525,9 @@ NUMKONG_API nk_status_t nk_dot_nvfp4_sierra(nk_nvfp4_cref_t const *a, nk_nvfp4_c
             nk_partial_load_nvfp4x128_haswell_(nk_nvfp4_cref_at_(a, dimensions), &a_operand, active_dimensions);
             nk_partial_load_nvfp4x128_haswell_(nk_nvfp4_cref_at_(b, dimensions), &b_operand, active_dimensions);
         }
-        nk_dot_nvfp4x128_update_sierra(&state, a_operand, b_operand, dimensions, active_dimensions);
+        nk_dot_update_nvfp4x128_sierra(&state, a_operand, b_operand, dimensions, active_dimensions);
     }
-    nk_dot_nvfp4x128_finalize_haswell(&state, &state, &state, &state, n, &sums_vec);
+    nk_dot_finalize_nvfp4x128_haswell(&state, &state, &state, &state, n, &sums_vec);
     *result = nk_f32_tensor_scaled_serial_(sums_vec.f32s[0], a->tensor_scale, b->tensor_scale);
     return nk_success_k;
 }
@@ -541,11 +541,11 @@ NUMKONG_API nk_status_t nk_reduce_moments_nvfp4_sierra(             //
     if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(count, nk_nvfp4_k);
     // Sums dot the run with ones and squares dot it with itself; other strides step one block
-    nk_dot_nvfp4x128_state_haswell_t sum_state, sumsq_state;
-    nk_dot_nvfp4x128_operand_haswell_t ones_operand, operand;
+    nk_dot_state_nvfp4x128_haswell_t sum_state, sumsq_state;
+    nk_dot_operand_nvfp4x128_haswell_t ones_operand, operand;
     nk_b128_vec_t sums_vec;
     nk_nvfp4x128_ones_haswell_(&ones_operand);
-    nk_dot_nvfp4x128_init_haswell(&sum_state), nk_dot_nvfp4x128_init_haswell(&sumsq_state);
+    nk_dot_init_nvfp4x128_haswell(&sum_state), nk_dot_init_nvfp4x128_haswell(&sumsq_state);
     nk_size_t const step_dimensions = stride == 8 ? 128 : 16;
     for (nk_size_t dimensions = 0; dimensions < count; dimensions += step_dimensions) {
         nk_size_t const active_dimensions = count - dimensions < step_dimensions ? count - dimensions : step_dimensions;
@@ -554,10 +554,10 @@ NUMKONG_API nk_status_t nk_reduce_moments_nvfp4_sierra(             //
         source.scales = data->scales + dimensions / 16 * (stride / 8), source.tensor_scale = data->tensor_scale;
         if (active_dimensions == 128) nk_load_nvfp4x128_haswell_(source, &operand);
         else nk_partial_load_nvfp4x128_haswell_(source, &operand, active_dimensions);
-        nk_dot_nvfp4x128_update_sierra(&sum_state, operand, ones_operand, dimensions, active_dimensions);
-        nk_dot_nvfp4x128_update_sierra(&sumsq_state, operand, operand, dimensions, active_dimensions);
+        nk_dot_update_nvfp4x128_sierra(&sum_state, operand, ones_operand, dimensions, active_dimensions);
+        nk_dot_update_nvfp4x128_sierra(&sumsq_state, operand, operand, dimensions, active_dimensions);
     }
-    nk_dot_nvfp4x128_finalize_haswell(&sum_state, &sumsq_state, &sum_state, &sumsq_state, count, &sums_vec);
+    nk_dot_finalize_nvfp4x128_haswell(&sum_state, &sumsq_state, &sum_state, &sumsq_state, count, &sums_vec);
     *sum_ptr = nk_f32_tensor_scaled_serial_(sums_vec.f32s[0], data->tensor_scale, NUMKONG_NULL);
     *sumsq_ptr = nk_f32_tensor_scaled_serial_(sums_vec.f32s[1], data->tensor_scale, data->tensor_scale);
     return nk_success_k;

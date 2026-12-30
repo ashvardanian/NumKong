@@ -10,8 +10,8 @@ import NumKongC
 // MARK: - MaxSim Protocol
 
 /// Element type that supports late-interaction MaxSim scoring with packed representations.
-public protocol NumKongMaxSimElement {
-    /// The type of the score that `MaxSimPackedMatrix.score(_:)` returns.
+public protocol MaxSim {
+    /// The type of the score that `MaxSimPackedMatrix.maxsimPacked(_:)` returns.
     associatedtype MaxSimOutput: BinaryFloatingPoint
     static func _nkMaxsimPackSize(_ vectors: Int, _ depth: Int) throws(Error) -> Int
     static func _nkMaxsimPackedShape(_ packed: UnsafeRawPointer, _ vectors: inout Int, _ depth: inout Int) throws(Error)
@@ -34,9 +34,9 @@ public struct MaxSimPackedShape: Equatable, Sendable {
 }
 
 /// Owns a packed representation of multi-vector embeddings for MaxSim scoring.
-public final class MaxSimPackedMatrix<Element: NumKongMaxSimElement>: @unchecked Sendable {
+public final class MaxSimPackedMatrix<Element: MaxSim>: @unchecked Sendable {
     @usableFromInline
-    let storage: UnsafeMutableRawBufferPointer
+    var storage: UnsafeMutableRawBufferPointer
 
     @usableFromInline
     init(storage: UnsafeMutableRawBufferPointer) {
@@ -56,16 +56,23 @@ public final class MaxSimPackedMatrix<Element: NumKongMaxSimElement>: @unchecked
 
     /// Packs a matrix view into the MaxSim-optimized layout.
     public convenience init(packing matrix: MatrixView<Element>) throws(Error) {
+        self.init(storage: UnsafeMutableRawBufferPointer(start: nil, count: 0))
+        try assign(matrix)
+    }
+
+    /// Repacks `matrix` into this pack, in place when the packed size is unchanged.
+    /// A failed refill leaves the contents unspecified.
+    public func assign(_ matrix: MatrixView<Element>) throws(Error) {
         try _nkValidateMatrixView(matrix)
         let bytes = try Element._nkMaxsimPackSize(matrix.rows, matrix.columns)
         guard bytes > 0 else { throw fail(.missingKernel, "no capability sized a pack") }
-        self.init(storage: .allocate(byteCount: bytes, alignment: Int(nk_default_alignment_k)))
+        _nkResizePack(&storage, bytes)
         try Element._nkMaxsimPack(
             matrix.baseAddress, matrix.rows, matrix.columns, matrix.rowStrideBytes, storage.baseAddress!)
     }
 
     /// Computes the MaxSim score between this query and a document's packed matrix.
-    public func score(_ document: MaxSimPackedMatrix<Element>) throws(Error) -> Element.MaxSimOutput {
+    public func maxsimPacked(_ document: MaxSimPackedMatrix<Element>) throws(Error) -> Element.MaxSimOutput {
         var score: Element.MaxSimOutput = 0
         try Element._nkMaxsimPacked(storage.baseAddress!, document.storage.baseAddress!, &score)
         return score
@@ -82,15 +89,15 @@ public final class MaxSimPackedMatrix<Element: NumKongMaxSimElement>: @unchecked
     }
 }
 
-// MARK: - Float32 MaxSim Conformance
+// MARK: - F32 MaxSim Conformance
 
-extension Float32: NumKongMaxSimElement {
-    public typealias MaxSimOutput = Float64
+extension F32: MaxSim {
+    public typealias MaxSimOutput = F64
 
     public static func _nkMaxsimPackSize(_ vectors: Int, _ depth: Int) throws(Error) -> Int {
         var workspace = nk_workspace_t()
         try _nkCheck(
-            nk_maxsim_pack_size_f32_best(nk_size_t(vectors), nk_size_t(depth), &workspace, Capabilities.cpus.native))
+            nk_maxsim_pack_size_f32_best(nk_size_t(vectors), nk_size_t(depth), &workspace, Capability.cpus.native))
         return Int(workspace.device.fastest_bytes)
     }
 
@@ -99,39 +106,39 @@ extension Float32: NumKongMaxSimElement {
     {
         var v: nk_size_t = 0
         var d: nk_size_t = 0
-        try _nkCheck(nk_maxsim_packed_shape_f32_best(packed, &v, &d, Capabilities.cpus.native, nil))
+        try _nkCheck(nk_maxsim_packed_shape_f32_best(packed, &v, &d, Capability.cpus.native, nil))
         vectors = Int(v)
         depth = Int(d)
     }
 
     public static func _nkMaxsimPack(
-        _ vectorsData: UnsafePointer<Float32>, _ vectorsCount: Int, _ depth: Int, _ stride: Int,
+        _ vectorsData: UnsafePointer<F32>, _ vectorsCount: Int, _ depth: Int, _ stride: Int,
         _ packed: UnsafeMutableRawPointer
     ) throws(Error) {
         try _nkCheck(
             nk_maxsim_pack_f32_best(
                 vectorsData, nk_size_t(vectorsCount), nk_size_t(depth), nk_size_t(stride), packed,
-                Capabilities.cpus.native, nil))
+                Capability.cpus.native, nil))
     }
 
     public static func _nkMaxsimPacked(
-        _ queryPacked: UnsafeRawPointer, _ docPacked: UnsafeRawPointer, _ result: UnsafeMutablePointer<Float64>
+        _ queryPacked: UnsafeRawPointer, _ docPacked: UnsafeRawPointer, _ result: UnsafeMutablePointer<F64>
     ) throws(Error) {
         try _nkCheck(
             nk_maxsim_packed_f32_best(
-                queryPacked, docPacked, result, Capabilities.cpus.native, nil))
+                queryPacked, docPacked, result, Capability.cpus.native, nil))
     }
 }
 
-// MARK: - BFloat16 MaxSim Conformance
+// MARK: - BF16 MaxSim Conformance
 
-extension BFloat16: NumKongMaxSimElement {
-    public typealias MaxSimOutput = Float32
+extension BF16: MaxSim {
+    public typealias MaxSimOutput = F32
 
     public static func _nkMaxsimPackSize(_ vectors: Int, _ depth: Int) throws(Error) -> Int {
         var workspace = nk_workspace_t()
         try _nkCheck(
-            nk_maxsim_pack_size_bf16_best(nk_size_t(vectors), nk_size_t(depth), &workspace, Capabilities.cpus.native))
+            nk_maxsim_pack_size_bf16_best(nk_size_t(vectors), nk_size_t(depth), &workspace, Capability.cpus.native))
         return Int(workspace.device.fastest_bytes)
     }
 
@@ -140,41 +147,41 @@ extension BFloat16: NumKongMaxSimElement {
     {
         var v: nk_size_t = 0
         var d: nk_size_t = 0
-        try _nkCheck(nk_maxsim_packed_shape_bf16_best(packed, &v, &d, Capabilities.cpus.native, nil))
+        try _nkCheck(nk_maxsim_packed_shape_bf16_best(packed, &v, &d, Capability.cpus.native, nil))
         vectors = Int(v)
         depth = Int(d)
     }
 
     public static func _nkMaxsimPack(
-        _ vectorsData: UnsafePointer<BFloat16>, _ vectorsCount: Int, _ depth: Int, _ stride: Int,
+        _ vectorsData: UnsafePointer<BF16>, _ vectorsCount: Int, _ depth: Int, _ stride: Int,
         _ packed: UnsafeMutableRawPointer
     ) throws(Error) {
         let cPtr = UnsafeRawPointer(vectorsData).assumingMemoryBound(to: nk_bf16_t.self)
         try _nkCheck(
             nk_maxsim_pack_bf16_best(
                 cPtr, nk_size_t(vectorsCount), nk_size_t(depth), nk_size_t(stride), packed,
-                Capabilities.cpus.native, nil))
+                Capability.cpus.native, nil))
     }
 
     public static func _nkMaxsimPacked(
-        _ queryPacked: UnsafeRawPointer, _ docPacked: UnsafeRawPointer, _ result: UnsafeMutablePointer<Float32>
+        _ queryPacked: UnsafeRawPointer, _ docPacked: UnsafeRawPointer, _ result: UnsafeMutablePointer<F32>
     ) throws(Error) {
         try _nkCheck(
             nk_maxsim_packed_bf16_best(
-                queryPacked, docPacked, result, Capabilities.cpus.native, nil))
+                queryPacked, docPacked, result, Capability.cpus.native, nil))
     }
 }
 
-// MARK: - Float16 MaxSim Conformance
+// MARK: - F16 MaxSim Conformance
 
 #if !((os(macOS) || targetEnvironment(macCatalyst)) && arch(x86_64))
-extension Float16: NumKongMaxSimElement {
-    public typealias MaxSimOutput = Float32
+extension F16: MaxSim {
+    public typealias MaxSimOutput = F32
 
     public static func _nkMaxsimPackSize(_ vectors: Int, _ depth: Int) throws(Error) -> Int {
         var workspace = nk_workspace_t()
         try _nkCheck(
-            nk_maxsim_pack_size_f16_best(nk_size_t(vectors), nk_size_t(depth), &workspace, Capabilities.cpus.native))
+            nk_maxsim_pack_size_f16_best(nk_size_t(vectors), nk_size_t(depth), &workspace, Capability.cpus.native))
         return Int(workspace.device.fastest_bytes)
     }
 
@@ -183,28 +190,28 @@ extension Float16: NumKongMaxSimElement {
     {
         var v: nk_size_t = 0
         var d: nk_size_t = 0
-        try _nkCheck(nk_maxsim_packed_shape_f16_best(packed, &v, &d, Capabilities.cpus.native, nil))
+        try _nkCheck(nk_maxsim_packed_shape_f16_best(packed, &v, &d, Capability.cpus.native, nil))
         vectors = Int(v)
         depth = Int(d)
     }
 
     public static func _nkMaxsimPack(
-        _ vectorsData: UnsafePointer<Float16>, _ vectorsCount: Int, _ depth: Int, _ stride: Int,
+        _ vectorsData: UnsafePointer<F16>, _ vectorsCount: Int, _ depth: Int, _ stride: Int,
         _ packed: UnsafeMutableRawPointer
     ) throws(Error) {
         let cPtr = UnsafeRawPointer(vectorsData).assumingMemoryBound(to: nk_f16_t.self)
         try _nkCheck(
             nk_maxsim_pack_f16_best(
                 cPtr, nk_size_t(vectorsCount), nk_size_t(depth), nk_size_t(stride), packed,
-                Capabilities.cpus.native, nil))
+                Capability.cpus.native, nil))
     }
 
     public static func _nkMaxsimPacked(
-        _ queryPacked: UnsafeRawPointer, _ docPacked: UnsafeRawPointer, _ result: UnsafeMutablePointer<Float32>
+        _ queryPacked: UnsafeRawPointer, _ docPacked: UnsafeRawPointer, _ result: UnsafeMutablePointer<F32>
     ) throws(Error) {
         try _nkCheck(
             nk_maxsim_packed_f16_best(
-                queryPacked, docPacked, result, Capabilities.cpus.native, nil))
+                queryPacked, docPacked, result, Capability.cpus.native, nil))
     }
 }
 #endif

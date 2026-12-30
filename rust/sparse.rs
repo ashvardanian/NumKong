@@ -95,7 +95,7 @@ unsafe extern "C" {
 /// [`Status::MissingKernel`] when no capability of the current [`Capabilities`] has the kernel.
 pub trait SparseIntersect: Sized {
     /// Returns the intersection size between two sorted sparse vectors.
-    fn sparse_intersection_size(a: &[Self], b: &[Self]) -> Result<usize>;
+    fn sparse_intersect(a: &[Self], b: &[Self]) -> Result<usize>;
 
     /// Computes intersection and writes matching elements to output buffer. Buffer must be at least
     /// `min(a.len(), b.len())` in size. Returns the number of elements written, or
@@ -104,7 +104,7 @@ pub trait SparseIntersect: Sized {
 }
 
 impl SparseIntersect for u16 {
-    fn sparse_intersection_size(a: &[Self], b: &[Self]) -> Result<usize> {
+    fn sparse_intersect(a: &[Self], b: &[Self]) -> Result<usize> {
         let mut count: usize = 0;
         unsafe {
             nk_sparse_intersect_u16_best(
@@ -146,7 +146,7 @@ impl SparseIntersect for u16 {
 }
 
 impl SparseIntersect for u32 {
-    fn sparse_intersection_size(a: &[Self], b: &[Self]) -> Result<usize> {
+    fn sparse_intersect(a: &[Self], b: &[Self]) -> Result<usize> {
         let mut count: usize = 0;
         unsafe {
             nk_sparse_intersect_u32_best(
@@ -188,7 +188,7 @@ impl SparseIntersect for u32 {
 }
 
 impl SparseIntersect for u64 {
-    fn sparse_intersection_size(a: &[Self], b: &[Self]) -> Result<usize> {
+    fn sparse_intersect(a: &[Self], b: &[Self]) -> Result<usize> {
         let mut count: usize = 0;
         unsafe {
             nk_sparse_intersect_u64_best(
@@ -254,8 +254,8 @@ pub trait SparseDot: Sized {
     /// its index slice describes no vector at all and yields the default rather than reading past
     /// its end.
     fn sparse_dot(
-        a_indices: &[Self],
-        b_indices: &[Self],
+        a: &[Self],
+        b: &[Self],
         a_weights: &[Self::Weight],
         b_weights: &[Self::Weight],
     ) -> Result<Self::Output>;
@@ -265,25 +265,20 @@ impl SparseDot for u16 {
     type Weight = bf16;
     type Output = f32;
 
-    fn sparse_dot(
-        a_indices: &[Self],
-        b_indices: &[Self],
-        a_weights: &[bf16],
-        b_weights: &[bf16],
-    ) -> Result<Self::Output> {
+    fn sparse_dot(a: &[Self], b: &[Self], a_weights: &[bf16], b_weights: &[bf16]) -> Result<Self::Output> {
         // The index lengths below bound the kernel's reads of both arrays of each vector.
-        if a_weights.len() < a_indices.len() || b_weights.len() < b_indices.len() {
+        if a_weights.len() < a.len() || b_weights.len() < b.len() {
             return Ok(Self::Output::default());
         }
         let mut product: f32 = 0.0;
         unsafe {
             nk_sparse_dot_u16bf16_best(
-                a_indices.as_ptr(),
-                b_indices.as_ptr(),
+                a.as_ptr(),
+                b.as_ptr(),
                 a_weights.as_ptr() as *const u16,
                 b_weights.as_ptr() as *const u16,
-                a_indices.len(),
-                b_indices.len(),
+                a.len(),
+                b.len(),
                 &mut product,
                 Capabilities::CPUS.bits(),
                 null_mut(),
@@ -298,25 +293,20 @@ impl SparseDot for u32 {
     type Weight = f32;
     type Output = f64;
 
-    fn sparse_dot(
-        a_indices: &[Self],
-        b_indices: &[Self],
-        a_weights: &[f32],
-        b_weights: &[f32],
-    ) -> Result<Self::Output> {
+    fn sparse_dot(a: &[Self], b: &[Self], a_weights: &[f32], b_weights: &[f32]) -> Result<Self::Output> {
         // The index lengths below bound the kernel's reads of both arrays of each vector.
-        if a_weights.len() < a_indices.len() || b_weights.len() < b_indices.len() {
+        if a_weights.len() < a.len() || b_weights.len() < b.len() {
             return Ok(Self::Output::default());
         }
         let mut product: f64 = 0.0;
         unsafe {
             nk_sparse_dot_u32f32_best(
-                a_indices.as_ptr(),
-                b_indices.as_ptr(),
+                a.as_ptr(),
+                b.as_ptr(),
                 a_weights.as_ptr(),
                 b_weights.as_ptr(),
-                a_indices.len(),
-                b_indices.len(),
+                a.len(),
+                b.len(),
                 &mut product,
                 Capabilities::CPUS.bits(),
                 null_mut(),
@@ -344,7 +334,7 @@ mod tests {
         // u16 — intersection size
         let left: Vec<u16> = vec![1, 3, 5, 7, 9];
         let right: Vec<u16> = vec![2, 3, 5, 8, 9];
-        assert_eq!(u16::sparse_intersection_size(&left, &right).unwrap(), 3);
+        assert_eq!(u16::sparse_intersect(&left, &right).unwrap(), 3);
 
         // u16 — intersect into buffer
         let mut result: Vec<u16> = vec![0; 5];
@@ -363,7 +353,7 @@ mod tests {
         // u64 — intersection size
         let left: Vec<u64> = vec![100, 200, 300];
         let right: Vec<u64> = vec![200, 300, 400];
-        assert_eq!(u64::sparse_intersection_size(&left, &right).unwrap(), 2);
+        assert_eq!(u64::sparse_intersect(&left, &right).unwrap(), 2);
     }
 
     #[test]
@@ -445,7 +435,7 @@ mod tests {
         for (i, array_a) in test_arrays.iter().enumerate() {
             for (j, array_b) in test_arrays.iter().enumerate() {
                 let expected = reference_intersect(array_a, array_b);
-                let result = u32::sparse_intersection_size(array_a.as_slice(), array_b.as_slice()).unwrap();
+                let result = u32::sparse_intersect(array_a.as_slice(), array_b.as_slice()).unwrap();
                 assert_eq!(
                     expected,
                     result,
@@ -465,7 +455,7 @@ mod tests {
         for (i, array_a) in test_arrays.iter().enumerate() {
             for (j, array_b) in test_arrays.iter().enumerate() {
                 let expected = reference_intersect(array_a, array_b);
-                let result = u16::sparse_intersection_size(array_a.as_slice(), array_b.as_slice()).unwrap();
+                let result = u16::sparse_intersect(array_a.as_slice(), array_b.as_slice()).unwrap();
                 assert_eq!(
                     expected,
                     result,
@@ -483,30 +473,30 @@ mod tests {
     fn intersections_hold_at_empty_single_and_simd_boundary_sizes() {
         let empty: &[u32] = &[];
         let non_empty: &[u32] = &[1, 2, 3];
-        assert_eq!(u32::sparse_intersection_size(empty, empty).unwrap(), 0);
-        assert_eq!(u32::sparse_intersection_size(empty, non_empty).unwrap(), 0);
-        assert_eq!(u32::sparse_intersection_size(non_empty, empty).unwrap(), 0);
+        assert_eq!(u32::sparse_intersect(empty, empty).unwrap(), 0);
+        assert_eq!(u32::sparse_intersect(empty, non_empty).unwrap(), 0);
+        assert_eq!(u32::sparse_intersect(non_empty, empty).unwrap(), 0);
 
-        assert_eq!(u32::sparse_intersection_size(&[42u32], &[42u32]).unwrap(), 1);
-        assert_eq!(u32::sparse_intersection_size(&[42u32], &[43u32]).unwrap(), 0);
+        assert_eq!(u32::sparse_intersect(&[42u32], &[42u32]).unwrap(), 1);
+        assert_eq!(u32::sparse_intersect(&[42u32], &[43u32]).unwrap(), 0);
 
         let a: &[u32] = &[1, 2, 3, 4, 5];
         let b: &[u32] = &[10, 20, 30, 40, 50];
-        assert_eq!(u32::sparse_intersection_size(a, b).unwrap(), 0);
+        assert_eq!(u32::sparse_intersect(a, b).unwrap(), 0);
 
         let c: &[u32] = &[10, 20, 30, 40, 50];
-        assert_eq!(u32::sparse_intersection_size(c, c).unwrap(), 5);
+        assert_eq!(u32::sparse_intersect(c, c).unwrap(), 5);
 
         let boundary_16: Vec<u32> = (0..16).collect();
         let boundary_32: Vec<u32> = (0..32).collect();
         let boundary_64: Vec<u32> = (0..64).collect();
-        assert_eq!(u32::sparse_intersection_size(&boundary_16, &boundary_16).unwrap(), 16);
-        assert_eq!(u32::sparse_intersection_size(&boundary_32, &boundary_32).unwrap(), 32);
-        assert_eq!(u32::sparse_intersection_size(&boundary_64, &boundary_64).unwrap(), 64);
+        assert_eq!(u32::sparse_intersect(&boundary_16, &boundary_16).unwrap(), 16);
+        assert_eq!(u32::sparse_intersect(&boundary_32, &boundary_32).unwrap(), 32);
+        assert_eq!(u32::sparse_intersect(&boundary_64, &boundary_64).unwrap(), 64);
 
         let first_half: Vec<u32> = (0..32).collect();
         let second_half: Vec<u32> = (16..48).collect();
-        assert_eq!(u32::sparse_intersection_size(&first_half, &second_half).unwrap(), 16);
+        assert_eq!(u32::sparse_intersect(&first_half, &second_half).unwrap(), 16);
     }
 
     // endregion

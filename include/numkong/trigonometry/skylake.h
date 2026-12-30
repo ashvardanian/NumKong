@@ -565,164 +565,164 @@ NUMKONG_INLINE __m256i nk_atan_f16x16_skylake_(__m256i values_f16x16) {
 #if NUMKONG_TARGET_SKYLAKE
 #if NUMKONG_FAMILY_TRIGONOMETRY
 
-NUMKONG_API nk_status_t nk_trig_sin_f32_skylake(nk_f32_t const *ins, nk_size_t n, nk_f32_t *outs, nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_trig_sin_f32_skylake(nk_f32_t const *a, nk_size_t n, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_size_t i = 0;
     for (; i + 16 <= n; i += 16) {
-        __m512 angles_f32x16 = _mm512_loadu_ps(ins + i);
+        __m512 angles_f32x16 = _mm512_loadu_ps(a + i);
         __m512 results_f32x16 = nk_sin_f32x16_skylake_(angles_f32x16);
-        _mm512_storeu_ps(outs + i, results_f32x16);
+        _mm512_storeu_ps(result + i, results_f32x16);
     }
     if (i < n) {
         __mmask16 mask_m16 = (__mmask16)_bzhi_u32(0xFFFF, n - i);
-        __m512 angles_f32x16 = _mm512_maskz_loadu_ps(mask_m16, ins + i);
+        __m512 angles_f32x16 = _mm512_maskz_loadu_ps(mask_m16, a + i);
         __m512 results_f32x16 = nk_sin_f32x16_skylake_(angles_f32x16);
-        _mm512_mask_storeu_ps(outs + i, mask_m16, results_f32x16);
+        _mm512_mask_storeu_ps(result + i, mask_m16, results_f32x16);
     }
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_trig_cos_f32_skylake(nk_f32_t const *ins, nk_size_t n, nk_f32_t *outs, nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_trig_cos_f32_skylake(nk_f32_t const *a, nk_size_t n, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_size_t i = 0;
     for (; i + 16 <= n; i += 16) {
-        __m512 angles_f32x16 = _mm512_loadu_ps(ins + i);
+        __m512 angles_f32x16 = _mm512_loadu_ps(a + i);
         __m512 results_f32x16 = nk_cos_f32x16_skylake_(angles_f32x16);
-        _mm512_storeu_ps(outs + i, results_f32x16);
+        _mm512_storeu_ps(result + i, results_f32x16);
     }
     if (i < n) {
         __mmask16 mask_m16 = (__mmask16)_bzhi_u32(0xFFFF, n - i);
-        __m512 angles_f32x16 = _mm512_maskz_loadu_ps(mask_m16, ins + i);
+        __m512 angles_f32x16 = _mm512_maskz_loadu_ps(mask_m16, a + i);
         __m512 results_f32x16 = nk_cos_f32x16_skylake_(angles_f32x16);
-        _mm512_mask_storeu_ps(outs + i, mask_m16, results_f32x16);
+        _mm512_mask_storeu_ps(result + i, mask_m16, results_f32x16);
     }
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_trig_atan_f32_skylake(nk_f32_t const *ins, nk_size_t n, nk_f32_t *outs, nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_trig_atan_f32_skylake(nk_f32_t const *a, nk_size_t n, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_size_t i = 0;
     for (; i + 16 <= n; i += 16) {
-        __m512 angles_f32x16 = _mm512_loadu_ps(ins + i);
+        __m512 angles_f32x16 = _mm512_loadu_ps(a + i);
         __m512 results_f32x16 = nk_atan_f32x16_skylake_(angles_f32x16);
-        _mm512_storeu_ps(outs + i, results_f32x16);
+        _mm512_storeu_ps(result + i, results_f32x16);
     }
     if (i < n) {
         __mmask16 mask_m16 = (__mmask16)_bzhi_u32(0xFFFF, n - i);
-        __m512 angles_f32x16 = _mm512_maskz_loadu_ps(mask_m16, ins + i);
+        __m512 angles_f32x16 = _mm512_maskz_loadu_ps(mask_m16, a + i);
         __m512 results_f32x16 = nk_atan_f32x16_skylake_(angles_f32x16);
-        _mm512_mask_storeu_ps(outs + i, mask_m16, results_f32x16);
+        _mm512_mask_storeu_ps(result + i, mask_m16, results_f32x16);
     }
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_trig_sin_f64_skylake(nk_f64_t const *ins, nk_size_t n, nk_f64_t *outs, nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_trig_sin_f64_skylake(nk_f64_t const *a, nk_size_t n, nk_f64_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_size_t i = 0;
     for (; i + 8 <= n; i += 8) {
-        __m512d angles_f64x8 = _mm512_loadu_pd(ins + i);
+        __m512d angles_f64x8 = _mm512_loadu_pd(a + i);
         __m512d results_f64x8 = nk_sin_f64x8_skylake_(angles_f64x8);
-        _mm512_storeu_pd(outs + i, results_f64x8);
+        _mm512_storeu_pd(result + i, results_f64x8);
     }
     if (i < n) {
         __mmask8 mask_m8 = (__mmask8)_bzhi_u32(0xFFFF, n - i);
-        __m512d angles_f64x8 = _mm512_maskz_loadu_pd(mask_m8, ins + i);
+        __m512d angles_f64x8 = _mm512_maskz_loadu_pd(mask_m8, a + i);
         __m512d results_f64x8 = nk_sin_f64x8_skylake_(angles_f64x8);
-        _mm512_mask_storeu_pd(outs + i, mask_m8, results_f64x8);
+        _mm512_mask_storeu_pd(result + i, mask_m8, results_f64x8);
     }
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_trig_cos_f64_skylake(nk_f64_t const *ins, nk_size_t n, nk_f64_t *outs, nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_trig_cos_f64_skylake(nk_f64_t const *a, nk_size_t n, nk_f64_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_size_t i = 0;
     for (; i + 8 <= n; i += 8) {
-        __m512d angles_f64x8 = _mm512_loadu_pd(ins + i);
+        __m512d angles_f64x8 = _mm512_loadu_pd(a + i);
         __m512d results_f64x8 = nk_cos_f64x8_skylake_(angles_f64x8);
-        _mm512_storeu_pd(outs + i, results_f64x8);
+        _mm512_storeu_pd(result + i, results_f64x8);
     }
     if (i < n) {
         __mmask8 mask_m8 = (__mmask8)_bzhi_u32(0xFFFF, n - i);
-        __m512d angles_f64x8 = _mm512_maskz_loadu_pd(mask_m8, ins + i);
+        __m512d angles_f64x8 = _mm512_maskz_loadu_pd(mask_m8, a + i);
         __m512d results_f64x8 = nk_cos_f64x8_skylake_(angles_f64x8);
-        _mm512_mask_storeu_pd(outs + i, mask_m8, results_f64x8);
+        _mm512_mask_storeu_pd(result + i, mask_m8, results_f64x8);
     }
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_trig_atan_f64_skylake(nk_f64_t const *ins, nk_size_t n, nk_f64_t *outs, nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_trig_atan_f64_skylake(nk_f64_t const *a, nk_size_t n, nk_f64_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_size_t i = 0;
     for (; i + 8 <= n; i += 8) {
-        __m512d angles_f64x8 = _mm512_loadu_pd(ins + i);
+        __m512d angles_f64x8 = _mm512_loadu_pd(a + i);
         __m512d results_f64x8 = nk_atan_f64x8_skylake_(angles_f64x8);
-        _mm512_storeu_pd(outs + i, results_f64x8);
+        _mm512_storeu_pd(result + i, results_f64x8);
     }
     if (i < n) {
         __mmask8 mask_m8 = (__mmask8)_bzhi_u32(0xFFFF, n - i);
-        __m512d angles_f64x8 = _mm512_maskz_loadu_pd(mask_m8, ins + i);
+        __m512d angles_f64x8 = _mm512_maskz_loadu_pd(mask_m8, a + i);
         __m512d results_f64x8 = nk_atan_f64x8_skylake_(angles_f64x8);
-        _mm512_mask_storeu_pd(outs + i, mask_m8, results_f64x8);
+        _mm512_mask_storeu_pd(result + i, mask_m8, results_f64x8);
     }
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_trig_sin_f16_skylake(nk_f16_t const *ins, nk_size_t n, nk_f16_t *outs, nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_trig_sin_f16_skylake(nk_f16_t const *a, nk_size_t n, nk_f16_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_size_t i = 0;
     for (; i + 16 <= n; i += 16) {
-        __m256i angles_f16x16 = _mm256_loadu_si256((__m256i const *)(ins + i));
+        __m256i angles_f16x16 = _mm256_loadu_si256((__m256i const *)(a + i));
         __m256i result_f16x16 = nk_sin_f16x16_skylake_(angles_f16x16);
-        _mm256_storeu_si256((__m256i *)(outs + i), result_f16x16);
+        _mm256_storeu_si256((__m256i *)(result + i), result_f16x16);
     }
     if (i < n) {
         __mmask16 mask_m16 = (__mmask16)_bzhi_u32(0xFFFF, n - i);
-        __m256i angles_f16x16 = _mm256_maskz_loadu_epi16(mask_m16, ins + i);
+        __m256i angles_f16x16 = _mm256_maskz_loadu_epi16(mask_m16, a + i);
         __m256i result_f16x16 = nk_sin_f16x16_skylake_(angles_f16x16);
-        _mm256_mask_storeu_epi16(outs + i, mask_m16, result_f16x16);
+        _mm256_mask_storeu_epi16(result + i, mask_m16, result_f16x16);
     }
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_trig_cos_f16_skylake(nk_f16_t const *ins, nk_size_t n, nk_f16_t *outs, nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_trig_cos_f16_skylake(nk_f16_t const *a, nk_size_t n, nk_f16_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_size_t i = 0;
     for (; i + 16 <= n; i += 16) {
-        __m256i angles_f16x16 = _mm256_loadu_si256((__m256i const *)(ins + i));
+        __m256i angles_f16x16 = _mm256_loadu_si256((__m256i const *)(a + i));
         __m256i result_f16x16 = nk_cos_f16x16_skylake_(angles_f16x16);
-        _mm256_storeu_si256((__m256i *)(outs + i), result_f16x16);
+        _mm256_storeu_si256((__m256i *)(result + i), result_f16x16);
     }
     if (i < n) {
         __mmask16 mask_m16 = (__mmask16)_bzhi_u32(0xFFFF, n - i);
-        __m256i angles_f16x16 = _mm256_maskz_loadu_epi16(mask_m16, ins + i);
+        __m256i angles_f16x16 = _mm256_maskz_loadu_epi16(mask_m16, a + i);
         __m256i result_f16x16 = nk_cos_f16x16_skylake_(angles_f16x16);
-        _mm256_mask_storeu_epi16(outs + i, mask_m16, result_f16x16);
+        _mm256_mask_storeu_epi16(result + i, mask_m16, result_f16x16);
     }
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_trig_atan_f16_skylake(nk_f16_t const *ins, nk_size_t n, nk_f16_t *outs, nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_trig_atan_f16_skylake(nk_f16_t const *a, nk_size_t n, nk_f16_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_size_t i = 0;
     for (; i + 16 <= n; i += 16) {
-        __m256i values_f16x16 = _mm256_loadu_si256((__m256i const *)(ins + i));
+        __m256i values_f16x16 = _mm256_loadu_si256((__m256i const *)(a + i));
         __m256i result_f16x16 = nk_atan_f16x16_skylake_(values_f16x16);
-        _mm256_storeu_si256((__m256i *)(outs + i), result_f16x16);
+        _mm256_storeu_si256((__m256i *)(result + i), result_f16x16);
     }
     if (i < n) {
         __mmask16 mask_m16 = (__mmask16)_bzhi_u32(0xFFFF, n - i);
-        __m256i values_f16x16 = _mm256_maskz_loadu_epi16(mask_m16, ins + i);
+        __m256i values_f16x16 = _mm256_maskz_loadu_epi16(mask_m16, a + i);
         __m256i result_f16x16 = nk_atan_f16x16_skylake_(values_f16x16);
-        _mm256_mask_storeu_epi16(outs + i, mask_m16, result_f16x16);
+        _mm256_mask_storeu_epi16(result + i, mask_m16, result_f16x16);
     }
     return nk_success_k;
 }

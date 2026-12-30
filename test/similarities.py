@@ -293,7 +293,7 @@ def test_cdist_hamming_matches_scipy(capabilities, ndim, out_dtype, np_rng: np.r
 
     if out_dtype is None:
         expected = spd.cdist(a_bits, b_bits, "hamming") * ndim
-        result = nk.cdist(a_packed_bits, b_packed_bits, metric="hamming", dtype="uint1", capabilities=capabilities)
+        result = nk.cdist(a_packed_bits, b_packed_bits, metric="hamming", dtype="u1", capabilities=capabilities)
     else:
         raw = spd.cdist(a_bits, b_bits, "hamming") * ndim
         if np.issubdtype(np.dtype(out_dtype), np.integer):
@@ -304,7 +304,7 @@ def test_cdist_hamming_matches_scipy(capabilities, ndim, out_dtype, np_rng: np.r
             a_packed_bits,
             b_packed_bits,
             metric="hamming",
-            dtype="uint1",
+            dtype="u1",
             out_dtype=out_dtype,
             capabilities=capabilities,
         )
@@ -341,14 +341,14 @@ def test_cdist_jaccard_matches_scipy(capabilities, ndim, out_dtype, np_rng: np.r
 
     if out_dtype is None:
         expected = spd.cdist(a_bits, b_bits, "jaccard")
-        result = nk.cdist(a_packed_bits, b_packed_bits, metric="jaccard", dtype="uint1", capabilities=capabilities)
+        result = nk.cdist(a_packed_bits, b_packed_bits, metric="jaccard", dtype="u1", capabilities=capabilities)
     else:
         expected = spd.cdist(a_bits, b_bits, "jaccard").astype(out_dtype)
         result = nk.cdist(
             a_packed_bits,
             b_packed_bits,
             metric="jaccard",
-            dtype="uint1",
+            dtype="u1",
             out_dtype=out_dtype,
             capabilities=capabilities,
         )
@@ -575,8 +575,8 @@ def test_cdist_returns_scalars_and_refuses_bad_arguments(np_rng: np.random.Gener
     assert isinstance(result, (int, float)), f"Expected scalar for 1D inputs, got {type(result)}"
 
     # A CPU stream is accepted and must land within tolerance of the single-threaded result
-    a_matrix = nk.ones((4, ndim), dtype="float32")
-    b_matrix = nk.ones((4, ndim), dtype="float32")
+    a_matrix = nk.ones((4, ndim), dtype="f32")
+    b_matrix = nk.ones((4, ndim), dtype="f32")
     result_serial = nk.cdist(a_matrix, b_matrix, "euclidean")
     result_parallel = nk.cdist(a_matrix, b_matrix, "euclidean", stream=nk.Stream.cpu(2))
     assert_allclose(result_serial, result_parallel, atol=NUMKONG_ATOL, rtol=NUMKONG_RTOL)
@@ -587,11 +587,11 @@ def test_cdist_returns_scalars_and_refuses_bad_arguments(np_rng: np.random.Gener
 
     # Mismatched dimensions → ValueError
     with pytest.raises(ValueError, match="Vector dimensions don't match"):
-        nk.cdist(nk.ones((2, 3), dtype="float32"), nk.ones((2, 5), dtype="float32"), "euclidean")
+        nk.cdist(nk.ones((2, 3), dtype="f32"), nk.ones((2, 5), dtype="f32"), "euclidean")
 
     # Empty matrix → ValueError
     with pytest.raises(ValueError, match="Collections can't be empty"):
-        nk.cdist(nk.ones((0, 3), dtype="float32"), nk.ones((2, 3), dtype="float32"), "euclidean")
+        nk.cdist(nk.ones((0, 3), dtype="f32"), nk.ones((2, 3), dtype="f32"), "euclidean")
 
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")

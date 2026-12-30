@@ -94,16 +94,16 @@
 #include "numkong.h"        // `nk_buffer_backing_t`
 #include "parallel.h"       // `nk_parallel_concurrency`
 #include "tensor.h"         // `Tensor`
-#include "matrix.h"         // `api_dots_pack`
+#include "matrix.h"         // `api_dots_packed`
 #include "types.h"          // `nk_register_scalar_types`
 #include "distance.h"       // `api_dot`
 #include "each.h"           // `api_fma`
 #include "trigonometry.h"   // `api_sin`
 #include "geospatial.h"     // `api_sqeuclideans3d`
-#include "shapes.h"         // `api_shapes_pack`
+#include "shapes.h"         // `api_rmsds_packed`
 #include "alignments.h"     // `api_alignment`
-#include "attention.h"      // `api_attention_pack`
-#include "maxsim.h"         // `api_maxsim_pack`
+#include "attention.h"      // `api_attention_packed`
+#include "maxsim.h"         // `api_maxsim_packed`
 #include "numpy_interop.h"  // `nk_register_numpy_dtypes`
 #include "dlpack_interop.h" // `api_from_dlpack`
 
@@ -511,12 +511,12 @@ static PyObject *nk_type_name(PyTypeObject *type) {
 nk_dtype_t py_object_to_nk_dtype(PyObject *obj) {
     if (PyType_Check(obj)) {
         PyTypeObject *type = (PyTypeObject *)obj;
-        if (type == NkBFloat16Scalar_Type) return nk_bf16_k;
-        if (type == NkFloat16Scalar_Type) return nk_f16_k;
-        if (type == NkFloat8E4M3Scalar_Type) return nk_e4m3_k;
-        if (type == NkFloat8E5M2Scalar_Type) return nk_e5m2_k;
-        if (type == NkFloat6E2M3Scalar_Type) return nk_e2m3_k;
-        if (type == NkFloat6E3M2Scalar_Type) return nk_e3m2_k;
+        if (type == NkBF16Scalar_Type) return nk_bf16_k;
+        if (type == NkF16Scalar_Type) return nk_f16_k;
+        if (type == NkE4M3Scalar_Type) return nk_e4m3_k;
+        if (type == NkE5M2Scalar_Type) return nk_e5m2_k;
+        if (type == NkE2M3Scalar_Type) return nk_e2m3_k;
+        if (type == NkE3M2Scalar_Type) return nk_e3m2_k;
         PyObject *name = nk_type_name(type);
         if (name) PyErr_Format(PyExc_ValueError, "Unsupported dtype type: %U", name);
         Py_XDECREF(name);
@@ -537,7 +537,7 @@ nk_dtype_t py_object_to_nk_dtype(PyObject *obj) {
 
 int check_plain_dtype(nk_dtype_t dtype) {
     if (!nk_dtype_is_block_scaled(dtype)) return 1;
-    PyErr_SetString(PyExc_TypeError, "a plain buffer has no block scales, use Tensor.astype() for a BlockScaledTensor");
+    PyErr_SetString(PyExc_TypeError, "a plain buffer has no block scales, use Tensor.cast() for a BlockScaledTensor");
     return 0;
 }
 
@@ -576,6 +576,27 @@ nk_kernel_kind_t py_string_to_nk_kernel_kind(char const *name, Py_ssize_t len) {
         break;
     }
     return nk_kernel_unknown_k;
+}
+
+PyObject *new_through_fastcall(fastcall_function_t function, PyTypeObject *type, PyObject *args, PyObject *kwds) {
+    PyObject *stack[16];
+    Py_ssize_t const nargs = PyTuple_Size(args), nkw = kwds ? PyDict_Size(kwds) : 0;
+    if (nargs + nkw > (Py_ssize_t)(sizeof(stack) / sizeof(stack[0]))) {
+        PyErr_SetString(PyExc_TypeError, "too many arguments");
+        return NULL;
+    }
+    PyObject *kwnames = nkw ? PyTuple_New(nkw) : NULL;
+    if (nkw && !kwnames) return NULL;
+    for (Py_ssize_t index = 0; index < nargs; ++index) stack[index] = PyTuple_GetItem(args, index);
+    PyObject *key, *value;
+    for (Py_ssize_t position = 0, index = 0; nkw && PyDict_Next(kwds, &position, &key, &value); ++index) {
+        Py_INCREF(key);
+        PyTuple_SetItem(kwnames, index, key);
+        stack[nargs + index] = value;
+    }
+    PyObject *const result = function((PyObject *)type, stack, nargs, kwnames);
+    Py_XDECREF(kwnames);
+    return result;
 }
 
 PyObject *nk_scalar_buffer_to_py_number(nk_scalar_buffer_t const *buf, nk_dtype_t dtype) {
@@ -1376,12 +1397,12 @@ static char const doc_capabilities_compiled[] =                                 
     "Signature:\n"                                                               //
     "  >>> def capabilities_compiled_cuda(ordinal, /) -> Capability: ...  # _rocm and _metal alike";
 
-static char const doc_capabilities_enabled[] =                                                        //
-    "Get the mask one GPU dispatches with: what it executes and this binary holds kernels for.\n\n"   //
-    "Pass it as `capabilities=` with a stream of that device, to `synchronize`, and to the `copy`\n"  //
-    "methods placing tensors and shape packs in unified memory. Raises ValueError past the devices\n" //
-    "this process sees.\n\n"                                                                          //
-    "Signature:\n"                                                                                    //
+static char const doc_capabilities_enabled[] =                                                       //
+    "Get the mask one GPU dispatches with: what it executes and this binary holds kernels for.\n\n"  //
+    "Pass it as `capabilities=` with a stream of that device, to `stream_synchronize`, and to the\n" //
+    "`copy` methods placing tensors and shape packs in unified memory. Raises ValueError past the\n" //
+    "devices this process sees.\n\n"                                                                 //
+    "Signature:\n"                                                                                   //
     "  >>> def capabilities_enabled_cuda(ordinal, /) -> Capability: ...  # _rocm and _metal alike";
 
 static PyObject *api_count_devices_cuda(PyObject *self, PyObject *unused) {
@@ -1433,16 +1454,16 @@ static PyObject *api_capabilities_enabled_metal(PyObject *self, PyObject *ordina
     return device_capabilities_reported(nk_capabilities_enabled_metal, ordinal);
 }
 
-static char const doc_synchronize[] =                                                    //
+static char const doc_stream_synchronize[] =                                             //
     "Wait for everything queued on a stream of the device `capabilities` describes.\n\n" //
     "Args:\n"                                                                            //
     "  capabilities (Capability): A mask like `capabilities_enabled_cuda(0)` reports.\n" //
     "  stream (Stream, optional): The stream, or None for the default one.\n\n"          //
     "Signature:\n"                                                                       //
-    "  >>> def synchronize(capabilities, stream=None) -> None: ...";
+    "  >>> def stream_synchronize(capabilities, stream=None) -> None: ...";
 
-static PyObject *api_synchronize(PyObject *self, PyObject *const *args, Py_ssize_t const positional_count,
-                                 PyObject *keywords) {
+static PyObject *api_stream_synchronize(PyObject *self, PyObject *const *args, Py_ssize_t const positional_count,
+                                        PyObject *keywords) {
     nk_unused_(self);
     Py_ssize_t const keywords_count = keywords ? PyTuple_Size(keywords) : 0;
     PyObject *capabilities_object = positional_count > 0 ? args[0] : NULL;
@@ -1457,7 +1478,7 @@ static PyObject *api_synchronize(PyObject *self, PyObject *const *args, Py_ssize
         if (accepted) *slot = args[positional_count + index];
     }
     if (!accepted || !capabilities_object) {
-        PyErr_SetString(PyExc_TypeError, "synchronize() takes `capabilities` and an optional `stream`");
+        PyErr_SetString(PyExc_TypeError, "stream_synchronize() takes `capabilities` and an optional `stream`");
         return NULL;
     }
     unsigned long long const bits = PyLong_AsUnsignedLongLong(capabilities_object);
@@ -1678,8 +1699,6 @@ static PyMethodDef nk_methods[] = {
 
     // Many-to-many geospatial distances, over packed points on the Earth
     {"sqeuclideans3d", (PyCFunction)api_sqeuclideans3d, METH_FASTCALL | METH_KEYWORDS, doc_sqeuclideans3d},
-    {"haversines_pack", (PyCFunction)api_haversines_pack, METH_FASTCALL | METH_KEYWORDS, doc_haversines_pack},
-    {"vincentys_pack", (PyCFunction)api_vincentys_pack, METH_FASTCALL | METH_KEYWORDS, doc_vincentys_pack},
     {"haversines_packed", (PyCFunction)api_haversines_packed, METH_FASTCALL | METH_KEYWORDS, doc_haversines_packed},
     {"vincentys_packed", (PyCFunction)api_vincentys_packed, METH_FASTCALL | METH_KEYWORDS, doc_vincentys_packed},
 
@@ -1693,7 +1712,7 @@ static PyMethodDef nk_methods[] = {
     {"iota", (PyCFunction)api_iota, METH_FASTCALL | METH_KEYWORDS, doc_iota},
     {"diagonal", (PyCFunction)api_diagonal, METH_FASTCALL | METH_KEYWORDS, doc_diagonal},
     {"hash", (PyCFunction)api_hash, METH_FASTCALL | METH_KEYWORDS, doc_hash},
-    {"astype", (PyCFunction)api_astype, METH_FASTCALL | METH_KEYWORDS, doc_astype},
+    {"cast", (PyCFunction)api_cast, METH_FASTCALL | METH_KEYWORDS, doc_cast},
 
     // Tensor reductions
     {"moments", (PyCFunction)api_moments, METH_FASTCALL | METH_KEYWORDS, doc_reduce_moments},
@@ -1729,9 +1748,6 @@ static PyMethodDef nk_methods[] = {
     {"atan", (PyCFunction)api_atan, METH_FASTCALL | METH_KEYWORDS, doc_atan},
 
     // Many-to-many shape distances over packed point clouds
-    {"shapes_pack", (PyCFunction)api_shapes_pack, METH_FASTCALL | METH_KEYWORDS, doc_shapes_pack},
-    {"shapes_pack_normalized", (PyCFunction)api_shapes_pack_normalized, METH_FASTCALL | METH_KEYWORDS,
-     doc_shapes_pack_normalized},
     {"rmsds_packed", (PyCFunction)api_rmsds_packed, METH_FASTCALL | METH_KEYWORDS, doc_rmsds_packed},
     {"hausdorffs_packed", (PyCFunction)api_hausdorffs_packed, METH_FASTCALL | METH_KEYWORDS, doc_hausdorffs_packed},
     {"chamfers_packed", (PyCFunction)api_chamfers_packed, METH_FASTCALL | METH_KEYWORDS, doc_chamfers_packed},
@@ -1756,13 +1772,11 @@ static PyMethodDef nk_methods[] = {
      METH_FASTCALL | METH_KEYWORDS, doc_warpingprocrustes_packed_workspace},
 
     // Matrix multiplication with pre-packed matrices
-    {"dots_pack", (PyCFunction)api_dots_pack, METH_FASTCALL | METH_KEYWORDS, doc_dots_pack},
     {"dots_packed", (PyCFunction)api_dots_packed, METH_FASTCALL | METH_KEYWORDS, doc_dots_packed},
     {"dots_packed_gradients", (PyCFunction)api_dots_packed_gradients, METH_FASTCALL | METH_KEYWORDS,
      doc_dots_packed_gradients},
     {"dots_packed_gradients_workspace", (PyCFunction)api_dots_packed_gradients_workspace, METH_FASTCALL | METH_KEYWORDS,
      doc_dots_packed_gradients_workspace},
-    {"hammings_pack", (PyCFunction)api_hammings_pack, METH_FASTCALL | METH_KEYWORDS, doc_hammings_pack},
     {"hammings_packed", (PyCFunction)api_hammings_packed, METH_FASTCALL | METH_KEYWORDS, doc_hammings_packed},
     {"jaccards_packed", (PyCFunction)api_jaccards_packed, METH_FASTCALL | METH_KEYWORDS, doc_jaccards_packed},
     {"angulars_packed", (PyCFunction)api_angulars_packed, METH_FASTCALL | METH_KEYWORDS, doc_angulars_packed},
@@ -1779,10 +1793,7 @@ static PyMethodDef nk_methods[] = {
      doc_jaccards_packed_workspace},
 
     // MaxSim (ColBERT late-interaction)
-    {"maxsim_pack", (PyCFunction)api_maxsim_pack, METH_FASTCALL | METH_KEYWORDS, doc_maxsim_pack},
     {"maxsim_packed", (PyCFunction)api_maxsim_packed, METH_FASTCALL | METH_KEYWORDS, doc_maxsim_packed},
-    {"maxsim", (PyCFunction)api_maxsim, METH_FASTCALL | METH_KEYWORDS, doc_maxsim},
-    {"attention_pack", (PyCFunction)api_attention_pack, METH_FASTCALL | METH_KEYWORDS, doc_attention_pack},
     {"attention_packed", (PyCFunction)api_attention_packed, METH_FASTCALL | METH_KEYWORDS, doc_attention_packed},
     {"attention_packed_gradients", (PyCFunction)api_attention_packed_gradients, METH_FASTCALL | METH_KEYWORDS,
      doc_attention_packed_gradients},
@@ -1806,7 +1817,7 @@ static PyMethodDef nk_methods[] = {
     {"capabilities_detected_metal", api_capabilities_detected_metal, METH_O, doc_capabilities_detected},
     {"capabilities_compiled_metal", api_capabilities_compiled_metal, METH_O, doc_capabilities_compiled},
     {"capabilities_enabled_metal", api_capabilities_enabled_metal, METH_O, doc_capabilities_enabled},
-    {"synchronize", (PyCFunction)api_synchronize, METH_FASTCALL | METH_KEYWORDS, doc_synchronize},
+    {"stream_synchronize", (PyCFunction)api_stream_synchronize, METH_FASTCALL | METH_KEYWORDS, doc_stream_synchronize},
 
     // Sentinel
     {NULL, NULL, 0, NULL}};
@@ -1841,7 +1852,7 @@ static char const doc_module[] =                                                
     " - Kernel-running functions take `capabilities=`, a `Capability` mask defaulting to\n"            //
     "   `capabilities_enabled_cpu`, which a packed operand must have been packed with.\n"              //
     " - They also take `stream=`, a `Stream` to queue on a GPU or share a CPU call between threads.\n" //
-    " - CUDA and ROCm tensors from `from_dlpack` run `dots_pack` and the dots, angulars and\n"         //
+    " - CUDA and ROCm tensors from `from_dlpack` run `DotsPackedMatrix` and the dots, angulars and\n"  //
     "   euclideans `_packed` and `_symmetric` functions with `capabilities_enabled_cuda(ordinal)`\n"   //
     "   of their device, into an `out=` on the same device. Every other function refuses them.\n"      //
     "\n"                                                                                               //
@@ -2084,7 +2095,7 @@ PyMODINIT_FUNC PyInit__numkong(void) {
         }
     }
 
-    // Register scalar types (bfloat16, float8_e4m3, float8_e5m2)
+    // Register scalar types (bf16, e4m3, e5m2)
     if (nk_register_scalar_types(m) < 0) {
         Py_XDECREF(m);
         return NULL;

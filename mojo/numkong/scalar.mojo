@@ -10,33 +10,33 @@ from std.memory import bitcast
 
 from numkong.devices import CPUStream
 from numkong.types import (
-    Capabilities,
+    Capability,
     ScalarKind,
     _stores,
 )
 
-comptime UnaryFloat64Kernel = def(Float64, Capabilities) thin abi("C") -> Float64
+comptime UnaryF64Kernel = def(Float64, Capability) thin abi("C") -> Float64
 """One `Float64`."""
 
-comptime TernaryFloat64Kernel = def(Float64, Float64, Float64, Capabilities) thin abi("C") -> Float64
+comptime TernaryF64Kernel = def(Float64, Float64, Float64, Capability) thin abi("C") -> Float64
 """Three `Float64`: both factors and the addend."""
 
-comptime UnaryFloat32Kernel = def(Float32, Capabilities) thin abi("C") -> Float32
+comptime UnaryF32Kernel = def(Float32, Capability) thin abi("C") -> Float32
 """One `Float32`."""
 
-comptime TernaryFloat32Kernel = def(Float32, Float32, Float32, Capabilities) thin abi("C") -> Float32
+comptime TernaryF32Kernel = def(Float32, Float32, Float32, Capability) thin abi("C") -> Float32
 """Three `Float32`: both factors and the addend."""
 
-comptime UnaryUInt16Kernel = def(UInt16, Capabilities) thin abi("C") -> UInt16
+comptime UnaryF16Kernel = def(UInt16, Capability) thin abi("C") -> UInt16
 """One `UInt16`, the bits of an `F16`."""
 
-comptime TernaryUInt16Kernel = def(UInt16, UInt16, UInt16, Capabilities) thin abi("C") -> UInt16
+comptime TernaryF16Kernel = def(UInt16, UInt16, UInt16, Capability) thin abi("C") -> UInt16
 """Three `UInt16`: both factors and the addend."""
 
-comptime SaturatingKernel[T: TrivialRegisterPassable] = def(T, T, Capabilities) thin abi("C") -> T
+comptime SaturatingKernel[T: TrivialRegisterPassable] = def(T, T, Capability) thin abi("C") -> T
 """Two integers, clamped to their range instead of wrapping."""
 
-comptime OrderKernel[T: TrivialRegisterPassable] = def(T, T, Capabilities) thin abi("C") -> c_int
+comptime OrderKernel[T: TrivialRegisterPassable] = def(T, T, Capability) thin abi("C") -> c_int
 """The bits of two floats Mojo cannot compare: negative, zero or positive as `a` is less, equal or greater."""
 
 

@@ -29,7 +29,7 @@ func TestCapabilityNames(t *testing.T) {
 		numkong.CapSVE2:           "sve2",
 		numkong.CapSME:            "sme",
 		numkong.CapSMEF64:         "smef64",
-		numkong.CapSMEBi32:        "smebi32",
+		numkong.CapSMEBI32:        "smebi32",
 		numkong.CapHaswell:        "haswell",
 		numkong.CapAlder:          "alder",
 		numkong.CapSierra:         "sierra",
@@ -80,10 +80,10 @@ func TestCapabilitiesEnabled(t *testing.T) {
 	}
 	detected, _ := cpu.CapabilitiesDetected()
 	compiled, _ := cpu.CapabilitiesCompiled()
-	if !enabled.Has(numkong.CapSerial) || enabled != detected&compiled {
+	if !enabled.Contains(numkong.CapSerial) || enabled != detected&compiled {
 		t.Fatalf("CapabilitiesEnabled() = %v, expected serial plus detected and compiled capabilities", enabled)
 	}
-	if got, err := numkong.DotF32([]float32{1, 2, 3}, []float32{4, 5, 6}); err != nil || got != 32 {
+	if got, err := numkong.DotF32([]numkong.F32{1, 2, 3}, []numkong.F32{4, 5, 6}); err != nil || got != 32 {
 		t.Errorf("DotF32 on the enabled capabilities: expected 32, got %v", got)
 	}
 }
@@ -98,15 +98,15 @@ func TestDevices(t *testing.T) {
 	if count, err := numkong.CountDevices(numkong.DeviceMetal + 1); err == nil {
 		t.Errorf("CountDevices of an unknown kind = %d, expected an error", count)
 	}
-	if _, err := (numkong.Device{Kind: numkong.DeviceCUDA}).ConfigureThread(numkong.CapAny); !errors.Is(err, numkong.ErrMissingKernel) {
-		t.Errorf("a CUDA device configured a CPU thread: %v, expected ErrMissingKernel", err)
+	if _, err := (numkong.Device{Kind: numkong.DeviceCUDA}).ConfigureThread(numkong.CapAny); !errors.Is(err, numkong.StatusMissingKernel) {
+		t.Errorf("a CUDA device configured a CPU thread: %v, expected StatusMissingKernel", err)
 	}
 	unknown := numkong.Device{Kind: numkong.DeviceMetal + 1}
-	if _, err := unknown.CapabilitiesCompiled(); !errors.Is(err, numkong.ErrMissingGPU) {
-		t.Errorf("CapabilitiesCompiled of an unknown kind: %v, expected ErrMissingGPU", err)
+	if _, err := unknown.CapabilitiesCompiled(); !errors.Is(err, numkong.StatusMissingGPU) {
+		t.Errorf("CapabilitiesCompiled of an unknown kind: %v, expected StatusMissingGPU", err)
 	}
-	if _, err := numkong.DotF32([]float32{1}, []float32{1, 2}); !errors.Is(err, numkong.ErrUnexpectedDimensions) {
-		t.Errorf("DotF32 of mismatched slices: %v, expected ErrUnexpectedDimensions", err)
+	if _, err := numkong.DotF32([]numkong.F32{1}, []numkong.F32{1, 2}); !errors.Is(err, numkong.StatusUnexpectedDimensions) {
+		t.Errorf("DotF32 of mismatched slices: %v, expected StatusUnexpectedDimensions", err)
 	}
 	for _, kind := range []numkong.DeviceKind{numkong.DeviceCPU, numkong.DeviceCUDA, numkong.DeviceROCm, numkong.DeviceMetal} {
 		count, err := numkong.CountDevices(kind)

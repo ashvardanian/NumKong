@@ -36,7 +36,7 @@ const (
 	CapSVE2        Capability = C.nk_cap_sve2_k        // 2022: ARM SVE2
 	CapSME         Capability = C.nk_cap_sme_k         // 2024: ARM SME
 	CapSMEF64      Capability = C.nk_cap_smef64_k      // 2024: ARM SME F64
-	CapSMEBi32     Capability = C.nk_cap_smebi32_k     // 2025+: ARM SME BI32I32
+	CapSMEBI32     Capability = C.nk_cap_smebi32_k     // 2025+: ARM SME BI32I32
 	CapHaswell     Capability = C.nk_cap_haswell_k     // 2013: Intel AVX2
 	CapAlder       Capability = C.nk_cap_alder_k       // 2021: Intel AVX2+VNNI
 	CapSierra      Capability = C.nk_cap_sierra_k      // 2024: Intel AVXVNNIINT8
@@ -191,15 +191,15 @@ type Status int32
 
 // The statuses a failed call returns.
 const (
-	ErrBadAlloc             Status = C.nk_bad_alloc_k              // memory ran out
-	ErrUnexpectedDimensions Status = C.nk_unexpected_dimensions_k  // lengths, counts or shapes contradict each other
-	ErrMissingGPU           Status = C.nk_missing_gpu_k            // no such GPU of this vendor answers
-	ErrDeviceCodeMismatch   Status = C.nk_device_code_mismatch_k   // device code lacks the kernel or failed to run it
-	ErrDeviceMemoryMismatch Status = C.nk_device_memory_mismatch_k // the device cannot address an operand
-	ErrMissingKernel        Status = C.nk_missing_kernel_k         // no capability in the mask has the kernel
-	ErrMisaligned           Status = C.nk_misaligned_k             // an operand breaks the alignment contract
-	ErrMissingLibrary       Status = C.nk_missing_library_k        // the build links no library
-	ErrUnsupported          Status = C.nk_unsupported_k            // the build leaves out the kernel
+	StatusBadAlloc             Status = C.nk_bad_alloc_k              // memory ran out
+	StatusUnexpectedDimensions Status = C.nk_unexpected_dimensions_k  // lengths, counts or shapes contradict each other
+	StatusMissingGPU           Status = C.nk_missing_gpu_k            // no such GPU of this vendor answers
+	StatusDeviceCodeMismatch   Status = C.nk_device_code_mismatch_k   // device code lacks the kernel or failed to run it
+	StatusDeviceMemoryMismatch Status = C.nk_device_memory_mismatch_k // the device cannot address an operand
+	StatusMissingKernel        Status = C.nk_missing_kernel_k         // no capability in the mask has the kernel
+	StatusMisaligned           Status = C.nk_misaligned_k             // an operand breaks the alignment contract
+	StatusMissingLibrary       Status = C.nk_missing_library_k        // the build links no library
+	StatusUnsupported          Status = C.nk_unsupported_k            // the build leaves out the kernel
 )
 
 // Error describes the status, implementing the error interface.
@@ -213,8 +213,8 @@ func statusError(status C.nk_status_t) error {
 	return Status(status)
 }
 
-// Has reports whether any bit of capability is in c.
-func (c Capability) Has(capability Capability) bool { return c&capability != 0 }
+// Contains reports whether any bit of capability is in c.
+func (c Capability) Contains(capability Capability) bool { return c&capability != 0 }
 
 // String names the capabilities in c, comma-separated, like "serial,haswell".
 func (c Capability) String() string {

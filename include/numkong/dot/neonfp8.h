@@ -26,9 +26,9 @@
  *  @section dot_neonfp8_stateful Stateful Streaming Logic
  *
  *  Defines stateful init/update/finalize helpers for tiled GEMM via the dots/ macros:
- *  - nk_dot_e4m3x16_state_neonfp8_t, nk_dot_e5m2x16_state_neonfp8_t
- *  - nk_dot_e2m3x16_state_neonfp8_t, nk_dot_e3m2x16_state_neonfp8_t
- *  - nk_dot_e2m1x32_state_neonfp8_t
+ *  - nk_dot_state_e4m3x16_neonfp8_t, nk_dot_state_e5m2x16_neonfp8_t
+ *  - nk_dot_state_e2m3x16_neonfp8_t, nk_dot_state_e3m2x16_neonfp8_t
+ *  - nk_dot_state_e2m1x32_neonfp8_t
  */
 #ifndef NUMKONG_DOT_NEONFP8_H
 #define NUMKONG_DOT_NEONFP8_H
@@ -38,7 +38,7 @@
 
 #include "numkong/types.h"     // `nk_size_t`
 #include "numkong/cast/neon.h" // `nk_partial_load_b8x16_neon_`
-#include "numkong/dot/neon.h"  // `nk_dot_scaled_f32_state_neon_t`
+#include "numkong/dot/neon.h"  // `nk_dot_state_scaled_f32_neon_t`
 
 /** FPM immediate for E4M3 × E4M3 dot products: src1=E4M3(1), src2=E4M3(1). */
 #define NUMKONG_FPM_E4M3_ ((fpm_t)((1ull << 0) | (1ull << 3)))
@@ -137,15 +137,15 @@ NUMKONG_INLINE void nk_partial_load_e3m2x16_to_e5m2x16_neonfp8_(void const *sour
     destination->u8x16 = nk_e3m2x16_to_e5m2x16_neonfp8_(destination->u8x16);
 }
 
-typedef struct nk_dot_e4m3x16_state_neonfp8_t {
+typedef struct nk_dot_state_e4m3x16_neonfp8_t {
     float32x4_t sum_f32x4;
-} nk_dot_e4m3x16_state_neonfp8_t;
+} nk_dot_state_e4m3x16_neonfp8_t;
 
-NUMKONG_INLINE void nk_dot_e4m3x16_init_neonfp8(nk_dot_e4m3x16_state_neonfp8_t *state) {
+NUMKONG_INLINE void nk_dot_init_e4m3x16_neonfp8(nk_dot_state_e4m3x16_neonfp8_t *state) {
     state->sum_f32x4 = vdupq_n_f32(0);
 }
 
-NUMKONG_INLINE void nk_dot_e4m3x16_update_neonfp8(nk_dot_e4m3x16_state_neonfp8_t *state, nk_b128_vec_t a,
+NUMKONG_INLINE void nk_dot_update_e4m3x16_neonfp8(nk_dot_state_e4m3x16_neonfp8_t *state, nk_b128_vec_t a,
                                                   nk_b128_vec_t b, nk_size_t depth_offset,
                                                   nk_size_t active_dimensions) {
     nk_unused_(depth_offset);
@@ -155,9 +155,9 @@ NUMKONG_INLINE void nk_dot_e4m3x16_update_neonfp8(nk_dot_e4m3x16_state_neonfp8_t
     state->sum_f32x4 = vdotq_f32_mf8_fpm(state->sum_f32x4, a_mf8x16, b_mf8x16, NUMKONG_FPM_E4M3_);
 }
 
-NUMKONG_INLINE void nk_dot_e4m3x16_finalize_neonfp8(                                              //
-    nk_dot_e4m3x16_state_neonfp8_t const *state_a, nk_dot_e4m3x16_state_neonfp8_t const *state_b, //
-    nk_dot_e4m3x16_state_neonfp8_t const *state_c, nk_dot_e4m3x16_state_neonfp8_t const *state_d, //
+NUMKONG_INLINE void nk_dot_finalize_e4m3x16_neonfp8(                                              //
+    nk_dot_state_e4m3x16_neonfp8_t const *state_a, nk_dot_state_e4m3x16_neonfp8_t const *state_b, //
+    nk_dot_state_e4m3x16_neonfp8_t const *state_c, nk_dot_state_e4m3x16_neonfp8_t const *state_d, //
     nk_size_t total_dimensions, nk_b128_vec_t *result) {
     nk_unused_(total_dimensions);
     float32x4_t ab_f32x4 = vpaddq_f32(state_a->sum_f32x4, state_b->sum_f32x4);
@@ -165,15 +165,15 @@ NUMKONG_INLINE void nk_dot_e4m3x16_finalize_neonfp8(                            
     result->f32x4 = vpaddq_f32(ab_f32x4, cd_f32x4);
 }
 
-typedef struct nk_dot_e5m2x16_state_neonfp8_t {
+typedef struct nk_dot_state_e5m2x16_neonfp8_t {
     float32x4_t sum_f32x4;
-} nk_dot_e5m2x16_state_neonfp8_t;
+} nk_dot_state_e5m2x16_neonfp8_t;
 
-NUMKONG_INLINE void nk_dot_e5m2x16_init_neonfp8(nk_dot_e5m2x16_state_neonfp8_t *state) {
+NUMKONG_INLINE void nk_dot_init_e5m2x16_neonfp8(nk_dot_state_e5m2x16_neonfp8_t *state) {
     state->sum_f32x4 = vdupq_n_f32(0);
 }
 
-NUMKONG_INLINE void nk_dot_e5m2x16_update_neonfp8(nk_dot_e5m2x16_state_neonfp8_t *state, nk_b128_vec_t a,
+NUMKONG_INLINE void nk_dot_update_e5m2x16_neonfp8(nk_dot_state_e5m2x16_neonfp8_t *state, nk_b128_vec_t a,
                                                   nk_b128_vec_t b, nk_size_t depth_offset,
                                                   nk_size_t active_dimensions) {
     nk_unused_(depth_offset);
@@ -183,9 +183,9 @@ NUMKONG_INLINE void nk_dot_e5m2x16_update_neonfp8(nk_dot_e5m2x16_state_neonfp8_t
     state->sum_f32x4 = vdotq_f32_mf8_fpm(state->sum_f32x4, a_mf8x16, b_mf8x16, NUMKONG_FPM_E5M2_);
 }
 
-NUMKONG_INLINE void nk_dot_e5m2x16_finalize_neonfp8(                                              //
-    nk_dot_e5m2x16_state_neonfp8_t const *state_a, nk_dot_e5m2x16_state_neonfp8_t const *state_b, //
-    nk_dot_e5m2x16_state_neonfp8_t const *state_c, nk_dot_e5m2x16_state_neonfp8_t const *state_d, //
+NUMKONG_INLINE void nk_dot_finalize_e5m2x16_neonfp8(                                              //
+    nk_dot_state_e5m2x16_neonfp8_t const *state_a, nk_dot_state_e5m2x16_neonfp8_t const *state_b, //
+    nk_dot_state_e5m2x16_neonfp8_t const *state_c, nk_dot_state_e5m2x16_neonfp8_t const *state_d, //
     nk_size_t total_dimensions, nk_b128_vec_t *result) {
     nk_unused_(total_dimensions);
     float32x4_t ab_f32x4 = vpaddq_f32(state_a->sum_f32x4, state_b->sum_f32x4);
@@ -194,17 +194,17 @@ NUMKONG_INLINE void nk_dot_e5m2x16_finalize_neonfp8(                            
 }
 
 /** E2M1 state: doubled nibbles through one signed TBL, then widening i8 products into i32 lanes. */
-typedef struct nk_dot_e2m1x32_state_neonfp8_t {
+typedef struct nk_dot_state_e2m1x32_neonfp8_t {
     int32x4_t sum_i32x4;
-} nk_dot_e2m1x32_state_neonfp8_t;
+} nk_dot_state_e2m1x32_neonfp8_t;
 
-NUMKONG_INLINE void nk_dot_e2m1x32_init_neonfp8(nk_dot_e2m1x32_state_neonfp8_t *state) {
+NUMKONG_INLINE void nk_dot_init_e2m1x32_neonfp8(nk_dot_state_e2m1x32_neonfp8_t *state) {
     state->sum_i32x4 = vdupq_n_s32(0);
 }
 
 /** Products of doubled E2M1 values reach 144, so a pair of them still fits i16 before
  *  widening into i32. */
-NUMKONG_INLINE void nk_dot_e2m1x32_update_neonfp8(nk_dot_e2m1x32_state_neonfp8_t *state, nk_b128_vec_t a,
+NUMKONG_INLINE void nk_dot_update_e2m1x32_neonfp8(nk_dot_state_e2m1x32_neonfp8_t *state, nk_b128_vec_t a,
                                                   nk_b128_vec_t b, nk_size_t depth_offset,
                                                   nk_size_t active_dimensions) {
     nk_unused_(depth_offset);
@@ -223,9 +223,9 @@ NUMKONG_INLINE void nk_dot_e2m1x32_update_neonfp8(nk_dot_e2m1x32_state_neonfp8_t
     state->sum_i32x4 = vpadalq_s16(vpadalq_s16(state->sum_i32x4, products_i16x8), products_high_i16x8);
 }
 
-NUMKONG_INLINE void nk_dot_e2m1x32_finalize_neonfp8(                                              //
-    nk_dot_e2m1x32_state_neonfp8_t const *state_a, nk_dot_e2m1x32_state_neonfp8_t const *state_b, //
-    nk_dot_e2m1x32_state_neonfp8_t const *state_c, nk_dot_e2m1x32_state_neonfp8_t const *state_d, //
+NUMKONG_INLINE void nk_dot_finalize_e2m1x32_neonfp8(                                              //
+    nk_dot_state_e2m1x32_neonfp8_t const *state_a, nk_dot_state_e2m1x32_neonfp8_t const *state_b, //
+    nk_dot_state_e2m1x32_neonfp8_t const *state_c, nk_dot_state_e2m1x32_neonfp8_t const *state_d, //
     nk_size_t total_dimensions, nk_b128_vec_t *result) {
     nk_unused_(total_dimensions);
     int32x4_t ab_i32x4 = vpaddq_s32(state_a->sum_i32x4, state_b->sum_i32x4);
@@ -235,22 +235,22 @@ NUMKONG_INLINE void nk_dot_e2m1x32_finalize_neonfp8(                            
 
 /** One MX block of 32 E4M3 codes, E2M3 ones recoded to E4M3, with its decoded scale in every
  *  lane. */
-typedef struct nk_dot_scaled_e4m3x32_operand_neonfp8_t {
+typedef struct nk_dot_operand_scaled_e4m3x32_neonfp8_t {
     uint8x16_t codes_u8x16[2];
     float32x4_t scales_f32x4;
-} nk_dot_scaled_e4m3x32_operand_neonfp8_t;
+} nk_dot_operand_scaled_e4m3x32_neonfp8_t;
 
 /** One MX block of 32 E5M2 codes, E3M2 ones recoded to E5M2, with its decoded scale in every
  *  lane. */
-typedef struct nk_dot_scaled_e5m2x32_operand_neonfp8_t {
+typedef struct nk_dot_operand_scaled_e5m2x32_neonfp8_t {
     uint8x16_t codes_u8x16[2];
     float32x4_t scales_f32x4;
-} nk_dot_scaled_e5m2x32_operand_neonfp8_t;
+} nk_dot_operand_scaled_e5m2x32_neonfp8_t;
 
 /** One E4M3 MX block of a pack or panel, @p offset in dims: 32 code bytes and the rebased scale
  *  byte. */
 NUMKONG_INLINE void nk_load_scaled_e4m3x32_neonfp8_(void const *values, nk_u8_t const *scales, nk_size_t offset,
-                                                    nk_dot_scaled_e4m3x32_operand_neonfp8_t *dst) {
+                                                    nk_dot_operand_scaled_e4m3x32_neonfp8_t *dst) {
     nk_u8_t const *source = (nk_u8_t const *)values + offset;
     dst->codes_u8x16[0] = vld1q_u8(source), dst->codes_u8x16[1] = vld1q_u8(source + 16);
     dst->scales_f32x4 = vdupq_n_f32(nk_ue8m0_rebased_to_f32_(scales[offset / 32]));
@@ -258,16 +258,16 @@ NUMKONG_INLINE void nk_load_scaled_e4m3x32_neonfp8_(void const *values, nk_u8_t 
 
 /** One E5M2 MX block of a pack or panel, as @c nk_load_scaled_e4m3x32_neonfp8_ loads E4M3 ones. */
 NUMKONG_INLINE void nk_load_scaled_e5m2x32_neonfp8_(void const *values, nk_u8_t const *scales, nk_size_t offset,
-                                                    nk_dot_scaled_e5m2x32_operand_neonfp8_t *dst) {
+                                                    nk_dot_operand_scaled_e5m2x32_neonfp8_t *dst) {
     nk_u8_t const *source = (nk_u8_t const *)values + offset;
     dst->codes_u8x16[0] = vld1q_u8(source), dst->codes_u8x16[1] = vld1q_u8(source + 16);
     dst->scales_f32x4 = vdupq_n_f32(nk_ue8m0_rebased_to_f32_(scales[offset / 32]));
 }
 
 /** One block of E4M3 codes: two FDOT sum its products, and one F32 flush applies the scales. */
-NUMKONG_INLINE void nk_dot_scaled_e4m3x32_update_neonfp8(nk_dot_scaled_f32_state_neon_t *state,
-                                                         nk_dot_scaled_e4m3x32_operand_neonfp8_t a,
-                                                         nk_dot_scaled_e4m3x32_operand_neonfp8_t b) {
+NUMKONG_INLINE void nk_dot_update_scaled_e4m3x32_neonfp8(nk_dot_state_scaled_f32_neon_t *state,
+                                                         nk_dot_operand_scaled_e4m3x32_neonfp8_t a,
+                                                         nk_dot_operand_scaled_e4m3x32_neonfp8_t b) {
     float32x4_t sums_f32x4 = vdotq_f32_mf8_fpm(vdupq_n_f32(0), vreinterpretq_mf8_u8(a.codes_u8x16[0]),
                                                vreinterpretq_mf8_u8(b.codes_u8x16[0]), NUMKONG_FPM_E4M3_);
     sums_f32x4 = vdotq_f32_mf8_fpm(sums_f32x4, vreinterpretq_mf8_u8(a.codes_u8x16[1]),
@@ -275,10 +275,10 @@ NUMKONG_INLINE void nk_dot_scaled_e4m3x32_update_neonfp8(nk_dot_scaled_f32_state
     state->sum_f32x4 = vfmaq_f32(state->sum_f32x4, sums_f32x4, vmulq_f32(a.scales_f32x4, b.scales_f32x4));
 }
 
-/** One block of E5M2 codes, as @c nk_dot_scaled_e4m3x32_update_neonfp8 sums E4M3 ones. */
-NUMKONG_INLINE void nk_dot_scaled_e5m2x32_update_neonfp8(nk_dot_scaled_f32_state_neon_t *state,
-                                                         nk_dot_scaled_e5m2x32_operand_neonfp8_t a,
-                                                         nk_dot_scaled_e5m2x32_operand_neonfp8_t b) {
+/** One block of E5M2 codes, as @c nk_dot_update_scaled_e4m3x32_neonfp8 sums E4M3 ones. */
+NUMKONG_INLINE void nk_dot_update_scaled_e5m2x32_neonfp8(nk_dot_state_scaled_f32_neon_t *state,
+                                                         nk_dot_operand_scaled_e5m2x32_neonfp8_t a,
+                                                         nk_dot_operand_scaled_e5m2x32_neonfp8_t b) {
     float32x4_t sums_f32x4 = vdotq_f32_mf8_fpm(vdupq_n_f32(0), vreinterpretq_mf8_u8(a.codes_u8x16[0]),
                                                vreinterpretq_mf8_u8(b.codes_u8x16[0]), NUMKONG_FPM_E5M2_);
     sums_f32x4 = vdotq_f32_mf8_fpm(sums_f32x4, vreinterpretq_mf8_u8(a.codes_u8x16[1]),
@@ -286,15 +286,15 @@ NUMKONG_INLINE void nk_dot_scaled_e5m2x32_update_neonfp8(nk_dot_scaled_f32_state
     state->sum_f32x4 = vfmaq_f32(state->sum_f32x4, sums_f32x4, vmulq_f32(a.scales_f32x4, b.scales_f32x4));
 }
 
-typedef struct nk_dot_e2m3x16_state_neonfp8_t {
+typedef struct nk_dot_state_e2m3x16_neonfp8_t {
     float32x4_t sum_f32x4;
-} nk_dot_e2m3x16_state_neonfp8_t;
+} nk_dot_state_e2m3x16_neonfp8_t;
 
-NUMKONG_INLINE void nk_dot_e2m3x16_init_neonfp8(nk_dot_e2m3x16_state_neonfp8_t *state) {
+NUMKONG_INLINE void nk_dot_init_e2m3x16_neonfp8(nk_dot_state_e2m3x16_neonfp8_t *state) {
     state->sum_f32x4 = vdupq_n_f32(0);
 }
 
-NUMKONG_INLINE void nk_dot_e2m3x16_update_neonfp8(nk_dot_e2m3x16_state_neonfp8_t *state, nk_b128_vec_t a,
+NUMKONG_INLINE void nk_dot_update_e2m3x16_neonfp8(nk_dot_state_e2m3x16_neonfp8_t *state, nk_b128_vec_t a,
                                                   nk_b128_vec_t b, nk_size_t depth_offset,
                                                   nk_size_t active_dimensions) {
     nk_unused_(depth_offset);
@@ -304,9 +304,9 @@ NUMKONG_INLINE void nk_dot_e2m3x16_update_neonfp8(nk_dot_e2m3x16_state_neonfp8_t
     state->sum_f32x4 = vdotq_f32_mf8_fpm(state->sum_f32x4, a_mf8x16, b_mf8x16, NUMKONG_FPM_E4M3_);
 }
 
-NUMKONG_INLINE void nk_dot_e2m3x16_finalize_neonfp8(                                              //
-    nk_dot_e2m3x16_state_neonfp8_t const *state_a, nk_dot_e2m3x16_state_neonfp8_t const *state_b, //
-    nk_dot_e2m3x16_state_neonfp8_t const *state_c, nk_dot_e2m3x16_state_neonfp8_t const *state_d, //
+NUMKONG_INLINE void nk_dot_finalize_e2m3x16_neonfp8(                                              //
+    nk_dot_state_e2m3x16_neonfp8_t const *state_a, nk_dot_state_e2m3x16_neonfp8_t const *state_b, //
+    nk_dot_state_e2m3x16_neonfp8_t const *state_c, nk_dot_state_e2m3x16_neonfp8_t const *state_d, //
     nk_size_t total_dimensions, nk_b128_vec_t *result) {
     nk_unused_(total_dimensions);
     float32x4_t ab_f32x4 = vpaddq_f32(state_a->sum_f32x4, state_b->sum_f32x4);
@@ -314,15 +314,15 @@ NUMKONG_INLINE void nk_dot_e2m3x16_finalize_neonfp8(                            
     result->f32x4 = vpaddq_f32(ab_f32x4, cd_f32x4);
 }
 
-typedef struct nk_dot_e3m2x16_state_neonfp8_t {
+typedef struct nk_dot_state_e3m2x16_neonfp8_t {
     float32x4_t sum_f32x4;
-} nk_dot_e3m2x16_state_neonfp8_t;
+} nk_dot_state_e3m2x16_neonfp8_t;
 
-NUMKONG_INLINE void nk_dot_e3m2x16_init_neonfp8(nk_dot_e3m2x16_state_neonfp8_t *state) {
+NUMKONG_INLINE void nk_dot_init_e3m2x16_neonfp8(nk_dot_state_e3m2x16_neonfp8_t *state) {
     state->sum_f32x4 = vdupq_n_f32(0);
 }
 
-NUMKONG_INLINE void nk_dot_e3m2x16_update_neonfp8(nk_dot_e3m2x16_state_neonfp8_t *state, nk_b128_vec_t a,
+NUMKONG_INLINE void nk_dot_update_e3m2x16_neonfp8(nk_dot_state_e3m2x16_neonfp8_t *state, nk_b128_vec_t a,
                                                   nk_b128_vec_t b, nk_size_t depth_offset,
                                                   nk_size_t active_dimensions) {
     nk_unused_(depth_offset);
@@ -332,9 +332,9 @@ NUMKONG_INLINE void nk_dot_e3m2x16_update_neonfp8(nk_dot_e3m2x16_state_neonfp8_t
     state->sum_f32x4 = vdotq_f32_mf8_fpm(state->sum_f32x4, a_mf8x16, b_mf8x16, NUMKONG_FPM_E5M2_);
 }
 
-NUMKONG_INLINE void nk_dot_e3m2x16_finalize_neonfp8(                                              //
-    nk_dot_e3m2x16_state_neonfp8_t const *state_a, nk_dot_e3m2x16_state_neonfp8_t const *state_b, //
-    nk_dot_e3m2x16_state_neonfp8_t const *state_c, nk_dot_e3m2x16_state_neonfp8_t const *state_d, //
+NUMKONG_INLINE void nk_dot_finalize_e3m2x16_neonfp8(                                              //
+    nk_dot_state_e3m2x16_neonfp8_t const *state_a, nk_dot_state_e3m2x16_neonfp8_t const *state_b, //
+    nk_dot_state_e3m2x16_neonfp8_t const *state_c, nk_dot_state_e3m2x16_neonfp8_t const *state_d, //
     nk_size_t total_dimensions, nk_b128_vec_t *result) {
     nk_unused_(total_dimensions);
     float32x4_t ab_f32x4 = vpaddq_f32(state_a->sum_f32x4, state_b->sum_f32x4);

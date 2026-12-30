@@ -275,7 +275,7 @@ void dots_i16_with_mkl(i16_t const *a, i16_t const *b, i32_t *c, nk_size_t m, nk
 template <typename scalar_type_>
 error_stats_t test_dot_blas(typename scalar_type_::dot_kernel_t kernel, nk_f64_t unit) {
     using scalar_t = scalar_type_;
-    using result_t = typename scalar_t::dot_result_t;
+    using result_t = typename scalar_t::dot_output_t;
 
     std::size_t const terms = (nk::is_complex_dtype<scalar_t>() ? 2 : 1) * test_run.settings.dense_dimensions;
     error_stats_t stats(nk_error_bound_t {0, nk_error_gamma_(terms + 1, unit), 0});
@@ -300,7 +300,7 @@ error_stats_t test_dot_blas(typename scalar_type_::dot_kernel_t kernel, nk_f64_t
 template <typename scalar_type_>
 error_stats_t test_vdot_blas(typename scalar_type_::vdot_kernel_t kernel, nk_f64_t unit) {
     using scalar_t = scalar_type_;
-    using result_t = typename scalar_t::vdot_result_t;
+    using result_t = typename scalar_t::vdot_output_t;
 
     error_stats_t stats(nk_error_bound_t {0, nk_error_gamma_(2 * test_run.settings.dense_dimensions + 1, unit), 0});
     split_mix_generator_t generator(case_stream_key());

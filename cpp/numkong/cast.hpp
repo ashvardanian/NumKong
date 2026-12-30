@@ -5,8 +5,8 @@
  *  @brief C++ wrappers for SIMD-accelerated type casting, of runs and of single scalars.
  *
  *  The scalar verbs convert what the scalar types hold as storage alone: @c nk::cast converts
- *  one value, @c nk::to_f32 widens one, and @c nk::decode_to and @c nk::encode_from convert one
- *  block of a block-scaled format.
+ *  one value, @c nk::to_f32 widens one, and @c nk::to_f32x32 and @c nk::f32x32_to convert one
+ *  MX block, as @c nk::nvfp4_to_f32x16 and @c nk::f32x16_to_nvfp4 convert one NVFP4 block.
  *
  *  @code{.cpp}
  *  nk::f16_t half = nk::cast<nk::f32_t, nk::f16_t>(1.5f);
@@ -77,7 +77,7 @@ constexpr bool has_f32_codec_() noexcept {
 }
 
 template <typename scalar_type_>
-float widen_to_f32_(scalar_type_ value, nk_capability_t capabilities) noexcept {
+float to_f32_(scalar_type_ value, nk_capability_t capabilities) noexcept {
     float result;
     if constexpr (std::is_same_v<scalar_type_, f16_t>) nk_f16_to_f32_best(&value.raw_, &result, capabilities);
     else if constexpr (std::is_same_v<scalar_type_, bf16_t>) nk_bf16_to_f32_best(&value.raw_, &result, capabilities);
@@ -92,7 +92,7 @@ float widen_to_f32_(scalar_type_ value, nk_capability_t capabilities) noexcept {
 }
 
 template <typename scalar_type_>
-scalar_type_ narrow_from_f32_(float value, nk_capability_t capabilities) noexcept {
+scalar_type_ f32_to_(float value, nk_capability_t capabilities) noexcept {
     scalar_type_ result;
     if constexpr (std::is_same_v<scalar_type_, f16_t>) nk_f32_to_f16_best(&value, &result.raw_, capabilities);
     else if constexpr (std::is_same_v<scalar_type_, bf16_t>) nk_f32_to_bf16_best(&value, &result.raw_, capabilities);
@@ -108,7 +108,7 @@ scalar_type_ narrow_from_f32_(float value, nk_capability_t capabilities) noexcep
 
 /**
  *  @brief Converts one scalar, rounding to nearest even and saturating integers, as bulk casts do.
- *  @param[in] value The scalar to convert.
+ *  @param[in] from The scalar to convert.
  *  @return The converted scalar.
  *
  *  The narrow floats and the scale formats convert through their scalar kernels, by way of @c f32
@@ -118,100 +118,95 @@ scalar_type_ narrow_from_f32_(float value, nk_capability_t capabilities) noexcep
  *  @tparam to_type_ The destination type, with one dimension per value.
  */
 template <a_dtype from_type_, a_dtype to_type_>
-to_type_ cast(from_type_ value) noexcept {
+to_type_ cast(from_type_ from) noexcept {
     static_assert(dimensions_per_value<from_type_>() == 1 && dimensions_per_value<to_type_>() == 1,
                   "a scalar cast converts one dimension");
     nk_capability_t const capabilities = nk_cap_cpus_k;
-    if constexpr (std::is_same_v<from_type_, to_type_>) return value;
+    if constexpr (std::is_same_v<from_type_, to_type_>) return from;
     else if constexpr (has_f32_codec_<from_type_>() && std::is_same_v<to_type_, f32_t>)
-        return f32_t {widen_to_f32_(value, capabilities)};
+        return f32_t {to_f32_(from, capabilities)};
     else if constexpr (std::is_same_v<from_type_, f32_t> && has_f32_codec_<to_type_>())
-        return narrow_from_f32_<to_type_>(value.raw_, capabilities);
-    else if constexpr (has_f32_codec_<from_type_>())
-        return cast<f32_t, to_type_>(f32_t {widen_to_f32_(value, capabilities)});
+        return f32_to_<to_type_>(from.raw_, capabilities);
+    else if constexpr (has_f32_codec_<from_type_>()) return cast<f32_t, to_type_>(f32_t {to_f32_(from, capabilities)});
     else {
         to_type_ result {};
-        [[maybe_unused]] nk_status_t const status = nk_cast_best(&value, from_type_::dtype(), &result,
-                                                                 to_type_::dtype(), 1, capabilities, nullptr);
+        [[maybe_unused]] nk_status_t const status = nk_cast_best(&from, from_type_::dtype(), &result, to_type_::dtype(),
+                                                                 1, capabilities, nullptr);
         return result;
     }
 }
 
 /**
  *  @brief Converts one scalar through @c nk_cast_best, within the capabilities of @p stream.
- *  @param[in] value The scalar to convert.
+ *  @param[in] from The scalar to convert.
  *  @param[in] stream The CPU's, its capabilities narrowing the choice of kernels.
  *  @return The converted scalar and the status of the cast.
  */
 template <a_dtype from_type_, a_dtype to_type_>
-expected<to_type_> cast(from_type_ value, cpu_stream_t const &stream) noexcept {
+expected<to_type_> cast(from_type_ from, cpu_stream_t const &stream) noexcept {
     static_assert(dimensions_per_value<from_type_>() == 1 && dimensions_per_value<to_type_>() == 1,
                   "a scalar cast converts one dimension");
     to_type_ result {};
     status_t const status = static_cast<status_t>(
-        nk_cast_best(&value, from_type_::dtype(), &result, to_type_::dtype(), 1, stream.capabilities(), stream.get()));
+        nk_cast_best(&from, from_type_::dtype(), &result, to_type_::dtype(), 1, stream.capabilities(), stream.get()));
     return {result, status};
 }
 
-/** The value of one scalar as a @c float, like <tt>nk::cast<scalar_type_, nk::f32_t>(value)</tt>. */
+/** The value of one scalar as a @c float, like <tt>nk::cast<scalar_type_, nk::f32_t>(src)</tt>. */
 template <a_dtype scalar_type_>
-float to_f32(scalar_type_ value) noexcept {
-    return cast<scalar_type_, f32_t>(value).raw_;
+float to_f32(scalar_type_ src) noexcept {
+    return cast<scalar_type_, f32_t>(src).raw_;
 }
 
-/** Decodes the 32 elements of one MX block into @p destination, through @c nk_mxfp4_to_f32x32_best
+/** Decodes the 32 elements of one MX block into @p dest, through @c nk_mxfp4_to_f32x32_best
  *  and its twins. */
 template <a_dtype block_type_>
-void decode_to(block_type_ const &block, std::span<float, 32> destination) noexcept {
+void to_f32x32(block_type_ const &src, std::span<float, 32> dest) noexcept {
     nk_capability_t const capabilities = nk_cap_cpus_k;
-    if constexpr (std::is_same_v<block_type_, mxfp4_t>)
-        nk_mxfp4_to_f32x32_best(&block.raw_, destination.data(), capabilities);
+    if constexpr (std::is_same_v<block_type_, mxfp4_t>) nk_mxfp4_to_f32x32_best(&src.raw_, dest.data(), capabilities);
     else if constexpr (std::is_same_v<block_type_, mxfp6e2m3_t>)
-        nk_mxfp6e2m3_to_f32x32_best(&block.raw_, destination.data(), capabilities);
+        nk_mxfp6e2m3_to_f32x32_best(&src.raw_, dest.data(), capabilities);
     else if constexpr (std::is_same_v<block_type_, mxfp6e3m2_t>)
-        nk_mxfp6e3m2_to_f32x32_best(&block.raw_, destination.data(), capabilities);
+        nk_mxfp6e3m2_to_f32x32_best(&src.raw_, dest.data(), capabilities);
     else if constexpr (std::is_same_v<block_type_, mxfp8e4m3_t>)
-        nk_mxfp8e4m3_to_f32x32_best(&block.raw_, destination.data(), capabilities);
+        nk_mxfp8e4m3_to_f32x32_best(&src.raw_, dest.data(), capabilities);
     else if constexpr (std::is_same_v<block_type_, mxfp8e5m2_t>)
-        nk_mxfp8e5m2_to_f32x32_best(&block.raw_, destination.data(), capabilities);
+        nk_mxfp8e5m2_to_f32x32_best(&src.raw_, dest.data(), capabilities);
     else if constexpr (std::is_same_v<block_type_, mxint8_t>)
-        nk_mxint8_to_f32x32_best(&block.raw_, destination.data(), capabilities);
+        nk_mxint8_to_f32x32_best(&src.raw_, dest.data(), capabilities);
     else static_assert(false, "no MX block codec for this dtype");
 }
 
-/** Decodes the 16 elements of one NVFP4 block into @p destination, times @p tensor_scale. */
-inline void decode_to(nvfp4_t const &block, float tensor_scale, std::span<float, 16> destination) noexcept {
-    nk_nvfp4_to_f32x16_best(&block.raw_, tensor_scale, destination.data(), nk_cap_cpus_k);
+/** Decodes the 16 elements of one NVFP4 block into @p dest, times @p tensor_scale. */
+inline void nvfp4_to_f32x16(nvfp4_t const &src, float tensor_scale, std::span<float, 16> dest) noexcept {
+    nk_nvfp4_to_f32x16_best(&src.raw_, tensor_scale, dest.data(), nk_cap_cpus_k);
 }
 
-/** Encodes 32 values of @p source into one MX block, deriving its scale. */
+/** Encodes 32 values of @p src into one MX block, deriving its scale. */
 template <a_dtype block_type_>
-block_type_ encode_from(std::span<float const, 32> source) noexcept {
+block_type_ f32x32_to(std::span<float const, 32> src) noexcept {
     nk_capability_t const capabilities = nk_cap_cpus_k;
-    block_type_ block;
-    if constexpr (std::is_same_v<block_type_, mxfp4_t>)
-        nk_f32x32_to_mxfp4_best(source.data(), &block.raw_, capabilities);
+    block_type_ dest;
+    if constexpr (std::is_same_v<block_type_, mxfp4_t>) nk_f32x32_to_mxfp4_best(src.data(), &dest.raw_, capabilities);
     else if constexpr (std::is_same_v<block_type_, mxfp6e2m3_t>)
-        nk_f32x32_to_mxfp6e2m3_best(source.data(), &block.raw_, capabilities);
+        nk_f32x32_to_mxfp6e2m3_best(src.data(), &dest.raw_, capabilities);
     else if constexpr (std::is_same_v<block_type_, mxfp6e3m2_t>)
-        nk_f32x32_to_mxfp6e3m2_best(source.data(), &block.raw_, capabilities);
+        nk_f32x32_to_mxfp6e3m2_best(src.data(), &dest.raw_, capabilities);
     else if constexpr (std::is_same_v<block_type_, mxfp8e4m3_t>)
-        nk_f32x32_to_mxfp8e4m3_best(source.data(), &block.raw_, capabilities);
+        nk_f32x32_to_mxfp8e4m3_best(src.data(), &dest.raw_, capabilities);
     else if constexpr (std::is_same_v<block_type_, mxfp8e5m2_t>)
-        nk_f32x32_to_mxfp8e5m2_best(source.data(), &block.raw_, capabilities);
+        nk_f32x32_to_mxfp8e5m2_best(src.data(), &dest.raw_, capabilities);
     else if constexpr (std::is_same_v<block_type_, mxint8_t>)
-        nk_f32x32_to_mxint8_best(source.data(), &block.raw_, capabilities);
+        nk_f32x32_to_mxint8_best(src.data(), &dest.raw_, capabilities);
     else static_assert(false, "no MX block codec for this dtype");
-    return block;
+    return dest;
 }
 
-/** Encodes 16 values of @p source into one NVFP4 block under @p tensor_scale, deriving a scale. */
-template <a_dtype block_type_>
-    requires std::is_same_v<block_type_, nvfp4_t>
-nvfp4_t encode_from(std::span<float const, 16> source, float tensor_scale) noexcept {
-    nvfp4_t block;
-    nk_f32x16_to_nvfp4_best(source.data(), tensor_scale, &block.raw_, nk_cap_cpus_k);
-    return block;
+/** Encodes 16 values of @p src into one NVFP4 block under @p tensor_scale, deriving a scale. */
+inline nvfp4_t f32x16_to_nvfp4(std::span<float const, 16> src, float tensor_scale) noexcept {
+    nvfp4_t dest;
+    nk_f32x16_to_nvfp4_best(src.data(), tensor_scale, &dest.raw_, nk_cap_cpus_k);
+    return dest;
 }
 
 #pragma endregion Scalar Casts

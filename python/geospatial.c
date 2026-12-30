@@ -7,8 +7,7 @@
  *  This module owns:
  *  - @c sqeuclideans3d: squared distances between every row point and every column point in 3D.
  *  - @c HaversinesPackedMatrix and @c VincentysPackedMatrix: latitude and longitude pairs packed
- *    for the sphere and for the ellipsoid.
- *  - @c haversines_pack and @c vincentys_pack: pack the points into them.
+ *    for the sphere and for the ellipsoid, as each is made and again in @c assign.
  *  - @c haversines_packed and @c vincentys_packed: the metres from every row to every column point.
  *
  *  Shape naming convention used in docs and errors:
@@ -90,7 +89,7 @@ static char const doc_GeospatialPackedMatrix_copy[] =                           
     "copy(capabilities, *, stream=None)\n\n"                                                     //
     "Copy the pack into the unified memory of `capabilities`, which the packed functions of\n"   //
     "those capabilities read in place and the host reads as usual. The copy lives until it is\n" //
-    "gone, so keep it past nk.synchronize().\n\n"                                                //
+    "gone, so keep it past nk.stream_synchronize().\n\n"                                         //
     "Args:\n"                                                                                    //
     "  capabilities (int): A producer's mask, like nk.capabilities_enabled_cuda(0).\n"           //
     "  stream (Stream, optional): A stream of that vendor, naming the device the copy is made\n" //
@@ -138,9 +137,50 @@ static PyObject *GeospatialPackedMatrix_copy(PyObject *self, PyObject *const *ar
     return (PyObject *)copy;
 }
 
+static PyObject *GeospatialPackedMatrix_pack(PyObject *self, PyObject *const *args, Py_ssize_t nargs,
+                                             PyObject *kwnames);
+
+static PyObject *GeospatialPackedMatrix_tp_new(PyTypeObject *type, PyObject *args, PyObject *kwds) {
+    return new_through_fastcall(GeospatialPackedMatrix_pack, type, args, kwds);
+}
+
+static char const doc_HaversinesPackedMatrix[] =                                           //
+    "Pack points as unit vectors on the mean sphere for haversines_packed().\n\n"          //
+    "One serial routine packs for every capability, so a pack is in the same layout\n"     //
+    "on every machine.\n\n"                                                                //
+    "Args:\n"                                                                              //
+    "  latitudes (array_like): Latitudes of shape [points] in radians, cast to float64.\n" //
+    "  longitudes (array_like): Longitudes of shape [points] in radians, cast to\n"        //
+    "    float64.\n\n"                                                                     //
+    "Returns:\n"                                                                           //
+    "  HaversinesPackedMatrix: The packed points.\n\n"                                     //
+    "Signature:\n"                                                                         //
+    "  >>> def __new__(cls, latitudes, longitudes, /) -> HaversinesPackedMatrix: ...";
+
+static char const doc_VincentysPackedMatrix[] =                                            //
+    "Pack points as their longitudes and the sines and cosines of their reduced\n"         //
+    "latitudes on the WGS-84 ellipsoid for vincentys_packed().\n\n"                        //
+    "One serial routine packs for every capability, so a pack is in the same layout\n"     //
+    "on every machine.\n\n"                                                                //
+    "Args:\n"                                                                              //
+    "  latitudes (array_like): Latitudes of shape [points] in radians, cast to float64.\n" //
+    "  longitudes (array_like): Longitudes of shape [points] in radians, cast to\n"        //
+    "    float64.\n\n"                                                                     //
+    "Returns:\n"                                                                           //
+    "  VincentysPackedMatrix: The packed points.\n\n"                                      //
+    "Signature:\n"                                                                         //
+    "  >>> def __new__(cls, latitudes, longitudes, /) -> VincentysPackedMatrix: ...";
+
+static char const doc_GeospatialPackedMatrix_assign[] =                          //
+    "Pack other points into the memory the pack holds, which must fit them.\n\n" //
+    "Signature:\n"                                                               //
+    "  >>> def assign(self, latitudes, longitudes, /) -> None: ...";
+
 static PyMethodDef GeospatialPackedMatrix_methods[] = {
     {"pack_size", (PyCFunction)GeospatialPackedMatrix_pack_size, METH_CLASS | METH_FASTCALL | METH_KEYWORDS,
      "pack_size(points, /, *, capabilities=None)\n\nReturn the bytes a pack of points takes for capabilities."},
+    {"assign", (PyCFunction)GeospatialPackedMatrix_pack, METH_FASTCALL | METH_KEYWORDS,
+     doc_GeospatialPackedMatrix_assign},
     {"copy", (PyCFunction)GeospatialPackedMatrix_copy, METH_FASTCALL | METH_KEYWORDS, doc_GeospatialPackedMatrix_copy},
     {NULL, NULL, 0, NULL},
 };
@@ -148,41 +188,34 @@ static PyMethodDef GeospatialPackedMatrix_methods[] = {
 PyTypeObject *HaversinesPackedMatrixType;
 
 static PyType_Slot HaversinesPackedMatrix_slots[] = {
-    {Py_tp_doc, (void *)"Points packed as unit vectors on the mean sphere, for haversines_packed()"},
-    {Py_tp_dealloc, (void *)PackedBuffer_dealloc},
-    {Py_tp_getset, GeospatialPackedMatrix_getset},
-    {Py_tp_methods, GeospatialPackedMatrix_methods},
-    {Py_tp_repr, (void *)GeospatialPackedMatrix_repr},
-    {Py_sq_length, (void *)GeospatialPackedMatrix_length},
-    {0, NULL},
+    {Py_tp_doc, (void *)doc_HaversinesPackedMatrix},       {Py_tp_new, (void *)GeospatialPackedMatrix_tp_new},
+    {Py_tp_dealloc, (void *)PackedBuffer_dealloc},         {Py_tp_getset, GeospatialPackedMatrix_getset},
+    {Py_tp_methods, GeospatialPackedMatrix_methods},       {Py_tp_repr, (void *)GeospatialPackedMatrix_repr},
+    {Py_sq_length, (void *)GeospatialPackedMatrix_length}, {0, NULL},
 };
 
 PyType_Spec HaversinesPackedMatrix_spec = {
     .name = "numkong.HaversinesPackedMatrix",
     .basicsize = sizeof(PackedBuffer),
     .itemsize = sizeof(nk_byte_t),
-    .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE | Py_TPFLAGS_DISALLOW_INSTANTIATION,
+    .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE,
     .slots = HaversinesPackedMatrix_slots,
 };
 
 PyTypeObject *VincentysPackedMatrixType;
 
 static PyType_Slot VincentysPackedMatrix_slots[] = {
-    {Py_tp_doc,
-     (void *)"Points packed as longitudes and reduced latitudes on the WGS-84 ellipsoid, for vincentys_packed()"},
-    {Py_tp_dealloc, (void *)PackedBuffer_dealloc},
-    {Py_tp_getset, GeospatialPackedMatrix_getset},
-    {Py_tp_methods, GeospatialPackedMatrix_methods},
-    {Py_tp_repr, (void *)GeospatialPackedMatrix_repr},
-    {Py_sq_length, (void *)GeospatialPackedMatrix_length},
-    {0, NULL},
+    {Py_tp_doc, (void *)doc_VincentysPackedMatrix},        {Py_tp_new, (void *)GeospatialPackedMatrix_tp_new},
+    {Py_tp_dealloc, (void *)PackedBuffer_dealloc},         {Py_tp_getset, GeospatialPackedMatrix_getset},
+    {Py_tp_methods, GeospatialPackedMatrix_methods},       {Py_tp_repr, (void *)GeospatialPackedMatrix_repr},
+    {Py_sq_length, (void *)GeospatialPackedMatrix_length}, {0, NULL},
 };
 
 PyType_Spec VincentysPackedMatrix_spec = {
     .name = "numkong.VincentysPackedMatrix",
     .basicsize = sizeof(PackedBuffer),
     .itemsize = sizeof(nk_byte_t),
-    .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE | Py_TPFLAGS_DISALLOW_INSTANTIATION,
+    .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE,
     .slots = VincentysPackedMatrix_slots,
 };
 
@@ -205,13 +238,18 @@ static int geospatial_points_buffer(PyObject *object, int rank, Py_buffer *buffe
     return 0;
 }
 
-/** Packs latitudes and longitudes, cast to f64, into a new @p type with the kernels of @p size_kind
- *  and @p pack_kind. */
-static PyObject *geospatial_pack_common(PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames, PyTypeObject *type,
-                                        nk_kernel_kind_t size_kind, nk_kernel_kind_t pack_kind) {
+/** Packs latitudes and longitudes, cast to f64, into a new pack, when @p self is its type, or
+ *  again into the pack @p self is. */
+static PyObject *GeospatialPackedMatrix_pack(PyObject *self, PyObject *const *args, Py_ssize_t nargs,
+                                             PyObject *kwnames) {
+    PackedBuffer *const into = PyType_Check(self) ? NULL : (PackedBuffer *)self;
+    PyTypeObject *const type = into ? Py_TYPE(self) : (PyTypeObject *)self;
+    int const is_vincenty = type == VincentysPackedMatrixType;
+    nk_kernel_kind_t const size_kind = is_vincenty ? nk_kernel_vincentys_pack_size_k : nk_kernel_haversines_pack_size_k;
+    nk_kernel_kind_t const pack_kind = is_vincenty ? nk_kernel_vincentys_pack_k : nk_kernel_haversines_pack_k;
     char const *name = nk_kernel_name(pack_kind);
     if (nargs != 2) {
-        PyErr_Format(PyExc_TypeError, "%s() requires exactly 2 positional arguments: latitudes, longitudes", name);
+        PyErr_Format(PyExc_TypeError, "%s requires exactly 2 positional arguments: latitudes, longitudes", name);
         return NULL;
     }
     nk_capability_t capabilities = nk_cap_cpus_k;
@@ -220,8 +258,9 @@ static PyObject *geospatial_pack_common(PyObject *const *args, Py_ssize_t nargs,
     for (Py_ssize_t i = 0; i < nkw; i++)
         if (!parse_dispatch_keyword(PyTuple_GetItem(kwnames, i), args[nargs + i], &capabilities, &stream)) return NULL;
     DLDevice device;
-    if (!operands_device(args, 2, NULL, &device)) {
-        PyErr_Format(PyExc_ValueError, "%s needs latitudes and longitudes on one device", name);
+    if (!operands_device(args, 2, into ? PackedBuffer_memory(into) : NULL, &device)) {
+        PyErr_Format(PyExc_ValueError, "%s needs latitudes and longitudes on one device%s", name,
+                     into ? ", the pack's" : "");
         return NULL;
     }
     if (device.device_type != kDLCPU && !device_capabilities(device, &capabilities)) return NULL;
@@ -229,6 +268,10 @@ static PyObject *geospatial_pack_common(PyObject *const *args, Py_ssize_t nargs,
     int const on_gpu = (capabilities & nk_cap_gpus_k) != 0;
     capabilities &= on_gpu ? nk_cap_gpus_k : nk_cap_cpus_k;
     if (!settle_stream(capabilities, &stream)) return NULL;
+    nk_capability_t pack_capabilities;
+    if (into && (!PackedBuffer_capabilities(into, &pack_capabilities) ||
+                 !check_pack_capability(pack_kind, nk_f64_k, pack_capabilities, capabilities)))
+        return NULL;
 
     nk_geospatial_pack_size_punned_t size_fn = NULL;
     nk_geospatial_pack_punned_t pack_fn = NULL;
@@ -267,64 +310,26 @@ static PyObject *geospatial_pack_common(PyObject *const *args, Py_ssize_t nargs,
     if (!longitudes_data) goto cleanup;
 
     Py_ssize_t const storage_bytes = (Py_ssize_t)workspace.device.fastest_bytes;
-    Tensor *storage = on_gpu ? Tensor_new_unified(nk_u8_k, 1, &storage_bytes, capabilities, stream.handle) : NULL;
-    if (on_gpu && !storage) goto cleanup;
-    packed = PackedBuffer_new(type, nk_f64_k, workspace.device.fastest_bytes, storage);
+    Tensor *storage = on_gpu && !into ? Tensor_new_unified(nk_u8_k, 1, &storage_bytes, capabilities, stream.handle)
+                                      : NULL;
+    if (on_gpu && !into && !storage) goto cleanup;
+    packed = into ? PackedBuffer_refill(into, workspace.device.fastest_bytes)
+                  : PackedBuffer_new(type, nk_f64_k, workspace.device.fastest_bytes, storage);
     Py_XDECREF((PyObject *)storage);
     if (!packed) goto cleanup;
     PyThreadState *save = PyEval_SaveThread();
     nk_status_t const status = pack_fn(latitudes_data, longitudes_data, count, PackedBuffer_data(packed),
                                        stream.handle);
     PyEval_RestoreThread(save);
-    if (!check_status(status)) Py_CLEAR(packed);
+    if (check_status(status)) packed->bytes = workspace.device.fastest_bytes;
+    else Py_CLEAR(packed);
 
 cleanup:
     if (latitudes_data != latitudes.buf) PyMem_Free(latitudes_data);
     if (longitudes_data != longitudes.buf) PyMem_Free(longitudes_data);
     PyBuffer_Release(&latitudes);
     PyBuffer_Release(&longitudes);
-    return (PyObject *)packed;
-}
-
-char const doc_haversines_pack[] =                                                         //
-    "haversines_pack(latitudes, longitudes, /) -> HaversinesPackedMatrix\n\n"              //
-    "Pack points as unit vectors on the mean sphere for haversines_packed().\n\n"          //
-    "One serial routine packs for every capability, so a pack is in the same layout\n"     //
-    "on every machine.\n\n"                                                                //
-    "Args:\n"                                                                              //
-    "  latitudes (array_like): Latitudes of shape [points] in radians, cast to float64.\n" //
-    "  longitudes (array_like): Longitudes of shape [points] in radians, cast to\n"        //
-    "    float64.\n\n"                                                                     //
-    "Returns:\n"                                                                           //
-    "  HaversinesPackedMatrix: The packed points.\n\n"                                     //
-    "Signature:\n"                                                                         //
-    "  >>> def haversines_pack(latitudes, longitudes, /) -> HaversinesPackedMatrix: ...";
-
-PyObject *api_haversines_pack(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
-    nk_unused_(self);
-    return geospatial_pack_common(args, nargs, kwnames, HaversinesPackedMatrixType, nk_kernel_haversines_pack_size_k,
-                                  nk_kernel_haversines_pack_k);
-}
-
-char const doc_vincentys_pack[] =                                                          //
-    "vincentys_pack(latitudes, longitudes, /) -> VincentysPackedMatrix\n\n"                //
-    "Pack points as their longitudes and the sines and cosines of their reduced\n"         //
-    "latitudes on the WGS-84 ellipsoid for vincentys_packed().\n\n"                        //
-    "One serial routine packs for every capability, so a pack is in the same layout\n"     //
-    "on every machine.\n\n"                                                                //
-    "Args:\n"                                                                              //
-    "  latitudes (array_like): Latitudes of shape [points] in radians, cast to float64.\n" //
-    "  longitudes (array_like): Longitudes of shape [points] in radians, cast to\n"        //
-    "    float64.\n\n"                                                                     //
-    "Returns:\n"                                                                           //
-    "  VincentysPackedMatrix: The packed points.\n\n"                                      //
-    "Signature:\n"                                                                         //
-    "  >>> def vincentys_pack(latitudes, longitudes, /) -> VincentysPackedMatrix: ...";
-
-PyObject *api_vincentys_pack(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
-    nk_unused_(self);
-    return geospatial_pack_common(args, nargs, kwnames, VincentysPackedMatrixType, nk_kernel_vincentys_pack_size_k,
-                                  nk_kernel_vincentys_pack_k);
+    return packing_result((PyObject *)packed, into != NULL);
 }
 
 /** Scores every point of pack @p a against every point of pack @p b, both of @p type, with the

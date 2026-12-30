@@ -117,8 +117,8 @@ size_t shared_contiguous_tail_dimensions(Py_buffer const *buffers[], size_t buff
     return num_contiguous_dims;
 }
 
-nk_status_t each_sum_recursive(                                               //
-    nk_each_sum_punned_t kernel, nk_stream_t stream,                          //
+nk_status_t each_add_recursive(                                               //
+    nk_each_add_punned_t kernel, nk_stream_t stream,                          //
     nk_byte_t const *a_data, nk_byte_t const *b_data, nk_byte_t *result_data, //
     Py_ssize_t const *shape, Py_ssize_t const *a_strides,                     //
     Py_ssize_t const *b_strides, Py_ssize_t const *result_strides,            //
@@ -137,7 +137,7 @@ nk_status_t each_sum_recursive(                                               //
     nk_status_t status = nk_success_k;
     for (size_t position = 0; position < dim_extent && status == nk_success_k; ++position) {
         Py_ssize_t const signed_position = (Py_ssize_t)position;
-        status = each_sum_recursive(kernel, stream,                                    //
+        status = each_add_recursive(kernel, stream,                                    //
                                     a_data + signed_position * a_strides[0],           //
                                     b_data + signed_position * b_strides[0],           //
                                     result_data + signed_position * result_strides[0], //
@@ -623,6 +623,20 @@ PackedBuffer *PackedBuffer_new(PyTypeObject *type, nk_dtype_t dtype, nk_size_t b
     return packed;
 }
 
+PackedBuffer *PackedBuffer_refill(PackedBuffer *packed, nk_size_t bytes) {
+    Tensor const *const storage = packed->storage;
+    size_t capacity = storage ? nk_dtype_bytes_per_value(storage->dtype) : (size_t)Py_SIZE((PyObject *)packed);
+    for (size_t axis = 0; storage && axis < storage->rank; axis++)
+        capacity *= (size_t)storage_extent(storage->dtype, storage->rank, storage->shape, axis);
+    if (bytes > capacity) {
+        PyErr_Format(PyExc_ValueError, "the pack holds %zu bytes, and these operands take %zu", capacity,
+                     (size_t)bytes);
+        return NULL;
+    }
+    Py_INCREF((PyObject *)packed);
+    return packed;
+}
+
 void PackedBuffer_dealloc(PyObject *self) {
     PackedBuffer *packed = (PackedBuffer *)self;
     if (packed->storage) tensor_release_((PyObject *)packed->storage);
@@ -901,9 +915,9 @@ static PyObject *Tensor_add(PyObject *self, PyObject *other) {
                 return NULL;
             }
 
-        nk_each_sum_punned_t kernel = NULL;
+        nk_each_add_punned_t kernel = NULL;
         nk_capability_t cap = nk_cap_serial_k;
-        if (!check_status(nk_find_kernel_punned(nk_kernel_each_sum_k, a->dtype, nk_cap_cpus_k,
+        if (!check_status(nk_find_kernel_punned(nk_kernel_each_add_k, a->dtype, nk_cap_cpus_k,
                                                 (nk_kernel_punned_t *)&kernel, &cap)))
             return NULL;
 
@@ -926,7 +940,7 @@ static PyObject *Tensor_add(PyObject *self, PyObject *other) {
         size_t contiguous_tail = shared_contiguous_tail_dimensions(bufs, 2, a->rank);
 
         PyThreadState *gil = PyEval_SaveThread();
-        nk_status_t const status = each_sum_recursive(kernel, NULL, a->data, b->data, r->data, a->shape, a->strides,
+        nk_status_t const status = each_add_recursive(kernel, NULL, a->data, b->data, r->data, a->shape, a->strides,
                                                       b->strides, r_strides, a->rank, contiguous_tail);
         PyEval_RestoreThread(gil);
         if (!check_status(status)) {
@@ -1474,7 +1488,7 @@ static PyGetSetDef Tensor_getset[] = {
  *
  *  Requires @c out to be a Tensor of exactly @p out_dtype, matching @p rank / @p shape, sharing no
  *  bytes with @p source, and C-contiguous — the layout @c linearize_cast_into writes. Sets a Python
- *  error and returns NULL on any mismatch. Shared by @c astype, @c copy, and @c flatten.
+ *  error and returns NULL on any mismatch. Shared by @c cast, @c copy, and @c flatten.
  */
 static nk_byte_t *validate_out_buffer(Tensor *source, PyObject *out_obj, nk_dtype_t out_dtype, size_t rank,
                                       Py_ssize_t const *shape, int on_gpu) {
@@ -3014,7 +3028,7 @@ static PyObject *Tensor_encode_block_scaled(Tensor *tensor, nk_dtype_t target_dt
     return (PyObject *)result;
 }
 
-char const doc_method_astype[] =                                                           //
+char const doc_method_cast[] =                                                             //
     "Cast the tensor to a different dtype.\n\n"                                            //
     "Args:\n"                                                                              //
     "  dtype (str): Target data type. Standard dtypes, such as 'float32' or 'bf16',\n"     //
@@ -3032,9 +3046,9 @@ char const doc_method_astype[] =                                                
     "Returns:\n"                                                                           //
     "  Tensor or BlockScaledTensor: Converted result, or `out` when provided.\n\n"         //
     "Signature:\n"                                                                         //
-    "  >>> def astype(self, dtype, /, *, out=None, capabilities=None, stream=None): ...";
+    "  >>> def cast(self, dtype, /, *, out=None, capabilities=None, stream=None): ...";
 
-PyObject *Tensor_astype(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
+PyObject *Tensor_cast(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
     Tensor *tensor = (Tensor *)self;
 
     PyObject *dtype_arg = NULL;
@@ -3044,7 +3058,7 @@ PyObject *Tensor_astype(PyObject *self, PyObject *const *args, Py_ssize_t nargs,
 
     Py_ssize_t nkw = kwnames ? PyTuple_Size(kwnames) : 0;
     if (nargs != 1) {
-        PyErr_SetString(PyExc_TypeError, "astype(dtype, /, *, out=None) requires exactly one positional argument");
+        PyErr_SetString(PyExc_TypeError, "cast(dtype, /, *, out=None) requires exactly one positional argument");
         return NULL;
     }
     dtype_arg = args[0];
@@ -3053,7 +3067,7 @@ PyObject *Tensor_astype(PyObject *self, PyObject *const *args, Py_ssize_t nargs,
         if (PyUnicode_CompareWithASCIIString(name, "out") == 0) out_obj = args[nargs + i];
         else if (!parse_dispatch_keyword(name, args[nargs + i], &capabilities, &stream)) return NULL;
     }
-    int const on_gpu = dispatch_device(&self, 1, out_obj, "astype", &capabilities, &stream);
+    int const on_gpu = dispatch_device(&self, 1, out_obj, "cast", &capabilities, &stream);
     if (on_gpu < 0 || (!on_gpu && !tensor_on_host(tensor))) return NULL;
 
     // Parse target dtype from argument
@@ -3063,7 +3077,7 @@ PyObject *Tensor_astype(PyObject *self, PyObject *const *args, Py_ssize_t nargs,
     // Cast into a caller-provided buffer — the allocation-free path.
     if (out_obj && out_obj != Py_None) {
         if (nk_dtype_is_block_scaled(target_dtype)) {
-            PyErr_SetString(PyExc_TypeError, "astype(out=...) does not support block-scaled target dtypes");
+            PyErr_SetString(PyExc_TypeError, "cast(out=...) does not support block-scaled target dtypes");
             return NULL;
         }
         nk_byte_t *out_data = validate_out_buffer(tensor, out_obj, target_dtype, tensor->rank, tensor->shape, on_gpu);
@@ -3073,7 +3087,7 @@ PyObject *Tensor_astype(PyObject *self, PyObject *const *args, Py_ssize_t nargs,
         // One launch casts the whole buffer, which strides would split into many
         if (on_gpu) {
             if (!tensor_is_c_contig(tensor)) {
-                PyErr_SetString(PyExc_ValueError, "astype on a GPU needs a C-contiguous tensor");
+                PyErr_SetString(PyExc_ValueError, "cast on a GPU needs a C-contiguous tensor");
                 return NULL;
             }
             if (!check_status(nk_cast_best(tensor->data, tensor->dtype, out_data, target_dtype, (nk_size_t)out_total,
@@ -3106,7 +3120,7 @@ PyObject *Tensor_astype(PyObject *self, PyObject *const *args, Py_ssize_t nargs,
     return (PyObject *)result;
 }
 
-char const doc_astype[] =                                                                 //
+char const doc_cast[] =                                                                   //
     "Cast a buffer-protocol input to a NumKong dtype.\n\n"                                //
     "Args:\n"                                                                             //
     "  a: Input buffer with arbitrary rank and strides.\n"                                //
@@ -3119,16 +3133,16 @@ char const doc_astype[] =                                                       
     "  Tensor: A new tensor with the input shape and requested dtype, or `out` itself\n"  //
     "    when provided.\n\n"                                                              //
     "Notes:\n"                                                                            //
-    "  Unlike `Tensor(a).astype(dtype)`, the input is never staged through a Tensor.\n"   //
+    "  Unlike `Tensor(a).cast(dtype)`, the input is never staged through a Tensor.\n"     //
     "  Narrower floating formats round ties to even. Float-to-integer casts round\n"      //
     "  ties to even, saturate overflow and infinity, and map NaN to zero.\n\n"            //
     "Signature:\n"                                                                        //
-    "  >>> def astype(a, dtype, /, *, out=None, capabilities=None, stream=None) -> Tensor: ...";
+    "  >>> def cast(a, dtype, /, *, out=None, capabilities=None, stream=None) -> Tensor: ...";
 
-PyObject *api_astype(PyObject *self, PyObject *const *args, Py_ssize_t const nargs, PyObject *kwnames) {
+PyObject *api_cast(PyObject *self, PyObject *const *args, Py_ssize_t const nargs, PyObject *kwnames) {
     nk_unused_(self);
     if (nargs != 2) {
-        PyErr_SetString(PyExc_TypeError, "astype(a, dtype, /, *, out=None) requires exactly two positional arguments");
+        PyErr_SetString(PyExc_TypeError, "cast(a, dtype, /, *, out=None) requires exactly two positional arguments");
         return NULL;
     }
 
@@ -3142,7 +3156,7 @@ PyObject *api_astype(PyObject *self, PyObject *const *args, Py_ssize_t const nar
         else if (!parse_dispatch_keyword(name, args[nargs + i], &capabilities, &stream)) return NULL;
     }
     if (out_obj == Py_None) out_obj = NULL;
-    int const on_gpu = dispatch_device(args, 1, out_obj, "astype", &capabilities, &stream);
+    int const on_gpu = dispatch_device(args, 1, out_obj, "cast", &capabilities, &stream);
     if (on_gpu < 0) return NULL;
 
     PyObject *return_obj = NULL;
@@ -3193,7 +3207,7 @@ PyObject *api_astype(PyObject *self, PyObject *const *args, Py_ssize_t const nar
     // One launch casts the whole buffer, which strides would split into many
     if (on_gpu) {
         if (!PyBuffer_IsContiguous(&input_buffer, 'C'))
-            PyErr_SetString(PyExc_ValueError, "astype on a GPU needs a C-contiguous input");
+            PyErr_SetString(PyExc_ValueError, "cast on a GPU needs a C-contiguous input");
         else
             check_status(nk_cast_best(input_buffer.buf, input_dtype, result_data, output_dtype,
                                       (nk_size_t)total_elements, capabilities, stream.handle));
@@ -3257,7 +3271,7 @@ static PyObject *Tensor___array__(PyObject *self_obj, PyObject *const *args, Py_
         same_string(fmt, "Ze") || same_string(fmt, "i4") ||           //
         same_string(fmt, "u4") || same_string(fmt, "?")) {
         PyErr_Format(PyExc_TypeError,
-                     "Cannot convert NumKong tensor of dtype '%s' to NumPy array. Use .astype('float32') first.",
+                     "Cannot convert NumKong tensor of dtype '%s' to NumPy array. Use .cast('float32') first.",
                      info->name);
         return NULL;
     }
@@ -3290,7 +3304,7 @@ static PyMethodDef Tensor_methods[] = {
     {"max", (PyCFunction)Tensor_max, METH_FASTCALL | METH_KEYWORDS, doc_method_max},
     {"argmin", (PyCFunction)Tensor_argmin, METH_FASTCALL | METH_KEYWORDS, doc_method_argmin},
     {"argmax", (PyCFunction)Tensor_argmax, METH_FASTCALL | METH_KEYWORDS, doc_method_argmax},
-    {"astype", (PyCFunction)Tensor_astype, METH_FASTCALL | METH_KEYWORDS, doc_method_astype},
+    {"cast", (PyCFunction)Tensor_cast, METH_FASTCALL | METH_KEYWORDS, doc_method_cast},
     {"flatten", (PyCFunction)Tensor_flatten, METH_FASTCALL | METH_KEYWORDS, doc_method_flatten},
     {"squeeze", (PyCFunction)Tensor_squeeze, METH_FASTCALL, doc_method_squeeze},
     {"resize", (PyCFunction)Tensor_resize, METH_FASTCALL, doc_method_resize},
@@ -3957,14 +3971,14 @@ static PyGetSetDef BlockScaledTensor_getset[] = {
     {NULL, NULL, NULL, NULL, NULL},
 };
 
-char const doc_method_scaled_astype[] =                                                  //
+char const doc_method_scaled_cast[] =                                                    //
     "Materialize the block-scaled tensor to a dense dtype.\n\n"                          //
     "Args:\n"                                                                            //
     "  dtype (str): Target dense dtype, for example 'float32', 'float16' or 'bf16'.\n\n" //
     "Returns:\n"                                                                         //
     "  Tensor: Dequantized dense tensor of the requested dtype.\n\n"                     //
     "Signature:\n"                                                                       //
-    "  >>> def astype(self, dtype, /): ...";
+    "  >>> def cast(self, dtype, /): ...";
 
 /** Transcode a @c BlockScaledTensor into another block-scaled format, e.g. NVFP4 → MXFP8. */
 static PyObject *BlockScaledTensor_transcode(BlockScaledTensor *scaled, nk_dtype_t target_dtype) {
@@ -4057,7 +4071,7 @@ static PyObject *BlockScaledTensor_transcode(BlockScaledTensor *scaled, nk_dtype
 
 /** Decode a @c BlockScaledTensor into a dense @c Tensor of @p target_dtype, or transcode to another
  *  block-scaled format when @p target_dtype is itself block-scaled. */
-static PyObject *BlockScaledTensor_astype(PyObject *self, PyObject *dtype_arg) {
+static PyObject *BlockScaledTensor_cast(PyObject *self, PyObject *dtype_arg) {
     BlockScaledTensor *scaled = (BlockScaledTensor *)self;
 
     nk_dtype_t target_dtype = py_object_to_nk_dtype(dtype_arg);
@@ -4351,7 +4365,7 @@ static PyObject *BlockScaledTensor_repr(PyObject *self) {
 }
 
 static PyMethodDef BlockScaledTensor_methods[] = {
-    {"astype", BlockScaledTensor_astype, METH_O, doc_method_scaled_astype},
+    {"cast", BlockScaledTensor_cast, METH_O, doc_method_scaled_cast},
     {"copy", (PyCFunction)BlockScaledTensor_copy, METH_FASTCALL | METH_KEYWORDS, doc_method_scaled_copy},
     {"resize", (PyCFunction)BlockScaledTensor_resize, METH_FASTCALL, doc_method_scaled_resize},
     {NULL, NULL, 0, NULL},
@@ -4361,7 +4375,7 @@ PyTypeObject *BlockScaledTensorType;
 
 static PyType_Slot BlockScaledTensor_slots[] = {
     {Py_tp_doc, (void *)"Block-scaled tensor (OCP MX family + NVIDIA NVFP4): packed elements, per-block scales, " //
-                        "optional per-tensor scale. Produced by Tensor.astype('nvfp4'/'mxfp4'/...)."},
+                        "optional per-tensor scale. Produced by Tensor.cast('nvfp4'/'mxfp4'/...)."},
     {Py_tp_dealloc, (void *)BlockScaledTensor_dealloc},
     {Py_mp_subscript, (void *)BlockScaledTensor_subscript},
     {Py_tp_getset, BlockScaledTensor_getset},

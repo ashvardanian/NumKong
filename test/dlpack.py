@@ -257,7 +257,7 @@ def test_jax_reads_tensors_of_every_dtype(jax_dtype_attr, nk_dtype):
     jnp = jax.numpy
     np_dtype = jax_dtype_attr if jax_dtype_attr != "bfloat16" else "float32"
     source = np.arange(20, dtype=np_dtype)
-    tensor = nk.Tensor(source) if jax_dtype_attr != "bfloat16" else nk.Tensor(source).astype("bfloat16")
+    tensor = nk.Tensor(source) if jax_dtype_attr != "bfloat16" else nk.Tensor(source).cast("bf16")
     jax_array = jnp.from_dlpack(tensor)
     assert jax_array.shape == (20,)
     assert str(jax_array.dtype) == jax_dtype_attr
@@ -290,7 +290,7 @@ def test_tensorflow_reads_tensors_of_every_dtype(tf_dtype_attr, nk_dtype):
     tf = pytest.importorskip("tensorflow", reason="TensorFlow is not installed")
     np_dtype = tf_dtype_attr if tf_dtype_attr != "bfloat16" else "float32"
     source = np.arange(20, dtype=np_dtype)
-    tensor = nk.Tensor(source) if tf_dtype_attr != "bfloat16" else nk.Tensor(source).astype("bfloat16")
+    tensor = nk.Tensor(source) if tf_dtype_attr != "bfloat16" else nk.Tensor(source).cast("bf16")
     assert tensor.dtype == nk_dtype
     tf_tensor = tf.experimental.dlpack.from_dlpack(tensor.__dlpack__())
     assert tuple(tf_tensor.shape) == (20,)
@@ -367,7 +367,7 @@ class _DeviceTensor:
 def test_host_packs_refuse_gpu_tensors(keyword: str):
     """A kernel on the host never gets a GPU Tensor, so packs left on the heap raise ``BufferError``."""
     numpy = pytest.importorskip("numpy", reason="NumPy is not installed")
-    packed = nk.shapes_pack(
+    packed = nk.ShapesPackedMatrix(
         numpy.arange(12.0, dtype=numpy.float32).reshape(4, 3), numpy.array([0, 4], dtype=numpy.uint32)
     )
     tensor = nk.from_dlpack(_DeviceTensor(1, 1))
@@ -435,7 +435,7 @@ def test_mlx_reads_tensors_of_every_dtype(mlx_dtype_attr, nk_dtype):
     mx = pytest.importorskip("mlx.core", reason="MLX is not installed")
     if nk_dtype == "bfloat16":  # noqa: SIM108 — keep the branch to explain the bf16 staging
         # bf16 isn't constructible via nk.zeros directly across all paths; stage via float32 + astype.
-        src = nk.zeros(20, dtype="float32").astype("bfloat16")
+        src = nk.zeros(20, dtype="f32").cast("bf16")
     else:
         src = nk.zeros(20, dtype=nk_dtype)
     mx_array = mx.from_dlpack(src)
@@ -484,34 +484,34 @@ def test_onnxruntime_values_round_trip(onnxruntime):
 
 def test_dlpack_device_is_cpu():
     """`__dlpack_device__()` always returns `(kDLCPU=1, 0)`."""
-    tensor = nk.zeros(4, dtype="float32")
+    tensor = nk.zeros(4, dtype="f32")
     assert tensor.__dlpack_device__() == (1, 0)
 
 
 def test_capsules_default_to_the_legacy_name():
     """The default `__dlpack__()` returns a legacy `dltensor` capsule."""
-    tensor = nk.zeros(4, dtype="float32")
+    tensor = nk.zeros(4, dtype="f32")
     capsule = tensor.__dlpack__()
     assert '"dltensor"' in repr(capsule), repr(capsule)
 
 
 def test_capsules_are_versioned_when_asked():
     """`max_version=(1, 0)` opts into the versioned capsule (`dltensor_versioned`)."""
-    tensor = nk.zeros(4, dtype="float32")
+    tensor = nk.zeros(4, dtype="f32")
     capsule = tensor.__dlpack__(max_version=(1, 0))
     assert '"dltensor_versioned"' in repr(capsule), repr(capsule)
 
 
 def test_export_rejects_non_cpu_device():
     """Asking the exporter for a non-CPU `dl_device` raises immediately."""
-    tensor = nk.zeros(4, dtype="float32")
+    tensor = nk.zeros(4, dtype="f32")
     with pytest.raises((BufferError, TypeError, ValueError)):
         tensor.__dlpack__(dl_device=(2, 0))  # kDLCUDA = 2
 
 
 def test_export_rejects_copy_true():
     """`copy=True` raises — we are zero-copy by construction."""
-    tensor = nk.zeros(4, dtype="float32")
+    tensor = nk.zeros(4, dtype="f32")
     with pytest.raises((BufferError, ValueError)):
         tensor.__dlpack__(copy=True)
 
@@ -542,7 +542,7 @@ def test_import_rejects_object_without_dlpack_method():
 
 def test_ownership_outlives_source_tensor():
     """The capsule pins the source memory after the producing Tensor goes out of scope."""
-    tensor = nk.iota(100, dtype="float32")
+    tensor = nk.iota(100, dtype="f32")
     expected_data_ptr = tensor.data_ptr
     capsule = tensor.__dlpack__()
     del tensor  # source tensor goes out of scope; capsule still holds a refcount
@@ -555,7 +555,7 @@ def test_ownership_outlives_source_tensor():
 
 def test_capsules_are_renamed_used_after_import():
     """After consumption the capsule is renamed to `used_dltensor*` per spec."""
-    tensor = nk.iota(8, dtype="float32")
+    tensor = nk.iota(8, dtype="f32")
     capsule = tensor.__dlpack__()
     nk.from_dlpack(capsule)
     assert '"used_dltensor"' in repr(capsule), repr(capsule)

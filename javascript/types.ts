@@ -10,14 +10,14 @@
 
 /** The loaded backend's conversion functions, the native module's or the WASM one's. */
 let conversionFunctions: {
-  castF16ToF32: (bits: number) => number;
-  castF32ToF16: (value: number) => number;
-  castBF16ToF32: (bits: number) => number;
-  castF32ToBF16: (value: number) => number;
-  castE4M3ToF32: (bits: number) => number;
-  castF32ToE4M3: (value: number) => number;
-  castE5M2ToF32: (bits: number) => number;
-  castF32ToE5M2: (value: number) => number;
+  f16ToF32: (bits: number) => number;
+  f32ToF16: (value: number) => number;
+  bf16ToF32: (bits: number) => number;
+  f32ToBF16: (value: number) => number;
+  e4m3ToF32: (bits: number) => number;
+  f32ToE4M3: (value: number) => number;
+  e5m2ToF32: (bits: number) => number;
+  f32ToE5M2: (value: number) => number;
 };
 
 /** Installs the loaded backend's conversion functions; `numkong.ts` and `initWASM` call it. */
@@ -25,8 +25,24 @@ export function setConversionFunctions(fns: typeof conversionFunctions) {
   conversionFunctions = fns;
 }
 
+/** The platform's typed arrays, under the scalar names the library's own arrays carry. */
+export const F64Array = Float64Array;
+export type F64Array = Float64Array;
+export const F32Array = Float32Array;
+export type F32Array = Float32Array;
+export const I32Array = Int32Array;
+export type I32Array = Int32Array;
+export const I8Array = Int8Array;
+export type I8Array = Int8Array;
+export const U32Array = Uint32Array;
+export type U32Array = Uint32Array;
+export const U16Array = Uint16Array;
+export type U16Array = Uint16Array;
+export const U8Array = Uint8Array;
+export type U8Array = Uint8Array;
+
 /** Any TypedArray a NumKong buffer can view. */
-export type TypedArray = Float64Array | Float32Array | Int32Array | Int8Array | Uint8Array | Uint16Array | Uint32Array;
+export type TypedArray = F64Array | F32Array | I32Array | I8Array | U8Array | U16Array | U32Array;
 
 /** Numeric data type enum, valued as the native library numbers its dtypes. */
 export enum DType {
@@ -57,7 +73,7 @@ const dtypeNames: Readonly<Record<DType, string>> = {
 };
 
 /** Convert a DType enum value to its string representation. */
-export function dtypeToString(d: DType): string { return dtypeNames[d]; }
+export function dtypeName(d: DType): string { return dtypeNames[d]; }
 
 /** Bytes in one storage value. */
 function bytesPerValue(dtype: DType): number {
@@ -84,13 +100,13 @@ export function dimensionsToValues(dtype: DType, dimensions: number): number {
 
 /** Infer the DType from a TypedArray instance. */
 function inferDType(arr: TypedArray): DType {
-  if (arr instanceof Float64Array) return DType.F64;
-  if (arr instanceof Float32Array) return DType.F32;
-  if (arr instanceof Int32Array) return DType.I32;
-  if (arr instanceof Int8Array) return DType.I8;
-  if (arr instanceof Uint8Array) return DType.U8;
-  if (arr instanceof Uint16Array) return DType.F16;
-  if (arr instanceof Uint32Array) return DType.U32;
+  if (arr instanceof F64Array) return DType.F64;
+  if (arr instanceof F32Array) return DType.F32;
+  if (arr instanceof I32Array) return DType.I32;
+  if (arr instanceof I8Array) return DType.I8;
+  if (arr instanceof U8Array) return DType.U8;
+  if (arr instanceof U16Array) return DType.F16;
+  if (arr instanceof U32Array) return DType.U32;
   throw new Error(`Cannot infer dtype from ${(arr as any).constructor.name}`);
 }
 
@@ -122,13 +138,13 @@ export abstract class TensorBase {
   /** Return a TypedArray view over the tensor's own buffer, zero-copy. */
   toTypedArray(): TypedArray {
     switch (this.dtype) {
-      case DType.F64: return new Float64Array(this.buffer, this.byteOffset, this.length);
-      case DType.F32: return new Float32Array(this.buffer, this.byteOffset, this.length);
-      case DType.I32: return new Int32Array(this.buffer, this.byteOffset, this.length);
-      case DType.U32: return new Uint32Array(this.buffer, this.byteOffset, this.length);
-      case DType.F16: case DType.BF16: return new Uint16Array(this.buffer, this.byteOffset, this.length);
-      case DType.I8: return new Int8Array(this.buffer, this.byteOffset, this.length);
-      default: return new Uint8Array(this.buffer, this.byteOffset, this.length);
+      case DType.F64: return new F64Array(this.buffer, this.byteOffset, this.length);
+      case DType.F32: return new F32Array(this.buffer, this.byteOffset, this.length);
+      case DType.I32: return new I32Array(this.buffer, this.byteOffset, this.length);
+      case DType.U32: return new U32Array(this.buffer, this.byteOffset, this.length);
+      case DType.F16: case DType.BF16: return new U16Array(this.buffer, this.byteOffset, this.length);
+      case DType.I8: return new I8Array(this.buffer, this.byteOffset, this.length);
+      default: return new U8Array(this.buffer, this.byteOffset, this.length);
     }
   }
 }
@@ -156,7 +172,7 @@ export class VectorView extends VectorBase {
   }
 
   toString(): string {
-    return `VectorView(${this.length}, ${dtypeToString(this.dtype)})`;
+    return `VectorView(${this.length}, ${dtypeName(this.dtype)})`;
   }
 
   [Symbol.for('nodejs.util.inspect.custom')](): string {
@@ -188,7 +204,7 @@ export class Vector extends VectorBase {
   }
 
   toString(): string {
-    return `Vector(${this.length}, ${dtypeToString(this.dtype)})`;
+    return `Vector(${this.length}, ${dtypeName(this.dtype)})`;
   }
 
   [Symbol.for('nodejs.util.inspect.custom')](): string {
@@ -227,7 +243,7 @@ export class Vector extends VectorBase {
   reserve(elements: number): boolean {
     if (elements <= this.capacity) return true;
     const grown = new ArrayBuffer(elements * this.bytesPerElement);
-    new Uint8Array(grown).set(new Uint8Array(this.buffer, this.byteOffset, this.length * this.bytesPerElement));
+    new U8Array(grown).set(new U8Array(this.buffer, this.byteOffset, this.length * this.bytesPerElement));
     this.buffer = grown;
     this.byteOffset = 0;
     return true;
@@ -286,7 +302,7 @@ export class Matrix extends MatrixBase {
   }
 
   toString(): string {
-    return `Matrix(${this.rows}\u00d7${this.columns}, ${dtypeToString(this.dtype)})`;
+    return `Matrix(${this.rows}\u00d7${this.columns}, ${dtypeName(this.dtype)})`;
   }
 
   [Symbol.for('nodejs.util.inspect.custom')](): string {
@@ -328,7 +344,7 @@ export class Matrix extends MatrixBase {
   reserve(elements: number): boolean {
     if (elements <= this.capacity) return true;
     const grown = new ArrayBuffer(elements * this.bytesPerElement);
-    new Uint8Array(grown).set(new Uint8Array(this.buffer, this.byteOffset, this.rows * this.columns * this.bytesPerElement));
+    new U8Array(grown).set(new U8Array(this.buffer, this.byteOffset, this.rows * this.columns * this.bytesPerElement));
     this.buffer = grown;
     this.byteOffset = 0;
     return true;
@@ -352,7 +368,7 @@ export interface DotsPackedShape {
 /** Throws unless `matrix` has the dtype and shape a kernel reads or writes. */
 export function requireMatrix(matrix: Matrix, dtype: DType, rows: number, columns: number): void {
   if (matrix.dtype !== dtype || matrix.rows !== rows || matrix.columns !== columns)
-    throw new Error(`Expected a ${dtypeToString(dtype)} [${rows},${columns}] Matrix`);
+    throw new Error(`Expected a ${dtypeName(dtype)} [${rows},${columns}] Matrix`);
 }
 
 /** The error a call throws when no kernel serves its dtype under the capabilities it may use,
@@ -366,7 +382,7 @@ export type KernelFamily = 'dots' | 'angulars' | 'euclideans';
 
 /** Determines the output dtype for a given kernel family and input dtype, mirroring
  *  `nk_kernel_output_dtype` from C. */
-export function outputDType(family: KernelFamily, input: DType): DType {
+export function kernelOutputDType(family: KernelFamily, input: DType): DType {
   switch (input) {
     case DType.F64: return DType.F64;
     case DType.F32: return DType.F64;
@@ -385,7 +401,7 @@ export function outputDType(family: KernelFamily, input: DType): DType {
  *  - Range: ~±65504, precision: ~3-4 decimal digits.
  *  - Common in GPU inference, model compression, and mixed-precision training.
  *  - Supported natively on Apple Silicon, NVIDIA GPUs as fp16, and AMD GPUs. */
-export class Float16Array extends Uint16Array {
+export class F16Array extends U16Array {
   constructor(length: number | ArrayLike<number> | ArrayBufferLike, byteOffset?: number, arrayLength?: number) {
     if (typeof length === 'number') {
       super(length);
@@ -394,10 +410,10 @@ export class Float16Array extends Uint16Array {
     } else {
       // Convert from array-like of numbers
       const src = length as ArrayLike<number>;
-      const arr = new Uint16Array(src.length);
+      const arr = new U16Array(src.length);
       if (conversionFunctions) {
         for (let i = 0; i < src.length; i++) {
-          arr[i] = conversionFunctions.castF32ToF16(src[i]);
+          arr[i] = conversionFunctions.f32ToF16(src[i]);
         }
       }
       super(arr);
@@ -406,15 +422,15 @@ export class Float16Array extends Uint16Array {
 
   /**
    *  Converts the entire f16 array to f32.
-   *  @returns Float32Array with decoded values
+   *  @returns F32Array with decoded values
    */
-  toFloat32Array(): Float32Array {
+  toF32Array(): F32Array {
     if (!conversionFunctions) {
       throw new Error('Conversion functions not initialized');
     }
-    const result = new Float32Array(this.length);
+    const result = new F32Array(this.length);
     for (let i = 0; i < this.length; i++) {
-      result[i] = conversionFunctions.castF16ToF32(this[i]);
+      result[i] = conversionFunctions.f16ToF32(this[i]);
     }
     return result;
   }
@@ -424,11 +440,11 @@ export class Float16Array extends Uint16Array {
    *  @param index - Array index
    *  @returns Decoded f32 value
    */
-  getFloat32(index: number): number {
+  getF32(index: number): number {
     if (!conversionFunctions) {
       throw new Error('Conversion functions not initialized');
     }
-    return conversionFunctions.castF16ToF32(this[index]);
+    return conversionFunctions.f16ToF32(this[index]);
   }
 
   /**
@@ -436,23 +452,23 @@ export class Float16Array extends Uint16Array {
    *  @param index - Array index
    *  @param value - f32 value to encode and store
    */
-  setFloat32(index: number, value: number): void {
+  setF32(index: number, value: number): void {
     if (!conversionFunctions) {
       throw new Error('Conversion functions not initialized');
     }
-    this[index] = conversionFunctions.castF32ToF16(value);
+    this[index] = conversionFunctions.f32ToF16(value);
   }
 
   toString(): string {
-    if (!conversionFunctions) return `Float16Array(${this.length})`;
+    if (!conversionFunctions) return `F16Array(${this.length})`;
     const limit = Math.min(this.length, 20);
     const parts: string[] = [];
     for (let i = 0; i < limit; i++) {
-      const f = conversionFunctions.castF16ToF32(this[i]);
+      const f = conversionFunctions.f16ToF32(this[i]);
       parts.push(`${f} [0x${this[i].toString(16).padStart(4, '0')}]`);
     }
     const suffix = this.length > 20 ? ', ...' : '';
-    return `Float16Array(${this.length}) [${parts.join(', ')}${suffix}]`;
+    return `F16Array(${this.length}) [${parts.join(', ')}${suffix}]`;
   }
 
   [Symbol.for('nodejs.util.inspect.custom')](): string {
@@ -467,7 +483,7 @@ export class Float16Array extends Uint16Array {
  *  - Designed by Google for TPUs, optimized for ML training with a wider range than f16.
  *  - Supported on Google TPUs, Intel Sapphire Rapids, AMD Genoa, ARM Neoverse V2.
  *  - Truncated f32, top 16 bits, making conversion very cheap. */
-export class BFloat16Array extends Uint16Array {
+export class BF16Array extends U16Array {
   constructor(length: number | ArrayLike<number> | ArrayBufferLike, byteOffset?: number, arrayLength?: number) {
     if (typeof length === 'number') {
       super(length);
@@ -475,51 +491,51 @@ export class BFloat16Array extends Uint16Array {
       super(length as any, byteOffset, arrayLength);
     } else {
       const src = length as ArrayLike<number>;
-      const arr = new Uint16Array(src.length);
+      const arr = new U16Array(src.length);
       if (conversionFunctions) {
         for (let i = 0; i < src.length; i++) {
-          arr[i] = conversionFunctions.castF32ToBF16(src[i]);
+          arr[i] = conversionFunctions.f32ToBF16(src[i]);
         }
       }
       super(arr);
     }
   }
 
-  toFloat32Array(): Float32Array {
+  toF32Array(): F32Array {
     if (!conversionFunctions) {
       throw new Error('Conversion functions not initialized');
     }
-    const result = new Float32Array(this.length);
+    const result = new F32Array(this.length);
     for (let i = 0; i < this.length; i++) {
-      result[i] = conversionFunctions.castBF16ToF32(this[i]);
+      result[i] = conversionFunctions.bf16ToF32(this[i]);
     }
     return result;
   }
 
-  getFloat32(index: number): number {
+  getF32(index: number): number {
     if (!conversionFunctions) {
       throw new Error('Conversion functions not initialized');
     }
-    return conversionFunctions.castBF16ToF32(this[index]);
+    return conversionFunctions.bf16ToF32(this[index]);
   }
 
-  setFloat32(index: number, value: number): void {
+  setF32(index: number, value: number): void {
     if (!conversionFunctions) {
       throw new Error('Conversion functions not initialized');
     }
-    this[index] = conversionFunctions.castF32ToBF16(value);
+    this[index] = conversionFunctions.f32ToBF16(value);
   }
 
   toString(): string {
-    if (!conversionFunctions) return `BFloat16Array(${this.length})`;
+    if (!conversionFunctions) return `BF16Array(${this.length})`;
     const limit = Math.min(this.length, 20);
     const parts: string[] = [];
     for (let i = 0; i < limit; i++) {
-      const f = conversionFunctions.castBF16ToF32(this[i]);
+      const f = conversionFunctions.bf16ToF32(this[i]);
       parts.push(`${f} [0x${this[i].toString(16).padStart(4, '0')}]`);
     }
     const suffix = this.length > 20 ? ', ...' : '';
-    return `BFloat16Array(${this.length}) [${parts.join(', ')}${suffix}]`;
+    return `BF16Array(${this.length}) [${parts.join(', ')}${suffix}]`;
   }
 
   [Symbol.for('nodejs.util.inspect.custom')](): string {
@@ -533,7 +549,7 @@ export class BFloat16Array extends Uint16Array {
  *  - Range: ~±448, precision: ~1 decimal digit.
  *  - Optimized for forward pass inference with higher precision than E5M2.
  *  - Supported on NVIDIA Hopper H100 GPUs, AMD Instinct MI300. */
-export class E4M3Array extends Uint8Array {
+export class E4M3Array extends U8Array {
   constructor(length: number | ArrayLike<number> | ArrayBufferLike, byteOffset?: number, arrayLength?: number) {
     if (typeof length === 'number') {
       super(length);
@@ -541,39 +557,39 @@ export class E4M3Array extends Uint8Array {
       super(length as any, byteOffset, arrayLength);
     } else {
       const src = length as ArrayLike<number>;
-      const arr = new Uint8Array(src.length);
+      const arr = new U8Array(src.length);
       if (conversionFunctions) {
         for (let i = 0; i < src.length; i++) {
-          arr[i] = conversionFunctions.castF32ToE4M3(src[i]);
+          arr[i] = conversionFunctions.f32ToE4M3(src[i]);
         }
       }
       super(arr);
     }
   }
 
-  toFloat32Array(): Float32Array {
+  toF32Array(): F32Array {
     if (!conversionFunctions) {
       throw new Error('Conversion functions not initialized');
     }
-    const result = new Float32Array(this.length);
+    const result = new F32Array(this.length);
     for (let i = 0; i < this.length; i++) {
-      result[i] = conversionFunctions.castE4M3ToF32(this[i]);
+      result[i] = conversionFunctions.e4m3ToF32(this[i]);
     }
     return result;
   }
 
-  getFloat32(index: number): number {
+  getF32(index: number): number {
     if (!conversionFunctions) {
       throw new Error('Conversion functions not initialized');
     }
-    return conversionFunctions.castE4M3ToF32(this[index]);
+    return conversionFunctions.e4m3ToF32(this[index]);
   }
 
-  setFloat32(index: number, value: number): void {
+  setF32(index: number, value: number): void {
     if (!conversionFunctions) {
       throw new Error('Conversion functions not initialized');
     }
-    this[index] = conversionFunctions.castF32ToE4M3(value);
+    this[index] = conversionFunctions.f32ToE4M3(value);
   }
 
   toString(): string {
@@ -581,7 +597,7 @@ export class E4M3Array extends Uint8Array {
     const limit = Math.min(this.length, 20);
     const parts: string[] = [];
     for (let i = 0; i < limit; i++) {
-      const f = conversionFunctions.castE4M3ToF32(this[i]);
+      const f = conversionFunctions.e4m3ToF32(this[i]);
       parts.push(`${f} [0x${this[i].toString(16).padStart(2, '0')}]`);
     }
     const suffix = this.length > 20 ? ', ...' : '';
@@ -599,7 +615,7 @@ export class E4M3Array extends Uint8Array {
  *  - Range: ~±57344, precision: <1 decimal digit.
  *  - Optimized for backward pass training with wider range than E4M3.
  *  - Supported on NVIDIA Hopper H100 GPUs, AMD Instinct MI300. */
-export class E5M2Array extends Uint8Array {
+export class E5M2Array extends U8Array {
   constructor(length: number | ArrayLike<number> | ArrayBufferLike, byteOffset?: number, arrayLength?: number) {
     if (typeof length === 'number') {
       super(length);
@@ -607,39 +623,39 @@ export class E5M2Array extends Uint8Array {
       super(length as any, byteOffset, arrayLength);
     } else {
       const src = length as ArrayLike<number>;
-      const arr = new Uint8Array(src.length);
+      const arr = new U8Array(src.length);
       if (conversionFunctions) {
         for (let i = 0; i < src.length; i++) {
-          arr[i] = conversionFunctions.castF32ToE5M2(src[i]);
+          arr[i] = conversionFunctions.f32ToE5M2(src[i]);
         }
       }
       super(arr);
     }
   }
 
-  toFloat32Array(): Float32Array {
+  toF32Array(): F32Array {
     if (!conversionFunctions) {
       throw new Error('Conversion functions not initialized');
     }
-    const result = new Float32Array(this.length);
+    const result = new F32Array(this.length);
     for (let i = 0; i < this.length; i++) {
-      result[i] = conversionFunctions.castE5M2ToF32(this[i]);
+      result[i] = conversionFunctions.e5m2ToF32(this[i]);
     }
     return result;
   }
 
-  getFloat32(index: number): number {
+  getF32(index: number): number {
     if (!conversionFunctions) {
       throw new Error('Conversion functions not initialized');
     }
-    return conversionFunctions.castE5M2ToF32(this[index]);
+    return conversionFunctions.e5m2ToF32(this[index]);
   }
 
-  setFloat32(index: number, value: number): void {
+  setF32(index: number, value: number): void {
     if (!conversionFunctions) {
       throw new Error('Conversion functions not initialized');
     }
-    this[index] = conversionFunctions.castF32ToE5M2(value);
+    this[index] = conversionFunctions.f32ToE5M2(value);
   }
 
   toString(): string {
@@ -647,7 +663,7 @@ export class E5M2Array extends Uint8Array {
     const limit = Math.min(this.length, 20);
     const parts: string[] = [];
     for (let i = 0; i < limit; i++) {
-      const f = conversionFunctions.castE5M2ToF32(this[i]);
+      const f = conversionFunctions.e5m2ToF32(this[i]);
       parts.push(`${f} [0x${this[i].toString(16).padStart(2, '0')}]`);
     }
     const suffix = this.length > 20 ? ', ...' : '';
@@ -665,7 +681,7 @@ export class E5M2Array extends Uint8Array {
  *  - Dimension count must be a multiple of 8, the values per byte.
  *  - Used for binary embeddings, hashing, and Hamming/Jaccard distances.
  *  - Common in semantic search with binary quantization, as in Cohere and Voyage embeddings. */
-export class BinaryArray extends Uint8Array {
+export class U1x8Array extends U8Array {
   private _bitLength: number;
 
   constructor(bitLength: number) {
@@ -711,12 +727,12 @@ export class BinaryArray extends Uint8Array {
   }
 
   /**
-   *  Creates a BinaryArray from a Float32Array (positive values = 1, else 0).
+   *  Creates a U1x8Array from an F32Array (positive values = 1, else 0).
    *  @param vector - Source floating-point vector
    *  @returns Binary array with quantized values
    */
-  static fromFloat32Array(vector: Float32Array): BinaryArray {
-    const binary = new BinaryArray(vector.length);
+  static fromF32Array(vector: F32Array): U1x8Array {
+    const binary = new U1x8Array(vector.length);
     for (let i = 0; i < vector.length; i++) {
       if (vector[i] > 0) {
         binary.setBit(i, 1);
@@ -726,12 +742,12 @@ export class BinaryArray extends Uint8Array {
   }
 
   /**
-   *  Creates a BinaryArray from a Float64Array (positive values = 1, else 0).
+   *  Creates a U1x8Array from an F64Array (positive values = 1, else 0).
    *  @param vector - Source floating-point vector
    *  @returns Binary array with quantized values
    */
-  static fromFloat64Array(vector: Float64Array): BinaryArray {
-    const binary = new BinaryArray(vector.length);
+  static fromF64Array(vector: F64Array): U1x8Array {
+    const binary = new U1x8Array(vector.length);
     for (let i = 0; i < vector.length; i++) {
       if (vector[i] > 0) {
         binary.setBit(i, 1);
@@ -747,7 +763,7 @@ export class BinaryArray extends Uint8Array {
       parts.push(`0b${this[i].toString(2).padStart(8, '0')}`);
     }
     const suffix = this.length > 20 ? ', ...' : '';
-    return `BinaryArray(${this._bitLength}) [${parts.join(', ')}${suffix}]`;
+    return `U1x8Array(${this._bitLength}) [${parts.join(', ')}${suffix}]`;
   }
 
   [Symbol.for('nodejs.util.inspect.custom')](): string {
@@ -755,14 +771,14 @@ export class BinaryArray extends Uint8Array {
   }
 }
 
-/** Type guard to check if an object is a Float16Array. */
-export function isFloat16Array(obj: any): obj is Float16Array {
-  return obj instanceof Float16Array;
+/** Type guard to check if an object is an F16Array. */
+export function isF16Array(obj: any): obj is F16Array {
+  return obj instanceof F16Array;
 }
 
-/** Type guard to check if an object is a BFloat16Array. */
-export function isBFloat16Array(obj: any): obj is BFloat16Array {
-  return obj instanceof BFloat16Array;
+/** Type guard to check if an object is a BF16Array. */
+export function isBF16Array(obj: any): obj is BF16Array {
+  return obj instanceof BF16Array;
 }
 
 /** Type guard to check if an object is an E4M3Array. */
@@ -775,7 +791,7 @@ export function isE5M2Array(obj: any): obj is E5M2Array {
   return obj instanceof E5M2Array;
 }
 
-/** Type guard to check if an object is a BinaryArray. */
-export function isBinaryArray(obj: any): obj is BinaryArray {
-  return obj instanceof BinaryArray;
+/** Type guard to check if an object is a U1x8Array. */
+export function isU1x8Array(obj: any): obj is U1x8Array {
+  return obj instanceof U1x8Array;
 }

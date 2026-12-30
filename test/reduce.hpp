@@ -49,13 +49,13 @@ input_type_ reduction_value(nk::vector_view<input_type_> input, std::size_t inde
  *  reductions track both sums at the reference precision of @p input_type_, the sum in units of
  *  the largest finite input's power of two, so it overflows only where the exact sum does. */
 template <typename input_type_>
-nk::moments_result<bounded_reference_for<input_type_, typename input_type_::reduce_moments_sum_t>,
+nk::moments_output<bounded_reference_for<input_type_, typename input_type_::reduce_moments_sum_t>,
                    bounded_reference_for<input_type_, typename input_type_::reduce_moments_sumsq_t>>
 moments_reference(nk::vector_view<input_type_> input) noexcept {
     using sum_t = bounded_reference_for<input_type_, typename input_type_::reduce_moments_sum_t>;
     using sumsq_t = bounded_reference_for<input_type_, typename input_type_::reduce_moments_sumsq_t>;
     std::size_t const dims_per_value = nk::dimensions_per_value<input_type_>();
-    nk::moments_result<sum_t, sumsq_t> result;
+    nk::moments_output<sum_t, sumsq_t> result;
     int exponent = 0;
     if constexpr (!nk::is_integral_dtype<sum_t>()) {
         double largest = 0;
@@ -82,7 +82,7 @@ moments_reference(nk::vector_view<input_type_> input) noexcept {
  *  ignored. An all-NaN run leaves both positions at @c NUMKONG_SIZE_MAX and both values at
  *  the initial extremes of the result type. */
 template <typename in_type_>
-nk::minmax_result<typename in_type_::reduce_minmax_value_t> minmax_reference(nk::vector_view<in_type_> input) noexcept {
+nk::minmax_output<typename in_type_::reduce_minmax_value_t> minmax_reference(nk::vector_view<in_type_> input) noexcept {
     using minmax_type_ = typename in_type_::reduce_minmax_value_t;
     std::size_t const dims_per_value = nk::dimensions_per_value<in_type_>();
     std::size_t min_offset = NUMKONG_SIZE_MAX, max_offset = NUMKONG_SIZE_MAX;
@@ -96,7 +96,7 @@ nk::minmax_result<typename in_type_::reduce_minmax_value_t> minmax_reference(nk:
         if (min_offset == NUMKONG_SIZE_MAX || sorts_before_reference(value, best_min)) best_min = value, min_offset = i;
         if (max_offset == NUMKONG_SIZE_MAX || sorts_before_reference(best_max, value)) best_max = value, max_offset = i;
     }
-    return nk::minmax_result<minmax_type_> {best_min, min_offset, best_max, max_offset};
+    return nk::minmax_output<minmax_type_> {best_min, min_offset, best_max, max_offset};
 }
 
 /** The widest stride, in bytes, that moments and minmax cases read random values at. */
@@ -139,7 +139,7 @@ struct moments_case_t {
     std::vector<double> tail {};
 
     /** The IEEE sums the kernel must return exactly, or none to judge by @c moments_reference. */
-    std::optional<nk::moments_result<double, double>> exact {};
+    std::optional<nk::moments_output<double, double>> exact {};
 };
 
 /** The row a failed moments case prints, like "4 placed values 2 bytes apart, head [1, 2], body 0,
@@ -385,7 +385,7 @@ void check_minmax_case(error_stats_t &stats, backend_type_ &backend,
                  index_values + 0, extrema.raw_values_data() + 1, index_values + 1);
     if (!stats.expect_status(backend.synchronize())) return;
     nk::vector_view<input_type_> const input {buffer.view().byte_data(), test_case.count, test_case.stride};
-    nk::minmax_result<output_t> const reference = minmax_reference(input);
+    nk::minmax_output<output_t> const reference = minmax_reference(input);
     stats.accumulate(index_values[0], static_cast<nk_size_t>(reference.min_index));
     stats.accumulate(index_values[1], static_cast<nk_size_t>(reference.max_index));
     if (reference.min_index == NUMKONG_SIZE_MAX) return;

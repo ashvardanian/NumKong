@@ -1092,7 +1092,7 @@ struct cublaslt_plan_t {
 };
 
 /** Runs a cuBLASLt row, or prints why cuBLASLt has no algorithm for it. */
-template <nk_dtype_t input_dtype_, typename output_type_ = typename nk::type_for<input_dtype_>::type::dot_result_t>
+template <nk_dtype_t input_dtype_, typename output_type_ = typename nk::type_for<input_dtype_>::type::dot_output_t>
 void run_dots_with_cublaslt(bench_settings_t const &env, std::string const &name, cuda_backend_t const &backend) {
     using input_t = typename nk::type_for<input_dtype_>::type;
     std::size_t const dimensions_per_value = nk::dimensions_per_value<input_t>();

@@ -841,24 +841,25 @@ static PyObject *implement_pointer_access(nk_kernel_kind_t metric_kind, PyObject
     return PyLong_FromUnsignedLongLong((unsigned long long)metric);
 }
 
-char const doc_cdist[] =                                                                                //
-    "Compute pairwise distances between two input sets.\n\n"                                            //
-    "Args:\n"                                                                                           //
-    "  a (Tensor): First matrix.\n"                                                                     //
-    "  b (Tensor): Second matrix.\n"                                                                    //
-    "  metric (str, optional): One of 'euclidean', 'sqeuclidean', 'angular' or 'dot', defaulting\n"     //
-    "    to 'euclidean'.\n"                                                                             //
-    "  out (Tensor, optional): Output matrix to store the result.\n"                                    //
-    "  dtype (Union[IntegralType, FloatType, ComplexType], optional): Override the presumed input\n"    //
-    "    type name.\n"                                                                                  //
-    "  out_dtype (Union[FloatType, ComplexType], optional): Result type, default is 'float64'.\n"       //
-    "  stream (Stream, optional): A Stream.cpu() of threads to share the call, or None for one.\n\n"    //
-    "Returns:\n"                                                                                        //
-    "  Tensor: Pairwise distances between all inputs.\n\n"                                              //
-    "Equivalent to: `scipy.spatial.distance.cdist`.\n\n"                                                //
-    "GPU tensors raise BufferError, as packing b and mirroring a symmetric result both need device\n"   //
-    "memory NumKong cannot allocate: use dots_pack(b, out=...) with the _packed functions instead.\n\n" //
-    "Signature:\n"                                                                                      //
+char const doc_cdist[] =                                                                              //
+    "Compute pairwise distances between two input sets.\n\n"                                          //
+    "Args:\n"                                                                                         //
+    "  a (Tensor): First matrix.\n"                                                                   //
+    "  b (Tensor): Second matrix.\n"                                                                  //
+    "  metric (str, optional): One of 'euclidean', 'sqeuclidean', 'angular' or 'dot', defaulting\n"   //
+    "    to 'euclidean'.\n"                                                                           //
+    "  out (Tensor, optional): Output matrix to store the result.\n"                                  //
+    "  dtype (Union[IntegralType, FloatType, ComplexType], optional): Override the presumed input\n"  //
+    "    type name.\n"                                                                                //
+    "  out_dtype (Union[FloatType, ComplexType], optional): Result type, default is 'float64'.\n"     //
+    "  stream (Stream, optional): A Stream.cpu() of threads to share the call, or None for one.\n\n"  //
+    "Returns:\n"                                                                                      //
+    "  Tensor: Pairwise distances between all inputs.\n\n"                                            //
+    "Equivalent to: `scipy.spatial.distance.cdist`.\n\n"                                              //
+    "GPU tensors raise BufferError, as packing b and mirroring a symmetric result both need device\n" //
+    "memory NumKong cannot allocate: use DotsPackedMatrix(b, out=...) with the _packed functions\n"   //
+    "instead.\n\n"                                                                                    //
+    "Signature:\n"                                                                                    //
     "  >>> def cdist(a, b, /, metric, *, dtype, out, out_dtype, stream) -> Optional[Tensor]: ...";
 
 PyObject *api_cdist( //
@@ -1226,23 +1227,23 @@ PyObject *api_sparse_intersect(PyObject *self, PyObject *const *args, Py_ssize_t
     return implement_sparse_metric(nk_kernel_sparse_intersect_k, args, nargs, kwnames);
 }
 
-char const doc_sparse_dot[] =                                                                     //
-    "Compute the weighted sparse dot product of two sorted index arrays.\n\n"                     //
-    "Args:\n"                                                                                     //
-    "  a_indices (Tensor): First sorted index array, uint16 or uint32.\n"                         //
-    "  a_values (Tensor): Weight array corresponding to a_indices, bf16 or float32.\n"            //
-    "  b_indices (Tensor): Second sorted index array, matching a_indices' dtype.\n"               //
-    "  b_values (Tensor): Weight array corresponding to b_indices, matching a_values' dtype.\n\n" //
-    "Returns:\n"                                                                                  //
-    "  float: The weighted dot product of intersecting indices.\n\n"                              //
-    "Signature:\n"                                                                                //
-    "  >>> def sparse_dot(a_indices, a_values, b_indices, b_values, /) -> float: ...";
+char const doc_sparse_dot[] =                                                                       //
+    "Compute the weighted sparse dot product of two sorted index arrays.\n\n"                       //
+    "Args:\n"                                                                                       //
+    "  a_indices (Tensor): First sorted index array, uint16 or uint32.\n"                           //
+    "  a_weights (Tensor): Weight array corresponding to a_indices, bf16 or float32.\n"             //
+    "  b_indices (Tensor): Second sorted index array, matching a_indices' dtype.\n"                 //
+    "  b_weights (Tensor): Weight array corresponding to b_indices, matching a_weights' dtype.\n\n" //
+    "Returns:\n"                                                                                    //
+    "  float: The weighted dot product of intersecting indices.\n\n"                                //
+    "Signature:\n"                                                                                  //
+    "  >>> def sparse_dot(a_indices, a_weights, b_indices, b_weights, /) -> float: ...";
 
 PyObject *api_sparse_dot(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
     nk_unused_(self);
     if (nargs != 4) {
         PyErr_SetString(PyExc_TypeError,
-                        "sparse_dot() expects exactly 4 arguments: a_indices, a_values, b_indices, b_values");
+                        "sparse_dot() expects exactly 4 arguments: a_indices, a_weights, b_indices, b_weights");
         return NULL;
     }
     nk_capability_t capabilities = nk_cap_cpus_k;
@@ -1278,7 +1279,7 @@ PyObject *api_sparse_dot(PyObject *self, PyObject *const *args, Py_ssize_t nargs
     }
     // Index lengths must match their value lengths
     if (a_idx.columns != a_val.columns || b_idx.columns != b_val.columns) {
-        PyErr_SetString(PyExc_ValueError, "Index and value arrays must have the same length");
+        PyErr_SetString(PyExc_ValueError, "Index and weight arrays must have the same length");
         goto cleanup;
     }
     // Index dtypes must match
@@ -1288,7 +1289,7 @@ PyObject *api_sparse_dot(PyObject *self, PyObject *const *args, Py_ssize_t nargs
     }
     // Value dtypes must match
     if (a_val.dtype != b_val.dtype) {
-        PyErr_SetString(PyExc_TypeError, "Value arrays must have the same dtype");
+        PyErr_SetString(PyExc_TypeError, "Weight arrays must have the same dtype");
         goto cleanup;
     }
 
@@ -1299,8 +1300,9 @@ PyObject *api_sparse_dot(PyObject *self, PyObject *const *args, Py_ssize_t nargs
     if (a_idx.dtype == nk_u32_k && a_val.dtype == nk_f32_k) dispatch_dtype = nk_f32_k;
     else if (a_idx.dtype == nk_u16_k && a_val.dtype == nk_bf16_k) dispatch_dtype = nk_bf16_k;
     else {
-        PyErr_SetString(PyExc_TypeError,
-                        "sparse_dot supports (uint32 indices + float32 values) or (uint16 indices + bfloat16 values)");
+        PyErr_SetString(
+            PyExc_TypeError,
+            "sparse_dot supports (uint32 indices + float32 weights) or (uint16 indices + bfloat16 weights)");
         goto cleanup;
     }
 

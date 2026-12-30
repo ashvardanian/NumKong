@@ -41,17 +41,17 @@ extern "C" {
                    "bmi", "bmi2")
 #endif
 
-NUMKONG_INLINE void nk_dot_scaled_nvfp4x128_update_diamond_(nk_dot_nvfp4x128_state_skylake_t *state,
-                                                            nk_dot_nvfp4x128_operand_skylake_t a,
-                                                            nk_dot_nvfp4x128_operand_skylake_t b) {
-    nk_dot_nvfp4x128_update_diamond(state, a, b, 0, 128);
+NUMKONG_INLINE void nk_dot_scaled_nvfp4x128_update_diamond_(nk_dot_state_nvfp4x128_skylake_t *state,
+                                                            nk_dot_operand_nvfp4x128_skylake_t a,
+                                                            nk_dot_operand_nvfp4x128_skylake_t b) {
+    nk_dot_update_nvfp4x128_diamond(state, a, b, 0, 128);
 }
 
 /** Two E2M3 blocks: VPDPBSSD gives lane j four products of block j / 8, flushed with the scale
  *  products, the 64 the two lifts put in taken back after them. */
 NUMKONG_INLINE void nk_dot_scaled_e2m3x64_update_diamond_(nk_dot_through_f32_state_skylake_t_ *state,
-                                                          nk_dot_scaled_e2m3x64_operand_skylake_t a,
-                                                          nk_dot_scaled_e2m3x64_operand_skylake_t b) {
+                                                          nk_dot_operand_scaled_e2m3x64_skylake_t a,
+                                                          nk_dot_operand_scaled_e2m3x64_skylake_t b) {
     __m512i const blocks_i32x16 = _mm512_dpbssd_epi32(_mm512_setzero_si512(), a.values_i8x64, b.values_i8x64);
     __m512 const scales_f32x16 = _mm512_mul_ps(_mm512_mul_ps(a.scales_f32x16, b.scales_f32x16),
                                                _mm512_set1_ps(0x1p-6f));
@@ -92,8 +92,8 @@ nk_define_cross_pack_rows_(dots, nvfp4, diamond, e2m1x2, u16, nk_b512_vec_t, nk_
                            nk_partial_store_i8x64_haswell_, /*simd_width=*/32, /*dimensions_per_value=*/2,
                            nk_cross_pack_scales_bytes_serial_)
 
-nk_define_cross_scaled_packed_tile_(dots, nvfp4, diamond, u16, nk_dot_nvfp4x128_operand_skylake_t,
-                                    nk_dot_nvfp4x128_state_skylake_t, nk_dot_scaled_nvfp4x128_init_skylake_,
+nk_define_cross_scaled_packed_tile_(dots, nvfp4, diamond, u16, nk_dot_operand_nvfp4x128_skylake_t,
+                                    nk_dot_state_nvfp4x128_skylake_t, nk_dot_scaled_nvfp4x128_init_skylake_,
                                     nk_load_scaled_nvfp4x128_skylake_, nk_dot_scaled_nvfp4x128_update_diamond_,
                                     nk_dot_scaled_nvfp4x128_reduce_skylake_, nk_dot_f32x4_from_relative_skylake_,
                                     nk_cross_scaled_exact_wide_nvfp4_haswell_, nk_dot_from_wide_f32_serial_,
@@ -109,8 +109,8 @@ nk_define_cross_pack_rows_(dots, mxfp4, diamond, e2m1x2, u16, nk_b512_vec_t, nk_
                            nk_partial_store_i8x64_haswell_, /*simd_width=*/32, /*dimensions_per_value=*/2,
                            nk_cross_pack_scales_ue8m0_rebased_serial_)
 
-nk_define_cross_scaled_packed_tile_(dots, mxfp4, diamond, u16, nk_dot_nvfp4x128_operand_skylake_t,
-                                    nk_dot_nvfp4x128_state_skylake_t, nk_dot_scaled_mxfp4x128_init_skylake_,
+nk_define_cross_scaled_packed_tile_(dots, mxfp4, diamond, u16, nk_dot_operand_nvfp4x128_skylake_t,
+                                    nk_dot_state_nvfp4x128_skylake_t, nk_dot_scaled_mxfp4x128_init_skylake_,
                                     nk_load_scaled_mxfp4x128_skylake_, nk_dot_scaled_nvfp4x128_update_diamond_,
                                     nk_dot_scaled_mxfp4x128_reduce_skylake_, nk_dot_f32x4_from_relative_skylake_,
                                     nk_cross_scaled_exact_wide_mxfp4_haswell_, nk_dot_from_wide_f32_serial_,
@@ -126,7 +126,7 @@ nk_define_cross_pack_rows_(dots, mxfp6e2m3, diamond, e2m3, i8, nk_b512_vec_t, nk
                            nk_partial_store_b8x64_skylake_, /*simd_width=*/64, /*dimensions_per_value=*/1,
                            nk_cross_pack_scales_ue8m0_rebased_serial_)
 
-nk_define_cross_scaled_packed_tile_(dots, mxfp6e2m3, diamond, i8, nk_dot_scaled_e2m3x64_operand_skylake_t,
+nk_define_cross_scaled_packed_tile_(dots, mxfp6e2m3, diamond, i8, nk_dot_operand_scaled_e2m3x64_skylake_t,
                                     nk_dot_through_f32_state_skylake_t_, nk_dot_scaled_f32_init_skylake_,
                                     nk_load_scaled_mxfp6e2m3x64_skylake_, nk_dot_scaled_e2m3x64_update_diamond_,
                                     nk_dot_scaled_f32_reduce_skylake_, nk_dot_f32x4_from_relative_skylake_,

@@ -31,25 +31,25 @@
  *  - nk_dot_through_f32 state for 16-bit float inputs with single-precision numerics.
  *
  *  @code{.c}
- *  nk_dot_f64x8_state_skylake_t state_first, state_second, state_third, state_fourth;
+ *  nk_dot_state_f64x8_skylake_t state_first, state_second, state_third, state_fourth;
  *  nk_b512_vec_t query_f64x8, target_first_f64x8, target_second_f64x8, target_third_f64x8, target_fourth_f64x8;
- *  nk_dot_f64x8_init_skylake(&state_first);
- *  nk_dot_f64x8_init_skylake(&state_second);
- *  nk_dot_f64x8_init_skylake(&state_third);
- *  nk_dot_f64x8_init_skylake(&state_fourth);
+ *  nk_dot_init_f64x8_skylake(&state_first);
+ *  nk_dot_init_f64x8_skylake(&state_second);
+ *  nk_dot_init_f64x8_skylake(&state_third);
+ *  nk_dot_init_f64x8_skylake(&state_fourth);
  *  for (nk_size_t index = 0; index + 8 <= depth; index += 8) {
  *      query_f64x8.zmm_pd = _mm512_loadu_pd(query_ptr + index);
  *      target_first_f64x8.zmm_pd = _mm512_loadu_pd(target_first_ptr + index);
  *      target_second_f64x8.zmm_pd = _mm512_loadu_pd(target_second_ptr + index);
  *      target_third_f64x8.zmm_pd = _mm512_loadu_pd(target_third_ptr + index);
  *      target_fourth_f64x8.zmm_pd = _mm512_loadu_pd(target_fourth_ptr + index);
- *      nk_dot_f64x8_update_skylake(&state_first, query_f64x8, target_first_f64x8, index, 8);
- *      nk_dot_f64x8_update_skylake(&state_second, query_f64x8, target_second_f64x8, index, 8);
- *      nk_dot_f64x8_update_skylake(&state_third, query_f64x8, target_third_f64x8, index, 8);
- *      nk_dot_f64x8_update_skylake(&state_fourth, query_f64x8, target_fourth_f64x8, index, 8);
+ *      nk_dot_update_f64x8_skylake(&state_first, query_f64x8, target_first_f64x8, index, 8);
+ *      nk_dot_update_f64x8_skylake(&state_second, query_f64x8, target_second_f64x8, index, 8);
+ *      nk_dot_update_f64x8_skylake(&state_third, query_f64x8, target_third_f64x8, index, 8);
+ *      nk_dot_update_f64x8_skylake(&state_fourth, query_f64x8, target_fourth_f64x8, index, 8);
  *  }
  *  nk_b256_vec_t results_f64x4;
- *  nk_dot_f64x8_finalize_skylake(&state_first, &state_second, &state_third, &state_fourth, depth, &results_f64x4);
+ *  nk_dot_finalize_f64x8_skylake(&state_first, &state_second, &state_third, &state_fourth, depth, &results_f64x4);
  *  @endcode
  *
  *  Smaller float types like f16 and bf16 on Skylake use ISA-specific upcasting to f32 combined with
@@ -151,7 +151,7 @@ NUMKONG_INLINE void nk_dot2_f64x8_skylake_(__m512d *sum_f64x8, __m512d *compensa
 /**
  *  @brief Internal helper state for dot-products of low-precision types, where 32-bit
  *      accumulation is enough.
- *  @sa nk_dot_bf16x32_state_skylake_t
+ *  @sa nk_dot_state_bf16x32_skylake_t
  */
 typedef struct nk_dot_through_f32_state_skylake_t_ {
     __m512 sum_f32x16;
@@ -159,7 +159,7 @@ typedef struct nk_dot_through_f32_state_skylake_t_ {
 
 /**
  *  @brief Initializes 32-bit accumulators for low-precision dot-products.
- *  @sa nk_dot_bf16x32_init_skylake
+ *  @sa nk_dot_init_bf16x32_skylake
  */
 NUMKONG_INLINE void nk_dot_through_f32_init_skylake_(nk_dot_through_f32_state_skylake_t_ *state) {
     state->sum_f32x16 = _mm512_setzero_ps();
@@ -167,7 +167,7 @@ NUMKONG_INLINE void nk_dot_through_f32_init_skylake_(nk_dot_through_f32_state_sk
 
 /**
  *  @brief Fuses 32-bit multiplication and accumulation for low-precision dot-products.
- *  @sa nk_dot_bf16x32_update_skylake, nk_dot_e5m2x64_update_skylake_
+ *  @sa nk_dot_update_bf16x32_skylake, nk_dot_e5m2x64_update_skylake_
  */
 NUMKONG_INLINE void nk_dot_through_f32_update_skylake_(nk_dot_through_f32_state_skylake_t_ *state, nk_b512_vec_t a,
                                                        nk_b512_vec_t b, nk_size_t depth_offset,
@@ -225,7 +225,7 @@ NUMKONG_INLINE void nk_dot_e5m2x64_update_skylake_(nk_dot_through_f32_state_skyl
 
 /**
  *  @brief Finalizes 4x low-precision dot-products placing them into 4x consecutive 32-bit slots.
- *  @sa nk_dot_bf16x32_finalize_skylake
+ *  @sa nk_dot_finalize_bf16x32_skylake
  *
  *  The goal of this kernel is simple - compute 4x horizontal reductions, each involing 16x
  *  floats. The lack of vectorized horizontal instruction implies many consecutive shuffles
@@ -324,17 +324,17 @@ nk_dot_f16_skylake_cycle:
 
 #pragma region I8 and U8 Integers
 
-typedef struct nk_dot_f64x8_state_skylake_t {
+typedef struct nk_dot_state_f64x8_skylake_t {
     __m512d sum_f64x8;
     __m512d compensation_f64x8;
-} nk_dot_f64x8_state_skylake_t;
+} nk_dot_state_f64x8_skylake_t;
 
-NUMKONG_INLINE void nk_dot_f64x8_init_skylake(nk_dot_f64x8_state_skylake_t *state) {
+NUMKONG_INLINE void nk_dot_init_f64x8_skylake(nk_dot_state_f64x8_skylake_t *state) {
     state->sum_f64x8 = _mm512_setzero_pd();
     state->compensation_f64x8 = _mm512_setzero_pd();
 }
 
-NUMKONG_INLINE void nk_dot_f64x8_update_skylake(nk_dot_f64x8_state_skylake_t *state, nk_b512_vec_t a, nk_b512_vec_t b,
+NUMKONG_INLINE void nk_dot_update_f64x8_skylake(nk_dot_state_f64x8_skylake_t *state, nk_b512_vec_t a, nk_b512_vec_t b,
                                                 nk_size_t depth_offset, nk_size_t active_dimensions) {
     nk_unused_(depth_offset);
     nk_unused_(active_dimensions);
@@ -359,9 +359,9 @@ NUMKONG_INLINE void nk_dot_f64x8_update_skylake(nk_dot_f64x8_state_skylake_t *st
     state->compensation_f64x8 = _mm512_add_pd(compensation_f64x8, _mm512_add_pd(sum_error_f64x8, product_error_f64x8));
 }
 
-NUMKONG_INLINE void nk_dot_f64x8_finalize_skylake(                                            //
-    nk_dot_f64x8_state_skylake_t const *state_a, nk_dot_f64x8_state_skylake_t const *state_b, //
-    nk_dot_f64x8_state_skylake_t const *state_c, nk_dot_f64x8_state_skylake_t const *state_d, //
+NUMKONG_INLINE void nk_dot_finalize_f64x8_skylake(                                            //
+    nk_dot_state_f64x8_skylake_t const *state_a, nk_dot_state_f64x8_skylake_t const *state_b, //
+    nk_dot_state_f64x8_skylake_t const *state_c, nk_dot_state_f64x8_skylake_t const *state_d, //
     nk_size_t total_dimensions, nk_b256_vec_t *result) {
     nk_unused_(total_dimensions);
     // Compensated horizontal reduction preserving Dot2 error tracking per state
@@ -371,15 +371,15 @@ NUMKONG_INLINE void nk_dot_f64x8_finalize_skylake(                              
     result->f64s[3] = nk_dot_stable_sum_f64x8_skylake_(state_d->sum_f64x8, state_d->compensation_f64x8);
 }
 
-typedef struct nk_dot_f32x8_state_skylake_t {
+typedef struct nk_dot_state_f32x8_skylake_t {
     __m512d sum_f64x8;
-} nk_dot_f32x8_state_skylake_t;
+} nk_dot_state_f32x8_skylake_t;
 
-NUMKONG_INLINE void nk_dot_f32x8_init_skylake(nk_dot_f32x8_state_skylake_t *state) {
+NUMKONG_INLINE void nk_dot_init_f32x8_skylake(nk_dot_state_f32x8_skylake_t *state) {
     state->sum_f64x8 = _mm512_setzero_pd();
 }
 
-NUMKONG_INLINE void nk_dot_f32x8_update_skylake(nk_dot_f32x8_state_skylake_t *state, nk_b256_vec_t a, nk_b256_vec_t b,
+NUMKONG_INLINE void nk_dot_update_f32x8_skylake(nk_dot_state_f32x8_skylake_t *state, nk_b256_vec_t a, nk_b256_vec_t b,
                                                 nk_size_t depth_offset, nk_size_t active_dimensions) {
     nk_unused_(depth_offset);
     nk_unused_(active_dimensions);
@@ -390,9 +390,9 @@ NUMKONG_INLINE void nk_dot_f32x8_update_skylake(nk_dot_f32x8_state_skylake_t *st
     state->sum_f64x8 = _mm512_fmadd_pd(a_f64x8, b_f64x8, state->sum_f64x8);
 }
 
-NUMKONG_INLINE void nk_dot_f32x8_finalize_skylake(                                            //
-    nk_dot_f32x8_state_skylake_t const *state_a, nk_dot_f32x8_state_skylake_t const *state_b, //
-    nk_dot_f32x8_state_skylake_t const *state_c, nk_dot_f32x8_state_skylake_t const *state_d, //
+NUMKONG_INLINE void nk_dot_finalize_f32x8_skylake(                                            //
+    nk_dot_state_f32x8_skylake_t const *state_a, nk_dot_state_f32x8_skylake_t const *state_b, //
+    nk_dot_state_f32x8_skylake_t const *state_c, nk_dot_state_f32x8_skylake_t const *state_d, //
     nk_size_t total_dimensions, nk_b256_vec_t *result) {
     nk_unused_(total_dimensions);
     // ILP-optimized 4-way horizontal reduction for f64.
@@ -416,13 +416,13 @@ NUMKONG_INLINE void nk_dot_f32x8_finalize_skylake(                              
     result->ymm_pd = _mm256_set_m128d(sum_cd_f64x2, sum_ab_f64x2);
 }
 
-typedef nk_dot_through_f32_state_skylake_t_ nk_dot_bf16x32_state_skylake_t;
+typedef nk_dot_through_f32_state_skylake_t_ nk_dot_state_bf16x32_skylake_t;
 
-NUMKONG_INLINE void nk_dot_bf16x32_init_skylake(nk_dot_bf16x32_state_skylake_t *state) {
+NUMKONG_INLINE void nk_dot_init_bf16x32_skylake(nk_dot_state_bf16x32_skylake_t *state) {
     nk_dot_through_f32_init_skylake_(state);
 }
 
-NUMKONG_INLINE void nk_dot_bf16x32_update_skylake(nk_dot_bf16x32_state_skylake_t *state, nk_b512_vec_t a,
+NUMKONG_INLINE void nk_dot_update_bf16x32_skylake(nk_dot_state_bf16x32_skylake_t *state, nk_b512_vec_t a,
                                                   nk_b512_vec_t b, nk_size_t depth_offset,
                                                   nk_size_t active_dimensions) {
     nk_unused_(depth_offset);
@@ -436,22 +436,22 @@ NUMKONG_INLINE void nk_dot_bf16x32_update_skylake(nk_dot_bf16x32_state_skylake_t
     state->sum_f32x16 = _mm512_fmadd_ps(a_odd_f32x16, b_odd_f32x16, state->sum_f32x16);
 }
 
-NUMKONG_INLINE void nk_dot_bf16x32_finalize_skylake(                                              //
-    nk_dot_bf16x32_state_skylake_t const *state_a, nk_dot_bf16x32_state_skylake_t const *state_b, //
-    nk_dot_bf16x32_state_skylake_t const *state_c, nk_dot_bf16x32_state_skylake_t const *state_d, //
+NUMKONG_INLINE void nk_dot_finalize_bf16x32_skylake(                                              //
+    nk_dot_state_bf16x32_skylake_t const *state_a, nk_dot_state_bf16x32_skylake_t const *state_b, //
+    nk_dot_state_bf16x32_skylake_t const *state_c, nk_dot_state_bf16x32_skylake_t const *state_d, //
     nk_size_t total_dimensions, nk_b128_vec_t *result) {
     nk_dot_through_f32_finalize_skylake_(state_a, state_b, state_c, state_d, total_dimensions, result);
 }
 
-typedef struct nk_dot_e2m3x64_state_skylake_t {
+typedef struct nk_dot_state_e2m3x64_skylake_t {
     __m512i sum_i32x16;
-} nk_dot_e2m3x64_state_skylake_t;
+} nk_dot_state_e2m3x64_skylake_t;
 
-NUMKONG_INLINE void nk_dot_e2m3x64_init_skylake(nk_dot_e2m3x64_state_skylake_t *state) {
+NUMKONG_INLINE void nk_dot_init_e2m3x64_skylake(nk_dot_state_e2m3x64_skylake_t *state) {
     state->sum_i32x16 = _mm512_setzero_si512();
 }
 
-NUMKONG_INLINE void nk_dot_e2m3x64_update_skylake(nk_dot_e2m3x64_state_skylake_t *state, nk_b512_vec_t a,
+NUMKONG_INLINE void nk_dot_update_e2m3x64_skylake(nk_dot_state_e2m3x64_skylake_t *state, nk_b512_vec_t a,
                                                   nk_b512_vec_t b, nk_size_t depth_offset,
                                                   nk_size_t active_dimensions) {
     nk_unused_(depth_offset);
@@ -497,9 +497,9 @@ NUMKONG_INLINE void nk_dot_e2m3x64_update_skylake(nk_dot_e2m3x64_state_skylake_t
     state->sum_i32x16 = _mm512_add_epi32(state->sum_i32x16, _mm512_madd_epi16(products_i16x32, ones_i16x32));
 }
 
-NUMKONG_INLINE void nk_dot_e2m3x64_finalize_skylake(                                              //
-    nk_dot_e2m3x64_state_skylake_t const *state_a, nk_dot_e2m3x64_state_skylake_t const *state_b, //
-    nk_dot_e2m3x64_state_skylake_t const *state_c, nk_dot_e2m3x64_state_skylake_t const *state_d, //
+NUMKONG_INLINE void nk_dot_finalize_e2m3x64_skylake(                                              //
+    nk_dot_state_e2m3x64_skylake_t const *state_a, nk_dot_state_e2m3x64_skylake_t const *state_b, //
+    nk_dot_state_e2m3x64_skylake_t const *state_c, nk_dot_state_e2m3x64_skylake_t const *state_d, //
     nk_size_t total_dimensions, nk_b128_vec_t *results) {
     nk_unused_(total_dimensions);
 
@@ -535,17 +535,17 @@ NUMKONG_INLINE void nk_dot_e2m3x64_finalize_skylake(                            
 }
 
 /** Integer LUT batch state for e2m1 dot-products on Skylake (AVX-512BW), 128 nibbles per update. */
-typedef struct nk_dot_e2m1x128_state_skylake_t {
+typedef struct nk_dot_state_e2m1x128_skylake_t {
     __m512i sum_i32x16;
-} nk_dot_e2m1x128_state_skylake_t;
+} nk_dot_state_e2m1x128_skylake_t;
 
-NUMKONG_INLINE void nk_dot_e2m1x128_init_skylake(nk_dot_e2m1x128_state_skylake_t *state) {
+NUMKONG_INLINE void nk_dot_init_e2m1x128_skylake(nk_dot_state_e2m1x128_skylake_t *state) {
     state->sum_i32x16 = _mm512_setzero_si512();
 }
 
 /** Looks up twice every E2M1 value by its full nibble, sign bit included. VPMADDUBSW wants u8 × i8,
  *  so @p b is negated where @p a is negative; products ≤ 144 keep pairs in i16. */
-NUMKONG_INLINE void nk_dot_e2m1x128_update_skylake(nk_dot_e2m1x128_state_skylake_t *state, nk_b512_vec_t a,
+NUMKONG_INLINE void nk_dot_update_e2m1x128_skylake(nk_dot_state_e2m1x128_skylake_t *state, nk_b512_vec_t a,
                                                    nk_b512_vec_t b, nk_size_t depth_offset,
                                                    nk_size_t active_dimensions) {
     nk_unused_(depth_offset);
@@ -571,9 +571,9 @@ NUMKONG_INLINE void nk_dot_e2m1x128_update_skylake(nk_dot_e2m1x128_state_skylake
     state->sum_i32x16 = _mm512_add_epi32(state->sum_i32x16, products_i32x16);
 }
 
-NUMKONG_INLINE void nk_dot_e2m1x128_finalize_skylake(                                               //
-    nk_dot_e2m1x128_state_skylake_t const *state_a, nk_dot_e2m1x128_state_skylake_t const *state_b, //
-    nk_dot_e2m1x128_state_skylake_t const *state_c, nk_dot_e2m1x128_state_skylake_t const *state_d, //
+NUMKONG_INLINE void nk_dot_finalize_e2m1x128_skylake(                                               //
+    nk_dot_state_e2m1x128_skylake_t const *state_a, nk_dot_state_e2m1x128_skylake_t const *state_b, //
+    nk_dot_state_e2m1x128_skylake_t const *state_c, nk_dot_state_e2m1x128_skylake_t const *state_d, //
     nk_size_t total_dimensions, nk_b128_vec_t *results) {
     nk_unused_(total_dimensions);
     __m256i sum_a_i32x8 = _mm256_add_epi32(_mm512_castsi512_si256(state_a->sum_i32x16),
@@ -613,7 +613,7 @@ NUMKONG_INLINE __m512i nk_e3m2x32_to_i16x32_skylake_(__m256i codes_u8x32) {
     return _mm512_permutex2var_epi16(_mm512_loadu_si512(lut_data), index_i16x32, _mm512_loadu_si512(lut_data + 32));
 }
 
-/** Loads 32 E3M2 codes as the signed halfwords @c nk_dot_e3m2x32_update_skylake multiplies. */
+/** Loads 32 E3M2 codes as the signed halfwords @c nk_dot_update_e3m2x32_skylake multiplies. */
 NUMKONG_INLINE void nk_load_e3m2x32_to_i16x32_skylake_(void const *src, nk_b512_vec_t *dst) {
     dst->zmm = nk_e3m2x32_to_i16x32_skylake_(_mm256_loadu_si256((__m256i const *)src));
 }
@@ -623,15 +623,15 @@ NUMKONG_INLINE void nk_partial_load_e3m2x32_to_i16x32_skylake_(void const *src, 
         _mm256_maskz_loadu_epi8((__mmask32)_bzhi_u32(0xFFFFFFFFu, (unsigned)n), src));
 }
 
-typedef struct nk_dot_e3m2x32_state_skylake_t {
+typedef struct nk_dot_state_e3m2x32_skylake_t {
     __m512i sum_i32x16;
-} nk_dot_e3m2x32_state_skylake_t;
+} nk_dot_state_e3m2x32_skylake_t;
 
-NUMKONG_INLINE void nk_dot_e3m2x32_init_skylake(nk_dot_e3m2x32_state_skylake_t *state) {
+NUMKONG_INLINE void nk_dot_init_e3m2x32_skylake(nk_dot_state_e3m2x32_skylake_t *state) {
     state->sum_i32x16 = _mm512_setzero_si512();
 }
 
-NUMKONG_INLINE void nk_dot_e3m2x32_update_skylake(nk_dot_e3m2x32_state_skylake_t *state, nk_b512_vec_t a,
+NUMKONG_INLINE void nk_dot_update_e3m2x32_skylake(nk_dot_state_e3m2x32_skylake_t *state, nk_b512_vec_t a,
                                                   nk_b512_vec_t b, nk_size_t depth_offset,
                                                   nk_size_t active_dimensions) {
     nk_unused_(depth_offset);
@@ -639,9 +639,9 @@ NUMKONG_INLINE void nk_dot_e3m2x32_update_skylake(nk_dot_e3m2x32_state_skylake_t
     state->sum_i32x16 = _mm512_add_epi32(state->sum_i32x16, _mm512_madd_epi16(a.zmm, b.zmm));
 }
 
-NUMKONG_INLINE void nk_dot_e3m2x32_finalize_skylake(                                              //
-    nk_dot_e3m2x32_state_skylake_t const *state_a, nk_dot_e3m2x32_state_skylake_t const *state_b, //
-    nk_dot_e3m2x32_state_skylake_t const *state_c, nk_dot_e3m2x32_state_skylake_t const *state_d, //
+NUMKONG_INLINE void nk_dot_finalize_e3m2x32_skylake(                                              //
+    nk_dot_state_e3m2x32_skylake_t const *state_a, nk_dot_state_e3m2x32_skylake_t const *state_b, //
+    nk_dot_state_e3m2x32_skylake_t const *state_c, nk_dot_state_e3m2x32_skylake_t const *state_d, //
     nk_size_t total_dimensions, nk_b128_vec_t *results) {
     nk_unused_(total_dimensions);
 
@@ -684,22 +684,22 @@ NUMKONG_INLINE void nk_dot_e3m2x32_finalize_skylake(                            
 #pragma region Block Scaled Floats
 
 /** 64 E2M3 values times eight as signed bytes, two MX blocks, each block's scale in its 8 lanes. */
-typedef struct nk_dot_scaled_e2m3x64_operand_skylake_t {
+typedef struct nk_dot_operand_scaled_e2m3x64_skylake_t {
     __m512i values_i8x64;
     __m512 scales_f32x16;
-} nk_dot_scaled_e2m3x64_operand_skylake_t;
+} nk_dot_operand_scaled_e2m3x64_skylake_t;
 
 /** One MX block of 32 E3M2 values times sixteen as signed halfwords, its scale in every lane. */
-typedef struct nk_dot_scaled_e3m2x32_operand_skylake_t {
+typedef struct nk_dot_operand_scaled_e3m2x32_skylake_t {
     __m512i values_i16x32;
     __m512 scales_f32x16;
-} nk_dot_scaled_e3m2x32_operand_skylake_t;
+} nk_dot_operand_scaled_e3m2x32_skylake_t;
 
 /** One MX block of 32 FP8 values widened from F16 to F32, and its scale in every lane. */
-typedef struct nk_dot_scaled_f32x32_operand_skylake_t {
+typedef struct nk_dot_operand_scaled_f32x32_skylake_t {
     __m512 low_f32x16, high_f32x16;
     __m512 scales_f32x16;
-} nk_dot_scaled_f32x32_operand_skylake_t;
+} nk_dot_operand_scaled_f32x32_skylake_t;
 
 /** 64 E2M3 codes as their values times eight in signed bytes, for packs and panels to store. */
 NUMKONG_INLINE void nk_load_e2m3x64_to_i8x64_skylake_(void const *source, nk_b512_vec_t *destination) {
@@ -723,21 +723,21 @@ NUMKONG_INLINE void nk_partial_load_e2m3x64_to_i8x64_skylake_(void const *source
 }
 
 NUMKONG_INLINE void nk_load_scaled_mxfp6e2m3x64_skylake_(void const *values, nk_u8_t const *scales, nk_size_t offset,
-                                                         nk_dot_scaled_e2m3x64_operand_skylake_t *destination) {
+                                                         nk_dot_operand_scaled_e2m3x64_skylake_t *destination) {
     destination->values_i8x64 = _mm512_loadu_si512((nk_i8_t const *)values + offset);
     destination->scales_f32x16 = _mm512_mask_blend_ps(0xFF00, _mm512_set1_ps(nk_f32_staged_scale_(scales, offset / 32)),
                                                       _mm512_set1_ps(nk_f32_staged_scale_(scales, offset / 32 + 1)));
 }
 
 NUMKONG_INLINE void nk_load_scaled_mxfp6e3m2x32_skylake_(void const *values, nk_u8_t const *scales, nk_size_t offset,
-                                                         nk_dot_scaled_e3m2x32_operand_skylake_t *destination) {
+                                                         nk_dot_operand_scaled_e3m2x32_skylake_t *destination) {
     destination->values_i16x32 = _mm512_loadu_si512((nk_i16_t const *)values + offset);
     destination->scales_f32x16 = _mm512_set1_ps(nk_f32_staged_scale_(scales, offset / 32));
 }
 
 /** One MX block of an FP8 pack or panel held as F16, E4M3 and E5M2 alike. */
 NUMKONG_INLINE void nk_load_scaled_f16x32_skylake_(void const *values, nk_u8_t const *scales, nk_size_t offset,
-                                                   nk_dot_scaled_f32x32_operand_skylake_t *destination) {
+                                                   nk_dot_operand_scaled_f32x32_skylake_t *destination) {
     nk_u16_t const *source = (nk_u16_t const *)values + offset;
     destination->low_f32x16 = _mm512_cvtph_ps(_mm256_loadu_si256((__m256i const *)source));
     destination->high_f32x16 = _mm512_cvtph_ps(_mm256_loadu_si256((__m256i const *)(source + 16)));
@@ -752,8 +752,8 @@ NUMKONG_INLINE void nk_dot_scaled_f32_init_skylake_(nk_dot_through_f32_state_sky
 /** Two E2M3 blocks: VPMADDUBSW pairs reach 7,200 and VPMADDWD gives lane j four products of block
  *  j / 8, flushed with the scale products, the 64 the two lifts put in taken back after them. */
 NUMKONG_INLINE void nk_dot_scaled_e2m3x64_update_skylake_(nk_dot_through_f32_state_skylake_t_ *state,
-                                                          nk_dot_scaled_e2m3x64_operand_skylake_t a,
-                                                          nk_dot_scaled_e2m3x64_operand_skylake_t b) {
+                                                          nk_dot_operand_scaled_e2m3x64_skylake_t a,
+                                                          nk_dot_operand_scaled_e2m3x64_skylake_t b) {
     __m512i const signed_i8x64 = _mm512_mask_sub_epi8(b.values_i8x64, _mm512_movepi8_mask(a.values_i8x64),
                                                       _mm512_setzero_si512(), b.values_i8x64);
     __m512i const pairs_i16x32 = _mm512_maddubs_epi16(_mm512_abs_epi8(a.values_i8x64), signed_i8x64);
@@ -766,8 +766,8 @@ NUMKONG_INLINE void nk_dot_scaled_e2m3x64_update_skylake_(nk_dot_through_f32_sta
 /** One E3M2 block: VPMADDWD pairs reach 401,408, exact in F32, and the 256 the two lifts put in
  *  comes back out after the scale product. */
 NUMKONG_INLINE void nk_dot_scaled_e3m2x32_update_skylake_(nk_dot_through_f32_state_skylake_t_ *state,
-                                                          nk_dot_scaled_e3m2x32_operand_skylake_t a,
-                                                          nk_dot_scaled_e3m2x32_operand_skylake_t b) {
+                                                          nk_dot_operand_scaled_e3m2x32_skylake_t a,
+                                                          nk_dot_operand_scaled_e3m2x32_skylake_t b) {
     __m512i const pairs_i32x16 = _mm512_madd_epi16(a.values_i16x32, b.values_i16x32);
     __m512 const scales_f32x16 = _mm512_mul_ps(_mm512_mul_ps(a.scales_f32x16, b.scales_f32x16),
                                                _mm512_set1_ps(0x1p-8f));
@@ -776,8 +776,8 @@ NUMKONG_INLINE void nk_dot_scaled_e3m2x32_update_skylake_(nk_dot_through_f32_sta
 
 /** One FP8 block summed in F32 and flushed once with its scale product. */
 NUMKONG_INLINE void nk_dot_scaled_f32x32_update_skylake_(nk_dot_through_f32_state_skylake_t_ *state,
-                                                         nk_dot_scaled_f32x32_operand_skylake_t a,
-                                                         nk_dot_scaled_f32x32_operand_skylake_t b) {
+                                                         nk_dot_operand_scaled_f32x32_skylake_t a,
+                                                         nk_dot_operand_scaled_f32x32_skylake_t b) {
     __m512 const block_f32x16 = _mm512_fmadd_ps(a.high_f32x16, b.high_f32x16,
                                                 _mm512_mul_ps(a.low_f32x16, b.low_f32x16));
     state->sum_f32x16 = _mm512_fmadd_ps(block_f32x16, _mm512_mul_ps(a.scales_f32x16, b.scales_f32x16),
@@ -876,19 +876,19 @@ NUMKONG_INLINE void nk_euclidean_f32x4_from_relative_skylake_(nk_b128_vec_t *val
 
 /** 128 NVFP4 values as doubled signed bytes, even elements in @c low_i8x64 and odd ones in
  *  @c high_i8x64, lane j of either holding products of block j / 2, and 8 scales times 2⁻⁸. */
-typedef struct nk_dot_nvfp4x128_operand_skylake_t {
+typedef struct nk_dot_operand_nvfp4x128_skylake_t {
     __m512i low_i8x64, high_i8x64;
     __m256 scales_f32x8;
-} nk_dot_nvfp4x128_operand_skylake_t;
+} nk_dot_operand_nvfp4x128_skylake_t;
 
 /** Block partials times their scale products, relative to both tensor scales, times 2⁻¹⁴. */
-typedef struct nk_dot_nvfp4x128_state_skylake_t {
+typedef struct nk_dot_state_nvfp4x128_skylake_t {
     __m512 sum_f32x16;
-} nk_dot_nvfp4x128_state_skylake_t;
+} nk_dot_state_nvfp4x128_skylake_t;
 
 /** Lifts 64 code bytes and 8 scale bytes into the operand both loaders fill. */
 NUMKONG_INLINE void nk_nvfp4x128_to_operand_skylake_(__m512i codes_u8x64, __m128i scales_u8x8,
-                                                     nk_dot_nvfp4x128_operand_skylake_t *destination) {
+                                                     nk_dot_operand_nvfp4x128_skylake_t *destination) {
     __m512i const lut_i8x64 = _mm512_broadcast_i32x4(
         _mm_setr_epi8(0, 1, 2, 3, 4, 6, 8, 12, 0, -1, -2, -3, -4, -6, -8, -12));
     __m512i const nibble_mask_u8x64 = _mm512_set1_epi8(0x0F);
@@ -899,14 +899,14 @@ NUMKONG_INLINE void nk_nvfp4x128_to_operand_skylake_(__m512i codes_u8x64, __m128
 }
 
 NUMKONG_INLINE void nk_load_nvfp4x128_skylake_(nk_nvfp4_cref_t source,
-                                               nk_dot_nvfp4x128_operand_skylake_t *destination) {
+                                               nk_dot_operand_nvfp4x128_skylake_t *destination) {
     nk_nvfp4x128_to_operand_skylake_(_mm512_loadu_si512(source.elements),
                                      _mm_loadl_epi64((__m128i const *)source.scales), destination);
 }
 
 /** The first @p dimensions of a step, a multiple of 16; missing codes and scales read as zero. */
 NUMKONG_INLINE void nk_partial_load_nvfp4x128_skylake_(nk_nvfp4_cref_t source,
-                                                       nk_dot_nvfp4x128_operand_skylake_t *destination,
+                                                       nk_dot_operand_nvfp4x128_skylake_t *destination,
                                                        nk_size_t dimensions) {
     nk_b512_vec_t codes_vec;
     nk_b128_vec_t scales_vec;
@@ -915,7 +915,7 @@ NUMKONG_INLINE void nk_partial_load_nvfp4x128_skylake_(nk_nvfp4_cref_t source,
     nk_nvfp4x128_to_operand_skylake_(codes_vec.zmm, scales_vec.xmm, destination);
 }
 
-NUMKONG_INLINE void nk_dot_nvfp4x128_init_skylake(nk_dot_nvfp4x128_state_skylake_t *state) {
+NUMKONG_INLINE void nk_dot_init_nvfp4x128_skylake(nk_dot_state_nvfp4x128_skylake_t *state) {
     state->sum_f32x16 = _mm512_setzero_ps();
 }
 
@@ -926,9 +926,9 @@ NUMKONG_INLINE __m512 nk_nvfp4x128_scales_f32x16_skylake_(__m256 a_scales_f32x8,
 }
 
 /** VPMADDUBSW pairs at most 288, VPMADDWD gives lane j the eight products of block j / 2. */
-NUMKONG_INLINE void nk_dot_nvfp4x128_update_skylake(nk_dot_nvfp4x128_state_skylake_t *state,
-                                                    nk_dot_nvfp4x128_operand_skylake_t a,
-                                                    nk_dot_nvfp4x128_operand_skylake_t b, nk_size_t depth_offset,
+NUMKONG_INLINE void nk_dot_update_nvfp4x128_skylake(nk_dot_state_nvfp4x128_skylake_t *state,
+                                                    nk_dot_operand_nvfp4x128_skylake_t a,
+                                                    nk_dot_operand_nvfp4x128_skylake_t b, nk_size_t depth_offset,
                                                     nk_size_t active_dimensions) {
     nk_unused_(depth_offset), nk_unused_(active_dimensions);
     __m512i const zero_i8x64 = _mm512_setzero_si512();
@@ -945,9 +945,9 @@ NUMKONG_INLINE void nk_dot_nvfp4x128_update_skylake(nk_dot_nvfp4x128_state_skyla
                                         state->sum_f32x16);
 }
 
-NUMKONG_INLINE void nk_dot_nvfp4x128_finalize_skylake(                                                //
-    nk_dot_nvfp4x128_state_skylake_t const *state_a, nk_dot_nvfp4x128_state_skylake_t const *state_b, //
-    nk_dot_nvfp4x128_state_skylake_t const *state_c, nk_dot_nvfp4x128_state_skylake_t const *state_d, //
+NUMKONG_INLINE void nk_dot_finalize_nvfp4x128_skylake(                                                //
+    nk_dot_state_nvfp4x128_skylake_t const *state_a, nk_dot_state_nvfp4x128_skylake_t const *state_b, //
+    nk_dot_state_nvfp4x128_skylake_t const *state_c, nk_dot_state_nvfp4x128_skylake_t const *state_d, //
     nk_size_t total_dimensions, nk_b128_vec_t *result) {
     nk_unused_(total_dimensions);
     __m128 const sums_f32x4 = _mm_setr_ps(
@@ -958,12 +958,12 @@ NUMKONG_INLINE void nk_dot_nvfp4x128_finalize_skylake(                          
 }
 
 /** Adds a step's squared differences to @p squares_f32x8, through the 256-bit halves of the
- *  operands, as @c nk_dot_nvfp4x128_differences_update_haswell does. */
-NUMKONG_INLINE void nk_dot_nvfp4x128_differences_update_skylake(__m256 *squares_f32x8,
-                                                                nk_dot_nvfp4x128_operand_skylake_t a,
-                                                                nk_dot_nvfp4x128_operand_skylake_t b, nk_f32_t a_factor,
+ *  operands, as @c nk_dot_update_differences_nvfp4x128_haswell does. */
+NUMKONG_INLINE void nk_dot_update_differences_nvfp4x128_skylake(__m256 *squares_f32x8,
+                                                                nk_dot_operand_nvfp4x128_skylake_t a,
+                                                                nk_dot_operand_nvfp4x128_skylake_t b, nk_f32_t a_factor,
                                                                 nk_f32_t b_factor) {
-    nk_dot_nvfp4x128_operand_haswell_t a_halves, b_halves;
+    nk_dot_operand_nvfp4x128_haswell_t a_halves, b_halves;
     a_halves.low_i8x32[0] = _mm512_castsi512_si256(a.low_i8x64),
     a_halves.low_i8x32[1] = _mm512_extracti64x4_epi64(a.low_i8x64, 1);
     a_halves.high_i8x32[0] = _mm512_castsi512_si256(a.high_i8x64),
@@ -973,11 +973,11 @@ NUMKONG_INLINE void nk_dot_nvfp4x128_differences_update_skylake(__m256 *squares_
     b_halves.high_i8x32[0] = _mm512_castsi512_si256(b.high_i8x64),
     b_halves.high_i8x32[1] = _mm512_extracti64x4_epi64(b.high_i8x64, 1);
     a_halves.scales_f32x8 = a.scales_f32x8, b_halves.scales_f32x8 = b.scales_f32x8;
-    nk_dot_nvfp4x128_differences_update_haswell(squares_f32x8, a_halves, b_halves, a_factor, b_factor);
+    nk_dot_update_differences_nvfp4x128_haswell(squares_f32x8, a_halves, b_halves, a_factor, b_factor);
 }
 
 /** The operand of 128 values of 1 under unit scales, whose dot with a row sums the row. */
-NUMKONG_INLINE void nk_nvfp4x128_ones_skylake_(nk_dot_nvfp4x128_operand_skylake_t *destination) {
+NUMKONG_INLINE void nk_nvfp4x128_ones_skylake_(nk_dot_operand_nvfp4x128_skylake_t *destination) {
     destination->low_i8x64 = destination->high_i8x64 = _mm512_set1_epi8(2);
     destination->scales_f32x8 = _mm256_set1_ps(0x1p-8f);
 }
@@ -1591,18 +1591,18 @@ NUMKONG_API nk_status_t nk_dot_e2m1_skylake(nk_e2m1x2_t const *a, nk_e2m1x2_t co
                                             nk_stream_t stream) {
     if (!NUMKONG_DTYPE_E2M1) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    nk_dot_e2m1x128_state_skylake_t state;
-    nk_dot_e2m1x128_init_skylake(&state);
+    nk_dot_state_e2m1x128_skylake_t state;
+    nk_dot_init_e2m1x128_skylake(&state);
     nk_b512_vec_t a_vec, b_vec;
     for (; n >= 128; n -= 128, a += 64, b += 64) {
         a_vec.zmm = _mm512_loadu_si512((__m512i const *)a);
         b_vec.zmm = _mm512_loadu_si512((__m512i const *)b);
-        nk_dot_e2m1x128_update_skylake(&state, a_vec, b_vec, 0, 128);
+        nk_dot_update_e2m1x128_skylake(&state, a_vec, b_vec, 0, 128);
     }
     if (n) {
         nk_partial_load_b4x128_skylake_(a, &a_vec, n);
         nk_partial_load_b4x128_skylake_(b, &b_vec, n);
-        nk_dot_e2m1x128_update_skylake(&state, a_vec, b_vec, 0, n);
+        nk_dot_update_e2m1x128_skylake(&state, a_vec, b_vec, 0, n);
     }
     *result = (nk_f32_t)_mm512_reduce_add_epi32(state.sum_i32x16) * 0.25f;
     return nk_success_k;
@@ -1617,10 +1617,10 @@ NUMKONG_API nk_status_t nk_dot_nvfp4_skylake(nk_nvfp4_cref_t const *a, nk_nvfp4_
     if (!NUMKONG_DTYPE_NVFP4) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_nvfp4_k);
-    nk_dot_nvfp4x128_state_skylake_t state;
-    nk_dot_nvfp4x128_operand_skylake_t a_operand, b_operand;
+    nk_dot_state_nvfp4x128_skylake_t state;
+    nk_dot_operand_nvfp4x128_skylake_t a_operand, b_operand;
     nk_b128_vec_t sums_vec;
-    nk_dot_nvfp4x128_init_skylake(&state);
+    nk_dot_init_nvfp4x128_skylake(&state);
     for (nk_size_t dimensions = 0; dimensions < n; dimensions += 128) {
         nk_size_t const active_dimensions = n - dimensions < 128 ? n - dimensions : 128;
         if (active_dimensions == 128) {
@@ -1631,9 +1631,9 @@ NUMKONG_API nk_status_t nk_dot_nvfp4_skylake(nk_nvfp4_cref_t const *a, nk_nvfp4_
             nk_partial_load_nvfp4x128_skylake_(nk_nvfp4_cref_at_(a, dimensions), &a_operand, active_dimensions);
             nk_partial_load_nvfp4x128_skylake_(nk_nvfp4_cref_at_(b, dimensions), &b_operand, active_dimensions);
         }
-        nk_dot_nvfp4x128_update_skylake(&state, a_operand, b_operand, dimensions, active_dimensions);
+        nk_dot_update_nvfp4x128_skylake(&state, a_operand, b_operand, dimensions, active_dimensions);
     }
-    nk_dot_nvfp4x128_finalize_skylake(&state, &state, &state, &state, n, &sums_vec);
+    nk_dot_finalize_nvfp4x128_skylake(&state, &state, &state, &state, n, &sums_vec);
     *result = nk_f32_tensor_scaled_serial_(sums_vec.f32s[0], a->tensor_scale, b->tensor_scale);
     return nk_success_k;
 }
@@ -1647,11 +1647,11 @@ NUMKONG_API nk_status_t nk_reduce_moments_nvfp4_skylake(            //
     if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(count, nk_nvfp4_k);
     // Sums dot the run with ones and squares dot it with itself; other strides step one block
-    nk_dot_nvfp4x128_state_skylake_t sum_state, sumsq_state;
-    nk_dot_nvfp4x128_operand_skylake_t ones_operand, operand;
+    nk_dot_state_nvfp4x128_skylake_t sum_state, sumsq_state;
+    nk_dot_operand_nvfp4x128_skylake_t ones_operand, operand;
     nk_b128_vec_t sums_vec;
     nk_nvfp4x128_ones_skylake_(&ones_operand);
-    nk_dot_nvfp4x128_init_skylake(&sum_state), nk_dot_nvfp4x128_init_skylake(&sumsq_state);
+    nk_dot_init_nvfp4x128_skylake(&sum_state), nk_dot_init_nvfp4x128_skylake(&sumsq_state);
     nk_size_t const step_dimensions = stride == 8 ? 128 : 16;
     for (nk_size_t dimensions = 0; dimensions < count; dimensions += step_dimensions) {
         nk_size_t const active_dimensions = count - dimensions < step_dimensions ? count - dimensions : step_dimensions;
@@ -1660,10 +1660,10 @@ NUMKONG_API nk_status_t nk_reduce_moments_nvfp4_skylake(            //
         source.scales = data->scales + dimensions / 16 * (stride / 8), source.tensor_scale = data->tensor_scale;
         if (active_dimensions == 128) nk_load_nvfp4x128_skylake_(source, &operand);
         else nk_partial_load_nvfp4x128_skylake_(source, &operand, active_dimensions);
-        nk_dot_nvfp4x128_update_skylake(&sum_state, operand, ones_operand, dimensions, active_dimensions);
-        nk_dot_nvfp4x128_update_skylake(&sumsq_state, operand, operand, dimensions, active_dimensions);
+        nk_dot_update_nvfp4x128_skylake(&sum_state, operand, ones_operand, dimensions, active_dimensions);
+        nk_dot_update_nvfp4x128_skylake(&sumsq_state, operand, operand, dimensions, active_dimensions);
     }
-    nk_dot_nvfp4x128_finalize_skylake(&sum_state, &sumsq_state, &sum_state, &sumsq_state, count, &sums_vec);
+    nk_dot_finalize_nvfp4x128_skylake(&sum_state, &sumsq_state, &sum_state, &sumsq_state, count, &sums_vec);
     *sum_ptr = nk_f32_tensor_scaled_serial_(sums_vec.f32s[0], data->tensor_scale, NUMKONG_NULL);
     *sumsq_ptr = nk_f32_tensor_scaled_serial_(sums_vec.f32s[1], data->tensor_scale, data->tensor_scale);
     return nk_success_k;

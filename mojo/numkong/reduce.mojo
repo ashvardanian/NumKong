@@ -11,7 +11,7 @@ from std.sys.info import size_of
 from numkong.devices import CPUStream, Stream
 from numkong.library import KernelName
 from numkong.types import (
-    Capabilities,
+    Capability,
     Error,
     Input,
     BlockScaledMatrixView,
@@ -19,7 +19,7 @@ from numkong.types import (
     ScalarKind,
     Size,
     StreamHandle,
-    widened,
+    widened_output,
     _check,
     _input,
     _is_signed_integer,
@@ -31,7 +31,7 @@ from numkong.types import (
     _stores,
 )
 
-comptime ReduceMomentsKernel = def(Input, Size, Size, Output, Output, Capabilities, StreamHandle) thin abi("C") -> c_int
+comptime ReduceMomentsKernel = def(Input, Size, Size, Output, Output, Capability, StreamHandle) thin abi("C") -> c_int
 """The elements, their dimensions, the bytes between them, their sum, and the sum of their squares."""
 
 comptime ReduceMinMaxKernel = def(
@@ -42,7 +42,7 @@ comptime ReduceMinMaxKernel = def(
     Pointer[Size, MutAnyOrigin],
     Output,
     Pointer[Size, MutAnyOrigin],
-    Capabilities,
+    Capability,
     StreamHandle,
 ) thin abi("C") -> c_int
 """The elements, their dimensions, the bytes between them, then the least and the greatest with their positions."""
@@ -96,7 +96,7 @@ comptime REDUCE_MINMAX_KERNELS: List[KernelName] = [
 """`nk_reduce_minmax_*_best`."""
 
 
-def sum_result(kind: ScalarKind) -> DType:
+def sum_output(kind: ScalarKind) -> DType:
     """What elements of `kind` add up in: 64 bits for integers.
 
     Args:
@@ -109,10 +109,10 @@ def sum_result(kind: ScalarKind) -> DType:
         return DType.int64
     if _is_unsigned_integer(kind):
         return DType.uint64
-    return widened(kind)
+    return widened_output(kind)
 
 
-def squares_result(kind: ScalarKind) -> DType:
+def sumsq_output(kind: ScalarKind) -> DType:
     """What squares of `kind` add up in.
 
     Args:
@@ -121,21 +121,21 @@ def squares_result(kind: ScalarKind) -> DType:
     Returns:
         The type of the sum.
     """
-    return DType.uint64 if _is_signed_integer(kind) else sum_result(kind)
+    return DType.uint64 if _is_signed_integer(kind) else sum_output(kind)
 
 
 @fieldwise_init
-struct MomentsResult[sum_dtype: DType, squares_dtype: DType](ImplicitlyCopyable):
+struct MomentsResult[sum_dtype: DType, sumsq_dtype: DType](ImplicitlyCopyable):
     """The first two moments of a vector, not yet divided by its length.
 
     Parameters:
         sum_dtype: The type of the sum.
-        squares_dtype: The type of the sum of squares.
+        sumsq_dtype: The type of the sum of squares.
     """
 
     var sum: Scalar[Self.sum_dtype]
     """The sum of the elements."""
-    var sumsq: Scalar[Self.squares_dtype]
+    var sumsq: Scalar[Self.sumsq_dtype]
     """The sum of their squares."""
 
 
@@ -160,7 +160,7 @@ struct MinMaxResult[dtype: DType](ImplicitlyCopyable):
 def moments[
     dtype: DType, origin: ImmOrigin, //, kind: ScalarKind = ScalarKind.of[dtype]()
 ](values: Span[Scalar[dtype], origin], stream: CPUStream, stride: Int = 1) raises Error -> MomentsResult[
-    sum_result(kind), squares_result(kind)
+    sum_output(kind), sumsq_output(kind)
 ]:
     """Adds up the elements and their squares. Calls `nk_reduce_moments_*_best`.
 
@@ -178,8 +178,8 @@ def moments[
         Both sums.
     """
     comptime assert _stores[dtype, kind](), "elements of this type do not store the kind"
-    var sum = Scalar[sum_result(kind)](0)
-    var sumsq = Scalar[squares_result(kind)](0)
+    var sum = Scalar[sum_output(kind)](0)
+    var sumsq = Scalar[sumsq_output(kind)](0)
     _require(stride > 0, "nk_reduce_moments")
     var elements = (len(values) + stride - 1) // stride
     _check(
@@ -257,8 +257,8 @@ def moments[
 
     Parameters:
         dtype: The type the elements are stored in, inferred.
-        sum_dtype: The type of the sum, as `sum_result` answers, inferred.
-        sumsq_dtype: The type of the sum of squares, as `squares_result` answers, inferred.
+        sum_dtype: The type of the sum, as `sum_output` answers, inferred.
+        sumsq_dtype: The type of the sum of squares, as `sumsq_output` answers, inferred.
         origin: Where the elements live, inferred.
         sum_origin: Where the sum lives, inferred.
         sumsq_origin: Where the sum of squares lives, inferred.
@@ -275,8 +275,8 @@ def moments[
         `UNEXPECTED_DIMENSIONS` unless each result is one value.
     """
     comptime assert _stores[dtype, kind](), "elements of this type do not store the kind"
-    comptime assert sum_dtype == sum_result(kind), "the sum is of another type"
-    comptime assert sumsq_dtype == squares_result(kind), "the sum of squares is of another type"
+    comptime assert sum_dtype == sum_output(kind), "the sum is of another type"
+    comptime assert sumsq_dtype == sumsq_output(kind), "the sum of squares is of another type"
     _require(stride > 0 and len(sum) == 1 and len(sumsq) == 1, "nk_reduce_moments")
     var elements = (len(values) + stride - 1) // stride
     _check(
@@ -295,7 +295,7 @@ def moments[
     )
 
 
-def minmax_result(kind: ScalarKind, stored: DType) -> DType:
+def minmax_output(kind: ScalarKind, stored: DType) -> DType:
     """What an extremum of `kind` is returned in: a byte for kinds that pack several into one.
 
     Args:
@@ -311,7 +311,7 @@ def minmax_result(kind: ScalarKind, stored: DType) -> DType:
 def minmax[
     dtype: DType, origin: ImmOrigin, //, kind: ScalarKind = ScalarKind.of[dtype]()
 ](values: Span[Scalar[dtype], origin], stream: CPUStream, stride: Int = 1) raises Error -> MinMaxResult[
-    minmax_result(kind, dtype)
+    minmax_output(kind, dtype)
 ]:
     """Finds the least and the greatest element. Calls `nk_reduce_minmax_*_best`.
 
@@ -329,7 +329,7 @@ def minmax[
         Both, with their positions among the elements read.
     """
     comptime assert _stores[dtype, kind](), "elements of this type do not store the kind"
-    comptime result_dtype = minmax_result(kind, dtype)
+    comptime result_dtype = minmax_output(kind, dtype)
     var min_value = Scalar[result_dtype](0)
     var max_value = Scalar[result_dtype](0)
     var min_index = NO_POSITION
@@ -378,7 +378,7 @@ def minmax[
 
     Parameters:
         dtype: The type the elements are stored in, inferred.
-        value_dtype: The type of both extrema, as `minmax_result` answers, inferred.
+        value_dtype: The type of both extrema, as `minmax_output` answers, inferred.
         origin: Where the elements live, inferred.
         min_value_origin: Where the least element goes, inferred.
         min_index_origin: Where its position goes, inferred.
@@ -399,7 +399,7 @@ def minmax[
         `UNEXPECTED_DIMENSIONS` unless each result is one value.
     """
     comptime assert _stores[dtype, kind](), "elements of this type do not store the kind"
-    comptime assert value_dtype == minmax_result(kind, dtype), "the extrema are of another type"
+    comptime assert value_dtype == minmax_output(kind, dtype), "the extrema are of another type"
     _require(
         stride > 0 and len(min_value) == 1 and len(min_index) == 1 and len(max_value) == 1 and len(max_index) == 1,
         "nk_reduce_minmax",

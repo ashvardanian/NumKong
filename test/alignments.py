@@ -82,8 +82,8 @@ def test_alignments_fill_out_as_the_kernels_lay_it_out(capabilities, np_rng: np.
     place = (lambda tensor: tensor.copy(capabilities=capabilities)) if capabilities else (lambda tensor: tensor)
     matrix = np_rng.standard_normal((rows, columns))
     record = nk.alignment_workspace(rows, columns, "float64", capabilities=capabilities)
-    workspace = place(nk.zeros((record.device.fastest_bytes,), dtype="uint8"))
-    short = place(nk.zeros((record.device.smallest_bytes - 1,), dtype="uint8"))
+    workspace = place(nk.zeros((record.device.fastest_bytes,), dtype="u8"))
+    short = place(nk.zeros((record.device.smallest_bytes - 1,), dtype="u8"))
     for verb in (nk.alignment, nk.warping):
         dtypes = ((rows + columns,), "uint32"), ((rows + columns,), "uint32"), ((), "uint64"), ((), "float64")
         out, allocated = (tuple(place(nk.zeros(shape, dtype=dtype)) for shape, dtype in dtypes) for _ in range(2))
@@ -92,7 +92,7 @@ def test_alignments_fill_out_as_the_kernels_lay_it_out(capabilities, np_rng: np.
         with pytest.raises(ValueError, match="workspace needs at least"):
             verb(place(nk.Tensor(matrix)), out=allocated, workspace=short, capabilities=capabilities)
         if capabilities:
-            nk.synchronize(capabilities)
+            nk.stream_synchronize(capabilities)
         for found, wanted in zip(allocated, out):
             np.testing.assert_array_equal(np.asarray(found), np.asarray(wanted))
         path_rows, path_columns, score = verb(matrix)
@@ -102,14 +102,14 @@ def test_alignments_fill_out_as_the_kernels_lay_it_out(capabilities, np_rng: np.
         np.testing.assert_array_equal(out_columns[:count], np.asarray(path_columns))
         assert out_score.item() == pytest.approx(score, rel=1e-12)
     a, b, indices = np_rng.standard_normal((6, 3)), np_rng.standard_normal((6, 3)), np.arange(6, dtype=np.uint32)
-    fit = tuple(place(nk.zeros(shape, dtype="float64")) for shape in ((3, 3), (3,), ()))
+    fit = tuple(place(nk.zeros(shape, dtype="f64")) for shape in ((3, 3), (3,), ()))
     pairs = place(nk.Tensor(indices))
     assert (
         nk.superposition(place(nk.Tensor(a)), place(nk.Tensor(b)), pairs, pairs, out=fit, capabilities=capabilities)
         == fit
     )
     if capabilities:
-        nk.synchronize(capabilities)
+        nk.stream_synchronize(capabilities)
     expected = nk.superposition(a, b, indices, indices)
     for found, wanted in zip(fit, expected):
         assert_allclose(np.asarray(found), np.asarray(wanted), atol=1e-9, rtol=1e-9)
@@ -151,7 +151,9 @@ def test_warpingprocrustes_packed_vanishes_between_rigid_copies(dtype: str, np_r
     angle = 0.9
     turn = np.array([[math.cos(angle), -math.sin(angle), 0], [math.sin(angle), math.cos(angle), 0], [0, 0, 1]])
     chains = [curve, curve @ turn.T + [5.0, -1.0, 2.0], curve[:17], np.zeros((0, 3))]
-    packs = nk.shapes_pack(np.concatenate(chains), np.cumsum([0, *map(len, chains)], dtype=np.uint32), dtype=dtype)
+    packs = nk.ShapesPackedMatrix(
+        np.concatenate(chains), np.cumsum([0, *map(len, chains)], dtype=np.uint32), dtype=dtype
+    )
     rotations = np.zeros((4, 4, 3, 3), dtype=np.float32)
     distances = np.asarray(nk.warpingprocrustes_packed(packs, packs, rotations=rotations))
     bound = {"float64": 1e-9, "float32": 1e-4, "float16": 5e-2}[dtype] * 24

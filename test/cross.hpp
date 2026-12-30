@@ -83,7 +83,7 @@ bool multiply_packed(error_stats_t &stats, backend_type_ &backend, pack_size_ker
                      nk::block_scaled_matrix_view<scalar_type_> const &a,
                      nk::block_scaled_matrix_view<scalar_type_> const &b, output_vector_type_ &c, std::size_t c_pitch) {
     // A padded output pitch need not be a multiple of the result, so outputs may arrive as bytes
-    auto *const output = reinterpret_cast<typename scalar_type_::dot_result_t::raw_t *>(c.raw_values_data());
+    auto *const output = reinterpret_cast<typename scalar_type_::dot_output_t::raw_t *>(c.raw_values_data());
     auto packed = make_vector<nk::byte_t>(backend, pack_size_bytes(stats, packed_size_fn, b.rows(), b.columns()));
     backend.call(pack_fn, &b.cref(), b.rows(), b.columns(), b.row_stride_bytes(), packed.raw_values_data(), 0,
                  b.rows());
@@ -912,8 +912,8 @@ void dots_symmetric_reference(matrix_type_ a, nk::matrix_span<result_type_> c, s
  *  as B gives the symmetric case. */
 template <typename in_type_>
 void hammings_reference(nk::matrix_view<in_type_> a, nk::matrix_view<in_type_> b,
-                        nk::matrix_span<typename in_type_::hamming_result_t> c) noexcept {
-    using result_t = typename in_type_::hamming_result_t;
+                        nk::matrix_span<typename in_type_::hamming_output_t> c) noexcept {
+    using result_t = typename in_type_::hamming_output_t;
     for (std::size_t row = 0; row < c.extent(0); ++row) {
         auto const left = a.row(row).as_vector();
         for (std::size_t column = 0; column < c.extent(1); ++column) {
@@ -931,8 +931,8 @@ void hammings_reference(nk::matrix_view<in_type_> a, nk::matrix_view<in_type_> b
  *  union; A passed as B gives the symmetric case. */
 template <typename in_type_>
 void jaccards_reference(nk::matrix_view<in_type_> a, nk::matrix_view<in_type_> b,
-                        nk::matrix_span<typename in_type_::jaccard_result_t> c) noexcept {
-    using result_t = typename in_type_::jaccard_result_t;
+                        nk::matrix_span<typename in_type_::jaccard_output_t> c) noexcept {
+    using result_t = typename in_type_::jaccard_output_t;
     using raw_t = typename result_t::raw_t;
     for (std::size_t row = 0; row < c.extent(0); ++row) {
         auto const left = a.row(row).as_vector();
@@ -1162,15 +1162,15 @@ void expect_dots_pack_transposed(error_stats_t &stats, backend_type_ &backend, p
                                  special_case_t const *special, result_vector_type_ const &c_plain,
                                  std::size_t c_plain_stride_values) {
     using scalar_t = scalar_type_;
-    using result_t = typename scalar_type_::dot_result_t;
-    using angular_result_t = typename scalar_type_::angular_result_t;
+    using result_t = typename scalar_type_::dot_output_t;
+    using angular_output_t = typename scalar_type_::angular_output_t;
     std::size_t const transposed_pitch = (columns + 3) * sizeof(scalar_t) + 1,
                       b_stride_values = b_stride / sizeof(scalar_t);
     auto b_transposed = make_vector<nk::byte_t>(backend, depth * transposed_pitch);
     auto packed = make_vector<nk::byte_t>(backend, pack_size_bytes(stats, packed_size_fn, columns, depth));
     auto c = make_vector<result_t>(backend, rows * columns);
-    auto angulars = make_vector<angular_result_t>(backend, rows * columns),
-         angulars_transposed = make_vector<angular_result_t>(backend, rows * columns);
+    auto angulars = make_vector<angular_output_t>(backend, rows * columns),
+         angulars_transposed = make_vector<angular_output_t>(backend, rows * columns);
     fill_canary(packed);
     nk::matrix_view<scalar_t> const source {b.data(), columns, b_stride_values};
     for (std::size_t column = 0; column < columns; ++column)
@@ -1190,10 +1190,10 @@ void expect_dots_pack_transposed(error_stats_t &stats, backend_type_ &backend, p
     backend.call(kernel_of(dots_fn), a.raw_values_data(), packed.raw_values_data(), c.raw_values_data(), rows, columns,
                  depth, a_stride, columns * sizeof(result_t), nullptr, 0);
     backend.call(kernel_of(angulars_fn), a.raw_values_data(), b_packed.raw_values_data(), angulars.raw_values_data(),
-                 rows, columns, depth, a_stride, columns * sizeof(angular_result_t), nullptr, 0);
+                 rows, columns, depth, a_stride, columns * sizeof(angular_output_t), nullptr, 0);
     backend.call(kernel_of(angulars_fn), a.raw_values_data(), packed.raw_values_data(),
                  angulars_transposed.raw_values_data(), rows, columns, depth, a_stride,
-                 columns * sizeof(angular_result_t), nullptr, 0);
+                 columns * sizeof(angular_output_t), nullptr, 0);
     if (!stats.expect_status(backend.synchronize())) return;
     stats.expect_true(shape_columns == columns && shape_depth == depth,
                       "packed_shape disagrees with the pack from the transpose");
@@ -1236,7 +1236,7 @@ void expect_packed_norm_near_max_bf16(error_stats_t &stats, backend_type_ &backe
                                       angulars_kernel_type_ angulars_fn) {
     std::size_t const depth = 256 * (bf16_terms_near_max_k.size() - 1) + 1;
     std::size_t const a_stride = backend.row_stride(depth * sizeof(bf16_t));
-    backend_vector<bf16_t::angular_result_t, backend_type_> angular = make_vector<bf16_t::angular_result_t>(backend, 1);
+    backend_vector<bf16_t::angular_output_t, backend_type_> angular = make_vector<bf16_t::angular_output_t>(backend, 1);
     constexpr double scales[][2] = {{0x1p-63, 1}, {1, 0x1p-63}};
     for (auto const &[query_scale, column_scale] : scales) {
         backend_vector<bf16_t, backend_type_> a = make_vector<bf16_t>(backend, a_stride / sizeof(bf16_t)),
@@ -1248,7 +1248,7 @@ void expect_packed_norm_near_max_bf16(error_stats_t &stats, backend_type_ &backe
         }
         backend_vector<nk::byte_t, backend_type_> const packed = pack(b, depth);
         backend.call(kernel_of(angulars_fn), a.raw_values_data(), packed.raw_values_data(), angular.raw_values_data(),
-                     1, 1, depth, a_stride, sizeof(bf16_t::angular_result_t), nullptr, 0);
+                     1, 1, depth, a_stride, sizeof(bf16_t::angular_output_t), nullptr, 0);
         if (!stats.expect_status(backend.synchronize())) return;
         accumulate_spatial<bf16_t, nk_kernel_angular_k>(stats, angular[0], 0.0, 0.0, depth);
     }
@@ -1265,7 +1265,7 @@ void expect_packed_norm_near_max_bf16(error_stats_t &stats, backend_type_ &backe
             a[index] = narrow<bf16_t>(query[index]), b[index] = narrow<bf16_t>(column[index]);
         backend_vector<nk::byte_t, backend_type_> const packed = pack(b, 4);
         backend.call(kernel_of(angulars_fn), a.raw_values_data(), packed.raw_values_data(), angular.raw_values_data(),
-                     1, 1, 4, tiny_stride, sizeof(bf16_t::angular_result_t), nullptr, 0);
+                     1, 1, 4, tiny_stride, sizeof(bf16_t::angular_output_t), nullptr, 0);
         if (!stats.expect_status(backend.synchronize())) return;
         accumulate_spatial<bf16_t, nk_kernel_angular_k>(stats, angular[0], expected, 0.0, 4);
     }
@@ -1276,7 +1276,7 @@ void expect_packed_norm_near_max_bf16(error_stats_t &stats, backend_type_ &backe
     a[0] = narrow<bf16_t>(infinity), b[0] = narrow<bf16_t>(-infinity), a[1] = b[1] = narrow<bf16_t>(0.0);
     backend_vector<nk::byte_t, backend_type_> const packed = pack(b, 2);
     backend.call(kernel_of(angulars_fn), a.raw_values_data(), packed.raw_values_data(), angular.raw_values_data(), 1, 1,
-                 2, infinite_stride, sizeof(bf16_t::angular_result_t), nullptr, 0);
+                 2, infinite_stride, sizeof(bf16_t::angular_output_t), nullptr, 0);
     if (!stats.expect_status(backend.synchronize())) return;
     stats.expect_true(std::isnan(to_double(angular[0])), "a BF16 norm of only infinities and zeros is not infinite");
 }
@@ -1315,7 +1315,7 @@ void expect_dots_block_scales(error_stats_t &stats, backend_type_ &backend, pack
                               pack_kernel_type_ pack_fn, dots_kernel_type_ dots_fn) {
     constexpr nk_block_scaled_format_t format = nk_block_scaled_format_of_dtype(scalar_type_::dtype());
     using scalar_t = typename nk::type_for<format.element_dtype>::type;
-    using result_t = typename scalar_type_::dot_result_t;
+    using result_t = typename scalar_type_::dot_output_t;
     using reference_t = bounded_reference_for<scalar_type_, result_t>;
     using scale_t = typename scalar_type_::scale_t;
     std::size_t const dimensions_per_value = nk::dimensions_per_value<scalar_t>();
@@ -1521,7 +1521,7 @@ void expect_dots_bf16_edges(error_stats_t &stats, backend_type_ &backend, pack_s
                             pack_kernel_type_ pack_fn, dots_kernel_type_ dots_fn,
                             transposed_kernel_types_... transposed_kernels) {
     using scalar_t = bf16_t;
-    using result_t = bf16_t::dot_result_t;
+    using result_t = bf16_t::dot_output_t;
     // Eight columns, so the eight-column tiles run: a NaN, a +∞ and a −∞ in the depth tail,
     // two finite columns, opposing infinities, an infinity times A's zero, and zeros
     constexpr std::size_t columns = 8, depth = 9, b_stride = depth * sizeof(scalar_t);
@@ -1575,7 +1575,7 @@ void check_dots_packed_case(error_stats_t &stats, backend_type_ &backend, pack_s
                             dots_packed_case_t const &test_case, transposed_kernel_types_... transposed_kernels) {
     static constexpr nk_block_scaled_format_t format = nk_block_scaled_format_of_dtype(scalar_type_::dtype());
     using scalar_t = typename nk::type_for<format.element_dtype>::type;
-    using result_t = typename scalar_type_::dot_result_t;
+    using result_t = typename scalar_type_::dot_output_t;
     using reference_t = bounded_reference_for<scalar_type_, result_t>;
     std::size_t const dimensions_per_value = nk::dimensions_per_value<scalar_t>();
     std::size_t const depth_multiple = nk::dimensions_per_value<scalar_type_>();
@@ -1705,7 +1705,7 @@ error_stats_t test_dots_packed_tile(pack_size_kernel_type_ packed_size_fn, pack_
                                     tile_kernel_type_ tile_fn) {
     static constexpr nk_block_scaled_format_t format = nk_block_scaled_format_of_dtype(scalar_type_::dtype());
     using scalar_t = typename nk::type_for<format.element_dtype>::type;
-    using result_t = typename scalar_type_::dot_result_t;
+    using result_t = typename scalar_type_::dot_output_t;
     using reference_t = bounded_reference_for<scalar_type_, result_t>;
     error_stats_t stats(comparison_family_t::bounded_k);
     host_backend_t backend = make_backend<host_backend_t>();
@@ -2071,7 +2071,7 @@ void check_dots_symmetric_case(error_stats_t &stats, backend_type_ &backend, sym
                                dots_symmetric_case_t const &test_case) {
     static constexpr nk_block_scaled_format_t format = nk_block_scaled_format_of_dtype(scalar_type_::dtype());
     using scalar_t = typename nk::type_for<format.element_dtype>::type;
-    using result_t = typename scalar_type_::dot_result_t;
+    using result_t = typename scalar_type_::dot_output_t;
     using reference_t = bounded_reference_for<scalar_type_, result_t>;
     std::size_t const dimensions_per_value = nk::dimensions_per_value<scalar_t>();
     std::size_t const depth_multiple = nk::dimensions_per_value<scalar_type_>();
@@ -2177,7 +2177,7 @@ error_stats_t test_dots_launch_contract(backend_type_ backend, pack_size_kernel_
     constexpr nk_block_scaled_format_t format = nk_block_scaled_format_of_dtype(scalar_type_::dtype());
     using scalar_t = typename nk::type_for<format.element_dtype>::type;
     using raw_t = typename scalar_t::raw_t;
-    using result_t = typename scalar_type_::dot_result_t;
+    using result_t = typename scalar_type_::dot_output_t;
     using squared_norm_t = typename scalar_type_::squared_norm_t;
 
     error_stats_t stats(comparison_family_t::exact_k);
@@ -2291,7 +2291,7 @@ void check_sets_packed_case(error_stats_t &stats, pack_size_kernel_type_ packed_
     constexpr bool jaccard = kind_ == nk_kernel_jaccard_k;
     using scalar_t = scalar_type_;
     using result_t =
-        std::conditional_t<jaccard, typename scalar_t::jaccard_result_t, typename scalar_t::hamming_result_t>;
+        std::conditional_t<jaccard, typename scalar_t::jaccard_output_t, typename scalar_t::hamming_output_t>;
     std::size_t const dimensions_per_value = nk::dimensions_per_value<scalar_t>();
     std::size_t const rows = shape.rows, columns = shape.columns;
     std::size_t const depth = nk::divide_round_up(shape.depth, dimensions_per_value) * dimensions_per_value;
@@ -2361,7 +2361,7 @@ void check_sets_symmetric_case(error_stats_t &stats, symmetric_kernel_type_ symm
     constexpr bool jaccard = kind_ == nk_kernel_jaccard_k;
     using scalar_t = scalar_type_;
     using result_t =
-        std::conditional_t<jaccard, typename scalar_t::jaccard_result_t, typename scalar_t::hamming_result_t>;
+        std::conditional_t<jaccard, typename scalar_t::jaccard_output_t, typename scalar_t::hamming_output_t>;
     std::size_t const dimensions_per_value = nk::dimensions_per_value<scalar_t>();
     std::size_t const count = shape.rows;
     std::size_t const depth = nk::divide_round_up(shape.depth, dimensions_per_value) * dimensions_per_value;
@@ -2447,8 +2447,8 @@ error_stats_t test_jaccards_symmetric(kernels_types_... kernels) {
 enum class spatial_layout_t { packed_k, symmetric_k };
 
 template <typename scalar_type_, nk_kernel_kind_t kind_>
-using spatial_result = std::conditional_t<kind_ == nk_kernel_angular_k, typename scalar_type_::angular_result_t,
-                                          typename scalar_type_::euclidean_result_t>;
+using spatial_result = std::conditional_t<kind_ == nk_kernel_angular_k, typename scalar_type_::angular_output_t,
+                                          typename scalar_type_::euclidean_output_t>;
 
 /** Finite distances when the dot or squared norms exceed their range, and non-finite inputs. */
 template <typename scalar_type_, nk_kernel_kind_t kind_, spatial_layout_t layout_, typename backend_type_,
@@ -2521,10 +2521,10 @@ constexpr int widest_component() {
 /** Pair the first norm past the signed dot range with a row of −1 so the dot still fits. */
 template <typename scalar_type_, nk_kernel_kind_t kind_, typename backend_type_, typename pack_size_kernel_type_,
           typename pack_kernel_type_, typename spatials_kernel_type_>
-    requires std::signed_integral<typename scalar_type_::dot_result_t::raw_t>
+    requires std::signed_integral<typename scalar_type_::dot_output_t::raw_t>
 void expect_packed_squared_norm(error_stats_t &stats, backend_type_ &backend, pack_size_kernel_type_ packed_size_fn,
                                 pack_kernel_type_ pack_fn, spatials_kernel_type_ spatials_fn) {
-    using dot_t = typename scalar_type_::dot_result_t;
+    using dot_t = typename scalar_type_::dot_output_t;
     using squared_norm_t = typename scalar_type_::squared_norm_t;
     using result_t = spatial_result<scalar_type_, kind_>;
     using reference_t = reference_for<scalar_type_>;
@@ -2617,7 +2617,7 @@ void expect_scaled_angles(error_stats_t &stats, backend_type_ &backend, split_mi
                           launch_type_ launch) {
     using element_t = typename scalar_type_::element_t;
     using scale_t = typename scalar_type_::scale_t;
-    using result_t = typename scalar_type_::angular_result_t;
+    using result_t = typename scalar_type_::angular_output_t;
     using reference_t = reference_for<scalar_type_>;
     constexpr std::size_t rows = 3, depth = nk::dimensions_per_value<scalar_type_>();
     constexpr std::size_t per_value = nk::dimensions_per_value<element_t>();
@@ -2668,7 +2668,7 @@ void expect_angular_edges(error_stats_t &stats, backend_type_ &backend, split_mi
         expect_scaled_angles<scalar_type_, layout_>(stats, backend, generator, launch);
     constexpr nk_block_scaled_format_t format = nk_block_scaled_format_of_dtype(scalar_type_::dtype());
     using scalar_t = typename nk::type_for<format.element_dtype>::type;
-    using result_t = typename scalar_type_::angular_result_t;
+    using result_t = typename scalar_type_::angular_output_t;
     constexpr std::size_t rows = format.block_size || nk::a_nan_capable_dtype<scalar_t> ? 4 : 3;
     std::size_t const dimensions_per_value = nk::dimensions_per_value<scalar_t>();
     std::size_t const depth_multiple = nk::dimensions_per_value<scalar_type_>();
@@ -3182,7 +3182,7 @@ void check_attention_packed_case(error_stats_t &stats, backend_type_ &backend, p
                                  split_mix_generator_t &generator, attention_case_t const &test_case) {
     static constexpr nk_block_scaled_format_t format = nk_block_scaled_format_of_dtype(scalar_type_::dtype());
     using scalar_t = typename nk::type_for<format.element_dtype>::type;
-    using result_t = typename scalar_type_::attention_result_t;
+    using result_t = typename scalar_type_::attention_output_t;
     std::size_t const depth_multiple = nk::dimensions_per_value<scalar_type_>();
     attention_gradients_t reference;
     nk::matrix<nk_f64_t> value_values, query_values, key_values, score_errors, weight_errors;
@@ -3605,7 +3605,7 @@ void check_attention_gradients_case(error_stats_t &stats, backend_type_ &backend
     attention_gradient_input_t const input = test_case.gradient_input;
     static constexpr nk_block_scaled_format_t format = nk_block_scaled_format_of_dtype(scalar_type_::dtype());
     using scalar_t = typename nk::type_for<format.element_dtype>::type;
-    using result_t = typename scalar_type_::attention_result_t;
+    using result_t = typename scalar_type_::attention_output_t;
     using gradient_t = typename scalar_type_::gradient_t;
     using scale_t = typename operand_scales<scalar_type_, backend_type_>::scale_t;
     constexpr bool wide_scales = std::numeric_limits<scale_t>::max_exponent == std::numeric_limits<float>::max_exponent;

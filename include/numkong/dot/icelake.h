@@ -29,49 +29,49 @@
  *  - nk_dot_u4x128 for 4-bit unsigned integer products.
  *
  *  @code{.c}
- *  nk_dot_i8x64_state_icelake_t state_first, state_second, state_third, state_fourth;
+ *  nk_dot_state_i8x64_icelake_t state_first, state_second, state_third, state_fourth;
  *  nk_b512_vec_t query_i8x64, target_first_i8x64, target_second_i8x64, target_third_i8x64, target_fourth_i8x64;
- *  nk_dot_i8x64_init_icelake(&state_first);
- *  nk_dot_i8x64_init_icelake(&state_second);
- *  nk_dot_i8x64_init_icelake(&state_third);
- *  nk_dot_i8x64_init_icelake(&state_fourth);
+ *  nk_dot_init_i8x64_icelake(&state_first);
+ *  nk_dot_init_i8x64_icelake(&state_second);
+ *  nk_dot_init_i8x64_icelake(&state_third);
+ *  nk_dot_init_i8x64_icelake(&state_fourth);
  *  for (nk_size_t index = 0; index + 64 <= depth; index += 64) {
  *      query_i8x64.zmm = _mm512_loadu_si512(query_ptr + index);
  *      target_first_i8x64.zmm = _mm512_loadu_si512(target_first_ptr + index);
  *      target_second_i8x64.zmm = _mm512_loadu_si512(target_second_ptr + index);
  *      target_third_i8x64.zmm = _mm512_loadu_si512(target_third_ptr + index);
  *      target_fourth_i8x64.zmm = _mm512_loadu_si512(target_fourth_ptr + index);
- *      nk_dot_i8x64_update_icelake(&state_first, query_i8x64, target_first_i8x64, index, 64);
- *      nk_dot_i8x64_update_icelake(&state_second, query_i8x64, target_second_i8x64, index, 64);
- *      nk_dot_i8x64_update_icelake(&state_third, query_i8x64, target_third_i8x64, index, 64);
- *      nk_dot_i8x64_update_icelake(&state_fourth, query_i8x64, target_fourth_i8x64, index, 64);
+ *      nk_dot_update_i8x64_icelake(&state_first, query_i8x64, target_first_i8x64, index, 64);
+ *      nk_dot_update_i8x64_icelake(&state_second, query_i8x64, target_second_i8x64, index, 64);
+ *      nk_dot_update_i8x64_icelake(&state_third, query_i8x64, target_third_i8x64, index, 64);
+ *      nk_dot_update_i8x64_icelake(&state_fourth, query_i8x64, target_fourth_i8x64, index, 64);
  *  }
  *  nk_b128_vec_t results_i32x4;
- *  nk_dot_i8x64_finalize_icelake(&state_first, &state_second, &state_third, &state_fourth, depth, &results_i32x4);
+ *  nk_dot_finalize_i8x64_icelake(&state_first, &state_second, &state_third, &state_fourth, depth, &results_i32x4);
  *  @endcode
  *
  *  For 4-bit integers, the state manages the complex unpacking and correction term accumulation:
  *
  *  @code{.c}
- *  nk_dot_i4x128_state_icelake_t state_first, state_second, state_third, state_fourth;
+ *  nk_dot_state_i4x128_icelake_t state_first, state_second, state_third, state_fourth;
  *  nk_b512_vec_t query_i4x128, target_first_i4x128, target_second_i4x128, target_third_i4x128, target_fourth_i4x128;
- *  nk_dot_i4x128_init_icelake(&state_first);
- *  nk_dot_i4x128_init_icelake(&state_second);
- *  nk_dot_i4x128_init_icelake(&state_third);
- *  nk_dot_i4x128_init_icelake(&state_fourth);
+ *  nk_dot_init_i4x128_icelake(&state_first);
+ *  nk_dot_init_i4x128_icelake(&state_second);
+ *  nk_dot_init_i4x128_icelake(&state_third);
+ *  nk_dot_init_i4x128_icelake(&state_fourth);
  *  for (nk_size_t index = 0; index + 128 <= depth; index += 128) {
  *      query_i4x128.zmm = _mm512_loadu_si512(query_ptr + index / 2);
  *      target_first_i4x128.zmm = _mm512_loadu_si512(target_first_ptr + index / 2);
  *      target_second_i4x128.zmm = _mm512_loadu_si512(target_second_ptr + index / 2);
  *      target_third_i4x128.zmm = _mm512_loadu_si512(target_third_ptr + index / 2);
  *      target_fourth_i4x128.zmm = _mm512_loadu_si512(target_fourth_ptr + index / 2);
- *      nk_dot_i4x128_update_icelake(&state_first, query_i4x128, target_first_i4x128, index, 128);
- *      nk_dot_i4x128_update_icelake(&state_second, query_i4x128, target_second_i4x128, index, 128);
- *      nk_dot_i4x128_update_icelake(&state_third, query_i4x128, target_third_i4x128, index, 128);
- *      nk_dot_i4x128_update_icelake(&state_fourth, query_i4x128, target_fourth_i4x128, index, 128);
+ *      nk_dot_update_i4x128_icelake(&state_first, query_i4x128, target_first_i4x128, index, 128);
+ *      nk_dot_update_i4x128_icelake(&state_second, query_i4x128, target_second_i4x128, index, 128);
+ *      nk_dot_update_i4x128_icelake(&state_third, query_i4x128, target_third_i4x128, index, 128);
+ *      nk_dot_update_i4x128_icelake(&state_fourth, query_i4x128, target_fourth_i4x128, index, 128);
  *  }
  *  nk_b128_vec_t results_i32x4;
- *  nk_dot_i4x128_finalize_icelake(&state_first, &state_second, &state_third, &state_fourth, depth, &results_i32x4);
+ *  nk_dot_finalize_i4x128_icelake(&state_first, &state_second, &state_third, &state_fourth, depth, &results_i32x4);
  *  @endcode
  */
 #ifndef NUMKONG_DOT_ICELAKE_H
@@ -82,7 +82,7 @@
 
 #include "numkong/types.h"          // `nk_size_t`
 #include "numkong/reduce/skylake.h" // `nk_reduce_add_f32x16_skylake_`
-#include "numkong/dot/skylake.h"    // `nk_dot_e2m3x64_state_skylake_t`, `nk_dot_e2m1x128_state_skylake_t`
+#include "numkong/dot/skylake.h"    // `nk_dot_state_e2m3x64_skylake_t`, `nk_dot_state_e2m1x128_skylake_t`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -99,15 +99,15 @@ extern "C" {
                    "avx512vpopcntdq", "f16c", "fma", "bmi", "bmi2")
 #endif
 
-typedef struct nk_dot_i8x64_state_icelake_t {
+typedef struct nk_dot_state_i8x64_icelake_t {
     __m512i biased_product_sum_i32x16; // Single accumulator: (a^0x80) × b
-} nk_dot_i8x64_state_icelake_t;
+} nk_dot_state_i8x64_icelake_t;
 
-NUMKONG_INLINE void nk_dot_i8x64_init_icelake(nk_dot_i8x64_state_icelake_t *state) {
+NUMKONG_INLINE void nk_dot_init_i8x64_icelake(nk_dot_state_i8x64_icelake_t *state) {
     state->biased_product_sum_i32x16 = _mm512_setzero_si512();
 }
 
-NUMKONG_INLINE void nk_dot_i8x64_update_icelake(nk_dot_i8x64_state_icelake_t *state, nk_b512_vec_t a, nk_b512_vec_t b,
+NUMKONG_INLINE void nk_dot_update_i8x64_icelake(nk_dot_state_i8x64_icelake_t *state, nk_b512_vec_t a, nk_b512_vec_t b,
                                                 nk_size_t depth_offset, nk_size_t active_dimensions) {
     nk_unused_(depth_offset);
     nk_unused_(active_dimensions);
@@ -126,9 +126,9 @@ NUMKONG_INLINE void nk_dot_i8x64_update_icelake(nk_dot_i8x64_state_icelake_t *st
     state->biased_product_sum_i32x16 = _mm512_dpbusd_epi32(state->biased_product_sum_i32x16, a_unsigned_u8x64, b_i8x64);
 }
 
-NUMKONG_INLINE void nk_dot_i8x64_finalize_icelake(                                            //
-    nk_dot_i8x64_state_icelake_t const *state_a, nk_dot_i8x64_state_icelake_t const *state_b, //
-    nk_dot_i8x64_state_icelake_t const *state_c, nk_dot_i8x64_state_icelake_t const *state_d, //
+NUMKONG_INLINE void nk_dot_finalize_i8x64_icelake(                                            //
+    nk_dot_state_i8x64_icelake_t const *state_a, nk_dot_state_i8x64_icelake_t const *state_b, //
+    nk_dot_state_i8x64_icelake_t const *state_c, nk_dot_state_i8x64_icelake_t const *state_d, //
     nk_size_t total_dimensions,                                                               //
     nk_i32_t a_sum, /* A row sum (unused for i8) */                                           //
     nk_b128_vec_t const *b_sums_vec, /* 4 × i32 B column sums */                              //
@@ -167,15 +167,15 @@ NUMKONG_INLINE void nk_dot_i8x64_finalize_icelake(                              
     result_vec->xmm = _mm_sub_epi32(biased_i32x4, correction_i32x4);
 }
 
-typedef struct nk_dot_u8x64_state_icelake_t {
+typedef struct nk_dot_state_u8x64_icelake_t {
     __m512i biased_product_sum_i32x16; // Single accumulator: DPBUSD(b, a^0x80)
-} nk_dot_u8x64_state_icelake_t;
+} nk_dot_state_u8x64_icelake_t;
 
-NUMKONG_INLINE void nk_dot_u8x64_init_icelake(nk_dot_u8x64_state_icelake_t *state) {
+NUMKONG_INLINE void nk_dot_init_u8x64_icelake(nk_dot_state_u8x64_icelake_t *state) {
     state->biased_product_sum_i32x16 = _mm512_setzero_si512();
 }
 
-NUMKONG_INLINE void nk_dot_u8x64_update_icelake(nk_dot_u8x64_state_icelake_t *state, nk_b512_vec_t a, nk_b512_vec_t b,
+NUMKONG_INLINE void nk_dot_update_u8x64_icelake(nk_dot_state_u8x64_icelake_t *state, nk_b512_vec_t a, nk_b512_vec_t b,
                                                 nk_size_t depth_offset, nk_size_t active_dimensions) {
     nk_unused_(depth_offset);
     nk_unused_(active_dimensions);
@@ -194,9 +194,9 @@ NUMKONG_INLINE void nk_dot_u8x64_update_icelake(nk_dot_u8x64_state_icelake_t *st
     state->biased_product_sum_i32x16 = _mm512_dpbusd_epi32(state->biased_product_sum_i32x16, b_u8x64, a_signed_i8x64);
 }
 
-NUMKONG_INLINE void nk_dot_u8x64_finalize_icelake(                                            //
-    nk_dot_u8x64_state_icelake_t const *state_a, nk_dot_u8x64_state_icelake_t const *state_b, //
-    nk_dot_u8x64_state_icelake_t const *state_c, nk_dot_u8x64_state_icelake_t const *state_d, //
+NUMKONG_INLINE void nk_dot_finalize_u8x64_icelake(                                            //
+    nk_dot_state_u8x64_icelake_t const *state_a, nk_dot_state_u8x64_icelake_t const *state_b, //
+    nk_dot_state_u8x64_icelake_t const *state_c, nk_dot_state_u8x64_icelake_t const *state_d, //
     nk_size_t total_dimensions,                                                               //
     nk_i32_t a_sum, /* A row sum (unused for u8) */                                           //
     nk_b128_vec_t const *b_sums_vec, /* 4 × u32 B column sums */                              //
@@ -239,40 +239,40 @@ NUMKONG_INLINE void nk_dot_u8x64_finalize_icelake(                              
  *  SAD512 runs on port 5 while DPBUSD runs on port 0 — zero throughput cost when inlined. */
 
 /* i8x64: signed i8 sum via XOR → unsigned + SAD, bias-corrected at finalize */
-typedef struct nk_sum_i8x64_state_icelake_t {
+typedef struct nk_sum_state_i8x64_icelake_t {
     __m512i biased_sum_u64x8;
-} nk_sum_i8x64_state_icelake_t;
+} nk_sum_state_i8x64_icelake_t;
 
-NUMKONG_INLINE void nk_sum_i8x64_init_icelake(nk_sum_i8x64_state_icelake_t *state) {
+NUMKONG_INLINE void nk_sum_init_i8x64_icelake(nk_sum_state_i8x64_icelake_t *state) {
     state->biased_sum_u64x8 = _mm512_setzero_si512();
 }
 
-NUMKONG_INLINE void nk_sum_i8x64_update_icelake(nk_sum_i8x64_state_icelake_t *state, nk_b512_vec_t vector) {
+NUMKONG_INLINE void nk_sum_update_i8x64_icelake(nk_sum_state_i8x64_icelake_t *state, nk_b512_vec_t vector) {
     __m512i vector_unsigned_u8x64 = _mm512_xor_si512(vector.zmm, _mm512_set1_epi8((char)0x80));
     __m512i sad_result_u64x8 = _mm512_sad_epu8(vector_unsigned_u8x64, _mm512_setzero_si512());
     state->biased_sum_u64x8 = _mm512_add_epi64(state->biased_sum_u64x8, sad_result_u64x8);
 }
 
-NUMKONG_INLINE nk_i32_t nk_sum_i8x64_finalize_icelake(nk_sum_i8x64_state_icelake_t const *state, nk_size_t count) {
+NUMKONG_INLINE nk_i32_t nk_sum_finalize_i8x64_icelake(nk_sum_state_i8x64_icelake_t const *state, nk_size_t count) {
     nk_u64_t unsigned_sum = (nk_u64_t)_mm512_reduce_add_epi64(state->biased_sum_u64x8);
     return (nk_i32_t)((nk_i64_t)unsigned_sum - 128 * (nk_i64_t)count);
 }
 
 /* u8x64: unsigned u8 sum via plain SAD */
-typedef struct nk_sum_u8x64_state_icelake_t {
+typedef struct nk_sum_state_u8x64_icelake_t {
     __m512i sum_u64x8;
-} nk_sum_u8x64_state_icelake_t;
+} nk_sum_state_u8x64_icelake_t;
 
-NUMKONG_INLINE void nk_sum_u8x64_init_icelake(nk_sum_u8x64_state_icelake_t *state) {
+NUMKONG_INLINE void nk_sum_init_u8x64_icelake(nk_sum_state_u8x64_icelake_t *state) {
     state->sum_u64x8 = _mm512_setzero_si512();
 }
 
-NUMKONG_INLINE void nk_sum_u8x64_update_icelake(nk_sum_u8x64_state_icelake_t *state, nk_b512_vec_t vector) {
+NUMKONG_INLINE void nk_sum_update_u8x64_icelake(nk_sum_state_u8x64_icelake_t *state, nk_b512_vec_t vector) {
     __m512i sad_result_u64x8 = _mm512_sad_epu8(vector.zmm, _mm512_setzero_si512());
     state->sum_u64x8 = _mm512_add_epi64(state->sum_u64x8, sad_result_u64x8);
 }
 
-NUMKONG_INLINE nk_u32_t nk_sum_u8x64_finalize_icelake(nk_sum_u8x64_state_icelake_t const *state, nk_size_t count) {
+NUMKONG_INLINE nk_u32_t nk_sum_finalize_u8x64_icelake(nk_sum_state_u8x64_icelake_t const *state, nk_size_t count) {
     nk_unused_(count);
     return (nk_u32_t)_mm512_reduce_add_epi64(state->sum_u64x8);
 }
@@ -280,17 +280,17 @@ NUMKONG_INLINE nk_u32_t nk_sum_u8x64_finalize_icelake(nk_sum_u8x64_state_icelake
 /* i4x128: signed i4 sum — vectorized nibble extraction + SAD on 512-bit vector. Each byte contains
  *  2 nibbles in [0,15] representing signed values in [-8,7]. We XOR nibbles with 0x08 to get
  *  unsigned [0,15], SAD against zero, then bias-correct at finalize. */
-typedef struct nk_sum_i4x128_state_icelake_t {
+typedef struct nk_sum_state_i4x128_icelake_t {
 
     /** Nibble sums biased by eight, corrected during finalization. */
     __m512i biased_sum_u64x8;
-} nk_sum_i4x128_state_icelake_t;
+} nk_sum_state_i4x128_icelake_t;
 
-NUMKONG_INLINE void nk_sum_i4x128_init_icelake(nk_sum_i4x128_state_icelake_t *state) {
+NUMKONG_INLINE void nk_sum_init_i4x128_icelake(nk_sum_state_i4x128_icelake_t *state) {
     state->biased_sum_u64x8 = _mm512_setzero_si512();
 }
 
-NUMKONG_INLINE void nk_sum_i4x128_update_icelake(nk_sum_i4x128_state_icelake_t *state, nk_b512_vec_t v) {
+NUMKONG_INLINE void nk_sum_update_i4x128_icelake(nk_sum_state_i4x128_icelake_t *state, nk_b512_vec_t v) {
     __m512i const nibble_mask_u8x64 = _mm512_set1_epi8(0x0F);
     __m512i const xor_mask_u8x64 = _mm512_set1_epi8(0x08);
     __m512i const zeros_u8x64 = _mm512_setzero_si512();
@@ -305,23 +305,23 @@ NUMKONG_INLINE void nk_sum_i4x128_update_icelake(nk_sum_i4x128_state_icelake_t *
                                                _mm512_sad_epu8(high_biased_u8x64, zeros_u8x64));
 }
 
-NUMKONG_INLINE nk_i32_t nk_sum_i4x128_finalize_icelake(nk_sum_i4x128_state_icelake_t const *state, nk_size_t count) {
+NUMKONG_INLINE nk_i32_t nk_sum_finalize_i4x128_icelake(nk_sum_state_i4x128_icelake_t const *state, nk_size_t count) {
     // Reduce u64x8 → scalar, then undo XOR bias: signed_sum = unsigned_sum - 8 * count
     nk_i64_t unsigned_sum = _mm512_reduce_add_epi64(state->biased_sum_u64x8);
     return (nk_i32_t)(unsigned_sum - 8 * (nk_i64_t)count);
 }
 
-typedef struct nk_dot_i4x128_state_icelake_t {
+typedef struct nk_dot_state_i4x128_icelake_t {
 
     /** Products of the first input biased by eight and the signed second input. */
     __m512i biased_product_sum_i32x16;
-} nk_dot_i4x128_state_icelake_t;
+} nk_dot_state_i4x128_icelake_t;
 
-NUMKONG_INLINE void nk_dot_i4x128_init_icelake(nk_dot_i4x128_state_icelake_t *state) {
+NUMKONG_INLINE void nk_dot_init_i4x128_icelake(nk_dot_state_i4x128_icelake_t *state) {
     state->biased_product_sum_i32x16 = _mm512_setzero_si512();
 }
 
-NUMKONG_INLINE void nk_dot_i4x128_update_icelake(nk_dot_i4x128_state_icelake_t *state, nk_b512_vec_t a, nk_b512_vec_t b,
+NUMKONG_INLINE void nk_dot_update_i4x128_icelake(nk_dot_state_i4x128_icelake_t *state, nk_b512_vec_t a, nk_b512_vec_t b,
                                                  nk_size_t depth_offset, nk_size_t active_dimensions) {
     // Algebraic transformation: a × b = (a^8) × b − 8 × b, corrected at finalize from the pack
     nk_unused_(depth_offset);
@@ -344,9 +344,9 @@ NUMKONG_INLINE void nk_dot_i4x128_update_icelake(nk_dot_i4x128_state_icelake_t *
                                                            b_signed_high_i8x64);
 }
 
-NUMKONG_INLINE void nk_dot_i4x128_finalize_icelake(                                             //
-    nk_dot_i4x128_state_icelake_t const *state_a, nk_dot_i4x128_state_icelake_t const *state_b, //
-    nk_dot_i4x128_state_icelake_t const *state_c, nk_dot_i4x128_state_icelake_t const *state_d, //
+NUMKONG_INLINE void nk_dot_finalize_i4x128_icelake(                                             //
+    nk_dot_state_i4x128_icelake_t const *state_a, nk_dot_state_i4x128_icelake_t const *state_b, //
+    nk_dot_state_i4x128_icelake_t const *state_c, nk_dot_state_i4x128_icelake_t const *state_d, //
     nk_size_t total_dimensions,                                                                 //
     nk_i32_t a_sum, /* A row sum (unused for i4) */                                             //
     nk_b128_vec_t const *b_sums_vec, /* 4 × i32 B column sums */                                //
@@ -388,15 +388,15 @@ NUMKONG_INLINE void nk_dot_i4x128_finalize_icelake(                             
     result_vec->xmm = _mm_sub_epi32(biased_i32x4, _mm_slli_epi32(b_sums_vec->xmm, 3));
 }
 
-typedef struct nk_dot_u4x128_state_icelake_t {
+typedef struct nk_dot_state_u4x128_icelake_t {
     __m512i sum_i32x16;
-} nk_dot_u4x128_state_icelake_t;
+} nk_dot_state_u4x128_icelake_t;
 
-NUMKONG_INLINE void nk_dot_u4x128_init_icelake(nk_dot_u4x128_state_icelake_t *state) {
+NUMKONG_INLINE void nk_dot_init_u4x128_icelake(nk_dot_state_u4x128_icelake_t *state) {
     state->sum_i32x16 = _mm512_setzero_si512();
 }
 
-NUMKONG_INLINE void nk_dot_u4x128_update_icelake(nk_dot_u4x128_state_icelake_t *state, nk_b512_vec_t a, nk_b512_vec_t b,
+NUMKONG_INLINE void nk_dot_update_u4x128_icelake(nk_dot_state_u4x128_icelake_t *state, nk_b512_vec_t a, nk_b512_vec_t b,
                                                  nk_size_t depth_offset, nk_size_t active_dimensions) {
     nk_unused_(depth_offset);
     nk_unused_(active_dimensions);
@@ -419,9 +419,9 @@ NUMKONG_INLINE void nk_dot_u4x128_update_icelake(nk_dot_u4x128_state_icelake_t *
     state->sum_i32x16 = _mm512_dpbusd_epi32(state->sum_i32x16, a_high_u8x64, b_high_u8x64);
 }
 
-NUMKONG_INLINE void nk_dot_u4x128_finalize_icelake(                                             //
-    nk_dot_u4x128_state_icelake_t const *state_a, nk_dot_u4x128_state_icelake_t const *state_b, //
-    nk_dot_u4x128_state_icelake_t const *state_c, nk_dot_u4x128_state_icelake_t const *state_d, //
+NUMKONG_INLINE void nk_dot_finalize_u4x128_icelake(                                             //
+    nk_dot_state_u4x128_icelake_t const *state_a, nk_dot_state_u4x128_icelake_t const *state_b, //
+    nk_dot_state_u4x128_icelake_t const *state_c, nk_dot_state_u4x128_icelake_t const *state_d, //
     nk_size_t total_dimensions, nk_b128_vec_t *result) {
     nk_unused_(total_dimensions);
     // ILP-optimized 4-way hierarchical reduction for u4 (no correction needed)
@@ -470,7 +470,7 @@ NUMKONG_INLINE __m512i nk_e2m3x64_to_i8x64_icelake_(__m512i codes_u8x64) {
     return _mm512_permutexvar_epi8(codes_u8x64, _mm512_loadu_si512(lut_data));
 }
 
-/** Loads 64 E2M3 codes as the signed bytes @c nk_dot_e2m3x64_update_icelake multiplies. */
+/** Loads 64 E2M3 codes as the signed bytes @c nk_dot_update_e2m3x64_icelake multiplies. */
 NUMKONG_INLINE void nk_load_e2m3x64_to_i8x64_icelake_(void const *src, nk_b512_vec_t *dst) {
     dst->zmm = nk_e2m3x64_to_i8x64_icelake_(_mm512_loadu_si512(src));
 }
@@ -481,7 +481,7 @@ NUMKONG_INLINE void nk_partial_load_e2m3x64_to_i8x64_icelake_(void const *src, n
 }
 
 /** VPDPBUSD wants u8 × i8, so @p b is negated where @p a is negative. */
-NUMKONG_INLINE void nk_dot_e2m3x64_update_icelake(nk_dot_e2m3x64_state_skylake_t *state, nk_b512_vec_t a,
+NUMKONG_INLINE void nk_dot_update_e2m3x64_icelake(nk_dot_state_e2m3x64_skylake_t *state, nk_b512_vec_t a,
                                                   nk_b512_vec_t b, nk_size_t depth_offset,
                                                   nk_size_t active_dimensions) {
     nk_unused_(depth_offset);
@@ -493,7 +493,7 @@ NUMKONG_INLINE void nk_dot_e2m3x64_update_icelake(nk_dot_e2m3x64_state_skylake_t
 
 /** Looks up twice every E2M1 value by its full nibble, then negates @p b where @p a is negative, as
  *  VPDPBUSD wants u8 × i8. */
-NUMKONG_INLINE void nk_dot_e2m1x128_update_icelake(nk_dot_e2m1x128_state_skylake_t *state, nk_b512_vec_t a,
+NUMKONG_INLINE void nk_dot_update_e2m1x128_icelake(nk_dot_state_e2m1x128_skylake_t *state, nk_b512_vec_t a,
                                                    nk_b512_vec_t b, nk_size_t depth_offset,
                                                    nk_size_t active_dimensions) {
     nk_unused_(depth_offset);
@@ -521,15 +521,15 @@ NUMKONG_INLINE void nk_dot_e2m1x128_update_icelake(nk_dot_e2m1x128_state_skylake
 
 #pragma region Binary
 
-typedef struct nk_dot_u1x512_state_icelake_t {
+typedef struct nk_dot_state_u1x512_icelake_t {
     __m512i dot_count_i64x8;
-} nk_dot_u1x512_state_icelake_t;
+} nk_dot_state_u1x512_icelake_t;
 
-NUMKONG_INLINE void nk_dot_u1x512_init_icelake(nk_dot_u1x512_state_icelake_t *state) {
+NUMKONG_INLINE void nk_dot_init_u1x512_icelake(nk_dot_state_u1x512_icelake_t *state) {
     state->dot_count_i64x8 = _mm512_setzero_si512();
 }
 
-NUMKONG_INLINE void nk_dot_u1x512_update_icelake(nk_dot_u1x512_state_icelake_t *state, nk_b512_vec_t a, nk_b512_vec_t b,
+NUMKONG_INLINE void nk_dot_update_u1x512_icelake(nk_dot_state_u1x512_icelake_t *state, nk_b512_vec_t a, nk_b512_vec_t b,
                                                  nk_size_t depth_offset, nk_size_t active_dimensions) {
     nk_unused_(depth_offset);
     nk_unused_(active_dimensions);
@@ -537,9 +537,9 @@ NUMKONG_INLINE void nk_dot_u1x512_update_icelake(nk_dot_u1x512_state_icelake_t *
                                               _mm512_popcnt_epi64(_mm512_and_si512(a.zmm, b.zmm)));
 }
 
-NUMKONG_INLINE void nk_dot_u1x512_finalize_icelake( //
-    nk_dot_u1x512_state_icelake_t const *state_a, nk_dot_u1x512_state_icelake_t const *state_b,
-    nk_dot_u1x512_state_icelake_t const *state_c, nk_dot_u1x512_state_icelake_t const *state_d,
+NUMKONG_INLINE void nk_dot_finalize_u1x512_icelake( //
+    nk_dot_state_u1x512_icelake_t const *state_a, nk_dot_state_u1x512_icelake_t const *state_b,
+    nk_dot_state_u1x512_icelake_t const *state_c, nk_dot_state_u1x512_icelake_t const *state_d,
     nk_size_t total_dimensions, nk_b128_vec_t *result) {
     nk_unused_(total_dimensions);
 
@@ -566,9 +566,9 @@ NUMKONG_INLINE void nk_dot_u1x512_finalize_icelake( //
 #pragma region Block Scaled Floats
 
 /** VPDPBUSD with the sign of A moved onto B: lane j sums the eight products of block j / 2. */
-NUMKONG_INLINE void nk_dot_nvfp4x128_update_icelake(nk_dot_nvfp4x128_state_skylake_t *state,
-                                                    nk_dot_nvfp4x128_operand_skylake_t a,
-                                                    nk_dot_nvfp4x128_operand_skylake_t b, nk_size_t depth_offset,
+NUMKONG_INLINE void nk_dot_update_nvfp4x128_icelake(nk_dot_state_nvfp4x128_skylake_t *state,
+                                                    nk_dot_operand_nvfp4x128_skylake_t a,
+                                                    nk_dot_operand_nvfp4x128_skylake_t b, nk_size_t depth_offset,
                                                     nk_size_t active_dimensions) {
     nk_unused_(depth_offset), nk_unused_(active_dimensions);
     __m512i const zero_i8x64 = _mm512_setzero_si512();
@@ -1104,10 +1104,10 @@ NUMKONG_API nk_status_t nk_dot_nvfp4_icelake(nk_nvfp4_cref_t const *a, nk_nvfp4_
     if (!NUMKONG_DTYPE_NVFP4) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_nvfp4_k);
-    nk_dot_nvfp4x128_state_skylake_t state;
-    nk_dot_nvfp4x128_operand_skylake_t a_operand, b_operand;
+    nk_dot_state_nvfp4x128_skylake_t state;
+    nk_dot_operand_nvfp4x128_skylake_t a_operand, b_operand;
     nk_b128_vec_t sums_vec;
-    nk_dot_nvfp4x128_init_skylake(&state);
+    nk_dot_init_nvfp4x128_skylake(&state);
     for (nk_size_t dimensions = 0; dimensions < n; dimensions += 128) {
         nk_size_t const active_dimensions = n - dimensions < 128 ? n - dimensions : 128;
         if (active_dimensions == 128) {
@@ -1118,9 +1118,9 @@ NUMKONG_API nk_status_t nk_dot_nvfp4_icelake(nk_nvfp4_cref_t const *a, nk_nvfp4_
             nk_partial_load_nvfp4x128_skylake_(nk_nvfp4_cref_at_(a, dimensions), &a_operand, active_dimensions);
             nk_partial_load_nvfp4x128_skylake_(nk_nvfp4_cref_at_(b, dimensions), &b_operand, active_dimensions);
         }
-        nk_dot_nvfp4x128_update_icelake(&state, a_operand, b_operand, dimensions, active_dimensions);
+        nk_dot_update_nvfp4x128_icelake(&state, a_operand, b_operand, dimensions, active_dimensions);
     }
-    nk_dot_nvfp4x128_finalize_skylake(&state, &state, &state, &state, n, &sums_vec);
+    nk_dot_finalize_nvfp4x128_skylake(&state, &state, &state, &state, n, &sums_vec);
     *result = nk_f32_tensor_scaled_serial_(sums_vec.f32s[0], a->tensor_scale, b->tensor_scale);
     return nk_success_k;
 }
@@ -1134,11 +1134,11 @@ NUMKONG_API nk_status_t nk_reduce_moments_nvfp4_icelake(            //
     if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(count, nk_nvfp4_k);
     // Sums dot the run with ones and squares dot it with itself; other strides step one block
-    nk_dot_nvfp4x128_state_skylake_t sum_state, sumsq_state;
-    nk_dot_nvfp4x128_operand_skylake_t ones_operand, operand;
+    nk_dot_state_nvfp4x128_skylake_t sum_state, sumsq_state;
+    nk_dot_operand_nvfp4x128_skylake_t ones_operand, operand;
     nk_b128_vec_t sums_vec;
     nk_nvfp4x128_ones_skylake_(&ones_operand);
-    nk_dot_nvfp4x128_init_skylake(&sum_state), nk_dot_nvfp4x128_init_skylake(&sumsq_state);
+    nk_dot_init_nvfp4x128_skylake(&sum_state), nk_dot_init_nvfp4x128_skylake(&sumsq_state);
     nk_size_t const step_dimensions = stride == 8 ? 128 : 16;
     for (nk_size_t dimensions = 0; dimensions < count; dimensions += step_dimensions) {
         nk_size_t const active_dimensions = count - dimensions < step_dimensions ? count - dimensions : step_dimensions;
@@ -1147,10 +1147,10 @@ NUMKONG_API nk_status_t nk_reduce_moments_nvfp4_icelake(            //
         source.scales = data->scales + dimensions / 16 * (stride / 8), source.tensor_scale = data->tensor_scale;
         if (active_dimensions == 128) nk_load_nvfp4x128_skylake_(source, &operand);
         else nk_partial_load_nvfp4x128_skylake_(source, &operand, active_dimensions);
-        nk_dot_nvfp4x128_update_icelake(&sum_state, operand, ones_operand, dimensions, active_dimensions);
-        nk_dot_nvfp4x128_update_icelake(&sumsq_state, operand, operand, dimensions, active_dimensions);
+        nk_dot_update_nvfp4x128_icelake(&sum_state, operand, ones_operand, dimensions, active_dimensions);
+        nk_dot_update_nvfp4x128_icelake(&sumsq_state, operand, operand, dimensions, active_dimensions);
     }
-    nk_dot_nvfp4x128_finalize_skylake(&sum_state, &sumsq_state, &sum_state, &sumsq_state, count, &sums_vec);
+    nk_dot_finalize_nvfp4x128_skylake(&sum_state, &sumsq_state, &sum_state, &sumsq_state, count, &sums_vec);
     *sum_ptr = nk_f32_tensor_scaled_serial_(sums_vec.f32s[0], data->tensor_scale, NUMKONG_NULL);
     *sumsq_ptr = nk_f32_tensor_scaled_serial_(sums_vec.f32s[1], data->tensor_scale, data->tensor_scale);
     return nk_success_k;

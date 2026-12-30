@@ -34,12 +34,12 @@
  *  - nk_dot_i4x16, nk_dot_u4x16 for 4-bit integer inputs.
  *
  *  @code{.c}
- *  nk_dot_f64x2_state_serial_t state_first, state_second, state_third, state_fourth;
+ *  nk_dot_state_f64x2_serial_t state_first, state_second, state_third, state_fourth;
  *  nk_b128_vec_t query_f64x2, target_first_f64x2, target_second_f64x2, target_third_f64x2, target_fourth_f64x2;
- *  nk_dot_f64x2_init_serial(&state_first);
- *  nk_dot_f64x2_init_serial(&state_second);
- *  nk_dot_f64x2_init_serial(&state_third);
- *  nk_dot_f64x2_init_serial(&state_fourth);
+ *  nk_dot_init_f64x2_serial(&state_first);
+ *  nk_dot_init_f64x2_serial(&state_second);
+ *  nk_dot_init_f64x2_serial(&state_third);
+ *  nk_dot_init_f64x2_serial(&state_fourth);
  *  for (nk_size_t index = 0; index + 2 <= depth; index += 2) {
  *      query_f64x2.f64s[0] = query_ptr[index], query_f64x2.f64s[1] = query_ptr[index + 1];
  *      target_first_f64x2.f64s[0] = target_first_ptr[index];
@@ -50,37 +50,37 @@
  *      target_third_f64x2.f64s[1] = target_third_ptr[index + 1];
  *      target_fourth_f64x2.f64s[0] = target_fourth_ptr[index];
  *      target_fourth_f64x2.f64s[1] = target_fourth_ptr[index + 1];
- *      nk_dot_f64x2_update_serial(&state_first, query_f64x2, target_first_f64x2, index, 2);
- *      nk_dot_f64x2_update_serial(&state_second, query_f64x2, target_second_f64x2, index, 2);
- *      nk_dot_f64x2_update_serial(&state_third, query_f64x2, target_third_f64x2, index, 2);
- *      nk_dot_f64x2_update_serial(&state_fourth, query_f64x2, target_fourth_f64x2, index, 2);
+ *      nk_dot_update_f64x2_serial(&state_first, query_f64x2, target_first_f64x2, index, 2);
+ *      nk_dot_update_f64x2_serial(&state_second, query_f64x2, target_second_f64x2, index, 2);
+ *      nk_dot_update_f64x2_serial(&state_third, query_f64x2, target_third_f64x2, index, 2);
+ *      nk_dot_update_f64x2_serial(&state_fourth, query_f64x2, target_fourth_f64x2, index, 2);
  *  }
  *  nk_b256_vec_t results_f64x4;
- *  nk_dot_f64x2_finalize_serial(&state_first, &state_second, &state_third, &state_fourth, depth, &results_f64x4);
+ *  nk_dot_finalize_f64x2_serial(&state_first, &state_second, &state_third, &state_fourth, depth, &results_f64x4);
  *  @endcode
  *
  *  Integer types follow a similar pattern with appropriate type changes:
  *
  *  @code{.c}
- *  nk_dot_i8x16_state_serial_t state_first, state_second, state_third, state_fourth;
+ *  nk_dot_state_i8x16_serial_t state_first, state_second, state_third, state_fourth;
  *  nk_b128_vec_t query_i8x16, target_first_i8x16, target_second_i8x16, target_third_i8x16, target_fourth_i8x16;
- *  nk_dot_i8x16_init_serial(&state_first);
- *  nk_dot_i8x16_init_serial(&state_second);
- *  nk_dot_i8x16_init_serial(&state_third);
- *  nk_dot_i8x16_init_serial(&state_fourth);
+ *  nk_dot_init_i8x16_serial(&state_first);
+ *  nk_dot_init_i8x16_serial(&state_second);
+ *  nk_dot_init_i8x16_serial(&state_third);
+ *  nk_dot_init_i8x16_serial(&state_fourth);
  *  for (nk_size_t index = 0; index + 16 <= depth; index += 16) {
  *      memcpy(query_i8x16.i8s, query_ptr + index, 16);
  *      memcpy(target_first_i8x16.i8s, target_first_ptr + index, 16);
  *      memcpy(target_second_i8x16.i8s, target_second_ptr + index, 16);
  *      memcpy(target_third_i8x16.i8s, target_third_ptr + index, 16);
  *      memcpy(target_fourth_i8x16.i8s, target_fourth_ptr + index, 16);
- *      nk_dot_i8x16_update_serial(&state_first, query_i8x16, target_first_i8x16, index, 16);
- *      nk_dot_i8x16_update_serial(&state_second, query_i8x16, target_second_i8x16, index, 16);
- *      nk_dot_i8x16_update_serial(&state_third, query_i8x16, target_third_i8x16, index, 16);
- *      nk_dot_i8x16_update_serial(&state_fourth, query_i8x16, target_fourth_i8x16, index, 16);
+ *      nk_dot_update_i8x16_serial(&state_first, query_i8x16, target_first_i8x16, index, 16);
+ *      nk_dot_update_i8x16_serial(&state_second, query_i8x16, target_second_i8x16, index, 16);
+ *      nk_dot_update_i8x16_serial(&state_third, query_i8x16, target_third_i8x16, index, 16);
+ *      nk_dot_update_i8x16_serial(&state_fourth, query_i8x16, target_fourth_i8x16, index, 16);
  *  }
  *  nk_b128_vec_t results_i32x4;
- *  nk_dot_i8x16_finalize_serial(&state_first, &state_second, &state_third, &state_fourth, depth, &results_i32x4);
+ *  nk_dot_finalize_i8x16_serial(&state_first, &state_second, &state_third, &state_fourth, depth, &results_i32x4);
  *  @endcode
  */
 #ifndef NUMKONG_DOT_SERIAL_H
@@ -385,17 +385,17 @@ NUMKONG_API nk_status_t nk_vdot_f64c_serial(nk_f64c_t const *a_pairs, nk_f64c_t 
 
 #undef nk_define_dot_serial_
 
-typedef struct nk_dot_f64x2_state_serial_t {
+typedef struct nk_dot_state_f64x2_serial_t {
     nk_f64_t sums[2];
     nk_f64_t compensations[2];
-} nk_dot_f64x2_state_serial_t;
+} nk_dot_state_f64x2_serial_t;
 
-NUMKONG_INLINE void nk_dot_f64x2_init_serial(nk_dot_f64x2_state_serial_t *state) {
+NUMKONG_INLINE void nk_dot_init_f64x2_serial(nk_dot_state_f64x2_serial_t *state) {
     state->sums[0] = 0, state->sums[1] = 0;
     state->compensations[0] = 0, state->compensations[1] = 0;
 }
 
-NUMKONG_INLINE void nk_dot_f64x2_update_serial(nk_dot_f64x2_state_serial_t *state, nk_b128_vec_t a, nk_b128_vec_t b,
+NUMKONG_INLINE void nk_dot_update_f64x2_serial(nk_dot_state_f64x2_serial_t *state, nk_b128_vec_t a, nk_b128_vec_t b,
                                                nk_size_t depth_offset, nk_size_t active_dimensions) {
     nk_unused_(depth_offset);
     nk_unused_(active_dimensions);
@@ -408,9 +408,9 @@ NUMKONG_INLINE void nk_dot_f64x2_update_serial(nk_dot_f64x2_state_serial_t *stat
     state->compensations[0] = compensation0, state->compensations[1] = compensation1;
 }
 
-NUMKONG_INLINE void nk_dot_f64x2_finalize_serial(                                           //
-    nk_dot_f64x2_state_serial_t const *state_a, nk_dot_f64x2_state_serial_t const *state_b, //
-    nk_dot_f64x2_state_serial_t const *state_c, nk_dot_f64x2_state_serial_t const *state_d, //
+NUMKONG_INLINE void nk_dot_finalize_f64x2_serial(                                           //
+    nk_dot_state_f64x2_serial_t const *state_a, nk_dot_state_f64x2_serial_t const *state_b, //
+    nk_dot_state_f64x2_serial_t const *state_c, nk_dot_state_f64x2_serial_t const *state_d, //
     nk_size_t total_dimensions, nk_b256_vec_t *result) {
     nk_unused_(total_dimensions);
     result->f64s[0] = nk_reduce_sum_f64_serial_(state_a->sums, state_a->compensations, 2);
@@ -419,15 +419,15 @@ NUMKONG_INLINE void nk_dot_f64x2_finalize_serial(                               
     result->f64s[3] = nk_reduce_sum_f64_serial_(state_d->sums, state_d->compensations, 2);
 }
 
-typedef struct nk_dot_f32x4_state_serial_t {
+typedef struct nk_dot_state_f32x4_serial_t {
     nk_f64_t sums[4];
-} nk_dot_f32x4_state_serial_t;
+} nk_dot_state_f32x4_serial_t;
 
-NUMKONG_INLINE void nk_dot_f32x4_init_serial(nk_dot_f32x4_state_serial_t *state) {
+NUMKONG_INLINE void nk_dot_init_f32x4_serial(nk_dot_state_f32x4_serial_t *state) {
     state->sums[0] = 0, state->sums[1] = 0, state->sums[2] = 0, state->sums[3] = 0;
 }
 
-NUMKONG_INLINE void nk_dot_f32x4_update_serial(nk_dot_f32x4_state_serial_t *state, nk_b128_vec_t a, nk_b128_vec_t b,
+NUMKONG_INLINE void nk_dot_update_f32x4_serial(nk_dot_state_f32x4_serial_t *state, nk_b128_vec_t a, nk_b128_vec_t b,
                                                nk_size_t depth_offset, nk_size_t active_dimensions) {
     nk_unused_(depth_offset);
     nk_unused_(active_dimensions);
@@ -440,9 +440,9 @@ NUMKONG_INLINE void nk_dot_f32x4_update_serial(nk_dot_f32x4_state_serial_t *stat
     state->sums[0] = sum0, state->sums[1] = sum1, state->sums[2] = sum2, state->sums[3] = sum3;
 }
 
-NUMKONG_INLINE void nk_dot_f32x4_finalize_serial(                                           //
-    nk_dot_f32x4_state_serial_t const *state_a, nk_dot_f32x4_state_serial_t const *state_b, //
-    nk_dot_f32x4_state_serial_t const *state_c, nk_dot_f32x4_state_serial_t const *state_d, //
+NUMKONG_INLINE void nk_dot_finalize_f32x4_serial(                                           //
+    nk_dot_state_f32x4_serial_t const *state_a, nk_dot_state_f32x4_serial_t const *state_b, //
+    nk_dot_state_f32x4_serial_t const *state_c, nk_dot_state_f32x4_serial_t const *state_d, //
     nk_size_t total_dimensions, nk_b256_vec_t *result) {
     nk_unused_(total_dimensions);
     result->f64s[0] = state_a->sums[0] + state_a->sums[1] + state_a->sums[2] + state_a->sums[3];
@@ -455,15 +455,15 @@ NUMKONG_INLINE void nk_dot_f32x4_finalize_serial(                               
 
 #pragma region F16 and BF16 Floats
 
-typedef struct nk_dot_f16x8_state_serial_t {
+typedef struct nk_dot_state_f16x8_serial_t {
     nk_f32_t sums[4];
-} nk_dot_f16x8_state_serial_t;
+} nk_dot_state_f16x8_serial_t;
 
-NUMKONG_INLINE void nk_dot_f16x8_init_serial(nk_dot_f16x8_state_serial_t *state) {
+NUMKONG_INLINE void nk_dot_init_f16x8_serial(nk_dot_state_f16x8_serial_t *state) {
     state->sums[0] = 0, state->sums[1] = 0, state->sums[2] = 0, state->sums[3] = 0;
 }
 
-NUMKONG_INLINE void nk_dot_f16x8_update_serial(nk_dot_f16x8_state_serial_t *state, nk_b128_vec_t a, nk_b128_vec_t b,
+NUMKONG_INLINE void nk_dot_update_f16x8_serial(nk_dot_state_f16x8_serial_t *state, nk_b128_vec_t a, nk_b128_vec_t b,
                                                nk_size_t depth_offset, nk_size_t active_dimensions) {
     nk_unused_(depth_offset);
     nk_unused_(active_dimensions);
@@ -479,9 +479,9 @@ NUMKONG_INLINE void nk_dot_f16x8_update_serial(nk_dot_f16x8_state_serial_t *stat
     state->sums[0] = sum0, state->sums[1] = sum1, state->sums[2] = sum2, state->sums[3] = sum3;
 }
 
-NUMKONG_INLINE void nk_dot_f16x8_finalize_serial(                                           //
-    nk_dot_f16x8_state_serial_t const *state_a, nk_dot_f16x8_state_serial_t const *state_b, //
-    nk_dot_f16x8_state_serial_t const *state_c, nk_dot_f16x8_state_serial_t const *state_d, //
+NUMKONG_INLINE void nk_dot_finalize_f16x8_serial(                                           //
+    nk_dot_state_f16x8_serial_t const *state_a, nk_dot_state_f16x8_serial_t const *state_b, //
+    nk_dot_state_f16x8_serial_t const *state_c, nk_dot_state_f16x8_serial_t const *state_d, //
     nk_size_t total_dimensions, nk_b128_vec_t *result) {
     nk_unused_(total_dimensions);
     result->f32s[0] = state_a->sums[0] + state_a->sums[1] + state_a->sums[2] + state_a->sums[3];
@@ -490,15 +490,15 @@ NUMKONG_INLINE void nk_dot_f16x8_finalize_serial(                               
     result->f32s[3] = state_d->sums[0] + state_d->sums[1] + state_d->sums[2] + state_d->sums[3];
 }
 
-typedef struct nk_dot_through_f32x4_state_serial_t {
+typedef struct nk_dot_state_through_f32x4_serial_t {
     nk_f32_t sums[4];
-} nk_dot_through_f32x4_state_serial_t;
+} nk_dot_state_through_f32x4_serial_t;
 
-NUMKONG_INLINE void nk_dot_through_f32x4_init_serial(nk_dot_through_f32x4_state_serial_t *state) {
+NUMKONG_INLINE void nk_dot_init_through_f32x4_serial(nk_dot_state_through_f32x4_serial_t *state) {
     state->sums[0] = 0, state->sums[1] = 0, state->sums[2] = 0, state->sums[3] = 0;
 }
 
-NUMKONG_INLINE void nk_dot_through_f32x4_update_serial(nk_dot_through_f32x4_state_serial_t *state, nk_b128_vec_t a,
+NUMKONG_INLINE void nk_dot_update_through_f32x4_serial(nk_dot_state_through_f32x4_serial_t *state, nk_b128_vec_t a,
                                                        nk_b128_vec_t b, nk_size_t depth_offset,
                                                        nk_size_t active_dimensions) {
     nk_unused_(depth_offset);
@@ -509,9 +509,9 @@ NUMKONG_INLINE void nk_dot_through_f32x4_update_serial(nk_dot_through_f32x4_stat
     state->sums[3] += a.f32s[3] * b.f32s[3];
 }
 
-NUMKONG_INLINE void nk_dot_through_f32x4_finalize_serial(                                                   //
-    nk_dot_through_f32x4_state_serial_t const *state_a, nk_dot_through_f32x4_state_serial_t const *state_b, //
-    nk_dot_through_f32x4_state_serial_t const *state_c, nk_dot_through_f32x4_state_serial_t const *state_d, //
+NUMKONG_INLINE void nk_dot_finalize_through_f32x4_serial(                                                   //
+    nk_dot_state_through_f32x4_serial_t const *state_a, nk_dot_state_through_f32x4_serial_t const *state_b, //
+    nk_dot_state_through_f32x4_serial_t const *state_c, nk_dot_state_through_f32x4_serial_t const *state_d, //
     nk_size_t total_dimensions, nk_b128_vec_t *result) {
     nk_unused_(total_dimensions);
     result->f32s[0] = state_a->sums[0] + state_a->sums[1] + state_a->sums[2] + state_a->sums[3];
@@ -520,15 +520,15 @@ NUMKONG_INLINE void nk_dot_through_f32x4_finalize_serial(                       
     result->f32s[3] = state_d->sums[0] + state_d->sums[1] + state_d->sums[2] + state_d->sums[3];
 }
 
-typedef struct nk_dot_bf16x8_state_serial_t {
+typedef struct nk_dot_state_bf16x8_serial_t {
     nk_f32_t sums[4];
-} nk_dot_bf16x8_state_serial_t;
+} nk_dot_state_bf16x8_serial_t;
 
-NUMKONG_INLINE void nk_dot_bf16x8_init_serial(nk_dot_bf16x8_state_serial_t *state) {
+NUMKONG_INLINE void nk_dot_init_bf16x8_serial(nk_dot_state_bf16x8_serial_t *state) {
     state->sums[0] = 0, state->sums[1] = 0, state->sums[2] = 0, state->sums[3] = 0;
 }
 
-NUMKONG_INLINE void nk_dot_bf16x8_update_serial(nk_dot_bf16x8_state_serial_t *state, nk_b128_vec_t a, nk_b128_vec_t b,
+NUMKONG_INLINE void nk_dot_update_bf16x8_serial(nk_dot_state_bf16x8_serial_t *state, nk_b128_vec_t a, nk_b128_vec_t b,
                                                 nk_size_t depth_offset, nk_size_t active_dimensions) {
     nk_unused_(depth_offset);
     nk_unused_(active_dimensions);
@@ -544,9 +544,9 @@ NUMKONG_INLINE void nk_dot_bf16x8_update_serial(nk_dot_bf16x8_state_serial_t *st
     state->sums[0] = sum0, state->sums[1] = sum1, state->sums[2] = sum2, state->sums[3] = sum3;
 }
 
-NUMKONG_INLINE void nk_dot_bf16x8_finalize_serial(                                            //
-    nk_dot_bf16x8_state_serial_t const *state_a, nk_dot_bf16x8_state_serial_t const *state_b, //
-    nk_dot_bf16x8_state_serial_t const *state_c, nk_dot_bf16x8_state_serial_t const *state_d, //
+NUMKONG_INLINE void nk_dot_finalize_bf16x8_serial(                                            //
+    nk_dot_state_bf16x8_serial_t const *state_a, nk_dot_state_bf16x8_serial_t const *state_b, //
+    nk_dot_state_bf16x8_serial_t const *state_c, nk_dot_state_bf16x8_serial_t const *state_d, //
     nk_size_t total_dimensions, nk_b128_vec_t *result) {
     nk_unused_(total_dimensions);
     result->f32s[0] = state_a->sums[0] + state_a->sums[1] + state_a->sums[2] + state_a->sums[3];
@@ -559,15 +559,15 @@ NUMKONG_INLINE void nk_dot_bf16x8_finalize_serial(                              
 
 #pragma region I8 and U8 Integers
 
-typedef struct nk_dot_i8x16_state_serial_t {
+typedef struct nk_dot_state_i8x16_serial_t {
     nk_i64_t sums[2];
-} nk_dot_i8x16_state_serial_t;
+} nk_dot_state_i8x16_serial_t;
 
-NUMKONG_INLINE void nk_dot_i8x16_init_serial(nk_dot_i8x16_state_serial_t *state) {
+NUMKONG_INLINE void nk_dot_init_i8x16_serial(nk_dot_state_i8x16_serial_t *state) {
     state->sums[0] = 0, state->sums[1] = 0;
 }
 
-NUMKONG_INLINE void nk_dot_i8x16_update_serial(nk_dot_i8x16_state_serial_t *state, nk_b128_vec_t a, nk_b128_vec_t b,
+NUMKONG_INLINE void nk_dot_update_i8x16_serial(nk_dot_state_i8x16_serial_t *state, nk_b128_vec_t a, nk_b128_vec_t b,
                                                nk_size_t depth_offset, nk_size_t active_dimensions) {
     nk_unused_(depth_offset);
     nk_unused_(active_dimensions);
@@ -584,9 +584,9 @@ NUMKONG_INLINE void nk_dot_i8x16_update_serial(nk_dot_i8x16_state_serial_t *stat
     state->sums[0] = sum0, state->sums[1] = sum1;
 }
 
-NUMKONG_INLINE void nk_dot_i8x16_finalize_serial(                                           //
-    nk_dot_i8x16_state_serial_t const *state_a, nk_dot_i8x16_state_serial_t const *state_b, //
-    nk_dot_i8x16_state_serial_t const *state_c, nk_dot_i8x16_state_serial_t const *state_d, //
+NUMKONG_INLINE void nk_dot_finalize_i8x16_serial(                                           //
+    nk_dot_state_i8x16_serial_t const *state_a, nk_dot_state_i8x16_serial_t const *state_b, //
+    nk_dot_state_i8x16_serial_t const *state_c, nk_dot_state_i8x16_serial_t const *state_d, //
     nk_size_t total_dimensions, nk_b128_vec_t *result) {
     nk_unused_(total_dimensions);
     result->i32s[0] = (nk_i32_t)(state_a->sums[0] + state_a->sums[1]);
@@ -595,15 +595,15 @@ NUMKONG_INLINE void nk_dot_i8x16_finalize_serial(                               
     result->i32s[3] = (nk_i32_t)(state_d->sums[0] + state_d->sums[1]);
 }
 
-typedef struct nk_dot_u8x16_state_serial_t {
+typedef struct nk_dot_state_u8x16_serial_t {
     nk_u64_t sums[2];
-} nk_dot_u8x16_state_serial_t;
+} nk_dot_state_u8x16_serial_t;
 
-NUMKONG_INLINE void nk_dot_u8x16_init_serial(nk_dot_u8x16_state_serial_t *state) {
+NUMKONG_INLINE void nk_dot_init_u8x16_serial(nk_dot_state_u8x16_serial_t *state) {
     state->sums[0] = 0, state->sums[1] = 0;
 }
 
-NUMKONG_INLINE void nk_dot_u8x16_update_serial(nk_dot_u8x16_state_serial_t *state, nk_b128_vec_t a, nk_b128_vec_t b,
+NUMKONG_INLINE void nk_dot_update_u8x16_serial(nk_dot_state_u8x16_serial_t *state, nk_b128_vec_t a, nk_b128_vec_t b,
                                                nk_size_t depth_offset, nk_size_t active_dimensions) {
     nk_unused_(depth_offset);
     nk_unused_(active_dimensions);
@@ -621,9 +621,9 @@ NUMKONG_INLINE void nk_dot_u8x16_update_serial(nk_dot_u8x16_state_serial_t *stat
     state->sums[0] = sum0, state->sums[1] = sum1;
 }
 
-NUMKONG_INLINE void nk_dot_u8x16_finalize_serial(                                           //
-    nk_dot_u8x16_state_serial_t const *state_a, nk_dot_u8x16_state_serial_t const *state_b, //
-    nk_dot_u8x16_state_serial_t const *state_c, nk_dot_u8x16_state_serial_t const *state_d, //
+NUMKONG_INLINE void nk_dot_finalize_u8x16_serial(                                           //
+    nk_dot_state_u8x16_serial_t const *state_a, nk_dot_state_u8x16_serial_t const *state_b, //
+    nk_dot_state_u8x16_serial_t const *state_c, nk_dot_state_u8x16_serial_t const *state_d, //
     nk_size_t total_dimensions, nk_b128_vec_t *result) {
     nk_unused_(total_dimensions);
     result->u32s[0] = (nk_u32_t)(state_a->sums[0] + state_a->sums[1]);
@@ -636,15 +636,15 @@ NUMKONG_INLINE void nk_dot_u8x16_finalize_serial(                               
 
 #pragma region F16 and BF16 Floats
 
-typedef struct nk_dot_e4m3x16_state_serial_t {
+typedef struct nk_dot_state_e4m3x16_serial_t {
     nk_f32_t sums[4];
-} nk_dot_e4m3x16_state_serial_t;
+} nk_dot_state_e4m3x16_serial_t;
 
-NUMKONG_INLINE void nk_dot_e4m3x16_init_serial(nk_dot_e4m3x16_state_serial_t *state) {
+NUMKONG_INLINE void nk_dot_init_e4m3x16_serial(nk_dot_state_e4m3x16_serial_t *state) {
     state->sums[0] = 0, state->sums[1] = 0, state->sums[2] = 0, state->sums[3] = 0;
 }
 
-NUMKONG_INLINE void nk_dot_e4m3x16_update_serial(nk_dot_e4m3x16_state_serial_t *state, nk_b128_vec_t a, nk_b128_vec_t b,
+NUMKONG_INLINE void nk_dot_update_e4m3x16_serial(nk_dot_state_e4m3x16_serial_t *state, nk_b128_vec_t a, nk_b128_vec_t b,
                                                  nk_size_t depth_offset, nk_size_t active_dimensions) {
     nk_unused_(depth_offset);
     nk_unused_(active_dimensions);
@@ -665,9 +665,9 @@ NUMKONG_INLINE void nk_dot_e4m3x16_update_serial(nk_dot_e4m3x16_state_serial_t *
     state->sums[0] = sum0, state->sums[1] = sum1, state->sums[2] = sum2, state->sums[3] = sum3;
 }
 
-NUMKONG_INLINE void nk_dot_e4m3x16_finalize_serial(                                             //
-    nk_dot_e4m3x16_state_serial_t const *state_a, nk_dot_e4m3x16_state_serial_t const *state_b, //
-    nk_dot_e4m3x16_state_serial_t const *state_c, nk_dot_e4m3x16_state_serial_t const *state_d, //
+NUMKONG_INLINE void nk_dot_finalize_e4m3x16_serial(                                             //
+    nk_dot_state_e4m3x16_serial_t const *state_a, nk_dot_state_e4m3x16_serial_t const *state_b, //
+    nk_dot_state_e4m3x16_serial_t const *state_c, nk_dot_state_e4m3x16_serial_t const *state_d, //
     nk_size_t total_dimensions, nk_b128_vec_t *result) {
     nk_unused_(total_dimensions);
     result->f32s[0] = state_a->sums[0] + state_a->sums[1] + state_a->sums[2] + state_a->sums[3];
@@ -676,15 +676,15 @@ NUMKONG_INLINE void nk_dot_e4m3x16_finalize_serial(                             
     result->f32s[3] = state_d->sums[0] + state_d->sums[1] + state_d->sums[2] + state_d->sums[3];
 }
 
-typedef struct nk_dot_e5m2x16_state_serial_t {
+typedef struct nk_dot_state_e5m2x16_serial_t {
     nk_f32_t sums[4];
-} nk_dot_e5m2x16_state_serial_t;
+} nk_dot_state_e5m2x16_serial_t;
 
-NUMKONG_INLINE void nk_dot_e5m2x16_init_serial(nk_dot_e5m2x16_state_serial_t *state) {
+NUMKONG_INLINE void nk_dot_init_e5m2x16_serial(nk_dot_state_e5m2x16_serial_t *state) {
     state->sums[0] = 0, state->sums[1] = 0, state->sums[2] = 0, state->sums[3] = 0;
 }
 
-NUMKONG_INLINE void nk_dot_e5m2x16_update_serial(nk_dot_e5m2x16_state_serial_t *state, nk_b128_vec_t a, nk_b128_vec_t b,
+NUMKONG_INLINE void nk_dot_update_e5m2x16_serial(nk_dot_state_e5m2x16_serial_t *state, nk_b128_vec_t a, nk_b128_vec_t b,
                                                  nk_size_t depth_offset, nk_size_t active_dimensions) {
     nk_unused_(depth_offset);
     nk_unused_(active_dimensions);
@@ -705,9 +705,9 @@ NUMKONG_INLINE void nk_dot_e5m2x16_update_serial(nk_dot_e5m2x16_state_serial_t *
     state->sums[0] = sum0, state->sums[1] = sum1, state->sums[2] = sum2, state->sums[3] = sum3;
 }
 
-NUMKONG_INLINE void nk_dot_e5m2x16_finalize_serial(                                             //
-    nk_dot_e5m2x16_state_serial_t const *state_a, nk_dot_e5m2x16_state_serial_t const *state_b, //
-    nk_dot_e5m2x16_state_serial_t const *state_c, nk_dot_e5m2x16_state_serial_t const *state_d, //
+NUMKONG_INLINE void nk_dot_finalize_e5m2x16_serial(                                             //
+    nk_dot_state_e5m2x16_serial_t const *state_a, nk_dot_state_e5m2x16_serial_t const *state_b, //
+    nk_dot_state_e5m2x16_serial_t const *state_c, nk_dot_state_e5m2x16_serial_t const *state_d, //
     nk_size_t total_dimensions, nk_b128_vec_t *result) {
     nk_unused_(total_dimensions);
     result->f32s[0] = state_a->sums[0] + state_a->sums[1] + state_a->sums[2] + state_a->sums[3];
@@ -716,15 +716,15 @@ NUMKONG_INLINE void nk_dot_e5m2x16_finalize_serial(                             
     result->f32s[3] = state_d->sums[0] + state_d->sums[1] + state_d->sums[2] + state_d->sums[3];
 }
 
-typedef struct nk_dot_e2m3x16_state_serial_t {
+typedef struct nk_dot_state_e2m3x16_serial_t {
     nk_f32_t sums[4];
-} nk_dot_e2m3x16_state_serial_t;
+} nk_dot_state_e2m3x16_serial_t;
 
-NUMKONG_INLINE void nk_dot_e2m3x16_init_serial(nk_dot_e2m3x16_state_serial_t *state) {
+NUMKONG_INLINE void nk_dot_init_e2m3x16_serial(nk_dot_state_e2m3x16_serial_t *state) {
     state->sums[0] = 0, state->sums[1] = 0, state->sums[2] = 0, state->sums[3] = 0;
 }
 
-NUMKONG_INLINE void nk_dot_e2m3x16_update_serial(nk_dot_e2m3x16_state_serial_t *state, nk_b128_vec_t a, nk_b128_vec_t b,
+NUMKONG_INLINE void nk_dot_update_e2m3x16_serial(nk_dot_state_e2m3x16_serial_t *state, nk_b128_vec_t a, nk_b128_vec_t b,
                                                  nk_size_t depth_offset, nk_size_t active_dimensions) {
     nk_unused_(depth_offset);
     nk_unused_(active_dimensions);
@@ -745,9 +745,9 @@ NUMKONG_INLINE void nk_dot_e2m3x16_update_serial(nk_dot_e2m3x16_state_serial_t *
     state->sums[0] = sum0, state->sums[1] = sum1, state->sums[2] = sum2, state->sums[3] = sum3;
 }
 
-NUMKONG_INLINE void nk_dot_e2m3x16_finalize_serial(                                             //
-    nk_dot_e2m3x16_state_serial_t const *state_a, nk_dot_e2m3x16_state_serial_t const *state_b, //
-    nk_dot_e2m3x16_state_serial_t const *state_c, nk_dot_e2m3x16_state_serial_t const *state_d, //
+NUMKONG_INLINE void nk_dot_finalize_e2m3x16_serial(                                             //
+    nk_dot_state_e2m3x16_serial_t const *state_a, nk_dot_state_e2m3x16_serial_t const *state_b, //
+    nk_dot_state_e2m3x16_serial_t const *state_c, nk_dot_state_e2m3x16_serial_t const *state_d, //
     nk_size_t total_dimensions, nk_b128_vec_t *result) {
     nk_unused_(total_dimensions);
     result->f32s[0] = state_a->sums[0] + state_a->sums[1] + state_a->sums[2] + state_a->sums[3];
@@ -756,15 +756,15 @@ NUMKONG_INLINE void nk_dot_e2m3x16_finalize_serial(                             
     result->f32s[3] = state_d->sums[0] + state_d->sums[1] + state_d->sums[2] + state_d->sums[3];
 }
 
-typedef struct nk_dot_e3m2x16_state_serial_t {
+typedef struct nk_dot_state_e3m2x16_serial_t {
     nk_f32_t sums[4];
-} nk_dot_e3m2x16_state_serial_t;
+} nk_dot_state_e3m2x16_serial_t;
 
-NUMKONG_INLINE void nk_dot_e3m2x16_init_serial(nk_dot_e3m2x16_state_serial_t *state) {
+NUMKONG_INLINE void nk_dot_init_e3m2x16_serial(nk_dot_state_e3m2x16_serial_t *state) {
     state->sums[0] = 0, state->sums[1] = 0, state->sums[2] = 0, state->sums[3] = 0;
 }
 
-NUMKONG_INLINE void nk_dot_e3m2x16_update_serial(nk_dot_e3m2x16_state_serial_t *state, nk_b128_vec_t a, nk_b128_vec_t b,
+NUMKONG_INLINE void nk_dot_update_e3m2x16_serial(nk_dot_state_e3m2x16_serial_t *state, nk_b128_vec_t a, nk_b128_vec_t b,
                                                  nk_size_t depth_offset, nk_size_t active_dimensions) {
     nk_unused_(depth_offset);
     nk_unused_(active_dimensions);
@@ -785,9 +785,9 @@ NUMKONG_INLINE void nk_dot_e3m2x16_update_serial(nk_dot_e3m2x16_state_serial_t *
     state->sums[0] = sum0, state->sums[1] = sum1, state->sums[2] = sum2, state->sums[3] = sum3;
 }
 
-NUMKONG_INLINE void nk_dot_e3m2x16_finalize_serial(                                             //
-    nk_dot_e3m2x16_state_serial_t const *state_a, nk_dot_e3m2x16_state_serial_t const *state_b, //
-    nk_dot_e3m2x16_state_serial_t const *state_c, nk_dot_e3m2x16_state_serial_t const *state_d, //
+NUMKONG_INLINE void nk_dot_finalize_e3m2x16_serial(                                             //
+    nk_dot_state_e3m2x16_serial_t const *state_a, nk_dot_state_e3m2x16_serial_t const *state_b, //
+    nk_dot_state_e3m2x16_serial_t const *state_c, nk_dot_state_e3m2x16_serial_t const *state_d, //
     nk_size_t total_dimensions, nk_b128_vec_t *result) {
     nk_unused_(total_dimensions);
     result->f32s[0] = state_a->sums[0] + state_a->sums[1] + state_a->sums[2] + state_a->sums[3];
@@ -797,22 +797,22 @@ NUMKONG_INLINE void nk_dot_e3m2x16_finalize_serial(                             
 }
 
 /** E2M1 state accumulates products of doubled values modulo 2³². */
-typedef struct nk_dot_e2m1x16_state_serial_t {
+typedef struct nk_dot_state_e2m1x16_serial_t {
     nk_u32_t sum;
-} nk_dot_e2m1x16_state_serial_t;
+} nk_dot_state_e2m1x16_serial_t;
 
-NUMKONG_INLINE void nk_dot_e2m1x16_init_serial(nk_dot_e2m1x16_state_serial_t *state) { state->sum = 0; }
+NUMKONG_INLINE void nk_dot_init_e2m1x16_serial(nk_dot_state_e2m1x16_serial_t *state) { state->sum = 0; }
 
-NUMKONG_INLINE void nk_dot_e2m1x16_update_serial(nk_dot_e2m1x16_state_serial_t *state, nk_b64_vec_t a, nk_b64_vec_t b,
+NUMKONG_INLINE void nk_dot_update_e2m1x16_serial(nk_dot_state_e2m1x16_serial_t *state, nk_b64_vec_t a, nk_b64_vec_t b,
                                                  nk_size_t depth_offset, nk_size_t active_dimensions) {
     nk_unused_(depth_offset);
     nk_unused_(active_dimensions);
     for (nk_size_t i = 0; i != 8; ++i) state->sum += nk_dot_e2m1x2_serial_(a.u8s[i], b.u8s[i]);
 }
 
-NUMKONG_INLINE void nk_dot_e2m1x16_finalize_serial(                                             //
-    nk_dot_e2m1x16_state_serial_t const *state_a, nk_dot_e2m1x16_state_serial_t const *state_b, //
-    nk_dot_e2m1x16_state_serial_t const *state_c, nk_dot_e2m1x16_state_serial_t const *state_d, //
+NUMKONG_INLINE void nk_dot_finalize_e2m1x16_serial(                                             //
+    nk_dot_state_e2m1x16_serial_t const *state_a, nk_dot_state_e2m1x16_serial_t const *state_b, //
+    nk_dot_state_e2m1x16_serial_t const *state_c, nk_dot_state_e2m1x16_serial_t const *state_d, //
     nk_size_t total_dimensions, nk_b128_vec_t *result) {
     nk_unused_(total_dimensions);
     result->f32s[0] = nk_dot_e2m1_from_sum_serial_(state_a->sum);
@@ -885,19 +885,19 @@ NUMKONG_INLINE nk_f32_t nk_euclidean_from_wide_f32_serial_(nk_cross_wide_sum_t d
 
 /** 128 NVFP4 values of one planar row as doubled codes, an exact i8 each, and their eight block
  *  scales in F32. */
-typedef struct nk_dot_nvfp4x128_operand_serial_t {
+typedef struct nk_dot_operand_nvfp4x128_serial_t {
     nk_i8_t values[128];
     nk_f32_t scales[8];
-} nk_dot_nvfp4x128_operand_serial_t;
+} nk_dot_operand_nvfp4x128_serial_t;
 
 /** Exact block partials times exact scale products, relative to both tensor scales, times 4. */
-typedef struct nk_dot_nvfp4x128_state_serial_t {
+typedef struct nk_dot_state_nvfp4x128_serial_t {
     nk_f32_t sum;
-} nk_dot_nvfp4x128_state_serial_t;
+} nk_dot_state_nvfp4x128_serial_t;
 
 /** The first @p dimensions of a step, a multiple of 16; missing codes and scales read as zero. */
 NUMKONG_INLINE void nk_partial_load_nvfp4x128_serial_(nk_nvfp4_cref_t source,
-                                                      nk_dot_nvfp4x128_operand_serial_t *destination,
+                                                      nk_dot_operand_nvfp4x128_serial_t *destination,
                                                       nk_size_t dimensions) {
     nk_u8_t const *codes = (nk_u8_t const *)source.elements;
     for (nk_size_t byte = 0; byte != 64; ++byte) {
@@ -910,17 +910,17 @@ NUMKONG_INLINE void nk_partial_load_nvfp4x128_serial_(nk_nvfp4_cref_t source,
         else destination->scales[block] = 0;
 }
 
-NUMKONG_INLINE void nk_load_nvfp4x128_serial_(nk_nvfp4_cref_t source, nk_dot_nvfp4x128_operand_serial_t *destination) {
+NUMKONG_INLINE void nk_load_nvfp4x128_serial_(nk_nvfp4_cref_t source, nk_dot_operand_nvfp4x128_serial_t *destination) {
     nk_partial_load_nvfp4x128_serial_(source, destination, 128);
 }
 
-NUMKONG_INLINE void nk_dot_nvfp4x128_init_serial(nk_dot_nvfp4x128_state_serial_t *state) { state->sum = 0; }
+NUMKONG_INLINE void nk_dot_init_nvfp4x128_serial(nk_dot_state_nvfp4x128_serial_t *state) { state->sum = 0; }
 
 /** Each block partial is an integer of at most 2304, and its product with two scales is exact in
  *  F32. */
-NUMKONG_INLINE void nk_dot_nvfp4x128_update_serial(nk_dot_nvfp4x128_state_serial_t *state,
-                                                   nk_dot_nvfp4x128_operand_serial_t a,
-                                                   nk_dot_nvfp4x128_operand_serial_t b, nk_size_t depth_offset,
+NUMKONG_INLINE void nk_dot_update_nvfp4x128_serial(nk_dot_state_nvfp4x128_serial_t *state,
+                                                   nk_dot_operand_nvfp4x128_serial_t a,
+                                                   nk_dot_operand_nvfp4x128_serial_t b, nk_size_t depth_offset,
                                                    nk_size_t active_dimensions) {
     nk_unused_(depth_offset), nk_unused_(active_dimensions);
     nk_f32_t sum = state->sum;
@@ -932,9 +932,9 @@ NUMKONG_INLINE void nk_dot_nvfp4x128_update_serial(nk_dot_nvfp4x128_state_serial
     state->sum = sum;
 }
 
-NUMKONG_INLINE void nk_dot_nvfp4x128_finalize_serial(                                               //
-    nk_dot_nvfp4x128_state_serial_t const *state_a, nk_dot_nvfp4x128_state_serial_t const *state_b, //
-    nk_dot_nvfp4x128_state_serial_t const *state_c, nk_dot_nvfp4x128_state_serial_t const *state_d, //
+NUMKONG_INLINE void nk_dot_finalize_nvfp4x128_serial(                                               //
+    nk_dot_state_nvfp4x128_serial_t const *state_a, nk_dot_state_nvfp4x128_serial_t const *state_b, //
+    nk_dot_state_nvfp4x128_serial_t const *state_c, nk_dot_state_nvfp4x128_serial_t const *state_d, //
     nk_size_t total_dimensions, nk_b128_vec_t *result) {
     nk_unused_(total_dimensions);
     result->f32s[0] = state_a->sum * 0.25f, result->f32s[1] = state_b->sum * 0.25f;
@@ -943,8 +943,8 @@ NUMKONG_INLINE void nk_dot_nvfp4x128_finalize_serial(                           
 
 /** Adds a step's squared differences to @p squares: each element is its doubled code times its
  *  block scale, exact in F32, times @p a_factor or @p b_factor, and the pair subtracts once. */
-NUMKONG_INLINE void nk_dot_nvfp4x128_differences_update_serial(nk_f32_t *squares, nk_dot_nvfp4x128_operand_serial_t a,
-                                                               nk_dot_nvfp4x128_operand_serial_t b, nk_f32_t a_factor,
+NUMKONG_INLINE void nk_dot_update_differences_nvfp4x128_serial(nk_f32_t *squares, nk_dot_operand_nvfp4x128_serial_t a,
+                                                               nk_dot_operand_nvfp4x128_serial_t b, nk_f32_t a_factor,
                                                                nk_f32_t b_factor) {
     nk_f32_t sum = 0;
     for (nk_size_t i = 0; i != 128; ++i) {
@@ -956,7 +956,7 @@ NUMKONG_INLINE void nk_dot_nvfp4x128_differences_update_serial(nk_f32_t *squares
 }
 
 /** The operand of 128 values of 1 under unit scales, whose dot with a row sums the row. */
-NUMKONG_INLINE void nk_nvfp4x128_ones_serial_(nk_dot_nvfp4x128_operand_serial_t *destination) {
+NUMKONG_INLINE void nk_nvfp4x128_ones_serial_(nk_dot_operand_nvfp4x128_serial_t *destination) {
     for (nk_size_t i = 0; i != 128; ++i) destination->values[i] = 2;
     for (nk_size_t block = 0; block != 8; ++block) destination->scales[block] = 1;
 }
@@ -968,10 +968,10 @@ NUMKONG_API nk_status_t nk_dot_nvfp4_serial(nk_nvfp4_cref_t const *a, nk_nvfp4_c
     if (!NUMKONG_DTYPE_NVFP4) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_nvfp4_k);
-    nk_dot_nvfp4x128_state_serial_t state;
-    nk_dot_nvfp4x128_operand_serial_t a_operand, b_operand;
+    nk_dot_state_nvfp4x128_serial_t state;
+    nk_dot_operand_nvfp4x128_serial_t a_operand, b_operand;
     nk_b128_vec_t sums_vec;
-    nk_dot_nvfp4x128_init_serial(&state);
+    nk_dot_init_nvfp4x128_serial(&state);
     for (nk_size_t dimensions = 0; dimensions < n; dimensions += 128) {
         nk_size_t const active_dimensions = n - dimensions < 128 ? n - dimensions : 128;
         if (active_dimensions == 128) {
@@ -982,9 +982,9 @@ NUMKONG_API nk_status_t nk_dot_nvfp4_serial(nk_nvfp4_cref_t const *a, nk_nvfp4_c
             nk_partial_load_nvfp4x128_serial_(nk_nvfp4_cref_at_(a, dimensions), &a_operand, active_dimensions);
             nk_partial_load_nvfp4x128_serial_(nk_nvfp4_cref_at_(b, dimensions), &b_operand, active_dimensions);
         }
-        nk_dot_nvfp4x128_update_serial(&state, a_operand, b_operand, dimensions, active_dimensions);
+        nk_dot_update_nvfp4x128_serial(&state, a_operand, b_operand, dimensions, active_dimensions);
     }
-    nk_dot_nvfp4x128_finalize_serial(&state, &state, &state, &state, n, &sums_vec);
+    nk_dot_finalize_nvfp4x128_serial(&state, &state, &state, &state, n, &sums_vec);
     *result = nk_f32_tensor_scaled_serial_(sums_vec.f32s[0], a->tensor_scale, b->tensor_scale);
     return nk_success_k;
 }
@@ -998,11 +998,11 @@ NUMKONG_API nk_status_t nk_reduce_moments_nvfp4_serial(             //
     if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(count, nk_nvfp4_k);
     // Sums dot the run with ones and squares dot it with itself; other strides step one block
-    nk_dot_nvfp4x128_state_serial_t sum_state, sumsq_state;
-    nk_dot_nvfp4x128_operand_serial_t ones_operand, operand;
+    nk_dot_state_nvfp4x128_serial_t sum_state, sumsq_state;
+    nk_dot_operand_nvfp4x128_serial_t ones_operand, operand;
     nk_b128_vec_t sums_vec;
     nk_nvfp4x128_ones_serial_(&ones_operand);
-    nk_dot_nvfp4x128_init_serial(&sum_state), nk_dot_nvfp4x128_init_serial(&sumsq_state);
+    nk_dot_init_nvfp4x128_serial(&sum_state), nk_dot_init_nvfp4x128_serial(&sumsq_state);
     nk_size_t const step_dimensions = stride == 8 ? 128 : 16;
     for (nk_size_t dimensions = 0; dimensions < count; dimensions += step_dimensions) {
         nk_size_t const active_dimensions = count - dimensions < step_dimensions ? count - dimensions : step_dimensions;
@@ -1011,10 +1011,10 @@ NUMKONG_API nk_status_t nk_reduce_moments_nvfp4_serial(             //
         source.scales = data->scales + dimensions / 16 * (stride / 8), source.tensor_scale = data->tensor_scale;
         if (active_dimensions == 128) nk_load_nvfp4x128_serial_(source, &operand);
         else nk_partial_load_nvfp4x128_serial_(source, &operand, active_dimensions);
-        nk_dot_nvfp4x128_update_serial(&sum_state, operand, ones_operand, dimensions, active_dimensions);
-        nk_dot_nvfp4x128_update_serial(&sumsq_state, operand, operand, dimensions, active_dimensions);
+        nk_dot_update_nvfp4x128_serial(&sum_state, operand, ones_operand, dimensions, active_dimensions);
+        nk_dot_update_nvfp4x128_serial(&sumsq_state, operand, operand, dimensions, active_dimensions);
     }
-    nk_dot_nvfp4x128_finalize_serial(&sum_state, &sumsq_state, &sum_state, &sumsq_state, count, &sums_vec);
+    nk_dot_finalize_nvfp4x128_serial(&sum_state, &sumsq_state, &sum_state, &sumsq_state, count, &sums_vec);
     *sum_ptr = nk_f32_tensor_scaled_serial_(sums_vec.f32s[0], data->tensor_scale, NUMKONG_NULL);
     *sumsq_ptr = nk_f32_tensor_scaled_serial_(sums_vec.f32s[1], data->tensor_scale, data->tensor_scale);
     return nk_success_k;
@@ -1024,53 +1024,53 @@ NUMKONG_API nk_status_t nk_reduce_moments_nvfp4_serial(             //
 
 /** One MX block of 32 values decoded to F32, exact for every MX element format, and its UE8M0
  *  scale code. */
-typedef struct nk_dot_ue8m0_f32x32_operand_serial_t {
+typedef struct nk_dot_operand_ue8m0_f32x32_serial_t {
     nk_f32_t values[32];
     nk_u8_t scale;
-} nk_dot_ue8m0_f32x32_operand_serial_t;
+} nk_dot_operand_ue8m0_f32x32_serial_t;
 
 NUMKONG_INLINE void nk_load_mxfp4x32_serial_(nk_mxfp4_cref_t source,
-                                             nk_dot_ue8m0_f32x32_operand_serial_t *destination) {
+                                             nk_dot_operand_ue8m0_f32x32_serial_t *destination) {
     for (nk_size_t i = 0; i != 32; ++i)
         destination->values[i] = nk_e2m1_load_f32_serial_((nk_u8_t const *)source.elements, i);
     destination->scale = *(nk_u8_t const *)source.scales;
 }
 
 NUMKONG_INLINE void nk_load_mxfp6e2m3x32_serial_(nk_mxfp6e2m3_cref_t source,
-                                                 nk_dot_ue8m0_f32x32_operand_serial_t *destination) {
+                                                 nk_dot_operand_ue8m0_f32x32_serial_t *destination) {
     for (nk_size_t i = 0; i != 32; ++i)
         destination->values[i] = nk_e2m3_load_f32_serial_((nk_u8_t const *)source.elements, i);
     destination->scale = *(nk_u8_t const *)source.scales;
 }
 
 NUMKONG_INLINE void nk_load_mxfp6e3m2x32_serial_(nk_mxfp6e3m2_cref_t source,
-                                                 nk_dot_ue8m0_f32x32_operand_serial_t *destination) {
+                                                 nk_dot_operand_ue8m0_f32x32_serial_t *destination) {
     for (nk_size_t i = 0; i != 32; ++i)
         destination->values[i] = nk_e3m2_load_f32_serial_((nk_u8_t const *)source.elements, i);
     destination->scale = *(nk_u8_t const *)source.scales;
 }
 
 NUMKONG_INLINE void nk_load_mxfp8e4m3x32_serial_(nk_mxfp8e4m3_cref_t source,
-                                                 nk_dot_ue8m0_f32x32_operand_serial_t *destination) {
+                                                 nk_dot_operand_ue8m0_f32x32_serial_t *destination) {
     for (nk_size_t i = 0; i != 32; ++i)
         destination->values[i] = nk_e4m3_load_f32_serial_((nk_u8_t const *)source.elements, i);
     destination->scale = *(nk_u8_t const *)source.scales;
 }
 
 NUMKONG_INLINE void nk_load_mxfp8e5m2x32_serial_(nk_mxfp8e5m2_cref_t source,
-                                                 nk_dot_ue8m0_f32x32_operand_serial_t *destination) {
+                                                 nk_dot_operand_ue8m0_f32x32_serial_t *destination) {
     for (nk_size_t i = 0; i != 32; ++i)
         destination->values[i] = nk_e5m2_load_f32_serial_((nk_u8_t const *)source.elements, i);
     destination->scale = *(nk_u8_t const *)source.scales;
 }
 
-NUMKONG_INLINE void nk_dot_ue8m0_init_serial(nk_cross_wide_sum_t *state) { state->sum = 0, state->exponent = 0; }
+NUMKONG_INLINE void nk_dot_init_ue8m0_serial(nk_cross_wide_sum_t *state) { state->sum = 0, state->exponent = 0; }
 
 /** A block's F32 partial is exact for MXFP4 and MXFP6 and rounds for MXFP8; it joins the wide
  *  sum at two to its scale codes' sum less 254, 0x00 dropping it and 0xFF making it NaN. */
-NUMKONG_INLINE void nk_dot_ue8m0_f32x32_update_serial(nk_cross_wide_sum_t *state,
-                                                      nk_dot_ue8m0_f32x32_operand_serial_t a,
-                                                      nk_dot_ue8m0_f32x32_operand_serial_t b, nk_size_t depth_offset,
+NUMKONG_INLINE void nk_dot_update_ue8m0_f32x32_serial(nk_cross_wide_sum_t *state,
+                                                      nk_dot_operand_ue8m0_f32x32_serial_t a,
+                                                      nk_dot_operand_ue8m0_f32x32_serial_t b, nk_size_t depth_offset,
                                                       nk_size_t active_dimensions) {
     nk_unused_(depth_offset), nk_unused_(active_dimensions);
     nk_f32_t partial = 0;
@@ -1086,9 +1086,9 @@ NUMKONG_INLINE void nk_dot_ue8m0_f32x32_update_serial(nk_cross_wide_sum_t *state
 /** A block's squared differences: both blocks align to the larger scale code, so each difference
  *  subtracts before it rounds, and the F32 sum of squares joins the wide sum at twice that code
  *  less 254; a 0x00 scale reads its block as zeros and 0xFF makes the block NaN. */
-NUMKONG_INLINE void nk_dot_ue8m0_f32x32_differences_update_serial(nk_cross_wide_sum_t *state,
-                                                                  nk_dot_ue8m0_f32x32_operand_serial_t a,
-                                                                  nk_dot_ue8m0_f32x32_operand_serial_t b,
+NUMKONG_INLINE void nk_dot_update_differences_ue8m0_f32x32_serial(nk_cross_wide_sum_t *state,
+                                                                  nk_dot_operand_ue8m0_f32x32_serial_t a,
+                                                                  nk_dot_operand_ue8m0_f32x32_serial_t b,
                                                                   nk_size_t depth_offset, nk_size_t active_dimensions) {
     nk_unused_(depth_offset), nk_unused_(active_dimensions);
     nk_u8_t const larger = a.scale > b.scale ? a.scale : b.scale;
@@ -1117,12 +1117,12 @@ NUMKONG_API nk_status_t nk_dot_mxfp4_serial(nk_mxfp4_cref_t const *a, nk_mxfp4_c
     if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp4_k);
     nk_cross_wide_sum_t state;
-    nk_dot_ue8m0_f32x32_operand_serial_t a_operand, b_operand;
-    nk_dot_ue8m0_init_serial(&state);
+    nk_dot_operand_ue8m0_f32x32_serial_t a_operand, b_operand;
+    nk_dot_init_ue8m0_serial(&state);
     for (nk_size_t dimensions = 0; dimensions != n; dimensions += 32) {
         nk_load_mxfp4x32_serial_(nk_mxfp4_cref_at_(a, dimensions), &a_operand);
         nk_load_mxfp4x32_serial_(nk_mxfp4_cref_at_(b, dimensions), &b_operand);
-        nk_dot_ue8m0_f32x32_update_serial(&state, a_operand, b_operand, dimensions, 32);
+        nk_dot_update_ue8m0_f32x32_serial(&state, a_operand, b_operand, dimensions, 32);
     }
     *result = nk_dot_from_wide_f32_serial_(state, state, state);
     return nk_success_k;
@@ -1134,12 +1134,12 @@ NUMKONG_API nk_status_t nk_dot_mxfp6e2m3_serial(nk_mxfp6e2m3_cref_t const *a, nk
     if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp6e2m3_k);
     nk_cross_wide_sum_t state;
-    nk_dot_ue8m0_f32x32_operand_serial_t a_operand, b_operand;
-    nk_dot_ue8m0_init_serial(&state);
+    nk_dot_operand_ue8m0_f32x32_serial_t a_operand, b_operand;
+    nk_dot_init_ue8m0_serial(&state);
     for (nk_size_t dimensions = 0; dimensions != n; dimensions += 32) {
         nk_load_mxfp6e2m3x32_serial_(nk_mxfp6e2m3_cref_at_(a, dimensions), &a_operand);
         nk_load_mxfp6e2m3x32_serial_(nk_mxfp6e2m3_cref_at_(b, dimensions), &b_operand);
-        nk_dot_ue8m0_f32x32_update_serial(&state, a_operand, b_operand, dimensions, 32);
+        nk_dot_update_ue8m0_f32x32_serial(&state, a_operand, b_operand, dimensions, 32);
     }
     *result = nk_dot_from_wide_f32_serial_(state, state, state);
     return nk_success_k;
@@ -1151,12 +1151,12 @@ NUMKONG_API nk_status_t nk_dot_mxfp6e3m2_serial(nk_mxfp6e3m2_cref_t const *a, nk
     if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp6e3m2_k);
     nk_cross_wide_sum_t state;
-    nk_dot_ue8m0_f32x32_operand_serial_t a_operand, b_operand;
-    nk_dot_ue8m0_init_serial(&state);
+    nk_dot_operand_ue8m0_f32x32_serial_t a_operand, b_operand;
+    nk_dot_init_ue8m0_serial(&state);
     for (nk_size_t dimensions = 0; dimensions != n; dimensions += 32) {
         nk_load_mxfp6e3m2x32_serial_(nk_mxfp6e3m2_cref_at_(a, dimensions), &a_operand);
         nk_load_mxfp6e3m2x32_serial_(nk_mxfp6e3m2_cref_at_(b, dimensions), &b_operand);
-        nk_dot_ue8m0_f32x32_update_serial(&state, a_operand, b_operand, dimensions, 32);
+        nk_dot_update_ue8m0_f32x32_serial(&state, a_operand, b_operand, dimensions, 32);
     }
     *result = nk_dot_from_wide_f32_serial_(state, state, state);
     return nk_success_k;
@@ -1168,12 +1168,12 @@ NUMKONG_API nk_status_t nk_dot_mxfp8e4m3_serial(nk_mxfp8e4m3_cref_t const *a, nk
     if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp8e4m3_k);
     nk_cross_wide_sum_t state;
-    nk_dot_ue8m0_f32x32_operand_serial_t a_operand, b_operand;
-    nk_dot_ue8m0_init_serial(&state);
+    nk_dot_operand_ue8m0_f32x32_serial_t a_operand, b_operand;
+    nk_dot_init_ue8m0_serial(&state);
     for (nk_size_t dimensions = 0; dimensions != n; dimensions += 32) {
         nk_load_mxfp8e4m3x32_serial_(nk_mxfp8e4m3_cref_at_(a, dimensions), &a_operand);
         nk_load_mxfp8e4m3x32_serial_(nk_mxfp8e4m3_cref_at_(b, dimensions), &b_operand);
-        nk_dot_ue8m0_f32x32_update_serial(&state, a_operand, b_operand, dimensions, 32);
+        nk_dot_update_ue8m0_f32x32_serial(&state, a_operand, b_operand, dimensions, 32);
     }
     *result = nk_dot_from_wide_f32_serial_(state, state, state);
     return nk_success_k;
@@ -1185,12 +1185,12 @@ NUMKONG_API nk_status_t nk_dot_mxfp8e5m2_serial(nk_mxfp8e5m2_cref_t const *a, nk
     if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp8e5m2_k);
     nk_cross_wide_sum_t state;
-    nk_dot_ue8m0_f32x32_operand_serial_t a_operand, b_operand;
-    nk_dot_ue8m0_init_serial(&state);
+    nk_dot_operand_ue8m0_f32x32_serial_t a_operand, b_operand;
+    nk_dot_init_ue8m0_serial(&state);
     for (nk_size_t dimensions = 0; dimensions != n; dimensions += 32) {
         nk_load_mxfp8e5m2x32_serial_(nk_mxfp8e5m2_cref_at_(a, dimensions), &a_operand);
         nk_load_mxfp8e5m2x32_serial_(nk_mxfp8e5m2_cref_at_(b, dimensions), &b_operand);
-        nk_dot_ue8m0_f32x32_update_serial(&state, a_operand, b_operand, dimensions, 32);
+        nk_dot_update_ue8m0_f32x32_serial(&state, a_operand, b_operand, dimensions, 32);
     }
     *result = nk_dot_from_wide_f32_serial_(state, state, state);
     return nk_success_k;
@@ -1203,15 +1203,15 @@ NUMKONG_API nk_status_t nk_dot_mxfp8e5m2_serial(nk_mxfp8e5m2_cref_t const *a, nk
 #pragma region I8 and U8 Integers
 
 /** U4x2 state: processes 16 nibbles, 8 bytes = 64 bits, per update. */
-typedef struct nk_dot_u4x16_state_serial_t {
+typedef struct nk_dot_state_u4x16_serial_t {
     nk_u64_t sums[2]; // sums[0]: low nibbles, sums[1]: high nibbles
-} nk_dot_u4x16_state_serial_t;
+} nk_dot_state_u4x16_serial_t;
 
-NUMKONG_INLINE void nk_dot_u4x16_init_serial(nk_dot_u4x16_state_serial_t *state) {
+NUMKONG_INLINE void nk_dot_init_u4x16_serial(nk_dot_state_u4x16_serial_t *state) {
     state->sums[0] = 0, state->sums[1] = 0;
 }
 
-NUMKONG_INLINE void nk_dot_u4x16_update_serial(nk_dot_u4x16_state_serial_t *state, nk_b64_vec_t a, nk_b64_vec_t b,
+NUMKONG_INLINE void nk_dot_update_u4x16_serial(nk_dot_state_u4x16_serial_t *state, nk_b64_vec_t a, nk_b64_vec_t b,
                                                nk_size_t depth_offset, nk_size_t active_dimensions) {
     nk_unused_(depth_offset);
     nk_unused_(active_dimensions);
@@ -1239,10 +1239,10 @@ NUMKONG_INLINE void nk_dot_u4x16_update_serial(nk_dot_u4x16_state_serial_t *stat
     state->sums[0] = sum_low, state->sums[1] = sum_high;
 }
 
-NUMKONG_INLINE void nk_dot_u4x16_finalize_serial(nk_dot_u4x16_state_serial_t const *state_a,
-                                                 nk_dot_u4x16_state_serial_t const *state_b,
-                                                 nk_dot_u4x16_state_serial_t const *state_c,
-                                                 nk_dot_u4x16_state_serial_t const *state_d, nk_size_t total_dimensions,
+NUMKONG_INLINE void nk_dot_finalize_u4x16_serial(nk_dot_state_u4x16_serial_t const *state_a,
+                                                 nk_dot_state_u4x16_serial_t const *state_b,
+                                                 nk_dot_state_u4x16_serial_t const *state_c,
+                                                 nk_dot_state_u4x16_serial_t const *state_d, nk_size_t total_dimensions,
                                                  nk_b128_vec_t *result) {
     nk_unused_(total_dimensions);
     result->u32s[0] = (nk_u32_t)(state_a->sums[0] + state_a->sums[1]);
@@ -1251,15 +1251,15 @@ NUMKONG_INLINE void nk_dot_u4x16_finalize_serial(nk_dot_u4x16_state_serial_t con
     result->u32s[3] = (nk_u32_t)(state_d->sums[0] + state_d->sums[1]);
 }
 
-typedef struct nk_dot_i4x16_state_serial_t {
+typedef struct nk_dot_state_i4x16_serial_t {
     nk_i64_t sums[2]; // sums[0]: low nibbles, sums[1]: high nibbles
-} nk_dot_i4x16_state_serial_t;
+} nk_dot_state_i4x16_serial_t;
 
-NUMKONG_INLINE void nk_dot_i4x16_init_serial(nk_dot_i4x16_state_serial_t *state) {
+NUMKONG_INLINE void nk_dot_init_i4x16_serial(nk_dot_state_i4x16_serial_t *state) {
     state->sums[0] = 0, state->sums[1] = 0;
 }
 
-NUMKONG_INLINE void nk_dot_i4x16_update_serial(nk_dot_i4x16_state_serial_t *state, nk_b64_vec_t a, nk_b64_vec_t b,
+NUMKONG_INLINE void nk_dot_update_i4x16_serial(nk_dot_state_i4x16_serial_t *state, nk_b64_vec_t a, nk_b64_vec_t b,
                                                nk_size_t depth_offset, nk_size_t active_dimensions) {
     nk_unused_(depth_offset);
     nk_unused_(active_dimensions);
@@ -1287,10 +1287,10 @@ NUMKONG_INLINE void nk_dot_i4x16_update_serial(nk_dot_i4x16_state_serial_t *stat
     state->sums[0] = sum_low, state->sums[1] = sum_high;
 }
 
-NUMKONG_INLINE void nk_dot_i4x16_finalize_serial(nk_dot_i4x16_state_serial_t const *state_a,
-                                                 nk_dot_i4x16_state_serial_t const *state_b,
-                                                 nk_dot_i4x16_state_serial_t const *state_c,
-                                                 nk_dot_i4x16_state_serial_t const *state_d, nk_size_t total_dimensions,
+NUMKONG_INLINE void nk_dot_finalize_i4x16_serial(nk_dot_state_i4x16_serial_t const *state_a,
+                                                 nk_dot_state_i4x16_serial_t const *state_b,
+                                                 nk_dot_state_i4x16_serial_t const *state_c,
+                                                 nk_dot_state_i4x16_serial_t const *state_d, nk_size_t total_dimensions,
                                                  nk_b128_vec_t *result) {
     nk_unused_(total_dimensions);
     result->i32s[0] = (nk_i32_t)(state_a->sums[0] + state_a->sums[1]);
@@ -1334,13 +1334,13 @@ NUMKONG_API nk_status_t nk_dot_u1_serial(nk_u1x8_t const *a, nk_u1x8_t const *b,
 #endif // NUMKONG_FAMILY_DOT
 #endif // NUMKONG_TARGET_SERIAL
 
-typedef struct nk_dot_u1x128_state_serial_t {
+typedef struct nk_dot_state_u1x128_serial_t {
     nk_u32_t dot_count;
-} nk_dot_u1x128_state_serial_t;
+} nk_dot_state_u1x128_serial_t;
 
-NUMKONG_INLINE void nk_dot_u1x128_init_serial(nk_dot_u1x128_state_serial_t *state) { state->dot_count = 0; }
+NUMKONG_INLINE void nk_dot_init_u1x128_serial(nk_dot_state_u1x128_serial_t *state) { state->dot_count = 0; }
 
-NUMKONG_INLINE void nk_dot_u1x128_update_serial(nk_dot_u1x128_state_serial_t *state, nk_b128_vec_t a, nk_b128_vec_t b,
+NUMKONG_INLINE void nk_dot_update_u1x128_serial(nk_dot_state_u1x128_serial_t *state, nk_b128_vec_t a, nk_b128_vec_t b,
                                                 nk_size_t depth_offset, nk_size_t active_dimensions) {
     nk_unused_(depth_offset);
     nk_unused_(active_dimensions);
@@ -1350,10 +1350,10 @@ NUMKONG_INLINE void nk_dot_u1x128_update_serial(nk_dot_u1x128_state_serial_t *st
     state->dot_count += (nk_u32_t)nk_u64_popcount_(and_high);
 }
 
-NUMKONG_INLINE void nk_dot_u1x128_finalize_serial(nk_dot_u1x128_state_serial_t const *state_a,
-                                                  nk_dot_u1x128_state_serial_t const *state_b,
-                                                  nk_dot_u1x128_state_serial_t const *state_c,
-                                                  nk_dot_u1x128_state_serial_t const *state_d,
+NUMKONG_INLINE void nk_dot_finalize_u1x128_serial(nk_dot_state_u1x128_serial_t const *state_a,
+                                                  nk_dot_state_u1x128_serial_t const *state_b,
+                                                  nk_dot_state_u1x128_serial_t const *state_c,
+                                                  nk_dot_state_u1x128_serial_t const *state_d,
                                                   nk_size_t total_dimensions, nk_b128_vec_t *result) {
     nk_unused_(total_dimensions);
     result->u32s[0] = state_a->dot_count;
@@ -1369,13 +1369,13 @@ NUMKONG_INLINE void nk_dot_u1x128_finalize_serial(nk_dot_u1x128_state_serial_t c
 #pragma region Stateful Element Sum Helpers for Compensated GEMM
 
 /** i4x32 sum state for Haswell-layout i4 input, 32 nibbles in the 16 bytes of an nk_b128_vec_t. */
-typedef struct nk_sum_i4x32_state_serial_t {
+typedef struct nk_sum_state_i4x32_serial_t {
     nk_i64_t sum;
-} nk_sum_i4x32_state_serial_t;
+} nk_sum_state_i4x32_serial_t;
 
-NUMKONG_INLINE void nk_sum_i4x32_init_serial(nk_sum_i4x32_state_serial_t *state) { state->sum = 0; }
+NUMKONG_INLINE void nk_sum_init_i4x32_serial(nk_sum_state_i4x32_serial_t *state) { state->sum = 0; }
 
-NUMKONG_INLINE void nk_sum_i4x32_update_serial(nk_sum_i4x32_state_serial_t *state, nk_b128_vec_t v) {
+NUMKONG_INLINE void nk_sum_update_i4x32_serial(nk_sum_state_i4x32_serial_t *state, nk_b128_vec_t v) {
     nk_u8_t const *d = (nk_u8_t const *)&v;
     for (int i = 0; i < 16; i++) {
         nk_i8_t low = (nk_i8_t)((d[i] & 0x0F) ^ 0x08) - 8; // sign-extend low nibble
@@ -1384,7 +1384,7 @@ NUMKONG_INLINE void nk_sum_i4x32_update_serial(nk_sum_i4x32_state_serial_t *stat
     }
 }
 
-NUMKONG_INLINE nk_i32_t nk_sum_i4x32_finalize_serial(nk_sum_i4x32_state_serial_t const *state, nk_size_t count) {
+NUMKONG_INLINE nk_i32_t nk_sum_finalize_i4x32_serial(nk_sum_state_i4x32_serial_t const *state, nk_size_t count) {
     nk_unused_(count);
     return (nk_i32_t)state->sum;
 }

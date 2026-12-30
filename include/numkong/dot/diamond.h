@@ -77,9 +77,9 @@ NUMKONG_INLINE void nk_dot_through_f16_finalize_diamond_(                       
 }
 
 /** AVX10.2 VPDPBSSD at 512 bits, signed by signed: lane j sums the products of block j / 2. */
-NUMKONG_INLINE void nk_dot_nvfp4x128_update_diamond(nk_dot_nvfp4x128_state_skylake_t *state,
-                                                    nk_dot_nvfp4x128_operand_skylake_t a,
-                                                    nk_dot_nvfp4x128_operand_skylake_t b, nk_size_t depth_offset,
+NUMKONG_INLINE void nk_dot_update_nvfp4x128_diamond(nk_dot_state_nvfp4x128_skylake_t *state,
+                                                    nk_dot_operand_nvfp4x128_skylake_t a,
+                                                    nk_dot_operand_nvfp4x128_skylake_t b, nk_size_t depth_offset,
                                                     nk_size_t active_dimensions) {
     nk_unused_(depth_offset), nk_unused_(active_dimensions);
     __m512i const blocks_i32x16 = _mm512_dpbssd_epi32(
@@ -181,10 +181,10 @@ NUMKONG_API nk_status_t nk_dot_nvfp4_diamond(nk_nvfp4_cref_t const *a, nk_nvfp4_
     if (!NUMKONG_DTYPE_NVFP4) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_nvfp4_k);
-    nk_dot_nvfp4x128_state_skylake_t state;
-    nk_dot_nvfp4x128_operand_skylake_t a_operand, b_operand;
+    nk_dot_state_nvfp4x128_skylake_t state;
+    nk_dot_operand_nvfp4x128_skylake_t a_operand, b_operand;
     nk_b128_vec_t sums_vec;
-    nk_dot_nvfp4x128_init_skylake(&state);
+    nk_dot_init_nvfp4x128_skylake(&state);
     for (nk_size_t dimensions = 0; dimensions < n; dimensions += 128) {
         nk_size_t const active_dimensions = n - dimensions < 128 ? n - dimensions : 128;
         if (active_dimensions == 128) {
@@ -195,9 +195,9 @@ NUMKONG_API nk_status_t nk_dot_nvfp4_diamond(nk_nvfp4_cref_t const *a, nk_nvfp4_
             nk_partial_load_nvfp4x128_skylake_(nk_nvfp4_cref_at_(a, dimensions), &a_operand, active_dimensions);
             nk_partial_load_nvfp4x128_skylake_(nk_nvfp4_cref_at_(b, dimensions), &b_operand, active_dimensions);
         }
-        nk_dot_nvfp4x128_update_diamond(&state, a_operand, b_operand, dimensions, active_dimensions);
+        nk_dot_update_nvfp4x128_diamond(&state, a_operand, b_operand, dimensions, active_dimensions);
     }
-    nk_dot_nvfp4x128_finalize_skylake(&state, &state, &state, &state, n, &sums_vec);
+    nk_dot_finalize_nvfp4x128_skylake(&state, &state, &state, &state, n, &sums_vec);
     *result = nk_f32_tensor_scaled_serial_(sums_vec.f32s[0], a->tensor_scale, b->tensor_scale);
     return nk_success_k;
 }
@@ -211,11 +211,11 @@ NUMKONG_API nk_status_t nk_reduce_moments_nvfp4_diamond(            //
     if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(count, nk_nvfp4_k);
     // Sums dot the run with ones and squares dot it with itself; other strides step one block
-    nk_dot_nvfp4x128_state_skylake_t sum_state, sumsq_state;
-    nk_dot_nvfp4x128_operand_skylake_t ones_operand, operand;
+    nk_dot_state_nvfp4x128_skylake_t sum_state, sumsq_state;
+    nk_dot_operand_nvfp4x128_skylake_t ones_operand, operand;
     nk_b128_vec_t sums_vec;
     nk_nvfp4x128_ones_skylake_(&ones_operand);
-    nk_dot_nvfp4x128_init_skylake(&sum_state), nk_dot_nvfp4x128_init_skylake(&sumsq_state);
+    nk_dot_init_nvfp4x128_skylake(&sum_state), nk_dot_init_nvfp4x128_skylake(&sumsq_state);
     nk_size_t const step_dimensions = stride == 8 ? 128 : 16;
     for (nk_size_t dimensions = 0; dimensions < count; dimensions += step_dimensions) {
         nk_size_t const active_dimensions = count - dimensions < step_dimensions ? count - dimensions : step_dimensions;
@@ -224,10 +224,10 @@ NUMKONG_API nk_status_t nk_reduce_moments_nvfp4_diamond(            //
         source.scales = data->scales + dimensions / 16 * (stride / 8), source.tensor_scale = data->tensor_scale;
         if (active_dimensions == 128) nk_load_nvfp4x128_skylake_(source, &operand);
         else nk_partial_load_nvfp4x128_skylake_(source, &operand, active_dimensions);
-        nk_dot_nvfp4x128_update_diamond(&sum_state, operand, ones_operand, dimensions, active_dimensions);
-        nk_dot_nvfp4x128_update_diamond(&sumsq_state, operand, operand, dimensions, active_dimensions);
+        nk_dot_update_nvfp4x128_diamond(&sum_state, operand, ones_operand, dimensions, active_dimensions);
+        nk_dot_update_nvfp4x128_diamond(&sumsq_state, operand, operand, dimensions, active_dimensions);
     }
-    nk_dot_nvfp4x128_finalize_skylake(&sum_state, &sumsq_state, &sum_state, &sumsq_state, count, &sums_vec);
+    nk_dot_finalize_nvfp4x128_skylake(&sum_state, &sumsq_state, &sum_state, &sumsq_state, count, &sums_vec);
     *sum_ptr = nk_f32_tensor_scaled_serial_(sums_vec.f32s[0], data->tensor_scale, NUMKONG_NULL);
     *sumsq_ptr = nk_f32_tensor_scaled_serial_(sums_vec.f32s[1], data->tensor_scale, data->tensor_scale);
     return nk_success_k;

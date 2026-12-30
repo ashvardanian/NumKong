@@ -10,8 +10,8 @@
  *  Segment @c s holds <tt>lengths[s]</tt> keys starting at <tt>offsets[s]</tt>. Rows up to
  *  <tt>offsets[s + 1]</tt> beyond those keys stay zero until an append fills them.
  *  @code{.cpp}
- *  nk::attention_packed_matrix<nk::bf16_t> packed;
- *  if (auto written = nk::attention_pack(keys, values, offsets, lengths, packed); nk::failed(written)) return written;
+ *  auto [packed, written] = nk::attention_packed_matrix<nk::bf16_t>::make(keys, values, offsets, lengths);
+ *  if (nk::failed(written)) return written;
  *  std::size_t const all_keys = (std::numeric_limits<std::size_t>::max)(), causal = 0;
  *  return nk::attention_packed(queries, packed, query_offsets, output, log_sum_exp, kv_heads, scale, all_keys, causal,
  *                              workspace);
@@ -28,6 +28,7 @@
 
 #include <limits>      // `std::numeric_limits`
 #include <type_traits> // `std::is_same_v`
+#include <utility>     // `std::move`
 
 #include "numkong/attention.h" // `nk_attention_pack_size_bf16_best`
 #include "numkong/devices.hpp" // `stream`
@@ -92,6 +93,53 @@ struct attention_packed_shape_t {
     nk_u32_t const *key_offsets, *key_lengths;
 };
 
+/** Selects the kernel of @c attention_packed_matrix::assign for the dtype and has it fill
+ *  @p packed. */
+template <a_dtype value_type_, typename allocator_type_, a_readable_tensor_of<value_type_> keys_type_,
+          a_readable_tensor_of<value_type_> values_type_>
+status_t attention_pack_(packed_matrix_<allocator_type_> &packed, keys_type_ const &keys, values_type_ const &values,
+                         vector_view<std::uint32_t> key_offsets, vector_view<std::uint32_t> key_lengths) noexcept {
+    auto const [keys_view, keys_status] = view_of<value_type_, 3>(keys);
+    if (failed(keys_status)) return keys_status;
+    auto const [values_view, values_status] = view_of<value_type_, 3>(values);
+    if (failed(values_status)) return values_status;
+    auto const stream = allocator_stream_(packed.get_allocator());
+    if (!attention_rows_supported_(keys_view) || !attention_rows_supported_(values_view) || key_offsets.empty() ||
+        !key_offsets.data() || !key_offsets.is_contiguous())
+        return status_t::unexpected_dimensions_k;
+    std::size_t const segments = key_offsets.size() - 1;
+    if (!key_lengths.empty() && (key_lengths.size() != segments || !key_lengths.is_contiguous()))
+        return status_t::unexpected_dimensions_k;
+    for (std::size_t axis = 0; axis != 3; ++axis)
+        if (keys_view.extent(axis) != values_view.extent(axis)) return status_t::unexpected_dimensions_k;
+    // Not the kernels' ordering check: the span sizes the reservation before any kernel runs
+    if (key_offsets[0] > key_offsets[segments] || key_offsets[segments] > keys_view.extent(0))
+        return status_t::unexpected_dimensions_k;
+    std::size_t const heads = keys_view.extent(1), depth = keys_view.extent(2);
+    std::size_t const tokens = key_offsets[segments] - key_offsets[0];
+    auto const [bytes, size_status] = attention_pack_size<value_type_>(heads, depth, tokens, segments, stream);
+    if (failed(size_status)) return size_status;
+    auto const call = [&, bytes](auto kernel) {
+        return packed.repack_(bytes, stream.get(), [&](byte_t *target) {
+            return kernel(heads, depth, key_offsets.data(), key_lengths.empty() ? nullptr : key_lengths.data(),
+                          segments, keys_view.raw_values_data(), keys_view.stride_bytes(0),
+                          values_view.raw_values_data(), values_view.stride_bytes(0), target, 0,
+                          (std::numeric_limits<std::size_t>::max)(), stream.capabilities(), stream.get());
+        });
+    };
+    if constexpr (std::is_same_v<value_type_, bf16_t>) return call(nk_attention_pack_bf16_best);
+    else if constexpr (std::is_same_v<value_type_, f16_t>) return call(nk_attention_pack_f16_best);
+    else if constexpr (std::is_same_v<value_type_, e4m3_t>) return call(nk_attention_pack_e4m3_best);
+    else if constexpr (std::is_same_v<value_type_, i8_t>) return call(nk_attention_pack_i8_best);
+    else if constexpr (std::is_same_v<value_type_, nvfp4_t>) return call(nk_attention_pack_nvfp4_best);
+    else if constexpr (std::is_same_v<value_type_, mxfp4_t>) return call(nk_attention_pack_mxfp4_best);
+    else if constexpr (std::is_same_v<value_type_, mxfp6e2m3_t>) return call(nk_attention_pack_mxfp6e2m3_best);
+    else if constexpr (std::is_same_v<value_type_, mxfp6e3m2_t>) return call(nk_attention_pack_mxfp6e3m2_best);
+    else if constexpr (std::is_same_v<value_type_, mxfp8e4m3_t>) return call(nk_attention_pack_mxfp8e4m3_best);
+    else if constexpr (std::is_same_v<value_type_, mxfp8e5m2_t>) return call(nk_attention_pack_mxfp8e5m2_best);
+    else static_assert(false, "nk_attention_pack has no kernel for this dtype");
+}
+
 /**
  *  @brief Move-only key-value cache for ragged scaled dot product attention.
  *  @tparam value_type_ The input type shared by the keys, values and queries.
@@ -106,11 +154,79 @@ struct attention_packed_shape_t {
  *  consumers finish, including queued GPU work and any reads of the borrowed directory.
  */
 template <a_dtype value_type_, typename allocator_type_ = heap_allocator<byte_t>>
-using attention_packed_matrix = packed_matrix_<struct attention_pack_kind_, value_type_, allocator_type_>;
+class attention_packed_matrix {
+    packed_matrix_<allocator_type_> packed_;
+
+  public:
+    using value_type = value_type_;
+    using allocator_type = allocator_type_;
+
+    attention_packed_matrix() noexcept = default;
+    explicit attention_packed_matrix(allocator_type_ allocator) noexcept : packed_(allocator) {}
+
+    /** @copydoc packed_matrix_::empty */
+    bool empty() const noexcept { return packed_.empty(); }
+    /** @copydoc packed_matrix_::data */
+    void const *data() const noexcept nk_lifetime_bound_ { return packed_.data(); }
+    /** @copydoc packed_matrix_::get_allocator */
+    allocator_type get_allocator() const noexcept { return packed_.get_allocator(); }
+    /** @copydoc packed_matrix_::size_bytes */
+    std::size_t size_bytes() const noexcept { return packed_.size_bytes(); }
+    /** @copydoc packed_matrix_::capacity_bytes */
+    std::size_t capacity_bytes() const noexcept { return packed_.capacity_bytes(); }
+    /** @copydoc packed_matrix_::reserve */
+    status_t reserve(std::size_t bytes) noexcept
+        requires(a_host_accessible_allocator<allocator_type_>)
+    {
+        return packed_.reserve(bytes);
+    }
+
+    /** Packs a ragged batch of K and V tokens into a new pack over @p allocator, as @c assign
+     *  packs them. */
+    static expected<attention_packed_matrix> make(a_readable_tensor_of<value_type_> auto const &keys,
+                                                  a_readable_tensor_of<value_type_> auto const &values,
+                                                  vector_view<std::uint32_t> key_offsets,
+                                                  vector_view<std::uint32_t> key_lengths,
+                                                  allocator_type_ allocator = {}) noexcept {
+        attention_packed_matrix made(allocator);
+        status_t const status = made.assign(keys, values, key_offsets, key_lengths);
+        return {std::move(made), status};
+    }
+
+    /**
+     *  @brief Packs a ragged batch of K and V tokens on the stream of the allocator and laid out
+     *      for it, reusing the buffer when it is large enough.
+     *  @param[in] keys @b [tokens,key_value_heads,depth] view, its heads back to back along depth.
+     *      Element (token, head, d) sits at token × row stride + (head × depth + d) elements.
+     *      Packing fuses no transposition, so depth-major K is transposed in a separate pass first.
+     *  @param[in] values @b [tokens,key_value_heads,depth] view laid out like @p keys. Depth-major
+     *      V is likewise transposed in a separate pass first.
+     *  @param[in] key_offsets Nondecreasing slot boundaries, one more than the segment count.
+     *  @param[in] key_lengths Live keys in each slot, at most its width. Zero marks a padding
+     *      slot. Pass an empty view to use the full width of every slot.
+     *  @return The first shape, capacity or packing error, or success.
+     *
+     *  Segment @c s holds <tt>key_lengths[s]</tt> keys starting at <tt>key_offsets[s]</tt>.
+     *  The caller supplies contiguous host-readable directories. A GPU pack also needs access to
+     *  them from the device. Keep the directories, keys and values alive until it finishes. The
+     *  keys and values span every slot's rows, spare ones included, as the last offset counts them.
+     *
+     *  @par Statuses:
+     *  - @c unexpected_dimensions_k The views or directories disagree, or the offsets decrease
+     *    overall or run past the rows of @p keys.
+     *  - A failed allocation returns its status and preserves the previous cache.
+     *  - A pack kernel failure empties the owner while retaining its storage.
+     */
+    status_t assign(a_readable_tensor_of<value_type_> auto const &keys,
+                    a_readable_tensor_of<value_type_> auto const &values, vector_view<std::uint32_t> key_offsets,
+                    vector_view<std::uint32_t> key_lengths) noexcept {
+        return attention_pack_<value_type_>(packed_, keys, values, key_offsets, key_lengths);
+    }
+};
 
 /**
  *  @brief Reads the KV shape and reports failures recorded by appends since the last pack.
- *  @param[in] packed The owner whose header to read, on the stream of its allocator.
+ *  @param[in] key_value_packed The owner whose header to read, on the stream of its allocator.
  *  @return Head count, depth and segment count, with pointers into the pack to the
  *      @c segments + 1 slot boundaries and @c segments live key counts.
  *
@@ -119,13 +235,13 @@ using attention_packed_matrix = packed_matrix_<struct attention_pack_kind_, valu
  */
 template <a_dtype value_type_, a_host_accessible_allocator allocator_type_>
 expected<attention_packed_shape_t> attention_packed_shape(
-    attention_packed_matrix<value_type_, allocator_type_> const &packed) noexcept {
-    if (packed.empty()) return {{}, status_t::unexpected_dimensions_k};
-    auto const stream = allocator_stream_(packed.get_allocator());
-    auto const call = [&packed, &stream](auto kernel) {
+    attention_packed_matrix<value_type_, allocator_type_> const &key_value_packed) noexcept {
+    if (key_value_packed.empty()) return {{}, status_t::unexpected_dimensions_k};
+    auto const stream = allocator_stream_(key_value_packed.get_allocator());
+    auto const call = [&key_value_packed, &stream](auto kernel) {
         attention_packed_shape_t shape {};
-        status_t const status = static_cast<status_t>(kernel(packed.data(), &shape.heads, &shape.depth, &shape.segments,
-                                                             &shape.key_offsets, &shape.key_lengths,
+        status_t const status = static_cast<status_t>(kernel(key_value_packed.data(), &shape.heads, &shape.depth,
+                                                             &shape.segments, &shape.key_offsets, &shape.key_lengths,
                                                              stream.capabilities(), stream.get()));
         return expected<attention_packed_shape_t> {shape, status};
     };
@@ -143,81 +259,10 @@ expected<attention_packed_shape_t> attention_packed_shape(
 }
 
 /**
- *  @brief Packs a ragged batch of K and V tokens into @p packed, growing it as needed.
- *  @param[in] keys @b [tokens,key_value_heads,depth] view, its heads back to back along depth.
- *      Element (token, head, d) sits at token × row stride + (head × depth + d) elements. Packing
- *      fuses no transposition, so depth-major K is transposed in a separate pass first.
- *  @param[in] values @b [tokens,key_value_heads,depth] view laid out like @p keys. Depth-major V
- *      is likewise transposed in a separate pass first.
- *  @param[in] key_offsets Nondecreasing slot boundaries, one more than the segment count.
- *  @param[in] key_lengths Live keys in each slot, at most its width. Zero marks a padding
- *      slot. Pass an empty view to use the full width of every slot.
- *  @param[out] packed The owner to pack into, on the stream of its allocator and laid out for it,
- *      reusing its storage when it is large enough.
- *  @return The first shape, capacity or packing error, or success.
- *
- *  Segment @c s holds <tt>key_lengths[s]</tt> keys starting at <tt>key_offsets[s]</tt>.
- *  The caller supplies contiguous host-readable directories. A GPU pack also needs access to them
- *  from the device. Keep the directories, keys and values alive until it finishes. The keys and
- *  values span every slot's rows, spare ones included, as the last offset counts them.
- *
- *  @par Statuses:
- *  - @c unexpected_dimensions_k The views or directories disagree, or the offsets decrease overall
- *    or run past the rows of @p keys.
- *  - A failed allocation returns its status and preserves the previous cache.
- *  - A pack kernel failure empties the owner while retaining its storage.
- */
-template <a_dtype value_type_, typename allocator_type_, a_readable_tensor_of<value_type_> keys_type_,
-          a_readable_tensor_of<value_type_> values_type_>
-status_t attention_pack(keys_type_ const &keys_operand, values_type_ const &values_operand,
-                        vector_view<std::uint32_t> key_offsets, vector_view<std::uint32_t> key_lengths,
-                        attention_packed_matrix<value_type_, allocator_type_> &packed) noexcept {
-    auto const [keys, keys_status] = view_of<value_type_, 3>(keys_operand);
-    if (failed(keys_status)) return keys_status;
-    auto const [values, values_status] = view_of<value_type_, 3>(values_operand);
-    if (failed(values_status)) return values_status;
-    auto const stream = allocator_stream_(packed.get_allocator());
-    if (!attention_rows_supported_(keys) || !attention_rows_supported_(values) || key_offsets.empty() ||
-        !key_offsets.data() || !key_offsets.is_contiguous())
-        return status_t::unexpected_dimensions_k;
-    std::size_t const segments = key_offsets.size() - 1;
-    if (!key_lengths.empty() && (key_lengths.size() != segments || !key_lengths.is_contiguous()))
-        return status_t::unexpected_dimensions_k;
-    for (std::size_t axis = 0; axis != 3; ++axis)
-        if (keys.extent(axis) != values.extent(axis)) return status_t::unexpected_dimensions_k;
-    // Not the kernels' ordering check: the span sizes the reservation before any kernel runs
-    if (key_offsets[0] > key_offsets[segments] || key_offsets[segments] > keys.extent(0))
-        return status_t::unexpected_dimensions_k;
-    std::size_t const heads = keys.extent(1), depth = keys.extent(2);
-    std::size_t const tokens = key_offsets[segments] - key_offsets[0];
-    auto const [bytes, size_status] = attention_pack_size<value_type_>(heads, depth, tokens, segments, stream);
-    if (failed(size_status)) return size_status;
-    auto const call = [&, bytes](auto kernel) {
-        return packed.repack_(bytes, stream.get(), [&](byte_t *target) {
-            return kernel(heads, depth, key_offsets.data(), key_lengths.empty() ? nullptr : key_lengths.data(),
-                          segments, keys.raw_values_data(), keys.stride_bytes(0), values.raw_values_data(),
-                          values.stride_bytes(0), target, 0, (std::numeric_limits<std::size_t>::max)(),
-                          stream.capabilities(), stream.get());
-        });
-    };
-    if constexpr (std::is_same_v<value_type_, bf16_t>) return call(nk_attention_pack_bf16_best);
-    else if constexpr (std::is_same_v<value_type_, f16_t>) return call(nk_attention_pack_f16_best);
-    else if constexpr (std::is_same_v<value_type_, e4m3_t>) return call(nk_attention_pack_e4m3_best);
-    else if constexpr (std::is_same_v<value_type_, i8_t>) return call(nk_attention_pack_i8_best);
-    else if constexpr (std::is_same_v<value_type_, nvfp4_t>) return call(nk_attention_pack_nvfp4_best);
-    else if constexpr (std::is_same_v<value_type_, mxfp4_t>) return call(nk_attention_pack_mxfp4_best);
-    else if constexpr (std::is_same_v<value_type_, mxfp6e2m3_t>) return call(nk_attention_pack_mxfp6e2m3_best);
-    else if constexpr (std::is_same_v<value_type_, mxfp6e3m2_t>) return call(nk_attention_pack_mxfp6e3m2_best);
-    else if constexpr (std::is_same_v<value_type_, mxfp8e4m3_t>) return call(nk_attention_pack_mxfp8e4m3_best);
-    else if constexpr (std::is_same_v<value_type_, mxfp8e5m2_t>) return call(nk_attention_pack_mxfp8e5m2_best);
-    else static_assert(false, "nk_attention_pack has no kernel for this dtype");
-}
-
-/**
  *  @brief Ragged scaled-dot-product attention against a pre-packed KV-cache, under a band of keys.
  *  @param[in] queries A @b [tokens,heads,depth] view with contiguous heads and channels, one row of
  *      heads × depth elements per token.
- *  @param[in] key_value_packed A cache @c attention_pack filled for the device of @p stream,
+ *  @param[in] key_value_packed An @c attention_packed_matrix filled for the device of @p stream,
  *      of the same depth and segment count as the query batch.
  *  @param[in] query_offsets Contiguous first query row of each segment, as segment count + 1 prefix
  *      sums. The last offset must equal the number of query rows.
@@ -240,33 +285,33 @@ status_t attention_pack(keys_type_ const &keys_operand, values_type_ const &valu
 template <a_dtype value_type_, std::size_t max_rank_, typename allocator_type_,
           a_readable_tensor_of<value_type_> queries_type_, nk_capability_t vendor_ = nk_cap_cpus_k>
     requires(vendor_ == allocator_vendor_<allocator_type_>())
-status_t attention_packed(queries_type_ const &queries_operand,
+status_t attention_packed(queries_type_ const &queries,
                           attention_packed_matrix<value_type_, allocator_type_> const &key_value_packed,
                           vector_view<std::uint32_t> query_offsets,
-                          tensor_span<typename value_type_::attention_result_t, max_rank_> output,
+                          tensor_span<typename value_type_::attention_output_t, max_rank_> output,
                           matrix_span<f32_t> log_sum_exp, std::size_t key_value_head_count, f32_t scale,
                           std::size_t keys_before, std::size_t keys_after, std::span<byte_t> workspace,
                           stream<vendor_> const &stream = {}) noexcept {
-    auto const [queries, queries_status] = view_of<value_type_, 3>(queries_operand);
+    auto const [queries_view, queries_status] = view_of<value_type_, 3>(queries);
     if (failed(queries_status)) return queries_status;
-    if (key_value_packed.empty() || !attention_rows_supported_(queries) || !attention_rows_supported_(output) ||
-        !key_value_head_count || queries.extent(1) % key_value_head_count || query_offsets.empty() ||
+    if (key_value_packed.empty() || !attention_rows_supported_(queries_view) || !attention_rows_supported_(output) ||
+        !key_value_head_count || queries_view.extent(1) % key_value_head_count || query_offsets.empty() ||
         !query_offsets.data() || !query_offsets.is_contiguous())
         return status_t::unexpected_dimensions_k;
     if (stream.capabilities() != allocator_stream_(key_value_packed.get_allocator()).capabilities())
         return status_t::missing_kernel_k;
     for (std::size_t axis = 0; axis < 3; ++axis)
-        if (output.extent(axis) != queries.extent(axis)) return status_t::unexpected_dimensions_k;
+        if (output.extent(axis) != queries_view.extent(axis)) return status_t::unexpected_dimensions_k;
     if (log_sum_exp.rank() &&
-        (log_sum_exp.rank() != 2 || !log_sum_exp.is_contiguous() || log_sum_exp.extent(0) != queries.extent(0) ||
-         log_sum_exp.extent(1) != queries.extent(1)))
+        (log_sum_exp.rank() != 2 || !log_sum_exp.is_contiguous() || log_sum_exp.extent(0) != queries_view.extent(0) ||
+         log_sum_exp.extent(1) != queries_view.extent(1)))
         return status_t::unexpected_dimensions_k;
-    auto const call = [&queries, key_value_head_count, &query_offsets, &scale, keys_before, keys_after,
+    auto const call = [&queries_view, key_value_head_count, &query_offsets, &scale, keys_before, keys_after,
                        &key_value_packed, &output, &log_sum_exp, &workspace, &stream](auto kernel) {
         return static_cast<status_t>(
-            kernel(queries.extent(1), key_value_head_count, queries.extent(2), query_offsets.data(), queries.extent(0),
-                   scale.raw_, keys_before, keys_after, queries.raw_values_data(), queries.stride_bytes(0),
-                   key_value_packed.data(), reinterpret_cast<nk_f32_t *>(output.data()),
+            kernel(queries_view.extent(1), key_value_head_count, queries_view.extent(2), query_offsets.data(),
+                   queries_view.extent(0), scale.raw_, keys_before, keys_after, queries_view.raw_values_data(),
+                   queries_view.stride_bytes(0), key_value_packed.data(), reinterpret_cast<nk_f32_t *>(output.data()),
                    static_cast<std::size_t>(output.stride_bytes(0)), reinterpret_cast<nk_f32_t *>(log_sum_exp.data()),
                    0, (std::numeric_limits<std::size_t>::max)(), workspace.data(), workspace.size(),
                    stream.capabilities(), stream.get()));
@@ -354,42 +399,42 @@ template <a_dtype value_type_, std::size_t max_rank_, typename allocator_type_,
           a_readable_tensor_of<value_type_> queries_type_, nk_capability_t vendor_ = nk_cap_cpus_k>
     requires(vendor_ == allocator_vendor_<allocator_type_>())
 status_t attention_packed_gradients(
-    queries_type_ const &queries_operand, attention_packed_matrix<value_type_, allocator_type_> const &key_value_packed,
-    vector_view<std::uint32_t> query_offsets, tensor_view<typename value_type_::attention_result_t, max_rank_> output,
+    queries_type_ const &queries, attention_packed_matrix<value_type_, allocator_type_> const &key_value_packed,
+    vector_view<std::uint32_t> query_offsets, tensor_view<typename value_type_::attention_output_t, max_rank_> output,
     tensor_view<typename value_type_::gradient_t, max_rank_> output_gradient, matrix_view<f32_t> log_sum_exp,
     tensor_span<typename value_type_::gradient_t, max_rank_> query_gradient,
     tensor_span<typename value_type_::gradient_t, max_rank_> key_gradient,
     tensor_span<typename value_type_::gradient_t, max_rank_> value_gradient, std::size_t key_value_head_count,
     f32_t scale, std::size_t keys_before, std::size_t keys_after, std::span<byte_t> workspace,
     stream<vendor_> const &stream = {}) noexcept {
-    auto const [queries, queries_status] = view_of<value_type_, 3>(queries_operand);
+    auto const [queries_view, queries_status] = view_of<value_type_, 3>(queries);
     if (failed(queries_status)) return queries_status;
-    if (key_value_packed.empty() || !attention_rows_supported_(queries) || !key_value_head_count ||
-        queries.extent(1) % key_value_head_count || query_offsets.empty() || !query_offsets.data() ||
+    if (key_value_packed.empty() || !attention_rows_supported_(queries_view) || !key_value_head_count ||
+        queries_view.extent(1) % key_value_head_count || query_offsets.empty() || !query_offsets.data() ||
         !query_offsets.is_contiguous() || log_sum_exp.rank() != 2 || !log_sum_exp.is_contiguous() ||
-        log_sum_exp.extent(0) != queries.extent(0) || log_sum_exp.extent(1) != queries.extent(1))
+        log_sum_exp.extent(0) != queries_view.extent(0) || log_sum_exp.extent(1) != queries_view.extent(1))
         return status_t::unexpected_dimensions_k;
     if (stream.capabilities() != allocator_stream_(key_value_packed.get_allocator()).capabilities())
         return status_t::missing_kernel_k;
-    auto const matches = [&queries](auto const &tensor, std::size_t tokens, std::size_t heads) {
+    auto const matches = [&queries_view](auto const &tensor, std::size_t tokens, std::size_t heads) {
         return attention_rows_supported_(tensor) && tensor.extent(0) == tokens && tensor.extent(1) == heads &&
-               tensor.extent(2) == queries.extent(2);
+               tensor.extent(2) == queries_view.extent(2);
     };
-    if (!matches(output, queries.extent(0), queries.extent(1)) ||
-        !matches(output_gradient, queries.extent(0), queries.extent(1)) ||
-        !matches(query_gradient, queries.extent(0), queries.extent(1)) ||
+    if (!matches(output, queries_view.extent(0), queries_view.extent(1)) ||
+        !matches(output_gradient, queries_view.extent(0), queries_view.extent(1)) ||
+        !matches(query_gradient, queries_view.extent(0), queries_view.extent(1)) ||
         output.stride_bytes(0) != output_gradient.stride_bytes(0) || !attention_rows_supported_(key_gradient) ||
-        key_gradient.extent(1) != key_value_head_count || key_gradient.extent(2) != queries.extent(2) ||
+        key_gradient.extent(1) != key_value_head_count || key_gradient.extent(2) != queries_view.extent(2) ||
         !matches(value_gradient, key_gradient.extent(0), key_value_head_count) ||
         key_gradient.stride_bytes(0) != value_gradient.stride_bytes(0))
         return status_t::unexpected_dimensions_k;
-    auto const call = [&queries, key_value_head_count, &query_offsets, &scale, keys_before, keys_after,
+    auto const call = [&queries_view, key_value_head_count, &query_offsets, &scale, keys_before, keys_after,
                        &key_value_packed, &output, &output_gradient, &log_sum_exp, &query_gradient, &key_gradient,
                        &value_gradient, &workspace, &stream](auto kernel) {
         return static_cast<status_t>(kernel(
-            queries.extent(1), key_value_head_count, queries.extent(2), query_offsets.data(), queries.extent(0),
-            scale.raw_, keys_before, keys_after, queries.raw_values_data(), queries.stride_bytes(0),
-            key_value_packed.data(), reinterpret_cast<nk_f32_t const *>(output.data()),
+            queries_view.extent(1), key_value_head_count, queries_view.extent(2), query_offsets.data(),
+            queries_view.extent(0), scale.raw_, keys_before, keys_after, queries_view.raw_values_data(),
+            queries_view.stride_bytes(0), key_value_packed.data(), reinterpret_cast<nk_f32_t const *>(output.data()),
             reinterpret_cast<nk_f32_t const *>(output_gradient.data()),
             static_cast<std::size_t>(output.stride_bytes(0)), reinterpret_cast<nk_f32_t const *>(log_sum_exp.data()),
             reinterpret_cast<nk_f32_t *>(query_gradient.data()),

@@ -14,7 +14,7 @@
 
 #include "numkong/spatial/loongsonasx.h" // `nk_angular_through_f32_from_dot_loongsonasx_`
 #include "numkong/spatial/serial.h"      // `nk_partial_load_b32x4_serial_`
-#include "numkong/dots/loongsonasx.h" // `nk_dot_scaled_f32_state_loongsonasx_t`
+#include "numkong/dots/loongsonasx.h"    // `nk_dot_state_scaled_f32_loongsonasx_t`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -32,8 +32,8 @@ extern "C" {
 #endif
 
 #if NUMKONG_DTYPE_MXFP6E2M3
-nk_define_cross_scaled_packed_tile_(angulars, mxfp6e2m3, loongsonasx, i8, nk_dot_scaled_e2m3x32_operand_loongsonasx_t,
-                                    nk_dot_scaled_f32_state_loongsonasx_t, nk_dot_scaled_f32_init_loongsonasx_,
+nk_define_cross_scaled_packed_tile_(angulars, mxfp6e2m3, loongsonasx, i8, nk_dot_operand_scaled_e2m3x32_loongsonasx_t,
+                                    nk_dot_state_scaled_f32_loongsonasx_t, nk_dot_scaled_f32_init_loongsonasx_,
                                     nk_load_scaled_mxfp6e2m3x32_loongsonasx_, nk_dot_scaled_e2m3x32_update_loongsonasx_,
                                     nk_dot_scaled_f32_reduce_loongsonasx_, nk_angular_f32x4_from_prepared_loongsonasx_,
                                     nk_cross_scaled_exact_wide_mxfp6e2m3_loongsonasx_, nk_angular_from_wide_f32_serial_,
@@ -42,8 +42,8 @@ nk_define_cross_scaled_packed_tile_(angulars, mxfp6e2m3, loongsonasx, i8, nk_dot
                                     /*dimensions_per_value=*/1, /*scale_bytes=*/1, /*register_rows=*/1,
                                     /*register_columns=*/4)
 
-nk_define_cross_scaled_packed_tile_(euclideans, mxfp6e2m3, loongsonasx, i8, nk_dot_scaled_e2m3x32_operand_loongsonasx_t,
-                                    nk_dot_scaled_f32_state_loongsonasx_t, nk_dot_scaled_f32_init_loongsonasx_,
+nk_define_cross_scaled_packed_tile_(euclideans, mxfp6e2m3, loongsonasx, i8, nk_dot_operand_scaled_e2m3x32_loongsonasx_t,
+                                    nk_dot_state_scaled_f32_loongsonasx_t, nk_dot_scaled_f32_init_loongsonasx_,
                                     nk_load_scaled_mxfp6e2m3x32_loongsonasx_, nk_dot_scaled_e2m3x32_update_loongsonasx_,
                                     nk_dot_scaled_f32_reduce_loongsonasx_,
                                     nk_euclidean_f32x4_from_relative_loongsonasx_,
@@ -55,8 +55,8 @@ nk_define_cross_scaled_packed_tile_(euclideans, mxfp6e2m3, loongsonasx, i8, nk_d
 #endif
 
 #if NUMKONG_DTYPE_MXFP6E3M2
-nk_define_cross_scaled_packed_tile_(angulars, mxfp6e3m2, loongsonasx, i16, nk_dot_scaled_e3m2x32_operand_loongsonasx_t,
-                                    nk_dot_scaled_f32_state_loongsonasx_t, nk_dot_scaled_f32_init_loongsonasx_,
+nk_define_cross_scaled_packed_tile_(angulars, mxfp6e3m2, loongsonasx, i16, nk_dot_operand_scaled_e3m2x32_loongsonasx_t,
+                                    nk_dot_state_scaled_f32_loongsonasx_t, nk_dot_scaled_f32_init_loongsonasx_,
                                     nk_load_scaled_mxfp6e3m2x32_loongsonasx_, nk_dot_scaled_e3m2x32_update_loongsonasx_,
                                     nk_dot_scaled_f32_reduce_loongsonasx_, nk_angular_f32x4_from_prepared_loongsonasx_,
                                     nk_cross_scaled_exact_wide_mxfp6e3m2_loongsonasx_, nk_angular_from_wide_f32_serial_,
@@ -66,7 +66,7 @@ nk_define_cross_scaled_packed_tile_(angulars, mxfp6e3m2, loongsonasx, i16, nk_do
                                     /*register_columns=*/4)
 
 nk_define_cross_scaled_packed_tile_(euclideans, mxfp6e3m2, loongsonasx, i16,
-                                    nk_dot_scaled_e3m2x32_operand_loongsonasx_t, nk_dot_scaled_f32_state_loongsonasx_t,
+                                    nk_dot_operand_scaled_e3m2x32_loongsonasx_t, nk_dot_state_scaled_f32_loongsonasx_t,
                                     nk_dot_scaled_f32_init_loongsonasx_, nk_load_scaled_mxfp6e3m2x32_loongsonasx_,
                                     nk_dot_scaled_e3m2x32_update_loongsonasx_, nk_dot_scaled_f32_reduce_loongsonasx_,
                                     nk_euclidean_f32x4_from_relative_loongsonasx_,
@@ -78,8 +78,8 @@ nk_define_cross_scaled_packed_tile_(euclideans, mxfp6e3m2, loongsonasx, i16,
 #endif
 
 #if NUMKONG_DTYPE_MXFP8E4M3
-nk_define_cross_scaled_packed_tile_(angulars, mxfp8e4m3, loongsonasx, bf16, nk_dot_scaled_bf16x32_operand_loongsonasx_t,
-                                    nk_dot_scaled_f32_state_loongsonasx_t, nk_dot_scaled_f32_init_loongsonasx_,
+nk_define_cross_scaled_packed_tile_(angulars, mxfp8e4m3, loongsonasx, bf16, nk_dot_operand_scaled_bf16x32_loongsonasx_t,
+                                    nk_dot_state_scaled_f32_loongsonasx_t, nk_dot_scaled_f32_init_loongsonasx_,
                                     nk_load_scaled_bf16x32_loongsonasx_, nk_dot_scaled_bf16x32_update_loongsonasx_,
                                     nk_dot_scaled_f32_reduce_loongsonasx_, nk_angular_f32x4_from_prepared_loongsonasx_,
                                     nk_cross_scaled_exact_wide_mxfp8e4m3_loongsonasx_, nk_angular_from_wide_f32_serial_,
@@ -89,7 +89,7 @@ nk_define_cross_scaled_packed_tile_(angulars, mxfp8e4m3, loongsonasx, bf16, nk_d
                                     /*register_columns=*/4)
 
 nk_define_cross_scaled_packed_tile_(euclideans, mxfp8e4m3, loongsonasx, bf16,
-                                    nk_dot_scaled_bf16x32_operand_loongsonasx_t, nk_dot_scaled_f32_state_loongsonasx_t,
+                                    nk_dot_operand_scaled_bf16x32_loongsonasx_t, nk_dot_state_scaled_f32_loongsonasx_t,
                                     nk_dot_scaled_f32_init_loongsonasx_, nk_load_scaled_bf16x32_loongsonasx_,
                                     nk_dot_scaled_bf16x32_update_loongsonasx_, nk_dot_scaled_f32_reduce_loongsonasx_,
                                     nk_euclidean_f32x4_from_relative_loongsonasx_,
@@ -101,8 +101,8 @@ nk_define_cross_scaled_packed_tile_(euclideans, mxfp8e4m3, loongsonasx, bf16,
 #endif
 
 #if NUMKONG_DTYPE_MXFP8E5M2
-nk_define_cross_scaled_packed_tile_(angulars, mxfp8e5m2, loongsonasx, bf16, nk_dot_scaled_bf16x32_operand_loongsonasx_t,
-                                    nk_dot_scaled_f32_state_loongsonasx_t, nk_dot_scaled_f32_init_loongsonasx_,
+nk_define_cross_scaled_packed_tile_(angulars, mxfp8e5m2, loongsonasx, bf16, nk_dot_operand_scaled_bf16x32_loongsonasx_t,
+                                    nk_dot_state_scaled_f32_loongsonasx_t, nk_dot_scaled_f32_init_loongsonasx_,
                                     nk_load_scaled_bf16x32_loongsonasx_, nk_dot_scaled_bf16x32_update_loongsonasx_,
                                     nk_dot_scaled_f32_reduce_loongsonasx_, nk_angular_f32x4_from_prepared_loongsonasx_,
                                     nk_cross_scaled_exact_wide_mxfp8e5m2_loongsonasx_, nk_angular_from_wide_f32_serial_,
@@ -112,7 +112,7 @@ nk_define_cross_scaled_packed_tile_(angulars, mxfp8e5m2, loongsonasx, bf16, nk_d
                                     /*register_columns=*/4)
 
 nk_define_cross_scaled_packed_tile_(euclideans, mxfp8e5m2, loongsonasx, bf16,
-                                    nk_dot_scaled_bf16x32_operand_loongsonasx_t, nk_dot_scaled_f32_state_loongsonasx_t,
+                                    nk_dot_operand_scaled_bf16x32_loongsonasx_t, nk_dot_state_scaled_f32_loongsonasx_t,
                                     nk_dot_scaled_f32_init_loongsonasx_, nk_load_scaled_bf16x32_loongsonasx_,
                                     nk_dot_scaled_bf16x32_update_loongsonasx_, nk_dot_scaled_f32_reduce_loongsonasx_,
                                     nk_euclidean_f32x4_from_relative_loongsonasx_,

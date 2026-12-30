@@ -130,12 +130,12 @@ static nk_status_t each_scale_slice_(each_split_t const *split, nk_size_t begin,
                                 shape, nd->strides[0], nd->strides[1], nd->rank, nd->contiguous_tail);
 }
 
-static nk_status_t each_sum_slice_(each_split_t const *split, nk_size_t begin, nk_size_t end) {
+static nk_status_t each_add_slice_(each_split_t const *split, nk_size_t begin, nk_size_t end) {
     each_nd_t const *nd = (each_nd_t const *)split;
     Py_ssize_t shape[NUMKONG_TENSOR_MAX_RANK];
     nk_byte_t *data[4];
     each_nd_window_(nd, begin, end, shape, data);
-    return each_sum_recursive((nk_each_sum_punned_t)nd->kernel, nd->stream, data[0], data[1], data[2], shape,
+    return each_add_recursive((nk_each_add_punned_t)nd->kernel, nd->stream, data[0], data[1], data[2], shape,
                               nd->strides[0], nd->strides[1], nd->strides[2], nd->rank, nd->contiguous_tail);
 }
 
@@ -1470,10 +1470,10 @@ static PyObject *add_array_array(PyObject *a_obj, PyObject *b_obj, PyObject *out
         goto cleanup;
     }
 
-    nk_each_sum_punned_t sum_kernel = NULL;
+    nk_each_add_punned_t add_kernel = NULL;
     nk_capability_t capability = nk_cap_serial_k;
-    if (!check_status(nk_find_kernel_punned(nk_kernel_each_sum_k, dtype, capabilities,
-                                            (nk_kernel_punned_t *)&sum_kernel, &capability)))
+    if (!check_status(nk_find_kernel_punned(nk_kernel_each_add_k, dtype, capabilities,
+                                            (nk_kernel_punned_t *)&add_kernel, &capability)))
         goto cleanup;
 
     int const rank = a_buffer.ndim;
@@ -1536,7 +1536,7 @@ static PyObject *add_array_array(PyObject *a_obj, PyObject *b_obj, PyObject *out
     }
 
     PyThreadState *gil = PyEval_SaveThread();
-    each_nd_t nd = {.kernel = (nk_kernel_punned_t)sum_kernel,
+    each_nd_t nd = {.kernel = (nk_kernel_punned_t)add_kernel,
                     .stream = stream.handle,
                     .dtype = dtype,
                     .shape = a_buffer.shape,
@@ -1544,7 +1544,7 @@ static PyObject *add_array_array(PyObject *a_obj, PyObject *b_obj, PyObject *out
                     .data = {a_promoted, b_promoted, result_data},
                     .rank = (size_t)rank,
                     .contiguous_tail = (size_t)contiguous_tail};
-    nk_status_t const status = each_nd_run_(&nd, each_sum_slice_, stream.threads);
+    nk_status_t const status = each_nd_run_(&nd, each_add_slice_, stream.threads);
     if (status == nk_success_k && cast_staging) flush_cast_staging(cast_staging, dtype, &out_buffer, out_buffer_dtype);
     PyEval_RestoreThread(gil);
     if (!check_status(status)) Py_CLEAR(return_obj);
@@ -2201,7 +2201,7 @@ static nk_status_t each_rmsnorm_gradients_batches_(each_rmsnorm_gradients_t *cal
         nk_status_t status = nk_parallel_for_tiles(last - first, threads, each_rmsnorm_gradients_batch_tile_, call);
         for (nk_size_t tile = call->first_partial; status == nk_success_k && call->gamma_gradient && tile < last;
              ++tile)
-            status = nk_each_sum_f32_best(call->gamma_gradient,
+            status = nk_each_add_f32_best(call->gamma_gradient,
                                           call->gamma_partials + (tile - call->first_partial) * call->columns,
                                           call->columns, call->gamma_gradient, capabilities, NULL);
         if (status != nk_success_k) return status;

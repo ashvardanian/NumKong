@@ -94,40 +94,73 @@ func checkRows(dtype C.nk_dtype_t, rows, depth, columns, input, output int) erro
 	return nil
 }
 
-// NewDotsPackedMatrixF64 packs columns float64 vectors of depth dimensions for the Packed kernels.
+// NewDotsPackedMatrixF64 packs columns F64 vectors of depth dimensions for the Packed kernels.
 // The slice b holds at least columns * depth values.
-func NewDotsPackedMatrixF64(b []float64, columns, depth int) (DotsPackedMatrix, error) {
+func NewDotsPackedMatrixF64(b []F64, columns, depth int) (DotsPackedMatrix, error) {
 	return newDotsPackedMatrix(C.nk_f64_k, unsafe.Pointer(unsafe.SliceData(b)), len(b), columns, depth)
 }
 
-// NewDotsPackedMatrixF32 packs columns float32 vectors of depth dimensions for the Packed kernels.
+// NewDotsPackedMatrixF32 packs columns F32 vectors of depth dimensions for the Packed kernels.
 // The slice b holds at least columns * depth values.
-func NewDotsPackedMatrixF32(b []float32, columns, depth int) (DotsPackedMatrix, error) {
+func NewDotsPackedMatrixF32(b []F32, columns, depth int) (DotsPackedMatrix, error) {
 	return newDotsPackedMatrix(C.nk_f32_k, unsafe.Pointer(unsafe.SliceData(b)), len(b), columns, depth)
 }
 
-// NewDotsPackedMatrixI8 packs columns int8 vectors of depth dimensions for the Packed kernels. The
+// NewDotsPackedMatrixI8 packs columns I8 vectors of depth dimensions for the Packed kernels. The
 // slice b holds at least columns * depth values.
-func NewDotsPackedMatrixI8(b []int8, columns, depth int) (DotsPackedMatrix, error) {
+func NewDotsPackedMatrixI8(b []I8, columns, depth int) (DotsPackedMatrix, error) {
 	return newDotsPackedMatrix(C.nk_i8_k, unsafe.Pointer(unsafe.SliceData(b)), len(b), columns, depth)
 }
 
-// NewDotsPackedMatrixU8 packs columns uint8 vectors of depth dimensions for the Packed kernels. The
+// NewDotsPackedMatrixU8 packs columns U8 vectors of depth dimensions for the Packed kernels. The
 // slice b holds at least columns * depth values.
-func NewDotsPackedMatrixU8(b []uint8, columns, depth int) (DotsPackedMatrix, error) {
+func NewDotsPackedMatrixU8(b []U8, columns, depth int) (DotsPackedMatrix, error) {
 	return newDotsPackedMatrix(C.nk_u8_k, unsafe.Pointer(unsafe.SliceData(b)), len(b), columns, depth)
 }
 
 // NewDotsPackedMatrixU1 packs columns binary vectors of depth dimensions for the Packed kernels.
 // The depth is a multiple of 8, and b holds at least columns * [DimensionsToValues]("u1", depth)
 // bytes.
-func NewDotsPackedMatrixU1(b []byte, columns, depth int) (DotsPackedMatrix, error) {
+func NewDotsPackedMatrixU1(b []U1x8, columns, depth int) (DotsPackedMatrix, error) {
 	return newDotsPackedMatrix(C.nk_u1_k, unsafe.Pointer(unsafe.SliceData(b)), len(b), columns, depth)
 }
 
 func newDotsPackedMatrix(dtype C.nk_dtype_t, b unsafe.Pointer, length, columns, depth int) (DotsPackedMatrix, error) {
+	var packed DotsPackedMatrix
+	err := packed.assign(dtype, b, length, columns, depth)
+	return packed, err
+}
+
+// AssignF64 repacks p from columns F64 vectors of depth dimensions, as [NewDotsPackedMatrixF64]
+// packs, reusing its storage when that is large enough. Copies of p share that storage.
+func (p *DotsPackedMatrix) AssignF64(b []F64, columns, depth int) error {
+	return p.assign(C.nk_f64_k, unsafe.Pointer(unsafe.SliceData(b)), len(b), columns, depth)
+}
+
+// AssignF32 is [DotsPackedMatrix.AssignF64] for F32 vectors.
+func (p *DotsPackedMatrix) AssignF32(b []F32, columns, depth int) error {
+	return p.assign(C.nk_f32_k, unsafe.Pointer(unsafe.SliceData(b)), len(b), columns, depth)
+}
+
+// AssignI8 is [DotsPackedMatrix.AssignF64] for I8 vectors.
+func (p *DotsPackedMatrix) AssignI8(b []I8, columns, depth int) error {
+	return p.assign(C.nk_i8_k, unsafe.Pointer(unsafe.SliceData(b)), len(b), columns, depth)
+}
+
+// AssignU8 is [DotsPackedMatrix.AssignF64] for U8 vectors.
+func (p *DotsPackedMatrix) AssignU8(b []U8, columns, depth int) error {
+	return p.assign(C.nk_u8_k, unsafe.Pointer(unsafe.SliceData(b)), len(b), columns, depth)
+}
+
+// AssignU1 is [DotsPackedMatrix.AssignF64] for binary vectors, as [NewDotsPackedMatrixU1]
+// packs.
+func (p *DotsPackedMatrix) AssignU1(b []U1x8, columns, depth int) error {
+	return p.assign(C.nk_u1_k, unsafe.Pointer(unsafe.SliceData(b)), len(b), columns, depth)
+}
+
+func (p *DotsPackedMatrix) assign(dtype C.nk_dtype_t, b unsafe.Pointer, length, columns, depth int) error {
 	if columns <= 0 || depth <= 0 || checkRows(dtype, columns, depth, 0, length, 0) != nil {
-		return DotsPackedMatrix{}, statusError(C.nk_unexpected_dimensions_k)
+		return statusError(C.nk_unexpected_dimensions_k)
 	}
 	n, k := C.nk_size_t(columns), C.nk_size_t(depth)
 	stride := k * C.nk_size_t(C.nk_dtype_bits(dtype)) / 8
@@ -146,10 +179,15 @@ func newDotsPackedMatrix(dtype C.nk_dtype_t, b unsafe.Pointer, length, columns, 
 		status = C.nk_dots_pack_size_u1_best(n, k, &workspace, C.nk_cap_cpus_k)
 	}
 	if err := statusError(status); err != nil {
-		return DotsPackedMatrix{}, err
+		return err
 	}
-	data := make([]byte, workspace.device.fastest_bytes)
-	packed := unsafe.Pointer(&data[0])
+	if size := int(workspace.device.fastest_bytes); cap(p.data) < size {
+		p.data = make([]byte, size)
+	} else {
+		p.data = p.data[:size]
+	}
+	p.dtype = dtype
+	packed := unsafe.Pointer(&p.data[0])
 	switch dtype {
 	case C.nk_f64_k:
 		status = C.nk_dots_pack_f64_best((*C.nk_f64_t)(b), n, k, stride, packed, 0, n, C.nk_cap_cpus_k, nil)
@@ -163,32 +201,55 @@ func newDotsPackedMatrix(dtype C.nk_dtype_t, b unsafe.Pointer, length, columns, 
 		status = C.nk_dots_pack_u1_best((*C.nk_u1x8_t)(b), n, k, stride, packed, 0, n, C.nk_cap_cpus_k, nil)
 	}
 	if err := statusError(status); err != nil {
-		return DotsPackedMatrix{}, err
+		p.data = p.data[:0]
+		return err
 	}
-	return DotsPackedMatrix{data: data, dtype: dtype}, nil
+	return nil
 }
 
 // NewDotsPackedMatrixTransposedF32 packs the transpose of b, which holds depth rows of columns
-// float32 values, so a weight W of y = x × Wᵀ packs straight from W for the gradient of x.
-func NewDotsPackedMatrixTransposedF32(b []float32, columns, depth int) (DotsPackedMatrix, error) {
+// F32 values, so a weight W of y = x × Wᵀ packs straight from W for the gradient of x.
+func NewDotsPackedMatrixTransposedF32(b []F32, columns, depth int) (DotsPackedMatrix, error) {
 	return newDotsPackedMatrixTransposed(C.nk_f32_k, unsafe.Pointer(unsafe.SliceData(b)), len(b), columns, depth)
 }
 
 // NewDotsPackedMatrixTransposedBF16 is [NewDotsPackedMatrixTransposedF32] for bfloat16 values, the
 // pack [DotsPackedGradientsBF16] takes.
-func NewDotsPackedMatrixTransposedBF16(b []BFloat16, columns, depth int) (DotsPackedMatrix, error) {
+func NewDotsPackedMatrixTransposedBF16(b []BF16, columns, depth int) (DotsPackedMatrix, error) {
 	return newDotsPackedMatrixTransposed(C.nk_bf16_k, unsafe.Pointer(unsafe.SliceData(b)), len(b), columns, depth)
 }
 
 // NewDotsPackedMatrixTransposedF16 is [NewDotsPackedMatrixTransposedF32] for float16 values, the
 // pack [DotsPackedGradientsF16] takes.
-func NewDotsPackedMatrixTransposedF16(b []Float16, columns, depth int) (DotsPackedMatrix, error) {
+func NewDotsPackedMatrixTransposedF16(b []F16, columns, depth int) (DotsPackedMatrix, error) {
 	return newDotsPackedMatrixTransposed(C.nk_f16_k, unsafe.Pointer(unsafe.SliceData(b)), len(b), columns, depth)
 }
 
 func newDotsPackedMatrixTransposed(dtype C.nk_dtype_t, b unsafe.Pointer, length, columns, depth int) (DotsPackedMatrix, error) {
+	var packed DotsPackedMatrix
+	err := packed.assignTransposed(dtype, b, length, columns, depth)
+	return packed, err
+}
+
+// AssignTransposedF32 repacks p from the transpose of b, as [NewDotsPackedMatrixTransposedF32]
+// packs, reusing its storage when that is large enough. Copies of p share that storage.
+func (p *DotsPackedMatrix) AssignTransposedF32(b []F32, columns, depth int) error {
+	return p.assignTransposed(C.nk_f32_k, unsafe.Pointer(unsafe.SliceData(b)), len(b), columns, depth)
+}
+
+// AssignTransposedBF16 is [DotsPackedMatrix.AssignTransposedF32] for bfloat16 values.
+func (p *DotsPackedMatrix) AssignTransposedBF16(b []BF16, columns, depth int) error {
+	return p.assignTransposed(C.nk_bf16_k, unsafe.Pointer(unsafe.SliceData(b)), len(b), columns, depth)
+}
+
+// AssignTransposedF16 is [DotsPackedMatrix.AssignTransposedF32] for float16 values.
+func (p *DotsPackedMatrix) AssignTransposedF16(b []F16, columns, depth int) error {
+	return p.assignTransposed(C.nk_f16_k, unsafe.Pointer(unsafe.SliceData(b)), len(b), columns, depth)
+}
+
+func (p *DotsPackedMatrix) assignTransposed(dtype C.nk_dtype_t, b unsafe.Pointer, length, columns, depth int) error {
 	if columns <= 0 || depth <= 0 || checkRows(dtype, depth, columns, 0, length, 0) != nil {
-		return DotsPackedMatrix{}, statusError(C.nk_unexpected_dimensions_k)
+		return statusError(C.nk_unexpected_dimensions_k)
 	}
 	n, k := C.nk_size_t(columns), C.nk_size_t(depth)
 	stride := n * C.nk_size_t(C.nk_dtype_bits(dtype)/8)
@@ -203,10 +264,15 @@ func newDotsPackedMatrixTransposed(dtype C.nk_dtype_t, b unsafe.Pointer, length,
 		status = C.nk_dots_pack_size_f16_best(n, k, &workspace, C.nk_cap_cpus_k)
 	}
 	if err := statusError(status); err != nil {
-		return DotsPackedMatrix{}, err
+		return err
 	}
-	data := make([]byte, workspace.device.fastest_bytes)
-	packed := unsafe.Pointer(&data[0])
+	if size := int(workspace.device.fastest_bytes); cap(p.data) < size {
+		p.data = make([]byte, size)
+	} else {
+		p.data = p.data[:size]
+	}
+	p.dtype = dtype
+	packed := unsafe.Pointer(&p.data[0])
 	switch dtype {
 	case C.nk_f32_k:
 		status = C.nk_dots_pack_transposed_f32_best((*C.nk_f32_t)(b), n, k, stride, packed, 0, n, C.nk_cap_cpus_k, nil)
@@ -216,39 +282,40 @@ func newDotsPackedMatrixTransposed(dtype C.nk_dtype_t, b unsafe.Pointer, length,
 		status = C.nk_dots_pack_transposed_f16_best((*C.nk_f16_t)(b), n, k, stride, packed, 0, n, C.nk_cap_cpus_k, nil)
 	}
 	if err := statusError(status); err != nil {
-		return DotsPackedMatrix{}, err
+		p.data = p.data[:0]
+		return err
 	}
-	return DotsPackedMatrix{data: data, dtype: dtype}, nil
+	return nil
 }
 
 // endregion
 
 // region Packed Dots
 
-// DotsPackedF64 writes the dot products of the first rows of a with every row of b into c. For
-// columns and depth from [DotsPackedMatrix.Shape], a holds at least rows * depth values and c holds
-// at least rows * columns values in row-major order. A short slice or a mismatched packed element
-// type returns an error before any result is written.
-func DotsPackedF64(a []float64, b DotsPackedMatrix, c []float64, rows int) error {
-	return dotsPacked(C.nk_f64_k, unsafe.Pointer(unsafe.SliceData(a)), len(a), b, unsafe.Pointer(unsafe.SliceData(c)),
+// DotsPackedF64 writes the dot products of the first rows of a with every row of bPacked into c.
+// For columns and depth from [DotsPackedMatrix.Shape], a holds at least rows * depth values and c
+// holds at least rows * columns values in row-major order. A short slice or a mismatched packed
+// element type returns an error before any result is written.
+func DotsPackedF64(a []F64, bPacked DotsPackedMatrix, c []F64, rows int) error {
+	return dotsPacked(C.nk_f64_k, unsafe.Pointer(unsafe.SliceData(a)), len(a), bPacked, unsafe.Pointer(unsafe.SliceData(c)),
 		len(c), rows)
 }
 
-// DotsPackedF32 is [DotsPackedF64] for float32 rows, with float64 results.
-func DotsPackedF32(a []float32, b DotsPackedMatrix, c []float64, rows int) error {
-	return dotsPacked(C.nk_f32_k, unsafe.Pointer(unsafe.SliceData(a)), len(a), b, unsafe.Pointer(unsafe.SliceData(c)),
+// DotsPackedF32 is [DotsPackedF64] for F32 rows, with F64 results.
+func DotsPackedF32(a []F32, bPacked DotsPackedMatrix, c []F64, rows int) error {
+	return dotsPacked(C.nk_f32_k, unsafe.Pointer(unsafe.SliceData(a)), len(a), bPacked, unsafe.Pointer(unsafe.SliceData(c)),
 		len(c), rows)
 }
 
-// DotsPackedI8 is [DotsPackedF64] for int8 rows, with int32 results.
-func DotsPackedI8(a []int8, b DotsPackedMatrix, c []int32, rows int) error {
-	return dotsPacked(C.nk_i8_k, unsafe.Pointer(unsafe.SliceData(a)), len(a), b, unsafe.Pointer(unsafe.SliceData(c)),
+// DotsPackedI8 is [DotsPackedF64] for I8 rows, with I32 results.
+func DotsPackedI8(a []I8, bPacked DotsPackedMatrix, c []I32, rows int) error {
+	return dotsPacked(C.nk_i8_k, unsafe.Pointer(unsafe.SliceData(a)), len(a), bPacked, unsafe.Pointer(unsafe.SliceData(c)),
 		len(c), rows)
 }
 
-// DotsPackedU8 is [DotsPackedF64] for uint8 rows, with uint32 results.
-func DotsPackedU8(a []uint8, b DotsPackedMatrix, c []uint32, rows int) error {
-	return dotsPacked(C.nk_u8_k, unsafe.Pointer(unsafe.SliceData(a)), len(a), b, unsafe.Pointer(unsafe.SliceData(c)),
+// DotsPackedU8 is [DotsPackedF64] for U8 rows, with U32 results.
+func DotsPackedU8(a []U8, bPacked DotsPackedMatrix, c []U32, rows int) error {
+	return dotsPacked(C.nk_u8_k, unsafe.Pointer(unsafe.SliceData(a)), len(a), bPacked, unsafe.Pointer(unsafe.SliceData(c)),
 		len(c), rows)
 }
 
@@ -280,14 +347,14 @@ func dotsPacked(dtype C.nk_dtype_t, a unsafe.Pointer, aLength int, b DotsPackedM
 
 // region Packed Gradients
 
-// DotsPackedGradientsBF16 computes both float32 gradients of c = a × bᵀ, for rows rows of a and a
+// DotsPackedGradientsBF16 computes both F32 gradients of c = a × bᵀ, for rows rows of a and a
 // bTransposed that [NewDotsPackedMatrixTransposedBF16] packed from b. Its [DotsPackedShape] Depth
 // is the columns of c and its Columns the depth of a. The gradient of a narrows cGradient into
 // bfloat16 and multiplies it by bTransposed, as mixed-precision training does, and the gradient of
-// b sums cGradient times a over the rows in float32, overwriting bGradient. cGradient, aGradient
-// and bGradient hold rows * columns, rows * depth and columns * depth values; a short slice or a
+// b sums cGradient times a over the rows in F32, overwriting bGradient. cGradient, aGradient and
+// bGradient hold rows * columns, rows * depth and columns * depth values; a short slice or a
 // mismatched pack returns an error before any result is written.
-func DotsPackedGradientsBF16(a []BFloat16, bTransposed DotsPackedMatrix, cGradient, aGradient, bGradient []float32,
+func DotsPackedGradientsBF16(a []BF16, bTransposed DotsPackedMatrix, cGradient, aGradient, bGradient []F32,
 	rows int) error {
 	return dotsPackedGradients(C.nk_bf16_k, unsafe.Pointer(unsafe.SliceData(a)), len(a), bTransposed, cGradient,
 		aGradient, bGradient, rows)
@@ -295,14 +362,14 @@ func DotsPackedGradientsBF16(a []BFloat16, bTransposed DotsPackedMatrix, cGradie
 
 // DotsPackedGradientsF16 is [DotsPackedGradientsBF16] for float16 values, with a bTransposed that
 // [NewDotsPackedMatrixTransposedF16] packed.
-func DotsPackedGradientsF16(a []Float16, bTransposed DotsPackedMatrix, cGradient, aGradient, bGradient []float32,
+func DotsPackedGradientsF16(a []F16, bTransposed DotsPackedMatrix, cGradient, aGradient, bGradient []F32,
 	rows int) error {
 	return dotsPackedGradients(C.nk_f16_k, unsafe.Pointer(unsafe.SliceData(a)), len(a), bTransposed, cGradient,
 		aGradient, bGradient, rows)
 }
 
 func dotsPackedGradients(dtype C.nk_dtype_t, a unsafe.Pointer, length int, bTransposed DotsPackedMatrix,
-	cGradient, aGradient, bGradient []float32, rows int) error {
+	cGradient, aGradient, bGradient []F32, rows int) error {
 	// The transposed pack holds depth vectors of columns values
 	depth, columns, err := bTransposed.checkedShape(dtype, rows, len(cGradient), len(aGradient))
 	if err == nil {
@@ -314,7 +381,7 @@ func dotsPackedGradients(dtype C.nk_dtype_t, a unsafe.Pointer, length int, bTran
 	if err != nil {
 		return err
 	}
-	narrowed := make([]uint16, rows*columns)
+	narrowed := make([]U16, rows*columns)
 	narrowedValues := unsafe.Pointer(unsafe.SliceData(narrowed))
 	cGradientValues := (*C.nk_f32_t)(unsafe.SliceData(cGradient))
 	aGradientValues := (*C.nk_f32_t)(unsafe.SliceData(aGradient))
@@ -364,83 +431,83 @@ func dotsPackedGradients(dtype C.nk_dtype_t, a unsafe.Pointer, length int, bTran
 
 // region Symmetric Dots
 
-// DotsSymmetricF64 computes the dot product between every pair of nVectors float64 vectors of depth
+// DotsSymmetricF64 computes the dot product between every pair of vectorCount F64 vectors of depth
 // dimensions. The vectors are stored row-major, and only entries with row <= column are written
-// into result, which holds at least nVectors * nVectors entries.
-func DotsSymmetricF64(vectors []float64, nVectors, depth int, result []float64) error {
-	if err := checkRows(C.nk_f64_k, nVectors, depth, nVectors, len(vectors), len(result)); err != nil || nVectors == 0 {
+// into result, which holds at least vectorCount * vectorCount entries.
+func DotsSymmetricF64(vectors []F64, vectorCount, depth int, result []F64) error {
+	if err := checkRows(C.nk_f64_k, vectorCount, depth, vectorCount, len(vectors), len(result)); err != nil || vectorCount == 0 {
 		return err
 	}
-	return dotsSymmetricF64(vectors, nVectors, depth, result, 0, nVectors)
+	return dotsSymmetricF64(vectors, vectorCount, depth, result, 0, vectorCount)
 }
 
-func dotsSymmetricF64(vectors []float64, nVectors, depth int, result []float64, rowsBegin, rowsEnd int) error {
+func dotsSymmetricF64(vectors []F64, vectorCount, depth int, result []F64, rowsBegin, rowsEnd int) error {
 	return statusError(C.nk_dots_symmetric_f64_best(
 		(*C.nk_f64_t)(&vectors[0]),
-		C.nk_size_t(nVectors), C.nk_size_t(depth),
+		C.nk_size_t(vectorCount), C.nk_size_t(depth),
 		C.nk_size_t(depth*8),
 		(*C.nk_f64_t)(&result[0]),
-		C.nk_size_t(nVectors*8),
+		C.nk_size_t(vectorCount*8),
 		C.nk_size_t(rowsBegin), C.nk_size_t(rowsEnd), nil, 0, C.nk_cap_cpus_k, nil))
 }
 
-// DotsSymmetricF32 computes the dot product between every pair of nVectors float32 vectors of depth
+// DotsSymmetricF32 computes the dot product between every pair of vectorCount F32 vectors of depth
 // dimensions. The vectors are stored row-major, and only entries with row <= column are written
-// into result, which holds at least nVectors * nVectors entries.
-func DotsSymmetricF32(vectors []float32, nVectors, depth int, result []float64) error {
-	if err := checkRows(C.nk_f32_k, nVectors, depth, nVectors, len(vectors), len(result)); err != nil || nVectors == 0 {
+// into result, which holds at least vectorCount * vectorCount entries.
+func DotsSymmetricF32(vectors []F32, vectorCount, depth int, result []F64) error {
+	if err := checkRows(C.nk_f32_k, vectorCount, depth, vectorCount, len(vectors), len(result)); err != nil || vectorCount == 0 {
 		return err
 	}
-	return dotsSymmetricF32(vectors, nVectors, depth, result, 0, nVectors)
+	return dotsSymmetricF32(vectors, vectorCount, depth, result, 0, vectorCount)
 }
 
-func dotsSymmetricF32(vectors []float32, nVectors, depth int, result []float64, rowsBegin, rowsEnd int) error {
+func dotsSymmetricF32(vectors []F32, vectorCount, depth int, result []F64, rowsBegin, rowsEnd int) error {
 	return statusError(C.nk_dots_symmetric_f32_best(
 		(*C.nk_f32_t)(&vectors[0]),
-		C.nk_size_t(nVectors), C.nk_size_t(depth),
+		C.nk_size_t(vectorCount), C.nk_size_t(depth),
 		C.nk_size_t(depth*4),
 		(*C.nk_f64_t)(&result[0]),
-		C.nk_size_t(nVectors*8),
+		C.nk_size_t(vectorCount*8),
 		C.nk_size_t(rowsBegin), C.nk_size_t(rowsEnd), nil, 0, C.nk_cap_cpus_k, nil))
 }
 
-// DotsSymmetricI8 computes the dot product between every pair of nVectors int8 vectors of depth
+// DotsSymmetricI8 computes the dot product between every pair of vectorCount I8 vectors of depth
 // dimensions. The vectors are stored row-major, and only entries with row <= column are written
-// into result, which holds at least nVectors * nVectors entries.
-func DotsSymmetricI8(vectors []int8, nVectors, depth int, result []int32) error {
-	if err := checkRows(C.nk_i8_k, nVectors, depth, nVectors, len(vectors), len(result)); err != nil || nVectors == 0 {
+// into result, which holds at least vectorCount * vectorCount entries.
+func DotsSymmetricI8(vectors []I8, vectorCount, depth int, result []I32) error {
+	if err := checkRows(C.nk_i8_k, vectorCount, depth, vectorCount, len(vectors), len(result)); err != nil || vectorCount == 0 {
 		return err
 	}
-	return dotsSymmetricI8(vectors, nVectors, depth, result, 0, nVectors)
+	return dotsSymmetricI8(vectors, vectorCount, depth, result, 0, vectorCount)
 }
 
-func dotsSymmetricI8(vectors []int8, nVectors, depth int, result []int32, rowsBegin, rowsEnd int) error {
+func dotsSymmetricI8(vectors []I8, vectorCount, depth int, result []I32, rowsBegin, rowsEnd int) error {
 	return statusError(C.nk_dots_symmetric_i8_best(
 		(*C.nk_i8_t)(&vectors[0]),
-		C.nk_size_t(nVectors), C.nk_size_t(depth),
+		C.nk_size_t(vectorCount), C.nk_size_t(depth),
 		C.nk_size_t(depth),
 		(*C.nk_i32_t)(&result[0]),
-		C.nk_size_t(nVectors*4),
+		C.nk_size_t(vectorCount*4),
 		C.nk_size_t(rowsBegin), C.nk_size_t(rowsEnd), nil, 0, C.nk_cap_cpus_k, nil))
 }
 
-// DotsSymmetricU8 computes the dot product between every pair of nVectors uint8 vectors of depth
+// DotsSymmetricU8 computes the dot product between every pair of vectorCount U8 vectors of depth
 // dimensions. The vectors are stored row-major, and only entries with row <= column are written
-// into result, which holds at least nVectors * nVectors entries.
-func DotsSymmetricU8(vectors []uint8, nVectors, depth int, result []uint32) error {
-	if err := checkRows(C.nk_u8_k, nVectors, depth, nVectors, len(vectors), len(result)); err != nil || nVectors == 0 {
+// into result, which holds at least vectorCount * vectorCount entries.
+func DotsSymmetricU8(vectors []U8, vectorCount, depth int, result []U32) error {
+	if err := checkRows(C.nk_u8_k, vectorCount, depth, vectorCount, len(vectors), len(result)); err != nil || vectorCount == 0 {
 		return err
 	}
-	return dotsSymmetricU8(vectors, nVectors, depth, result, 0, nVectors)
+	return dotsSymmetricU8(vectors, vectorCount, depth, result, 0, vectorCount)
 }
 
-func dotsSymmetricU8(vectors []uint8, nVectors, depth int, result []uint32, rowsBegin, rowsEnd int) error {
+func dotsSymmetricU8(vectors []U8, vectorCount, depth int, result []U32, rowsBegin, rowsEnd int) error {
 	return statusError(C.nk_dots_symmetric_u8_best(
 		(*C.nk_u8_t)(&vectors[0]),
-		C.nk_size_t(nVectors), C.nk_size_t(depth),
+		C.nk_size_t(vectorCount), C.nk_size_t(depth),
 		C.nk_size_t(depth),
 		(*C.nk_u32_t)(&result[0]),
-		C.nk_size_t(nVectors*4),
+		C.nk_size_t(vectorCount*4),
 		C.nk_size_t(rowsBegin), C.nk_size_t(rowsEnd), nil, 0, C.nk_cap_cpus_k, nil))
 }
 

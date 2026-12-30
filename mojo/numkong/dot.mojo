@@ -12,7 +12,7 @@ from std.sys.info import size_of
 from numkong.devices import CPUStream
 from numkong.library import KernelName
 from numkong.types import (
-    Capabilities,
+    Capability,
     Error,
     Input,
     BlockScaledMatrixView,
@@ -20,8 +20,8 @@ from numkong.types import (
     ScalarKind,
     Size,
     StreamHandle,
-    dot_result,
-    widened,
+    dot_output,
+    widened_output,
     _check,
     _input,
     _output_slot,
@@ -29,7 +29,7 @@ from numkong.types import (
     _is_plain,
 )
 
-comptime PairwiseKernel = def(Input, Input, Size, Output, Capabilities, StreamHandle) thin abi("C") -> c_int
+comptime PairwiseKernel = def(Input, Input, Size, Output, Capability, StreamHandle) thin abi("C") -> c_int
 """Every verb over two vectors of one length: `a`, `b`, their dimensions, and where the result lands."""
 
 comptime DOT_KERNELS: List[KernelName] = [
@@ -72,9 +72,9 @@ comptime VDOT_KERNELS: List[KernelName] = [
 def dot[
     dtype: DType, a_origin: ImmOrigin, b_origin: ImmOrigin, //, kind: ScalarKind = ScalarKind.of[dtype]()
 ](a: Span[Scalar[dtype], a_origin], b: Span[Scalar[dtype], b_origin], stream: CPUStream) raises Error -> Scalar[
-    dot_result(kind)
+    dot_output(kind)
 ]:
-    """Adds up the products of two vectors, widened as `dot_result` says. Calls `nk_dot_*_best`.
+    """Adds up the products of two vectors, widened as `dot_output` says. Calls `nk_dot_*_best`.
 
     Parameters:
         dtype: The type the elements are stored in, inferred.
@@ -95,7 +95,7 @@ def dot[
     """
     comptime assert _is_plain(kind), "complex and block-scaled vectors have overloads of their own"
     _require(len(a) == len(b), "nk_dot")
-    var result = Scalar[dot_result(kind)](0)
+    var result = Scalar[dot_output(kind)](0)
     _check(
         stream.library()
         .symbols()
@@ -157,7 +157,7 @@ def dot[
     dtype: DType, a_origin: ImmOrigin, b_origin: ImmOrigin, //
 ](
     a: Span[ComplexScalar[dtype], a_origin], b: Span[ComplexScalar[dtype], b_origin], stream: CPUStream
-) raises Error -> ComplexScalar[widened(ScalarKind.of_complex[dtype]())]:
+) raises Error -> ComplexScalar[widened_output(ScalarKind.of_complex[dtype]())]:
     """Adds up the products of two complex vectors. Calls `nk_dot_*_best`.
 
     Parameters:
@@ -178,7 +178,7 @@ def dot[
     """
     comptime kind = ScalarKind.of_complex[dtype]()
     _require(len(a) == len(b), "nk_dot")
-    var result = ComplexScalar[widened(kind)](0, 0)
+    var result = ComplexScalar[widened_output(kind)](0, 0)
     _check(
         stream.library()
         .symbols()
@@ -192,7 +192,7 @@ def vdot[
     dtype: DType, a_origin: ImmOrigin, b_origin: ImmOrigin, //
 ](
     a: Span[ComplexScalar[dtype], a_origin], b: Span[ComplexScalar[dtype], b_origin], stream: CPUStream
-) raises Error -> ComplexScalar[widened(ScalarKind.of_complex[dtype]())]:
+) raises Error -> ComplexScalar[widened_output(ScalarKind.of_complex[dtype]())]:
     """Adds up the products of two complex vectors, conjugating the first. Calls `nk_vdot_*_best`.
 
     Parameters:
@@ -213,7 +213,7 @@ def vdot[
     """
     comptime kind = ScalarKind.of_complex[dtype]()
     _require(len(a) == len(b), "nk_vdot")
-    var result = ComplexScalar[widened(kind)](0, 0)
+    var result = ComplexScalar[widened_output(kind)](0, 0)
     _check(
         stream.library()
         .symbols()

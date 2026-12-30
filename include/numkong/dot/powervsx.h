@@ -152,15 +152,15 @@ NUMKONG_INLINE void nk_dot2_f64x2_powervsx_(nk_vf64x2_t *sum_f64x2, nk_vf64x2_t 
  *  Processes 2 f32 values at a time, upcasting to f64 for accumulation to avoid
  *  catastrophic cancellation in long reductions.
  */
-typedef struct nk_dot_f32x2_state_powervsx_t {
+typedef struct nk_dot_state_f32x2_powervsx_t {
     nk_vf64x2_t sum_f64x2;
-} nk_dot_f32x2_state_powervsx_t;
+} nk_dot_state_f32x2_powervsx_t;
 
-NUMKONG_INLINE void nk_dot_f32x2_init_powervsx(nk_dot_f32x2_state_powervsx_t *state) {
+NUMKONG_INLINE void nk_dot_init_f32x2_powervsx(nk_dot_state_f32x2_powervsx_t *state) {
     state->sum_f64x2 = vec_splats((nk_f64_t)0);
 }
 
-NUMKONG_INLINE void nk_dot_f32x2_update_powervsx(nk_dot_f32x2_state_powervsx_t *state, nk_b64_vec_t a, nk_b64_vec_t b,
+NUMKONG_INLINE void nk_dot_update_f32x2_powervsx(nk_dot_state_f32x2_powervsx_t *state, nk_b64_vec_t a, nk_b64_vec_t b,
                                                  nk_size_t depth_offset, nk_size_t active_dimensions) {
     nk_unused_(depth_offset);
     nk_unused_(active_dimensions);
@@ -176,9 +176,9 @@ NUMKONG_INLINE void nk_dot_f32x2_update_powervsx(nk_dot_f32x2_state_powervsx_t *
     state->sum_f64x2 = vec_madd(a_f64x2, b_f64x2, state->sum_f64x2);
 }
 
-NUMKONG_INLINE void nk_dot_f32x2_finalize_powervsx(                                             //
-    nk_dot_f32x2_state_powervsx_t const *state_a, nk_dot_f32x2_state_powervsx_t const *state_b, //
-    nk_dot_f32x2_state_powervsx_t const *state_c, nk_dot_f32x2_state_powervsx_t const *state_d, //
+NUMKONG_INLINE void nk_dot_finalize_f32x2_powervsx(                                             //
+    nk_dot_state_f32x2_powervsx_t const *state_a, nk_dot_state_f32x2_powervsx_t const *state_b, //
+    nk_dot_state_f32x2_powervsx_t const *state_c, nk_dot_state_f32x2_powervsx_t const *state_d, //
     nk_size_t total_dimensions, nk_b256_vec_t *result) {
     nk_unused_(total_dimensions);
     nk_vf64x2_t sum_a_f64x2 = vec_add(state_a->sum_f64x2, vec_xxpermdi(state_a->sum_f64x2, state_a->sum_f64x2, 2));
@@ -194,17 +194,17 @@ NUMKONG_INLINE void nk_dot_f32x2_finalize_powervsx(                             
  *
  *  Uses the Dot2 algorithm (Ogita-Rump-Oishi 2005) for compensated dot product.
  */
-typedef struct nk_dot_f64x2_state_powervsx_t {
+typedef struct nk_dot_state_f64x2_powervsx_t {
     nk_vf64x2_t sum_f64x2;
     nk_vf64x2_t compensation_f64x2;
-} nk_dot_f64x2_state_powervsx_t;
+} nk_dot_state_f64x2_powervsx_t;
 
-NUMKONG_INLINE void nk_dot_f64x2_init_powervsx(nk_dot_f64x2_state_powervsx_t *state) {
+NUMKONG_INLINE void nk_dot_init_f64x2_powervsx(nk_dot_state_f64x2_powervsx_t *state) {
     state->sum_f64x2 = vec_splats((nk_f64_t)0);
     state->compensation_f64x2 = vec_splats((nk_f64_t)0);
 }
 
-NUMKONG_INLINE void nk_dot_f64x2_update_powervsx(nk_dot_f64x2_state_powervsx_t *state, nk_b128_vec_t a, nk_b128_vec_t b,
+NUMKONG_INLINE void nk_dot_update_f64x2_powervsx(nk_dot_state_f64x2_powervsx_t *state, nk_b128_vec_t a, nk_b128_vec_t b,
                                                  nk_size_t depth_offset, nk_size_t active_dimensions) {
     nk_unused_(depth_offset);
     nk_unused_(active_dimensions);
@@ -228,9 +228,9 @@ NUMKONG_INLINE void nk_dot_f64x2_update_powervsx(nk_dot_f64x2_state_powervsx_t *
     state->compensation_f64x2 = vec_add(compensation_f64x2, vec_add(sum_error_f64x2, product_error_f64x2));
 }
 
-NUMKONG_INLINE void nk_dot_f64x2_finalize_powervsx(                                             //
-    nk_dot_f64x2_state_powervsx_t const *state_a, nk_dot_f64x2_state_powervsx_t const *state_b, //
-    nk_dot_f64x2_state_powervsx_t const *state_c, nk_dot_f64x2_state_powervsx_t const *state_d, //
+NUMKONG_INLINE void nk_dot_finalize_f64x2_powervsx(                                             //
+    nk_dot_state_f64x2_powervsx_t const *state_a, nk_dot_state_f64x2_powervsx_t const *state_b, //
+    nk_dot_state_f64x2_powervsx_t const *state_c, nk_dot_state_f64x2_powervsx_t const *state_d, //
     nk_size_t total_dimensions, nk_b256_vec_t *result) {
     nk_unused_(total_dimensions);
     // Compensated horizontal reduction preserving Dot2 error tracking per state
@@ -246,15 +246,15 @@ NUMKONG_INLINE void nk_dot_f64x2_finalize_powervsx(                             
  *  Processes 8 bf16 values at a time (128 bits), converting to f32 via vec_mergeh/mergel
  *  with zero for accumulation.
  */
-typedef struct nk_dot_bf16x8_state_powervsx_t {
+typedef struct nk_dot_state_bf16x8_powervsx_t {
     nk_vf32x4_t sum_f32x4;
-} nk_dot_bf16x8_state_powervsx_t;
+} nk_dot_state_bf16x8_powervsx_t;
 
-NUMKONG_INLINE void nk_dot_bf16x8_init_powervsx(nk_dot_bf16x8_state_powervsx_t *state) {
+NUMKONG_INLINE void nk_dot_init_bf16x8_powervsx(nk_dot_state_bf16x8_powervsx_t *state) {
     state->sum_f32x4 = vec_splats((nk_f32_t)0);
 }
 
-NUMKONG_INLINE void nk_dot_bf16x8_update_powervsx(nk_dot_bf16x8_state_powervsx_t *state, nk_b128_vec_t a,
+NUMKONG_INLINE void nk_dot_update_bf16x8_powervsx(nk_dot_state_bf16x8_powervsx_t *state, nk_b128_vec_t a,
                                                   nk_b128_vec_t b, nk_size_t depth_offset,
                                                   nk_size_t active_dimensions) {
     nk_unused_(depth_offset);
@@ -271,9 +271,9 @@ NUMKONG_INLINE void nk_dot_bf16x8_update_powervsx(nk_dot_bf16x8_state_powervsx_t
     state->sum_f32x4 = vec_madd(a_low_f32x4, b_low_f32x4, state->sum_f32x4);
 }
 
-NUMKONG_INLINE void nk_dot_bf16x8_finalize_powervsx(                                              //
-    nk_dot_bf16x8_state_powervsx_t const *state_a, nk_dot_bf16x8_state_powervsx_t const *state_b, //
-    nk_dot_bf16x8_state_powervsx_t const *state_c, nk_dot_bf16x8_state_powervsx_t const *state_d, //
+NUMKONG_INLINE void nk_dot_finalize_bf16x8_powervsx(                                              //
+    nk_dot_state_bf16x8_powervsx_t const *state_a, nk_dot_state_bf16x8_powervsx_t const *state_b, //
+    nk_dot_state_bf16x8_powervsx_t const *state_c, nk_dot_state_bf16x8_powervsx_t const *state_d, //
     nk_size_t total_dimensions, nk_b128_vec_t *result) {
     nk_unused_(total_dimensions);
     nk_vf32x4_t a_f32x4 = state_a->sum_f32x4, b_f32x4 = state_b->sum_f32x4, c_f32x4 = state_c->sum_f32x4,
@@ -299,15 +299,15 @@ NUMKONG_INLINE void nk_dot_bf16x8_finalize_powervsx(                            
  *  Processes 8 f16 values at a time (128 bits), converting to f32 via
  *  vec_extract_fp32_from_shorth/shortl for accumulation.
  */
-typedef struct nk_dot_f16x8_state_powervsx_t {
+typedef struct nk_dot_state_f16x8_powervsx_t {
     nk_vf32x4_t sum_f32x4;
-} nk_dot_f16x8_state_powervsx_t;
+} nk_dot_state_f16x8_powervsx_t;
 
-NUMKONG_INLINE void nk_dot_f16x8_init_powervsx(nk_dot_f16x8_state_powervsx_t *state) {
+NUMKONG_INLINE void nk_dot_init_f16x8_powervsx(nk_dot_state_f16x8_powervsx_t *state) {
     state->sum_f32x4 = vec_splats((nk_f32_t)0);
 }
 
-NUMKONG_INLINE void nk_dot_f16x8_update_powervsx(nk_dot_f16x8_state_powervsx_t *state, nk_b128_vec_t a, nk_b128_vec_t b,
+NUMKONG_INLINE void nk_dot_update_f16x8_powervsx(nk_dot_state_f16x8_powervsx_t *state, nk_b128_vec_t a, nk_b128_vec_t b,
                                                  nk_size_t depth_offset, nk_size_t active_dimensions) {
     nk_unused_(depth_offset);
     nk_unused_(active_dimensions);
@@ -322,9 +322,9 @@ NUMKONG_INLINE void nk_dot_f16x8_update_powervsx(nk_dot_f16x8_state_powervsx_t *
     state->sum_f32x4 = vec_madd(a_low_f32x4, b_low_f32x4, state->sum_f32x4);
 }
 
-NUMKONG_INLINE void nk_dot_f16x8_finalize_powervsx(                                             //
-    nk_dot_f16x8_state_powervsx_t const *state_a, nk_dot_f16x8_state_powervsx_t const *state_b, //
-    nk_dot_f16x8_state_powervsx_t const *state_c, nk_dot_f16x8_state_powervsx_t const *state_d, //
+NUMKONG_INLINE void nk_dot_finalize_f16x8_powervsx(                                             //
+    nk_dot_state_f16x8_powervsx_t const *state_a, nk_dot_state_f16x8_powervsx_t const *state_b, //
+    nk_dot_state_f16x8_powervsx_t const *state_c, nk_dot_state_f16x8_powervsx_t const *state_d, //
     nk_size_t total_dimensions, nk_b128_vec_t *result) {
     nk_unused_(total_dimensions);
     nk_vf32x4_t a_f32x4 = state_a->sum_f32x4, b_f32x4 = state_b->sum_f32x4, c_f32x4 = state_c->sum_f32x4,
@@ -351,15 +351,15 @@ NUMKONG_INLINE void nk_dot_f16x8_finalize_powervsx(                             
  *  biased product. Correction is applied at finalize using precomputed column sums from the
  *  compensated macro infrastructure.
  */
-typedef struct nk_dot_i8x16_state_powervsx_t {
+typedef struct nk_dot_state_i8x16_powervsx_t {
     nk_vi32x4_t biased_sum_i32x4;
-} nk_dot_i8x16_state_powervsx_t;
+} nk_dot_state_i8x16_powervsx_t;
 
-NUMKONG_INLINE void nk_dot_i8x16_init_powervsx(nk_dot_i8x16_state_powervsx_t *state) {
+NUMKONG_INLINE void nk_dot_init_i8x16_powervsx(nk_dot_state_i8x16_powervsx_t *state) {
     state->biased_sum_i32x4 = vec_splats((nk_i32_t)0);
 }
 
-NUMKONG_INLINE void nk_dot_i8x16_update_powervsx(nk_dot_i8x16_state_powervsx_t *state, nk_b128_vec_t a, nk_b128_vec_t b,
+NUMKONG_INLINE void nk_dot_update_i8x16_powervsx(nk_dot_state_i8x16_powervsx_t *state, nk_b128_vec_t a, nk_b128_vec_t b,
                                                  nk_size_t depth_offset, nk_size_t active_dimensions) {
     nk_unused_(depth_offset);
     nk_unused_(active_dimensions);
@@ -371,9 +371,9 @@ NUMKONG_INLINE void nk_dot_i8x16_update_powervsx(nk_dot_i8x16_state_powervsx_t *
     state->biased_sum_i32x4 = vec_msum(b.vi8x16, a_biased_u8x16, state->biased_sum_i32x4);
 }
 
-NUMKONG_INLINE void nk_dot_i8x16_finalize_powervsx(                                             //
-    nk_dot_i8x16_state_powervsx_t const *state_a, nk_dot_i8x16_state_powervsx_t const *state_b, //
-    nk_dot_i8x16_state_powervsx_t const *state_c, nk_dot_i8x16_state_powervsx_t const *state_d, //
+NUMKONG_INLINE void nk_dot_finalize_i8x16_powervsx(                                             //
+    nk_dot_state_i8x16_powervsx_t const *state_a, nk_dot_state_i8x16_powervsx_t const *state_b, //
+    nk_dot_state_i8x16_powervsx_t const *state_c, nk_dot_state_i8x16_powervsx_t const *state_d, //
     nk_size_t total_dimensions,                                                                 //
     nk_i32_t a_sum, nk_b128_vec_t const *b_sums_vec, nk_b128_vec_t *result_vec) {
     nk_unused_(total_dimensions);
@@ -405,21 +405,21 @@ NUMKONG_INLINE void nk_dot_i8x16_finalize_powervsx(                             
 }
 
 /** Running state for i8 column sum precomputation on Power VSX. */
-typedef struct nk_sum_i8x16_state_powervsx_t {
+typedef struct nk_sum_state_i8x16_powervsx_t {
     nk_vu32x4_t biased_sum_u32x4;
-} nk_sum_i8x16_state_powervsx_t;
+} nk_sum_state_i8x16_powervsx_t;
 
-NUMKONG_INLINE void nk_sum_i8x16_init_powervsx(nk_sum_i8x16_state_powervsx_t *state) {
+NUMKONG_INLINE void nk_sum_init_i8x16_powervsx(nk_sum_state_i8x16_powervsx_t *state) {
     state->biased_sum_u32x4 = vec_splats((nk_u32_t)0);
 }
 
-NUMKONG_INLINE void nk_sum_i8x16_update_powervsx(nk_sum_i8x16_state_powervsx_t *state, nk_b128_vec_t values_vec) {
+NUMKONG_INLINE void nk_sum_update_i8x16_powervsx(nk_sum_state_i8x16_powervsx_t *state, nk_b128_vec_t values_vec) {
     nk_vu8x16_t const bias_u8x16 = vec_splats((nk_u8_t)0x80);
     nk_vu8x16_t biased_u8x16 = vec_xor(values_vec.vu8x16, bias_u8x16);
     state->biased_sum_u32x4 = vec_sum4s(biased_u8x16, state->biased_sum_u32x4);
 }
 
-NUMKONG_INLINE nk_i32_t nk_sum_i8x16_finalize_powervsx(nk_sum_i8x16_state_powervsx_t const *state, nk_size_t count) {
+NUMKONG_INLINE nk_i32_t nk_sum_finalize_i8x16_powervsx(nk_sum_state_i8x16_powervsx_t const *state, nk_size_t count) {
     nk_u32_t biased_sum = nk_hsum_u32x4_powervsx_(state->biased_sum_u32x4);
     return (nk_i32_t)((nk_i64_t)biased_sum - 128 * (nk_i64_t)count);
 }
@@ -429,15 +429,15 @@ NUMKONG_INLINE nk_i32_t nk_sum_i8x16_finalize_powervsx(nk_sum_i8x16_state_powerv
  *
  *  Processes 16 u8 values at a time via vec_msum, accumulating into 4 u32 lanes.
  */
-typedef struct nk_dot_u8x16_state_powervsx_t {
+typedef struct nk_dot_state_u8x16_powervsx_t {
     nk_vu32x4_t sum_u32x4;
-} nk_dot_u8x16_state_powervsx_t;
+} nk_dot_state_u8x16_powervsx_t;
 
-NUMKONG_INLINE void nk_dot_u8x16_init_powervsx(nk_dot_u8x16_state_powervsx_t *state) {
+NUMKONG_INLINE void nk_dot_init_u8x16_powervsx(nk_dot_state_u8x16_powervsx_t *state) {
     state->sum_u32x4 = vec_splats((nk_u32_t)0);
 }
 
-NUMKONG_INLINE void nk_dot_u8x16_update_powervsx(nk_dot_u8x16_state_powervsx_t *state, nk_b128_vec_t a, nk_b128_vec_t b,
+NUMKONG_INLINE void nk_dot_update_u8x16_powervsx(nk_dot_state_u8x16_powervsx_t *state, nk_b128_vec_t a, nk_b128_vec_t b,
                                                  nk_size_t depth_offset, nk_size_t active_dimensions) {
     nk_unused_(depth_offset);
     nk_unused_(active_dimensions);
@@ -447,9 +447,9 @@ NUMKONG_INLINE void nk_dot_u8x16_update_powervsx(nk_dot_u8x16_state_powervsx_t *
     state->sum_u32x4 = vec_msum(a_u8x16, b_u8x16, state->sum_u32x4);
 }
 
-NUMKONG_INLINE void nk_dot_u8x16_finalize_powervsx(                                             //
-    nk_dot_u8x16_state_powervsx_t const *state_a, nk_dot_u8x16_state_powervsx_t const *state_b, //
-    nk_dot_u8x16_state_powervsx_t const *state_c, nk_dot_u8x16_state_powervsx_t const *state_d, //
+NUMKONG_INLINE void nk_dot_finalize_u8x16_powervsx(                                             //
+    nk_dot_state_u8x16_powervsx_t const *state_a, nk_dot_state_u8x16_powervsx_t const *state_b, //
+    nk_dot_state_u8x16_powervsx_t const *state_c, nk_dot_state_u8x16_powervsx_t const *state_d, //
     nk_size_t total_dimensions, nk_b128_vec_t *result) {
     nk_unused_(total_dimensions);
     nk_vu32x4_t a_u32x4 = state_a->sum_u32x4, b_u32x4 = state_b->sum_u32x4, c_u32x4 = state_c->sum_u32x4,
@@ -475,15 +475,15 @@ NUMKONG_INLINE void nk_dot_u8x16_finalize_powervsx(                             
  *  Processes 128 bits (16 bytes) at a time via AND + doubleword popcount (vpopcntd),
  *  accumulating bit-match counts into 2 u64 lanes.
  */
-typedef struct nk_dot_u1x128_state_powervsx_t {
+typedef struct nk_dot_state_u1x128_powervsx_t {
     nk_vu64x2_t dot_count_u64x2;
-} nk_dot_u1x128_state_powervsx_t;
+} nk_dot_state_u1x128_powervsx_t;
 
-NUMKONG_INLINE void nk_dot_u1x128_init_powervsx(nk_dot_u1x128_state_powervsx_t *state) {
+NUMKONG_INLINE void nk_dot_init_u1x128_powervsx(nk_dot_state_u1x128_powervsx_t *state) {
     state->dot_count_u64x2 = vec_splats((nk_u64_t)0);
 }
 
-NUMKONG_INLINE void nk_dot_u1x128_update_powervsx(nk_dot_u1x128_state_powervsx_t *state, nk_b128_vec_t a,
+NUMKONG_INLINE void nk_dot_update_u1x128_powervsx(nk_dot_state_u1x128_powervsx_t *state, nk_b128_vec_t a,
                                                   nk_b128_vec_t b, nk_size_t depth_offset,
                                                   nk_size_t active_dimensions) {
     nk_unused_(depth_offset);
@@ -497,9 +497,9 @@ NUMKONG_INLINE void nk_dot_u1x128_update_powervsx(nk_dot_u1x128_state_powervsx_t
     state->dot_count_u64x2 = vec_add(state->dot_count_u64x2, popcnt_u64x2);
 }
 
-NUMKONG_INLINE void nk_dot_u1x128_finalize_powervsx(                                              //
-    nk_dot_u1x128_state_powervsx_t const *state_a, nk_dot_u1x128_state_powervsx_t const *state_b, //
-    nk_dot_u1x128_state_powervsx_t const *state_c, nk_dot_u1x128_state_powervsx_t const *state_d, //
+NUMKONG_INLINE void nk_dot_finalize_u1x128_powervsx(                                              //
+    nk_dot_state_u1x128_powervsx_t const *state_a, nk_dot_state_u1x128_powervsx_t const *state_b, //
+    nk_dot_state_u1x128_powervsx_t const *state_c, nk_dot_state_u1x128_powervsx_t const *state_d, //
     nk_size_t total_dimensions, nk_b128_vec_t *result) {
     nk_unused_(total_dimensions);
     nk_vu64x2_t sum_a_u64x2 = vec_add(state_a->dot_count_u64x2,
@@ -519,7 +519,7 @@ NUMKONG_INLINE void nk_dot_u1x128_finalize_powervsx(                            
 
 /** Widens 8 UE4M3 scales to F32 of value × 2⁻⁸, exactly, subnormals included.
  *  The NaN code 0x7F, marked as 0xFF first, shifts into an F16 NaN. The scales come out in
- *  the order 0, 2, 1, 3 and 4, 6, 5, 7 that @c nk_dot_nvfp4x128_update_powervsx merges its
+ *  the order 0, 2, 1, 3 and 4, 6, 5, 7 that @c nk_dot_update_nvfp4x128_powervsx merges its
  *  block sums in. */
 NUMKONG_INLINE void nk_ue4m3x8_to_f32x8_shifted_powervsx_(nk_vu8x16_t scales_u8x16, nk_vf32x4_t *leading_f32x4,
                                                           nk_vf32x4_t *trailing_f32x4) {
@@ -537,19 +537,19 @@ NUMKONG_INLINE void nk_ue4m3x8_to_f32x8_shifted_powervsx_(nk_vu8x16_t scales_u8x
 /** 128 NVFP4 values of one planar row: doubled codes as signed bytes, even elements in @c low_i8x16
  *  and odd ones in @c high_i8x16, so words 0-1 of register r hold block 2r and words 2-3 its
  *  successor, and the eight block scales in F32 times 2⁻⁸, in merged order. */
-typedef struct nk_dot_nvfp4x128_operand_powervsx_t {
+typedef struct nk_dot_operand_nvfp4x128_powervsx_t {
     nk_vi8x16_t low_i8x16[4], high_i8x16[4];
     nk_vf32x4_t scales_f32x4[2];
-} nk_dot_nvfp4x128_operand_powervsx_t;
+} nk_dot_operand_nvfp4x128_powervsx_t;
 
 /** Block partials times their scale products, relative to both tensor scales, times 2⁻¹⁴. */
-typedef struct nk_dot_nvfp4x128_state_powervsx_t {
+typedef struct nk_dot_state_nvfp4x128_powervsx_t {
     nk_vf32x4_t sum_f32x4;
-} nk_dot_nvfp4x128_state_powervsx_t;
+} nk_dot_state_nvfp4x128_powervsx_t;
 
 /** Lifts 64 code bytes and 8 scale bytes into the operand both loaders fill. */
 NUMKONG_INLINE void nk_nvfp4x128_to_operand_powervsx_(nk_vu8x16_t const *codes_u8x16, nk_vu8x16_t scales_u8x16,
-                                                      nk_dot_nvfp4x128_operand_powervsx_t *destination) {
+                                                      nk_dot_operand_nvfp4x128_powervsx_t *destination) {
     nk_vi8x16_t const lut_i8x16 = {0, 1, 2, 3, 4, 6, 8, 12, 0, -1, -2, -3, -4, -6, -8, -12};
     nk_vu8x16_t const nibble_mask_u8x16 = vec_splats((nk_u8_t)0x0F), four_u8x16 = vec_splats((nk_u8_t)4);
     destination->low_i8x16[0] = vec_perm(lut_i8x16, lut_i8x16, vec_and(codes_u8x16[0], nibble_mask_u8x16));
@@ -564,7 +564,7 @@ NUMKONG_INLINE void nk_nvfp4x128_to_operand_powervsx_(nk_vu8x16_t const *codes_u
 }
 
 NUMKONG_INLINE void nk_load_nvfp4x128_powervsx_(nk_nvfp4_cref_t source,
-                                                nk_dot_nvfp4x128_operand_powervsx_t *destination) {
+                                                nk_dot_operand_nvfp4x128_powervsx_t *destination) {
     nk_u8_t *codes = (nk_u8_t *)source.elements;
     nk_vu8x16_t const codes_u8x16[4] = {vec_xl(0, codes), vec_xl(16, codes), vec_xl(32, codes), vec_xl(48, codes)};
     nk_nvfp4x128_to_operand_powervsx_(codes_u8x16, vec_xl_len((nk_u8_t *)source.scales, 8), destination);
@@ -572,7 +572,7 @@ NUMKONG_INLINE void nk_load_nvfp4x128_powervsx_(nk_nvfp4_cref_t source,
 
 /** The first @p dimensions of a step, a multiple of 16; missing codes and scales read as zero. */
 NUMKONG_INLINE void nk_partial_load_nvfp4x128_powervsx_(nk_nvfp4_cref_t source,
-                                                        nk_dot_nvfp4x128_operand_powervsx_t *destination,
+                                                        nk_dot_operand_nvfp4x128_powervsx_t *destination,
                                                         nk_size_t dimensions) {
     nk_u8_t *codes = (nk_u8_t *)source.elements;
     nk_size_t const code_bytes = dimensions / 2;
@@ -587,16 +587,16 @@ NUMKONG_INLINE void nk_partial_load_nvfp4x128_powervsx_(nk_nvfp4_cref_t source,
     nk_nvfp4x128_to_operand_powervsx_(codes_u8x16, vec_xl_len((nk_u8_t *)source.scales, dimensions / 16), destination);
 }
 
-NUMKONG_INLINE void nk_dot_nvfp4x128_init_powervsx(nk_dot_nvfp4x128_state_powervsx_t *state) {
+NUMKONG_INLINE void nk_dot_init_nvfp4x128_powervsx(nk_dot_state_nvfp4x128_powervsx_t *state) {
     state->sum_f32x4 = vec_splats(0.0f);
 }
 
 /** VMSUMMBM takes unsigned magnitudes on its right, so B's signs move onto A; each word sums four
  *  products of one block, and merging even and odd words leaves blocks 0, 2, 1, 3 and 4, 6, 5, 7
  *  in lane order. */
-NUMKONG_INLINE void nk_dot_nvfp4x128_update_powervsx(nk_dot_nvfp4x128_state_powervsx_t *state,
-                                                     nk_dot_nvfp4x128_operand_powervsx_t a,
-                                                     nk_dot_nvfp4x128_operand_powervsx_t b, nk_size_t depth_offset,
+NUMKONG_INLINE void nk_dot_update_nvfp4x128_powervsx(nk_dot_state_nvfp4x128_powervsx_t *state,
+                                                     nk_dot_operand_nvfp4x128_powervsx_t a,
+                                                     nk_dot_operand_nvfp4x128_powervsx_t b, nk_size_t depth_offset,
                                                      nk_size_t active_dimensions) {
     nk_unused_(depth_offset), nk_unused_(active_dimensions);
     nk_vi8x16_t const zero_i8x16 = vec_splats((nk_i8_t)0);
@@ -630,9 +630,9 @@ NUMKONG_INLINE void nk_dot_nvfp4x128_update_powervsx(nk_dot_nvfp4x128_state_powe
     state->sum_f32x4 = vec_madd(vec_ctf(trailing_i32x4, 0), vec_mul(a.scales_f32x4[1], b.scales_f32x4[1]), sum_f32x4);
 }
 
-NUMKONG_INLINE void nk_dot_nvfp4x128_finalize_powervsx(                                                 //
-    nk_dot_nvfp4x128_state_powervsx_t const *state_a, nk_dot_nvfp4x128_state_powervsx_t const *state_b, //
-    nk_dot_nvfp4x128_state_powervsx_t const *state_c, nk_dot_nvfp4x128_state_powervsx_t const *state_d, //
+NUMKONG_INLINE void nk_dot_finalize_nvfp4x128_powervsx(                                                 //
+    nk_dot_state_nvfp4x128_powervsx_t const *state_a, nk_dot_state_nvfp4x128_powervsx_t const *state_b, //
+    nk_dot_state_nvfp4x128_powervsx_t const *state_c, nk_dot_state_nvfp4x128_powervsx_t const *state_d, //
     nk_size_t total_dimensions, nk_b128_vec_t *result) {
     nk_unused_(total_dimensions);
     // Doubled codes give 4, and scales held at 2⁻⁸ give 2⁻¹⁶: 2¹⁶ / 4
@@ -647,9 +647,9 @@ NUMKONG_INLINE void nk_dot_nvfp4x128_finalize_powervsx(                         
  *  so the sum is 2⁻¹⁴ of the squares. Blocks whose scaled scales match square their exact integer
  *  code differences times the scale squared; the rest subtract exact F32 elements once. The step
  *  sums apart from the total. */
-NUMKONG_INLINE void nk_dot_nvfp4x128_differences_update_powervsx(nk_vf32x4_t *squares_f32x4,
-                                                                 nk_dot_nvfp4x128_operand_powervsx_t a,
-                                                                 nk_dot_nvfp4x128_operand_powervsx_t b,
+NUMKONG_INLINE void nk_dot_update_differences_nvfp4x128_powervsx(nk_vf32x4_t *squares_f32x4,
+                                                                 nk_dot_operand_nvfp4x128_powervsx_t a,
+                                                                 nk_dot_operand_nvfp4x128_powervsx_t b,
                                                                  nk_f32_t a_factor, nk_f32_t b_factor) {
     nk_vf32x4_t const a_scales_f32x4[2] = {vec_mul(a.scales_f32x4[0], vec_splats(a_factor)),
                                            vec_mul(a.scales_f32x4[1], vec_splats(a_factor))};
@@ -843,7 +843,7 @@ NUMKONG_INLINE void nk_dot_nvfp4x128_differences_update_powervsx(nk_vf32x4_t *sq
 }
 
 /** The operand of 128 values of 1 under unit scales, whose dot with a row sums the row. */
-NUMKONG_INLINE void nk_nvfp4x128_ones_powervsx_(nk_dot_nvfp4x128_operand_powervsx_t *destination) {
+NUMKONG_INLINE void nk_nvfp4x128_ones_powervsx_(nk_dot_operand_nvfp4x128_powervsx_t *destination) {
     nk_vi8x16_t const twos_i8x16 = vec_splats((nk_i8_t)2);
     destination->low_i8x16[0] = destination->low_i8x16[1] = destination->low_i8x16[2] = twos_i8x16;
     destination->low_i8x16[3] = destination->high_i8x16[0] = destination->high_i8x16[1] = twos_i8x16;
@@ -999,35 +999,35 @@ NUMKONG_INLINE void nk_euclidean_f32x4_from_relative_powervsx_(nk_b128_vec_t *va
  *  an F32 sum relative to two to the power of its lane's largest scale-code sum so far. */
 
 /** 128 MX values widened to F32, registers 8j to 8j + 7 in block j, and the four scale codes. */
-typedef struct nk_dot_ue8m0_f32x128_operand_powervsx_t {
+typedef struct nk_dot_operand_ue8m0_f32x128_powervsx_t {
     nk_vf32x4_t values_f32x4[32];
     nk_vi32x4_t scales_i32x4;
-} nk_dot_ue8m0_f32x128_operand_powervsx_t;
+} nk_dot_operand_ue8m0_f32x128_powervsx_t;
 
 /** Lane j sums the partials of the blocks at position j of every step, relative to two to the power
  *  of its exponent, the largest code sum of its nonzero partials, less 254. */
-typedef struct nk_dot_ue8m0_state_powervsx_t {
+typedef struct nk_dot_state_ue8m0_powervsx_t {
     nk_vf32x4_t sums_f32x4;
     nk_vi32x4_t exponents_i32x4;
-} nk_dot_ue8m0_state_powervsx_t;
+} nk_dot_state_ue8m0_powervsx_t;
 
 /** Widens a 128-element MXFP4 step at @p codes, doubled, into the operand both loaders fill. */
 NUMKONG_INLINE void nk_mxfp4x128_to_operand_powervsx_(nk_u8_t const *codes, nk_vu8x16_t scales_u8x16,
-                                                      nk_dot_ue8m0_f32x128_operand_powervsx_t *destination) {
+                                                      nk_dot_operand_ue8m0_f32x128_powervsx_t *destination) {
     for (nk_size_t block = 0; block != 4; ++block)
         nk_e2m1x32_to_f32x4x8_powervsx_(vec_xl(block * 16, (nk_u8_t *)codes), &destination->values_f32x4[block * 8]);
     destination->scales_i32x4 = (nk_vi32x4_t)nk_u8x4_to_u32x4_powervsx_(scales_u8x16);
 }
 
 NUMKONG_INLINE void nk_load_mxfp4x128_powervsx_(nk_mxfp4_cref_t source,
-                                                nk_dot_ue8m0_f32x128_operand_powervsx_t *destination) {
+                                                nk_dot_operand_ue8m0_f32x128_powervsx_t *destination) {
     nk_mxfp4x128_to_operand_powervsx_((nk_u8_t const *)source.elements, vec_xl_len((nk_u8_t *)source.scales, 4),
                                       destination);
 }
 
 /** The first @p dimensions of a step, a multiple of 32; missing codes and scales read as zero. */
 NUMKONG_INLINE void nk_partial_load_mxfp4x128_powervsx_(nk_mxfp4_cref_t source,
-                                                        nk_dot_ue8m0_f32x128_operand_powervsx_t *destination,
+                                                        nk_dot_operand_ue8m0_f32x128_powervsx_t *destination,
                                                         nk_size_t dimensions) {
     nk_b128_vec_t codes_vec[4];
     for (nk_size_t block = 0; block != 4; ++block)
@@ -1038,7 +1038,7 @@ NUMKONG_INLINE void nk_partial_load_mxfp4x128_powervsx_(nk_mxfp4_cref_t source,
 
 /** Widens a 128-element MXFP6E2M3 step at @p codes into the operand both loaders fill. */
 NUMKONG_INLINE void nk_mxfp6e2m3x128_to_operand_powervsx_(nk_u8_t const *codes, nk_vu8x16_t scales_u8x16,
-                                                          nk_dot_ue8m0_f32x128_operand_powervsx_t *destination) {
+                                                          nk_dot_operand_ue8m0_f32x128_powervsx_t *destination) {
     nk_vu32x4_t words_u32x4[4];
     for (nk_size_t chunk = 0; chunk != 8; ++chunk) {
         nk_u8x16_to_u32x4x4_powervsx_(vec_xl(chunk * 16, (nk_u8_t *)codes), words_u32x4);
@@ -1049,14 +1049,14 @@ NUMKONG_INLINE void nk_mxfp6e2m3x128_to_operand_powervsx_(nk_u8_t const *codes, 
 }
 
 NUMKONG_INLINE void nk_load_mxfp6e2m3x128_powervsx_(nk_mxfp6e2m3_cref_t source,
-                                                    nk_dot_ue8m0_f32x128_operand_powervsx_t *destination) {
+                                                    nk_dot_operand_ue8m0_f32x128_powervsx_t *destination) {
     nk_mxfp6e2m3x128_to_operand_powervsx_((nk_u8_t const *)source.elements, vec_xl_len((nk_u8_t *)source.scales, 4),
                                           destination);
 }
 
 /** The first @p dimensions of a step, a multiple of 32; missing codes and scales read as zero. */
 NUMKONG_INLINE void nk_partial_load_mxfp6e2m3x128_powervsx_(nk_mxfp6e2m3_cref_t source,
-                                                            nk_dot_ue8m0_f32x128_operand_powervsx_t *destination,
+                                                            nk_dot_operand_ue8m0_f32x128_powervsx_t *destination,
                                                             nk_size_t dimensions) {
     nk_b128_vec_t codes_vec[8];
     for (nk_size_t chunk = 0; chunk != 8; ++chunk)
@@ -1067,7 +1067,7 @@ NUMKONG_INLINE void nk_partial_load_mxfp6e2m3x128_powervsx_(nk_mxfp6e2m3_cref_t 
 
 /** Widens a 128-element MXFP6E3M2 step at @p codes into the operand both loaders fill. */
 NUMKONG_INLINE void nk_mxfp6e3m2x128_to_operand_powervsx_(nk_u8_t const *codes, nk_vu8x16_t scales_u8x16,
-                                                          nk_dot_ue8m0_f32x128_operand_powervsx_t *destination) {
+                                                          nk_dot_operand_ue8m0_f32x128_powervsx_t *destination) {
     nk_vu32x4_t words_u32x4[4];
     for (nk_size_t chunk = 0; chunk != 8; ++chunk) {
         nk_u8x16_to_u32x4x4_powervsx_(vec_xl(chunk * 16, (nk_u8_t *)codes), words_u32x4);
@@ -1078,14 +1078,14 @@ NUMKONG_INLINE void nk_mxfp6e3m2x128_to_operand_powervsx_(nk_u8_t const *codes, 
 }
 
 NUMKONG_INLINE void nk_load_mxfp6e3m2x128_powervsx_(nk_mxfp6e3m2_cref_t source,
-                                                    nk_dot_ue8m0_f32x128_operand_powervsx_t *destination) {
+                                                    nk_dot_operand_ue8m0_f32x128_powervsx_t *destination) {
     nk_mxfp6e3m2x128_to_operand_powervsx_((nk_u8_t const *)source.elements, vec_xl_len((nk_u8_t *)source.scales, 4),
                                           destination);
 }
 
 /** The first @p dimensions of a step, a multiple of 32; missing codes and scales read as zero. */
 NUMKONG_INLINE void nk_partial_load_mxfp6e3m2x128_powervsx_(nk_mxfp6e3m2_cref_t source,
-                                                            nk_dot_ue8m0_f32x128_operand_powervsx_t *destination,
+                                                            nk_dot_operand_ue8m0_f32x128_powervsx_t *destination,
                                                             nk_size_t dimensions) {
     nk_b128_vec_t codes_vec[8];
     for (nk_size_t chunk = 0; chunk != 8; ++chunk)
@@ -1096,7 +1096,7 @@ NUMKONG_INLINE void nk_partial_load_mxfp6e3m2x128_powervsx_(nk_mxfp6e3m2_cref_t 
 
 /** Widens a 128-element MXFP8E4M3 step at @p codes into the operand both loaders fill. */
 NUMKONG_INLINE void nk_mxfp8e4m3x128_to_operand_powervsx_(nk_u8_t const *codes, nk_vu8x16_t scales_u8x16,
-                                                          nk_dot_ue8m0_f32x128_operand_powervsx_t *destination) {
+                                                          nk_dot_operand_ue8m0_f32x128_powervsx_t *destination) {
     nk_vu32x4_t words_u32x4[4];
     for (nk_size_t chunk = 0; chunk != 8; ++chunk) {
         nk_u8x16_to_u32x4x4_powervsx_(vec_xl(chunk * 16, (nk_u8_t *)codes), words_u32x4);
@@ -1107,14 +1107,14 @@ NUMKONG_INLINE void nk_mxfp8e4m3x128_to_operand_powervsx_(nk_u8_t const *codes, 
 }
 
 NUMKONG_INLINE void nk_load_mxfp8e4m3x128_powervsx_(nk_mxfp8e4m3_cref_t source,
-                                                    nk_dot_ue8m0_f32x128_operand_powervsx_t *destination) {
+                                                    nk_dot_operand_ue8m0_f32x128_powervsx_t *destination) {
     nk_mxfp8e4m3x128_to_operand_powervsx_((nk_u8_t const *)source.elements, vec_xl_len((nk_u8_t *)source.scales, 4),
                                           destination);
 }
 
 /** The first @p dimensions of a step, a multiple of 32; missing codes and scales read as zero. */
 NUMKONG_INLINE void nk_partial_load_mxfp8e4m3x128_powervsx_(nk_mxfp8e4m3_cref_t source,
-                                                            nk_dot_ue8m0_f32x128_operand_powervsx_t *destination,
+                                                            nk_dot_operand_ue8m0_f32x128_powervsx_t *destination,
                                                             nk_size_t dimensions) {
     nk_b128_vec_t codes_vec[8];
     for (nk_size_t chunk = 0; chunk != 8; ++chunk)
@@ -1125,7 +1125,7 @@ NUMKONG_INLINE void nk_partial_load_mxfp8e4m3x128_powervsx_(nk_mxfp8e4m3_cref_t 
 
 /** Widens a 128-element MXFP8E5M2 step at @p codes into the operand both loaders fill. */
 NUMKONG_INLINE void nk_mxfp8e5m2x128_to_operand_powervsx_(nk_u8_t const *codes, nk_vu8x16_t scales_u8x16,
-                                                          nk_dot_ue8m0_f32x128_operand_powervsx_t *destination) {
+                                                          nk_dot_operand_ue8m0_f32x128_powervsx_t *destination) {
     nk_vu32x4_t words_u32x4[4];
     for (nk_size_t chunk = 0; chunk != 8; ++chunk) {
         nk_u8x16_to_u32x4x4_powervsx_(vec_xl(chunk * 16, (nk_u8_t *)codes), words_u32x4);
@@ -1136,14 +1136,14 @@ NUMKONG_INLINE void nk_mxfp8e5m2x128_to_operand_powervsx_(nk_u8_t const *codes, 
 }
 
 NUMKONG_INLINE void nk_load_mxfp8e5m2x128_powervsx_(nk_mxfp8e5m2_cref_t source,
-                                                    nk_dot_ue8m0_f32x128_operand_powervsx_t *destination) {
+                                                    nk_dot_operand_ue8m0_f32x128_powervsx_t *destination) {
     nk_mxfp8e5m2x128_to_operand_powervsx_((nk_u8_t const *)source.elements, vec_xl_len((nk_u8_t *)source.scales, 4),
                                           destination);
 }
 
 /** The first @p dimensions of a step, a multiple of 32; missing codes and scales read as zero. */
 NUMKONG_INLINE void nk_partial_load_mxfp8e5m2x128_powervsx_(nk_mxfp8e5m2_cref_t source,
-                                                            nk_dot_ue8m0_f32x128_operand_powervsx_t *destination,
+                                                            nk_dot_operand_ue8m0_f32x128_powervsx_t *destination,
                                                             nk_size_t dimensions) {
     nk_b128_vec_t codes_vec[8];
     for (nk_size_t chunk = 0; chunk != 8; ++chunk)
@@ -1152,14 +1152,14 @@ NUMKONG_INLINE void nk_partial_load_mxfp8e5m2x128_powervsx_(nk_mxfp8e5m2_cref_t 
                                           vec_xl_len((nk_u8_t *)source.scales, dimensions / 32), destination);
 }
 
-NUMKONG_INLINE void nk_dot_ue8m0_init_powervsx(nk_dot_ue8m0_state_powervsx_t *state) {
+NUMKONG_INLINE void nk_dot_init_ue8m0_powervsx(nk_dot_state_ue8m0_powervsx_t *state) {
     state->sums_f32x4 = vec_splats(0.0f), state->exponents_i32x4 = vec_splats((nk_i32_t)0);
 }
 
 /** Adds block j's partial in lane j of @p partials_f32x4 at the sum of its scale codes, rescaling
  *  the lane to the larger exponent by powers of two clamped at 2⁻¹²⁶, so each add rounds once:
  *  0x00 codes zero their block, 0xFF codes make it NaN, and zero partials keep the exponent. */
-NUMKONG_INLINE void nk_dot_ue8m0_flush_powervsx_(nk_dot_ue8m0_state_powervsx_t *state, nk_vf32x4_t partials_f32x4,
+NUMKONG_INLINE void nk_dot_ue8m0_flush_powervsx_(nk_dot_state_ue8m0_powervsx_t *state, nk_vf32x4_t partials_f32x4,
                                                  nk_vi32x4_t a_scales_i32x4, nk_vi32x4_t b_scales_i32x4) {
     nk_vi32x4_t const zero_i32x4 = vec_splats((nk_i32_t)0), lowest_i32x4 = vec_splats((nk_i32_t)-126);
     nk_vi32x4_t const nan_code_i32x4 = vec_splats((nk_i32_t)0xFF);
@@ -1201,9 +1201,9 @@ NUMKONG_INLINE nk_vf32x4_t nk_f32x4x4_transpose_add_powervsx_(nk_vf32x4_t first_
 
 /** Exact F32 products, 8 per lane per block, then a transposing reduction: each block sum is exact
  *  for MXFP4 and MXFP6 and rounds for MXFP8. */
-NUMKONG_INLINE void nk_dot_ue8m0_f32x128_update_powervsx(nk_dot_ue8m0_state_powervsx_t *state,
-                                                         nk_dot_ue8m0_f32x128_operand_powervsx_t a,
-                                                         nk_dot_ue8m0_f32x128_operand_powervsx_t b,
+NUMKONG_INLINE void nk_dot_update_ue8m0_f32x128_powervsx(nk_dot_state_ue8m0_powervsx_t *state,
+                                                         nk_dot_operand_ue8m0_f32x128_powervsx_t a,
+                                                         nk_dot_operand_ue8m0_f32x128_powervsx_t b,
                                                          nk_size_t depth_offset, nk_size_t active_dimensions) {
     nk_unused_(depth_offset), nk_unused_(active_dimensions);
     nk_vf32x4_t first_f32x4 = vec_mul(a.values_f32x4[0], b.values_f32x4[0]);
@@ -1224,12 +1224,12 @@ NUMKONG_INLINE void nk_dot_ue8m0_f32x128_update_powervsx(nk_dot_ue8m0_state_powe
 /** Each state's lanes added in descending exponent order by the flush's rule, so lanes that cancel
  *  exactly empty the sum before smaller ones join: @p sums gets the sums and @p exponents their
  *  powers of two, the code sums less 254. */
-NUMKONG_INLINE void nk_dot_ue8m0_finalize_powervsx(                                             //
-    nk_dot_ue8m0_state_powervsx_t const *state_a, nk_dot_ue8m0_state_powervsx_t const *state_b, //
-    nk_dot_ue8m0_state_powervsx_t const *state_c, nk_dot_ue8m0_state_powervsx_t const *state_d, //
+NUMKONG_INLINE void nk_dot_finalize_ue8m0_powervsx(                                             //
+    nk_dot_state_ue8m0_powervsx_t const *state_a, nk_dot_state_ue8m0_powervsx_t const *state_b, //
+    nk_dot_state_ue8m0_powervsx_t const *state_c, nk_dot_state_ue8m0_powervsx_t const *state_d, //
     nk_size_t total_dimensions, nk_b128_vec_t *sums, nk_b128_vec_t *exponents) {
     nk_unused_(total_dimensions);
-    nk_dot_ue8m0_state_powervsx_t const *states[4] = {state_a, state_b, state_c, state_d};
+    nk_dot_state_ue8m0_powervsx_t const *states[4] = {state_a, state_b, state_c, state_d};
     for (nk_size_t index = 0; index != 4; ++index) {
         nk_b128_vec_t lane_sums_vec, lane_exponents_vec;
         lane_sums_vec.vf32x4 = states[index]->sums_f32x4, lane_exponents_vec.vi32x4 = states[index]->exponents_i32x4;
@@ -1267,9 +1267,9 @@ NUMKONG_INLINE void nk_dot_ue8m0_finalize_powervsx(                             
 /** Squared differences of four blocks: both blocks of each lane align to its larger scale code, so
  *  each difference subtracts before it rounds, and the sums of squares join the wide sums at twice
  *  that code; a 0x00 scale reads its block as zeros and 0xFF makes the lane NaN. */
-NUMKONG_INLINE void nk_dot_ue8m0_f32x128_differences_update_powervsx(nk_dot_ue8m0_state_powervsx_t *state,
-                                                                     nk_dot_ue8m0_f32x128_operand_powervsx_t a,
-                                                                     nk_dot_ue8m0_f32x128_operand_powervsx_t b,
+NUMKONG_INLINE void nk_dot_update_differences_ue8m0_f32x128_powervsx(nk_dot_state_ue8m0_powervsx_t *state,
+                                                                     nk_dot_operand_ue8m0_f32x128_powervsx_t a,
+                                                                     nk_dot_operand_ue8m0_f32x128_powervsx_t b,
                                                                      nk_size_t depth_offset,
                                                                      nk_size_t active_dimensions) {
     nk_unused_(depth_offset), nk_unused_(active_dimensions);
@@ -1596,10 +1596,10 @@ NUMKONG_API nk_status_t nk_dot_nvfp4_powervsx(nk_nvfp4_cref_t const *a, nk_nvfp4
     if (!NUMKONG_DTYPE_NVFP4) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_nvfp4_k);
-    nk_dot_nvfp4x128_state_powervsx_t state;
-    nk_dot_nvfp4x128_operand_powervsx_t a_operand, b_operand;
+    nk_dot_state_nvfp4x128_powervsx_t state;
+    nk_dot_operand_nvfp4x128_powervsx_t a_operand, b_operand;
     nk_b128_vec_t sums_vec;
-    nk_dot_nvfp4x128_init_powervsx(&state);
+    nk_dot_init_nvfp4x128_powervsx(&state);
     for (nk_size_t dimensions = 0; dimensions < n; dimensions += 128) {
         nk_size_t const active_dimensions = n - dimensions < 128 ? n - dimensions : 128;
         if (active_dimensions == 128) {
@@ -1610,9 +1610,9 @@ NUMKONG_API nk_status_t nk_dot_nvfp4_powervsx(nk_nvfp4_cref_t const *a, nk_nvfp4
             nk_partial_load_nvfp4x128_powervsx_(nk_nvfp4_cref_at_(a, dimensions), &a_operand, active_dimensions);
             nk_partial_load_nvfp4x128_powervsx_(nk_nvfp4_cref_at_(b, dimensions), &b_operand, active_dimensions);
         }
-        nk_dot_nvfp4x128_update_powervsx(&state, a_operand, b_operand, dimensions, active_dimensions);
+        nk_dot_update_nvfp4x128_powervsx(&state, a_operand, b_operand, dimensions, active_dimensions);
     }
-    nk_dot_nvfp4x128_finalize_powervsx(&state, &state, &state, &state, n, &sums_vec);
+    nk_dot_finalize_nvfp4x128_powervsx(&state, &state, &state, &state, n, &sums_vec);
     *result = nk_f32_tensor_scaled_serial_(sums_vec.f32s[0], a->tensor_scale, b->tensor_scale);
     return nk_success_k;
 }
@@ -1624,10 +1624,10 @@ NUMKONG_API nk_status_t nk_dot_mxfp4_powervsx(nk_mxfp4_cref_t const *a, nk_mxfp4
     if (!NUMKONG_DTYPE_MXFP4) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp4_k);
-    nk_dot_ue8m0_state_powervsx_t state;
-    nk_dot_ue8m0_f32x128_operand_powervsx_t a_operand, b_operand;
+    nk_dot_state_ue8m0_powervsx_t state;
+    nk_dot_operand_ue8m0_f32x128_powervsx_t a_operand, b_operand;
     nk_b128_vec_t sums_vec, exponents_vec;
-    nk_dot_ue8m0_init_powervsx(&state);
+    nk_dot_init_ue8m0_powervsx(&state);
     for (nk_size_t dimensions = 0; dimensions < n; dimensions += 128) {
         nk_size_t const active_dimensions = n - dimensions < 128 ? n - dimensions : 128;
         if (active_dimensions == 128) {
@@ -1638,9 +1638,9 @@ NUMKONG_API nk_status_t nk_dot_mxfp4_powervsx(nk_mxfp4_cref_t const *a, nk_mxfp4
             nk_partial_load_mxfp4x128_powervsx_(nk_mxfp4_cref_at_(a, dimensions), &a_operand, active_dimensions);
             nk_partial_load_mxfp4x128_powervsx_(nk_mxfp4_cref_at_(b, dimensions), &b_operand, active_dimensions);
         }
-        nk_dot_ue8m0_f32x128_update_powervsx(&state, a_operand, b_operand, dimensions, active_dimensions);
+        nk_dot_update_ue8m0_f32x128_powervsx(&state, a_operand, b_operand, dimensions, active_dimensions);
     }
-    nk_dot_ue8m0_finalize_powervsx(&state, &state, &state, &state, n, &sums_vec, &exponents_vec);
+    nk_dot_finalize_ue8m0_powervsx(&state, &state, &state, &state, n, &sums_vec, &exponents_vec);
     nk_i32_t const lanes[4] = {0, 0, 0, 0};
     nk_dot_f32x4_from_relative_powervsx_(&sums_vec, 1, exponents_vec.i32s[0] - 2, lanes, 0, sums_vec.f32s);
     *result = sums_vec.f32s[0];
@@ -1652,10 +1652,10 @@ NUMKONG_API nk_status_t nk_dot_mxfp6e2m3_powervsx(nk_mxfp6e2m3_cref_t const *a, 
     if (!NUMKONG_DTYPE_MXFP6E2M3) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp6e2m3_k);
-    nk_dot_ue8m0_state_powervsx_t state;
-    nk_dot_ue8m0_f32x128_operand_powervsx_t a_operand, b_operand;
+    nk_dot_state_ue8m0_powervsx_t state;
+    nk_dot_operand_ue8m0_f32x128_powervsx_t a_operand, b_operand;
     nk_b128_vec_t sums_vec, exponents_vec;
-    nk_dot_ue8m0_init_powervsx(&state);
+    nk_dot_init_ue8m0_powervsx(&state);
     for (nk_size_t dimensions = 0; dimensions < n; dimensions += 128) {
         nk_size_t const active_dimensions = n - dimensions < 128 ? n - dimensions : 128;
         if (active_dimensions == 128) {
@@ -1668,9 +1668,9 @@ NUMKONG_API nk_status_t nk_dot_mxfp6e2m3_powervsx(nk_mxfp6e2m3_cref_t const *a, 
             nk_partial_load_mxfp6e2m3x128_powervsx_(nk_mxfp6e2m3_cref_at_(b, dimensions), &b_operand,
                                                     active_dimensions);
         }
-        nk_dot_ue8m0_f32x128_update_powervsx(&state, a_operand, b_operand, dimensions, active_dimensions);
+        nk_dot_update_ue8m0_f32x128_powervsx(&state, a_operand, b_operand, dimensions, active_dimensions);
     }
-    nk_dot_ue8m0_finalize_powervsx(&state, &state, &state, &state, n, &sums_vec, &exponents_vec);
+    nk_dot_finalize_ue8m0_powervsx(&state, &state, &state, &state, n, &sums_vec, &exponents_vec);
     nk_i32_t const lanes[4] = {0, 0, 0, 0};
     nk_dot_f32x4_from_relative_powervsx_(&sums_vec, 1, exponents_vec.i32s[0], lanes, 0, sums_vec.f32s);
     *result = sums_vec.f32s[0];
@@ -1682,10 +1682,10 @@ NUMKONG_API nk_status_t nk_dot_mxfp6e3m2_powervsx(nk_mxfp6e3m2_cref_t const *a, 
     if (!NUMKONG_DTYPE_MXFP6E3M2) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp6e3m2_k);
-    nk_dot_ue8m0_state_powervsx_t state;
-    nk_dot_ue8m0_f32x128_operand_powervsx_t a_operand, b_operand;
+    nk_dot_state_ue8m0_powervsx_t state;
+    nk_dot_operand_ue8m0_f32x128_powervsx_t a_operand, b_operand;
     nk_b128_vec_t sums_vec, exponents_vec;
-    nk_dot_ue8m0_init_powervsx(&state);
+    nk_dot_init_ue8m0_powervsx(&state);
     for (nk_size_t dimensions = 0; dimensions < n; dimensions += 128) {
         nk_size_t const active_dimensions = n - dimensions < 128 ? n - dimensions : 128;
         if (active_dimensions == 128) {
@@ -1698,9 +1698,9 @@ NUMKONG_API nk_status_t nk_dot_mxfp6e3m2_powervsx(nk_mxfp6e3m2_cref_t const *a, 
             nk_partial_load_mxfp6e3m2x128_powervsx_(nk_mxfp6e3m2_cref_at_(b, dimensions), &b_operand,
                                                     active_dimensions);
         }
-        nk_dot_ue8m0_f32x128_update_powervsx(&state, a_operand, b_operand, dimensions, active_dimensions);
+        nk_dot_update_ue8m0_f32x128_powervsx(&state, a_operand, b_operand, dimensions, active_dimensions);
     }
-    nk_dot_ue8m0_finalize_powervsx(&state, &state, &state, &state, n, &sums_vec, &exponents_vec);
+    nk_dot_finalize_ue8m0_powervsx(&state, &state, &state, &state, n, &sums_vec, &exponents_vec);
     nk_i32_t const lanes[4] = {0, 0, 0, 0};
     nk_dot_f32x4_from_relative_powervsx_(&sums_vec, 1, exponents_vec.i32s[0], lanes, 0, sums_vec.f32s);
     *result = sums_vec.f32s[0];
@@ -1712,10 +1712,10 @@ NUMKONG_API nk_status_t nk_dot_mxfp8e4m3_powervsx(nk_mxfp8e4m3_cref_t const *a, 
     if (!NUMKONG_DTYPE_MXFP8E4M3) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp8e4m3_k);
-    nk_dot_ue8m0_state_powervsx_t state;
-    nk_dot_ue8m0_f32x128_operand_powervsx_t a_operand, b_operand;
+    nk_dot_state_ue8m0_powervsx_t state;
+    nk_dot_operand_ue8m0_f32x128_powervsx_t a_operand, b_operand;
     nk_b128_vec_t sums_vec, exponents_vec;
-    nk_dot_ue8m0_init_powervsx(&state);
+    nk_dot_init_ue8m0_powervsx(&state);
     for (nk_size_t dimensions = 0; dimensions < n; dimensions += 128) {
         nk_size_t const active_dimensions = n - dimensions < 128 ? n - dimensions : 128;
         if (active_dimensions == 128) {
@@ -1728,9 +1728,9 @@ NUMKONG_API nk_status_t nk_dot_mxfp8e4m3_powervsx(nk_mxfp8e4m3_cref_t const *a, 
             nk_partial_load_mxfp8e4m3x128_powervsx_(nk_mxfp8e4m3_cref_at_(b, dimensions), &b_operand,
                                                     active_dimensions);
         }
-        nk_dot_ue8m0_f32x128_update_powervsx(&state, a_operand, b_operand, dimensions, active_dimensions);
+        nk_dot_update_ue8m0_f32x128_powervsx(&state, a_operand, b_operand, dimensions, active_dimensions);
     }
-    nk_dot_ue8m0_finalize_powervsx(&state, &state, &state, &state, n, &sums_vec, &exponents_vec);
+    nk_dot_finalize_ue8m0_powervsx(&state, &state, &state, &state, n, &sums_vec, &exponents_vec);
     nk_i32_t const lanes[4] = {0, 0, 0, 0};
     nk_dot_f32x4_from_relative_powervsx_(&sums_vec, 1, exponents_vec.i32s[0], lanes, 0, sums_vec.f32s);
     *result = sums_vec.f32s[0];
@@ -1742,10 +1742,10 @@ NUMKONG_API nk_status_t nk_dot_mxfp8e5m2_powervsx(nk_mxfp8e5m2_cref_t const *a, 
     if (!NUMKONG_DTYPE_MXFP8E5M2) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp8e5m2_k);
-    nk_dot_ue8m0_state_powervsx_t state;
-    nk_dot_ue8m0_f32x128_operand_powervsx_t a_operand, b_operand;
+    nk_dot_state_ue8m0_powervsx_t state;
+    nk_dot_operand_ue8m0_f32x128_powervsx_t a_operand, b_operand;
     nk_b128_vec_t sums_vec, exponents_vec;
-    nk_dot_ue8m0_init_powervsx(&state);
+    nk_dot_init_ue8m0_powervsx(&state);
     for (nk_size_t dimensions = 0; dimensions < n; dimensions += 128) {
         nk_size_t const active_dimensions = n - dimensions < 128 ? n - dimensions : 128;
         if (active_dimensions == 128) {
@@ -1758,9 +1758,9 @@ NUMKONG_API nk_status_t nk_dot_mxfp8e5m2_powervsx(nk_mxfp8e5m2_cref_t const *a, 
             nk_partial_load_mxfp8e5m2x128_powervsx_(nk_mxfp8e5m2_cref_at_(b, dimensions), &b_operand,
                                                     active_dimensions);
         }
-        nk_dot_ue8m0_f32x128_update_powervsx(&state, a_operand, b_operand, dimensions, active_dimensions);
+        nk_dot_update_ue8m0_f32x128_powervsx(&state, a_operand, b_operand, dimensions, active_dimensions);
     }
-    nk_dot_ue8m0_finalize_powervsx(&state, &state, &state, &state, n, &sums_vec, &exponents_vec);
+    nk_dot_finalize_ue8m0_powervsx(&state, &state, &state, &state, n, &sums_vec, &exponents_vec);
     nk_i32_t const lanes[4] = {0, 0, 0, 0};
     nk_dot_f32x4_from_relative_powervsx_(&sums_vec, 1, exponents_vec.i32s[0], lanes, 0, sums_vec.f32s);
     *result = sums_vec.f32s[0];
@@ -1776,11 +1776,11 @@ NUMKONG_API nk_status_t nk_reduce_moments_nvfp4_powervsx(           //
     if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(count, nk_nvfp4_k);
     // Sums dot the run with ones and squares dot it with itself; other strides step one block
-    nk_dot_nvfp4x128_state_powervsx_t sum_state, sumsq_state;
-    nk_dot_nvfp4x128_operand_powervsx_t ones_operand, operand;
+    nk_dot_state_nvfp4x128_powervsx_t sum_state, sumsq_state;
+    nk_dot_operand_nvfp4x128_powervsx_t ones_operand, operand;
     nk_b128_vec_t sums_vec;
     nk_nvfp4x128_ones_powervsx_(&ones_operand);
-    nk_dot_nvfp4x128_init_powervsx(&sum_state), nk_dot_nvfp4x128_init_powervsx(&sumsq_state);
+    nk_dot_init_nvfp4x128_powervsx(&sum_state), nk_dot_init_nvfp4x128_powervsx(&sumsq_state);
     nk_size_t const step_dimensions = stride == 8 ? 128 : 16;
     for (nk_size_t dimensions = 0; dimensions < count; dimensions += step_dimensions) {
         nk_size_t const active_dimensions = count - dimensions < step_dimensions ? count - dimensions : step_dimensions;
@@ -1789,10 +1789,10 @@ NUMKONG_API nk_status_t nk_reduce_moments_nvfp4_powervsx(           //
         source.scales = data->scales + dimensions / 16 * (stride / 8), source.tensor_scale = data->tensor_scale;
         if (active_dimensions == 128) nk_load_nvfp4x128_powervsx_(source, &operand);
         else nk_partial_load_nvfp4x128_powervsx_(source, &operand, active_dimensions);
-        nk_dot_nvfp4x128_update_powervsx(&sum_state, operand, ones_operand, dimensions, active_dimensions);
-        nk_dot_nvfp4x128_update_powervsx(&sumsq_state, operand, operand, dimensions, active_dimensions);
+        nk_dot_update_nvfp4x128_powervsx(&sum_state, operand, ones_operand, dimensions, active_dimensions);
+        nk_dot_update_nvfp4x128_powervsx(&sumsq_state, operand, operand, dimensions, active_dimensions);
     }
-    nk_dot_nvfp4x128_finalize_powervsx(&sum_state, &sumsq_state, &sum_state, &sumsq_state, count, &sums_vec);
+    nk_dot_finalize_nvfp4x128_powervsx(&sum_state, &sumsq_state, &sum_state, &sumsq_state, count, &sums_vec);
     *sum_ptr = nk_f32_tensor_scaled_serial_(sums_vec.f32s[0], data->tensor_scale, NUMKONG_NULL);
     *sumsq_ptr = nk_f32_tensor_scaled_serial_(sums_vec.f32s[1], data->tensor_scale, data->tensor_scale);
     return nk_success_k;

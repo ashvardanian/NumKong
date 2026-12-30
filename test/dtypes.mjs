@@ -74,16 +74,16 @@ function alignDimension(dimension, dtype) {
 function generateTestData(dtype, length, rng) {
   switch (dtype) {
     case "f64":
-      return Float64Array.from({ length }, () => rng.next() * 2 - 1);
+      return numkong.F64Array.from({ length }, () => rng.next() * 2 - 1);
 
     case "f32":
-      return Float32Array.from({ length }, () => rng.next() * 2 - 1);
+      return numkong.F32Array.from({ length }, () => rng.next() * 2 - 1);
 
     case "f16":
     case "bf16": {
-      // 16-bit types: backing array is Uint16Array, convert from f32 via cast()
-      const src = Float32Array.from({ length }, () => rng.next() * 2 - 1);
-      const dst = new Uint16Array(length);
+      // 16-bit types: backing array is U16Array, convert from f32 via cast()
+      const src = numkong.F32Array.from({ length }, () => rng.next() * 2 - 1);
+      const dst = new numkong.U16Array(length);
       numkong.cast(src, numkong.DType.F32, dst, numkong.DType[dtype.toUpperCase()]);
       return dst;
     }
@@ -92,22 +92,22 @@ function generateTestData(dtype, length, rng) {
     case "e5m2":
     case "e2m3":
     case "e3m2": {
-      // 8-bit types: backing array is Uint8Array, convert from f32 via cast()
-      const src = Float32Array.from({ length }, () => rng.next() * 2 - 1);
-      const dst = new Uint8Array(length);
+      // 8-bit types: backing array is U8Array, convert from f32 via cast()
+      const src = numkong.F32Array.from({ length }, () => rng.next() * 2 - 1);
+      const dst = new numkong.U8Array(length);
       numkong.cast(src, numkong.DType.F32, dst, numkong.DType[dtype.toUpperCase()]);
       return dst;
     }
 
     case "i8":
-      return Int8Array.from({ length }, () => Math.floor(rng.next() * 256) - 128);
+      return numkong.I8Array.from({ length }, () => Math.floor(rng.next() * 256) - 128);
 
     case "u8":
-      return Uint8Array.from({ length }, () => Math.floor(rng.next() * 256));
+      return numkong.U8Array.from({ length }, () => Math.floor(rng.next() * 256));
 
     case "u1": {
       const byteLength = Math.ceil(length / 8);
-      return Uint8Array.from({ length: byteLength }, () => Math.floor(rng.next() * 256));
+      return numkong.U8Array.from({ length: byteLength }, () => Math.floor(rng.next() * 256));
     }
 
     default:
@@ -119,7 +119,7 @@ function generateTestData(dtype, length, rng) {
  *  range to avoid precision issues with narrow types. */
 function generateProbabilityData(dtype, length, rng) {
   // Divergences are non-negative only between distributions, so the weights sum to one
-  const weights = Float64Array.from({ length }, () => rng.next() * 0.9 + 0.1);
+  const weights = numkong.F64Array.from({ length }, () => rng.next() * 0.9 + 0.1);
   const total = weights.reduce((sum, weight) => sum + weight, 0);
   const probabilities = weights.map((weight) => weight / total);
   switch (dtype) {
@@ -127,12 +127,12 @@ function generateProbabilityData(dtype, length, rng) {
       return probabilities;
 
     case "f32":
-      return Float32Array.from(probabilities);
+      return numkong.F32Array.from(probabilities);
 
     case "f16":
     case "bf16": {
-      const dst = new Uint16Array(length);
-      numkong.cast(Float32Array.from(probabilities), numkong.DType.F32, dst, numkong.DType[dtype.toUpperCase()]);
+      const dst = new numkong.U16Array(length);
+      numkong.cast(numkong.F32Array.from(probabilities), numkong.DType.F32, dst, numkong.DType[dtype.toUpperCase()]);
       return dst;
     }
 
@@ -366,8 +366,8 @@ for (const [funcName, supportedDTypes] of Object.entries(TEST_MATRIX.functions))
 
 // Additional edge case tests
 test("Edge case: empty vectors", () => {
-  const a = new Float32Array(0);
-  const b = new Float32Array(0);
+  const a = new numkong.F32Array(0);
+  const b = new numkong.F32Array(0);
 
   // Should handle gracefully, either throwing or returning 0
   try {
@@ -380,8 +380,8 @@ test("Edge case: empty vectors", () => {
 });
 
 test("Edge case: mismatched lengths", () => {
-  const a = new Float32Array([1, 2, 3]);
-  const b = new Float32Array([4, 5]);
+  const a = new numkong.F32Array([1, 2, 3]);
+  const b = new numkong.F32Array([4, 5]);
 
   // Should throw error mentioning length or dimensionality
   assert.throws(() => {
@@ -390,8 +390,8 @@ test("Edge case: mismatched lengths", () => {
 });
 
 test("Edge case: zero vectors", () => {
-  const a = new Float32Array(100).fill(0);
-  const b = new Float32Array(100).fill(0);
+  const a = new numkong.F32Array(100).fill(0);
+  const b = new numkong.F32Array(100).fill(0);
 
   const dot_result = numkong.dot(a, b);
   assert.ok(Math.abs(dot_result) <= toleranceOf("dot", "f32", 0), `dot of zeros: ${dot_result}`);
@@ -402,8 +402,8 @@ test("Edge case: zero vectors", () => {
 
 test("Conversion functions: f16 round-trip", () => {
   const original = 3.14159;
-  const f16_bits = numkong.castF32ToF16(original);
-  const decoded = numkong.castF16ToF32(f16_bits);
+  const f16_bits = numkong.f32ToF16(original);
+  const decoded = numkong.f16ToF32(f16_bits);
 
   // f16 has limited precision, allow some error
   assert.ok(Math.abs(original - decoded) < 0.01);
@@ -411,8 +411,8 @@ test("Conversion functions: f16 round-trip", () => {
 
 test("Conversion functions: bf16 round-trip", () => {
   const original = 2.71828;
-  const bf16_bits = numkong.castF32ToBF16(original);
-  const decoded = numkong.castBF16ToF32(bf16_bits);
+  const bf16_bits = numkong.f32ToBF16(original);
+  const decoded = numkong.bf16ToF32(bf16_bits);
 
   // bf16 has limited precision
   assert.ok(Math.abs(original - decoded) < 0.01);
@@ -420,8 +420,8 @@ test("Conversion functions: bf16 round-trip", () => {
 
 test("Conversion functions: e4m3 round-trip", () => {
   const original = 1.5;
-  const e4m3_bits = numkong.castF32ToE4M3(original);
-  const decoded = numkong.castE4M3ToF32(e4m3_bits);
+  const e4m3_bits = numkong.f32ToE4M3(original);
+  const decoded = numkong.e4m3ToF32(e4m3_bits);
 
   // FP8 E4M3 has very limited precision
   assert.ok(Math.abs(original - decoded) < 0.1);
@@ -429,8 +429,8 @@ test("Conversion functions: e4m3 round-trip", () => {
 
 test("Conversion functions: e5m2 round-trip", () => {
   const original = 1.5;
-  const e5m2_bits = numkong.castF32ToE5M2(original);
-  const decoded = numkong.castE5M2ToF32(e5m2_bits);
+  const e5m2_bits = numkong.f32ToE5M2(original);
+  const decoded = numkong.e5m2ToF32(e5m2_bits);
 
   // FP8 E5M2 has very limited precision
   assert.ok(Math.abs(original - decoded) < 0.1);

@@ -13,10 +13,10 @@ namespace ashvardanian::numkong::test {
 /** The first product is 2²⁴, so both operands must represent 2¹². */
 template <typename scalar_type_>
     requires(is_narrow_float<scalar_type_>() &&
-             scalar_type_::max_exponent() > std::numeric_limits<typename scalar_type_::dot_result_t::raw_t>::digits / 2)
+             scalar_type_::max_exponent() > std::numeric_limits<typename scalar_type_::dot_output_t::raw_t>::digits / 2)
 void check_dot_depth(error_stats_t &stats, typename scalar_type_::dot_kernel_t kernel) {
     using scalar_t = scalar_type_;
-    using result_t = typename scalar_t::dot_result_t;
+    using result_t = typename scalar_t::dot_output_t;
     // At 2²² roundings F32's n × u reaches 1, where γ(n) stops; the bound must keep growing
     std::size_t const depth =
         static_cast<std::size_t>(1 / nk_accumulation_error_bound(nk_dot_output_dtype(scalar_t::dtype()))) - 1;
@@ -60,7 +60,7 @@ void check_dot_depth(error_stats_t &stats, typename scalar_type_::dot_kernel_t k
 template <typename scalar_type_>
     requires(scalar_type_::is_integer() && !nk::a_packed_dtype<scalar_type_>)
 void check_dot_depth(error_stats_t &stats, typename scalar_type_::dot_kernel_t kernel) {
-    using result_t = typename scalar_type_::dot_result_t;
+    using result_t = typename scalar_type_::dot_output_t;
     using unsigned_t = std::make_unsigned_t<typename result_t::raw_t>;
     constexpr scalar_type_ extreme = scalar_type_::is_signed() ? scalar_type_::finite_min()
                                                                : scalar_type_::finite_max();
@@ -85,7 +85,7 @@ void check_dot_depth(error_stats_t &stats, typename scalar_type_::dot_kernel_t k
 template <typename scalar_type_>
 error_stats_t test_dot(typename scalar_type_::dot_kernel_t kernel) {
     using scalar_t = scalar_type_;
-    using result_t = typename scalar_t::dot_result_t;
+    using result_t = typename scalar_t::dot_output_t;
 
     std::size_t const dims_per_value = nk::dimensions_per_value<scalar_t>();
     std::size_t const n = nk::divide_round_up(test_run.settings.dense_dimensions, dims_per_value) * dims_per_value;
@@ -110,7 +110,7 @@ error_stats_t test_dot(typename scalar_type_::dot_kernel_t kernel) {
 template <typename scalar_type_>
 error_stats_t test_vdot(typename scalar_type_::vdot_kernel_t kernel) {
     using scalar_t = scalar_type_;
-    using result_t = typename scalar_t::vdot_result_t;
+    using result_t = typename scalar_t::vdot_output_t;
 
     error_stats_t stats(nk_dot_error_bound(scalar_t::dtype(), test_run.settings.dense_dimensions));
     split_mix_generator_t generator(case_stream_key());
@@ -134,13 +134,13 @@ error_stats_t test_vdot(typename scalar_type_::vdot_kernel_t kernel) {
  *  read under its block scale and tracked in the reference of @p scalar_type_, the oracle of the
  *  block-scaled dot kernels. */
 template <typename scalar_type_>
-bounded_reference_for<scalar_type_, typename scalar_type_::dot_result_t> block_scaled_dot_reference(
+bounded_reference_for<scalar_type_, typename scalar_type_::dot_output_t> block_scaled_dot_reference(
     typename scalar_type_::cref_t const &a, typename scalar_type_::cref_t const &b, std::size_t count) noexcept {
-    bounded_reference_for<scalar_type_, typename scalar_type_::dot_result_t> dot {};
+    bounded_reference_for<scalar_type_, typename scalar_type_::dot_output_t> dot {};
     for (std::size_t i = 0; i != count; ++i) {
-        bounded_reference_for<scalar_type_, typename scalar_type_::dot_result_t> const x(
+        bounded_reference_for<scalar_type_, typename scalar_type_::dot_output_t> const x(
             block_scaled_value_at<scalar_type_>(a, i));
-        bounded_reference_for<scalar_type_, typename scalar_type_::dot_result_t> const y(
+        bounded_reference_for<scalar_type_, typename scalar_type_::dot_output_t> const y(
             block_scaled_value_at<scalar_type_>(b, i));
         dot = dot + x * y;
     }
@@ -154,7 +154,7 @@ bounded_reference_for<scalar_type_, typename scalar_type_::dot_result_t> block_s
  *  of squares of the same rows too, also with every block a stride apart. */
 template <typename scalar_type_, typename dot_kernel_type_, typename... moments_kernel_types_>
 error_stats_t test_dot_block_scaled(dot_kernel_type_ dot_kernel, moments_kernel_types_... moments_kernels) {
-    using result_t = typename scalar_type_::dot_result_t;
+    using result_t = typename scalar_type_::dot_output_t;
     using reference_t = bounded_reference_for<scalar_type_, result_t>;
     using cref_t = typename scalar_type_::cref_t;
     using scale_t = typename scalar_type_::scale_t;

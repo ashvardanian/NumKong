@@ -36,8 +36,6 @@ typedef struct ShapesPackedMatrix {
 extern PyTypeObject *ShapesPackedMatrixType;
 extern PyType_Spec ShapesPackedMatrix_spec;
 
-PyObject *api_shapes_pack(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
-PyObject *api_shapes_pack_normalized(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
 PyObject *api_rmsds_packed(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
 PyObject *api_hausdorffs_packed(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
 PyObject *api_chamfers_packed(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
@@ -52,8 +50,6 @@ PyObject *api_gromovwassersteins_packed_workspace(PyObject *self, PyObject *cons
 PyObject *api_warpingprocrustes_packed_workspace(PyObject *self, PyObject *const *args, Py_ssize_t nargs,
                                                  PyObject *kwnames);
 
-extern char const doc_shapes_pack[];
-extern char const doc_shapes_pack_normalized[];
 extern char const doc_rmsds_packed[];
 extern char const doc_hausdorffs_packed[];
 extern char const doc_chamfers_packed[];

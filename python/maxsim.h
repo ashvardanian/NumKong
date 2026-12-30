@@ -19,13 +19,9 @@ extern "C" {
 extern PyTypeObject *MaxSimPackedMatrixType;
 extern PyType_Spec MaxSimPackedMatrix_spec;
 
-PyObject *api_maxsim_pack(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
 PyObject *api_maxsim_packed(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
-PyObject *api_maxsim(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames);
 
-extern char const doc_maxsim_pack[];
 extern char const doc_maxsim_packed[];
-extern char const doc_maxsim[];
 
 #ifdef __cplusplus
 }

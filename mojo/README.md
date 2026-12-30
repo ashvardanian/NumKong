@@ -78,7 +78,7 @@ LD_LIBRARY_PATH=build_release_shared mojo run -I mojo program.mojo
 ```
 
 `Library()` raises `LIBRARY_MISSING` when the loader finds nothing, `VERSION_MISMATCH` for another major version, and `SYMBOL_MISSING` when an entry point is absent.
-`library.compiled(kind)` tells whether that build kept the kernels of a kind.
+`library.dtype_compiled(kind)` tells whether that build kept the kernels of a kind.
 The Pixi package holds the CPU kernels alone, so a GPU needs a library configured with `NUMKONG_CUDA_ARCH`, `NUMKONG_ROCM_ARCH` or `NUMKONG_METAL_ARCH`.
 
 ### WebAssembly
@@ -91,17 +91,17 @@ A stream holds the capabilities its calls may use, which are those the device ha
 Pass `capabilities` to narrow them, as when comparing a kernel with its serial twin:
 
 ```mojo
-from numkong import Capabilities, CPUStream, Library
+from numkong import Capability, CPUStream, Library
 
 def main() raises:
     var library = Library()
     var cpu = CPUStream(library)
     cpu.configure_thread()
     print("dispatching to", library.capabilities_name(cpu.capabilities()))
-    if cpu.capabilities().contains(Capabilities.SAPPHIREAMX):
+    if cpu.capabilities().contains(Capability.SAPPHIREAMX):
         print("AMX enabled")
 
-    var serial = CPUStream(library, capabilities=Capabilities.SERIAL)
+    var serial = CPUStream(library, capabilities=Capability.SERIAL)
     print("dispatching to", library.capabilities_name(serial.capabilities()))
 ```
 
@@ -271,7 +271,7 @@ Inputs are latitudes and longitudes in radians, and outputs are meters.
 Each set of points is packed once, and every row point is measured against every column point:
 
 ```mojo
-from numkong import CPUStream, HeapAllocator, Library, MatrixSpan, VincentysPackedMatrix, vincentys_pack, vincentys_packed
+from numkong import CPUStream, HeapAllocator, Library, MatrixSpan, VincentysPackedMatrix, vincentys_packed
 
 def main() raises:
     var cpu = CPUStream(Library())
@@ -279,18 +279,16 @@ def main() raises:
     var liberty_longitudes: List[Float64] = [-1.2923203180]
     var big_ben_latitudes: List[Float64] = [0.8988567821]
     var big_ben_longitudes: List[Float64] = [-0.0021746802]
-    var liberty = VincentysPackedMatrix(HeapAllocator())
-    var big_ben = VincentysPackedMatrix(HeapAllocator())
-    vincentys_pack(liberty_latitudes, liberty_longitudes, liberty, cpu)
-    vincentys_pack(big_ben_latitudes, big_ben_longitudes, big_ben, cpu)
+    var liberty = VincentysPackedMatrix(liberty_latitudes, liberty_longitudes, HeapAllocator(), cpu)
+    var big_ben = VincentysPackedMatrix(big_ben_latitudes, big_ben_longitudes, HeapAllocator(), cpu)
     var meters: List[Float64] = [0]
     vincentys_packed(liberty, big_ben, MatrixSpan.of(meters, 1), cpu)
     print(meters[0])
 ```
 
-`haversines_pack` and `haversines_packed` do the same on a sphere, faster and less exact.
+`HaversinesPackedMatrix` and `haversines_packed` do the same on a sphere, faster and less exact.
 `sqeuclideans3d` measures interleaved `[x, y, z]` points without a pack, exactly for `Int32` coordinates.
-`terrain_pack` prepares a grid of heights for `terrain_heights_packed`, which reads the ground between its cells, and `clearances_packed`, which tells how far a line of sight stays above it.
+`TerrainPackedMatrix` prepares a grid of heights for `terrain_heights_packed`, which reads the ground between its cells, and `clearances_packed`, which tells how far a line of sight stays above it.
 
 ## Curved Metrics
 
@@ -419,7 +417,7 @@ Pack the right side once, then multiply any number of batches by it.
 
 ```mojo
 from numkong import CPUStream, DotsPackedMatrix, HeapAllocator, Library, MatrixSpan, MatrixView, ScalarKind, Vector
-from numkong import dots_pack, dots_packed, dots_packed_workspace
+from numkong import dots_packed, dots_packed_workspace
 
 def main() raises:
     var cpu = CPUStream(Library())
@@ -427,8 +425,7 @@ def main() raises:
     var a = List[Float32](length=4 * 512, fill=1)
     var b = List[Float32](length=8 * 512, fill=1)
 
-    var packed = DotsPackedMatrix[ScalarKind.F32](HeapAllocator())
-    dots_pack(MatrixView.of(b, 512), packed, cpu)
+    var packed = DotsPackedMatrix[ScalarKind.F32](MatrixView.of(b, 512), HeapAllocator(), cpu)
 
     var bytes = dots_packed_workspace[ScalarKind.F32](4, 8, 512, cpu).device.fastest_bytes
     var workspace = Vector[DType.uint8](HeapAllocator(), bytes)
@@ -437,8 +434,8 @@ def main() raises:
     print(products[0])
 ```
 
-`dots_pack_transposed` packs the transposed matrix, and `dots_packed_gradients` writes the gradient of the packed side.
-`attention_pack` keeps the keys and values of a batch, `attention_append` grows them while decoding, and `attention_packed` answers queries, with `attention_packed_gradients` for training and `attention_rope` for rotary embeddings.
+`assign_transposed` packs the transposed matrix, and `dots_packed_gradients` writes the gradient of the packed side.
+`AttentionPackedMatrix` keeps the keys and values of a batch, `attention_append` grows them while decoding, and `attention_packed` answers queries, with `attention_packed_gradients` for training and `attention_rope` for rotary embeddings.
 
 ## Symmetric Kernels
 
@@ -462,38 +459,35 @@ def main() raises:
 
 ## MaxSim
 
-`maxsim` is the late interaction of systems like [ColBERT](https://arxiv.org/abs/2004.12832), adding up the angular distance from every query vector to its nearest document vector:
+`maxsim_packed` is the late interaction of systems like [ColBERT](https://arxiv.org/abs/2004.12832), adding up the angular distance from every query vector to its nearest document vector:
 
 ```mojo
-from numkong import CPUStream, HeapAllocator, Library, MatrixView, MaxSimPackedMatrix, ScalarKind, maxsim, maxsim_pack
+from numkong import CPUStream, HeapAllocator, Library, MatrixView, MaxSimPackedMatrix, ScalarKind, maxsim_packed
 
 def main() raises:
     var cpu = CPUStream(Library())
     cpu.configure_thread()
     var query: List[Float32] = [1, 0, 0, 1]
     var document: List[Float32] = [1, 0, 1, 1, 0, 2]
-    var query_packed = MaxSimPackedMatrix[ScalarKind.F32](HeapAllocator())
-    var document_packed = MaxSimPackedMatrix[ScalarKind.F32](HeapAllocator())
-    maxsim_pack(MatrixView.of(query, 2), query_packed, cpu)
-    maxsim_pack(MatrixView.of(document, 2), document_packed, cpu)
-    print(maxsim(query_packed, document_packed, cpu))
+    var query_packed = MaxSimPackedMatrix[ScalarKind.F32](MatrixView.of(query, 2), HeapAllocator(), cpu)
+    var document_packed = MaxSimPackedMatrix[ScalarKind.F32](MatrixView.of(document, 2), HeapAllocator(), cpu)
+    print(maxsim_packed(query_packed, document_packed, cpu))
 ```
 
 ## Many-to-Many Shape Distances
 
-`shapes_pack` centers point clouds of any sizes and turns them onto their principal axes.
+`ShapesPackedMatrix` centers point clouds of any sizes and turns them onto their principal axes.
 Clouds arrive end to end, cut by offsets that hold one more entry than there are clouds:
 
 ```mojo
 from numkong import CPUStream, HeapAllocator, Library, MatrixSpan, ScalarKind, ShapesPackedMatrix, Vector
-from numkong import chamfers_packed, chamfers_packed_workspace, shapes_pack
+from numkong import chamfers_packed, chamfers_packed_workspace
 
 def main() raises:
     var cpu = CPUStream(Library())
     var points: List[Float32] = [0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3, 1, 0, 0, 0, 1, 0, 0, 0, 1]
     var offsets: List[UInt32] = [0, 4, 7]
-    var packed = ShapesPackedMatrix[ScalarKind.F32](HeapAllocator())
-    shapes_pack(points, offsets, packed, cpu)
+    var packed = ShapesPackedMatrix[ScalarKind.F32](points, offsets, HeapAllocator(), cpu)
 
     var bytes = chamfers_packed_workspace[ScalarKind.F32](4, 4, cpu).device.fastest_bytes
     var workspace = Vector[DType.uint8](HeapAllocator(), bytes)
@@ -504,7 +498,7 @@ def main() raises:
 ```
 
 `rmsds_packed`, `hausdorffs_packed`, `wassersteinprocrustes_packed`, `gromovwassersteins_packed` and `warpingprocrustes_packed` read the same packs.
-`shapes_pack_normalized` also divides each cloud by its size, `shapes_packed_poses` tells where a cloud was, and `shapes_unpack` restores it.
+`assign_normalized` also divides each cloud by its size, `shapes_packed_poses` tells where a cloud was, and `shapes_unpack` restores it.
 
 ## Chain Alignments
 
@@ -550,7 +544,7 @@ def main() raises:
     print(halves, codes)
 ```
 
-`to_f32` and `from_f32` convert one small float, and `decode_to` and `encode_from` one `Block`.
+`to_f32` and `f32_to` convert one small float, `to_f32x32` and `f32x32_to` one MX `Block`, and `nvfp4_to_f32x16` and `f32x16_to_nvfp4` one of NVFP4.
 
 ## Parallelism
 
@@ -559,7 +553,7 @@ Give each of your threads a range of rows, a workspace of its own, and one call 
 
 - `dots_packed` and its siblings take a view and a span narrowed by `rows_between`.
 - Symmetric and shapes verbs take `rows_begin` and `rows_end`, and attention `tasks_begin` and `tasks_end`.
-- `dots_pack`, `shapes_pack` and `attention_pack` have overloads that fill part of a pack sized beforehand.
+- `assign` of the dots, shapes and attention packs has overloads that fill part of a pack sized beforehand.
 
 ## External Memory
 

@@ -13,27 +13,27 @@ import (
 )
 
 func TestMaxSimConstructorValidation(t *testing.T) {
-	if _, err := numkong.NewMaxSimPackedMatrixF32([]float32{1, 2, 3}, 2, 4); err == nil {
+	if _, err := numkong.NewMaxSimPackedMatrixF32([]numkong.F32{1, 2, 3}, 2, 4); err == nil {
 		t.Errorf("Expected an error for short input")
 	}
 	if _, err := numkong.NewMaxSimPackedMatrixF32(nil, 0, 4); err == nil {
 		t.Errorf("Expected an error for zero vectors")
 	}
-	if _, err := numkong.MaxSimF32(numkong.MaxSimPackedMatrix{}, numkong.MaxSimPackedMatrix{}); err == nil {
+	if _, err := numkong.MaxSimPackedF32(numkong.MaxSimPackedMatrix{}, numkong.MaxSimPackedMatrix{}); err == nil {
 		t.Errorf("Expected an error for the zero MaxSimPackedMatrix")
 	}
 }
 
 func TestMaxSimDepthMismatch(t *testing.T) {
-	q, err := numkong.NewMaxSimPackedMatrixF32(make([]float32, 8), 1, 8)
+	q, err := numkong.NewMaxSimPackedMatrixF32(make([]numkong.F32, 8), 1, 8)
 	if err != nil {
 		t.Fatal(err)
 	}
-	d, err := numkong.NewMaxSimPackedMatrixF32(make([]float32, 16), 1, 16)
+	d, err := numkong.NewMaxSimPackedMatrixF32(make([]numkong.F32, 16), 1, 16)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := numkong.MaxSimF32(q, d); err == nil {
+	if _, err := numkong.MaxSimPackedF32(q, d); err == nil {
 		t.Errorf("Expected an error for depth mismatch")
 	}
 }
@@ -43,8 +43,8 @@ func TestMaxSimF32(t *testing.T) {
 	// With perfectly matching vectors, angular distance = 0.
 	depth := 128
 	queryCount, documentCount := 2, 3
-	query := make([]float32, queryCount*depth)
-	document := make([]float32, documentCount*depth)
+	query := make([]numkong.F32, queryCount*depth)
+	document := make([]numkong.F32, documentCount*depth)
 
 	// q[0] along dim 0, q[1] along dim 1
 	query[0] = 1.0
@@ -67,25 +67,33 @@ func TestMaxSimF32(t *testing.T) {
 		t.Errorf("Shape: expected %d × %d, got %+v, %v", documentCount, depth, shape, err)
 	}
 
-	result, err := numkong.MaxSimF32(qPacked, dPacked)
+	result, err := numkong.MaxSimPackedF32(qPacked, dPacked)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// Both queries have perfect matches → angular distance ≈ 0
 	if result < 0 || result > 0.1 {
-		t.Errorf("MaxSimF32: expected ~0 for matching vectors, got %v", result)
+		t.Errorf("MaxSimPackedF32: expected ~0 for matching vectors, got %v", result)
+	}
+
+	address := &dPacked.Bytes()[0]
+	if err := dPacked.AssignF32(document, documentCount, depth); err != nil {
+		t.Fatal(err)
+	}
+	if &dPacked.Bytes()[0] != address {
+		t.Errorf("A refill of the same shape moved the pack")
 	}
 }
 
 func TestMaxSimF32NonNegative(t *testing.T) {
 	queryCount, documentCount, depth := 3, 4, 8
-	query := make([]float32, queryCount*depth)
-	document := make([]float32, documentCount*depth)
+	query := make([]numkong.F32, queryCount*depth)
+	document := make([]numkong.F32, documentCount*depth)
 	for i := range query {
-		query[i] = float32(i) * 0.1
+		query[i] = numkong.F32(i) * 0.1
 	}
 	for i := range document {
-		document[i] = float32(i) * 0.05
+		document[i] = numkong.F32(i) * 0.05
 	}
 
 	qPacked, err := numkong.NewMaxSimPackedMatrixF32(query, queryCount, depth)
@@ -97,11 +105,11 @@ func TestMaxSimF32NonNegative(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	result, err := numkong.MaxSimF32(qPacked, dPacked)
+	result, err := numkong.MaxSimPackedF32(qPacked, dPacked)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if result < 0 {
-		t.Errorf("MaxSimF32: expected non-negative result, got %v", result)
+		t.Errorf("MaxSimPackedF32: expected non-negative result, got %v", result)
 	}
 }

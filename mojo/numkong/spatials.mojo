@@ -19,7 +19,7 @@ from numkong.types import (
     MatrixSpan,
     ScalarKind,
     Workspace,
-    widened,
+    widened_output,
     _ReadableMatrix,
     _check,
     _input,
@@ -262,7 +262,7 @@ def angulars_packed[
 
     Args:
         a: The rows, of the pack's depth.
-        packed: The columns, packed by `dots_pack`.
+        packed: The columns, packed by `assign`.
         results: One row per row of `a`, and one column per packed row.
         workspace: Scratch as `angulars_packed_workspace` sizes it, aligned as every allocator here aligns.
         stream: Where to compute.
@@ -272,7 +272,7 @@ def angulars_packed[
         `MISSING_KERNEL` for a pack made for other capabilities.
     """
     comptime assert Rows.stored == kind, "the rows and the pack hold different kinds"
-    comptime assert result_kind == ScalarKind.of[widened(kind)](), "the results are of another kind"
+    comptime assert result_kind == ScalarKind.of[widened_output(kind)](), "the results are of another kind"
     var shape = a._shape()
     _require_packed(packed._storage, stream, "nk_angulars_packed")
     _require(shape.rows == results.rows, "nk_angulars_packed")
@@ -359,7 +359,7 @@ def angulars_symmetric[
         `UNEXPECTED_DIMENSIONS` when the shapes disagree.
     """
     comptime kind = Vectors.stored
-    comptime assert result_kind == ScalarKind.of[widened(kind)](), "the results are of another kind"
+    comptime assert result_kind == ScalarKind.of[widened_output(kind)](), "the results are of another kind"
     var shape = vectors._shape()
     _require(results.rows == shape.rows and results.columns == shape.rows, "nk_angulars_symmetric")
     _check(
@@ -432,7 +432,7 @@ def euclideans_packed[
 
     Args:
         a: The rows, of the pack's depth.
-        packed: The columns, packed by `dots_pack`.
+        packed: The columns, packed by `assign`.
         results: One row per row of `a`, and one column per packed row.
         workspace: Scratch as `euclideans_packed_workspace` sizes it, aligned as every allocator here aligns.
         stream: Where to compute.
@@ -442,7 +442,7 @@ def euclideans_packed[
         `MISSING_KERNEL` for a pack made for other capabilities.
     """
     comptime assert Rows.stored == kind, "the rows and the pack hold different kinds"
-    comptime assert result_kind == ScalarKind.of[widened(kind)](), "the results are of another kind"
+    comptime assert result_kind == ScalarKind.of[widened_output(kind)](), "the results are of another kind"
     var shape = a._shape()
     _require_packed(packed._storage, stream, "nk_euclideans_packed")
     _require(shape.rows == results.rows, "nk_euclideans_packed")
@@ -529,7 +529,7 @@ def euclideans_symmetric[
         `UNEXPECTED_DIMENSIONS` when the shapes disagree.
     """
     comptime kind = Vectors.stored
-    comptime assert result_kind == ScalarKind.of[widened(kind)](), "the results are of another kind"
+    comptime assert result_kind == ScalarKind.of[widened_output(kind)](), "the results are of another kind"
     var shape = vectors._shape()
     _require(results.rows == shape.rows and results.columns == shape.rows, "nk_euclideans_symmetric")
     _check(

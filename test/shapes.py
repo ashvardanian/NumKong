@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Test the many-to-many shape distances: nk.shapes_pack and the nk.*_packed kinds.
+"""Test the many-to-many shape distances: nk.ShapesPackedMatrix and the nk.*_packed kinds.
 
 Covers: float64, float32, float16.
 Baselines: SciPy nearest-partner, assignment and linear-program references, RDKit best RMS, POT.
@@ -74,7 +74,7 @@ def random_cloud(generator: np.random.Generator, points: int) -> np.ndarray:
 
 
 def concatenated(*clouds: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """The clouds back to back and the first row of each, then their total, as `nk.shapes_pack` takes them."""
+    """The clouds back to back and the first row of each, then their total, as `nk.ShapesPackedMatrix` takes them."""
     return np.concatenate(clouds), np.cumsum([0, *map(len, clouds)], dtype=np.uint32)
 
 
@@ -230,8 +230,8 @@ def check_against_reference(stats, capabilities, kind: str, dtype: str, a_packed
 def test_chamfers_and_hausdorffs_match_brute_force(stats, capabilities, dtype: str, np_rng: np.random.Generator):
     """Chamfer and Hausdorff against brute-force `cdist` and `directed_hausdorff` over the 8 flips."""
     sizes = [SETTINGS.shape_points, SETTINGS.shape_points // 3 + 1, 17]
-    a_packed = nk.shapes_pack(*concatenated(*[random_cloud(np_rng, size) for size in sizes]), dtype=dtype)
-    b_packed = nk.shapes_pack(*concatenated(*[random_cloud(np_rng, size) for size in sizes[1:]]), dtype=dtype)
+    a_packed = nk.ShapesPackedMatrix(*concatenated(*[random_cloud(np_rng, size) for size in sizes]), dtype=dtype)
+    b_packed = nk.ShapesPackedMatrix(*concatenated(*[random_cloud(np_rng, size) for size in sizes[1:]]), dtype=dtype)
     check_against_reference(stats, capabilities, "chamfers", dtype, a_packed, b_packed, reference_chamfer)
     check_against_reference(stats, capabilities, "hausdorffs", dtype, a_packed, b_packed, reference_hausdorff)
 
@@ -244,8 +244,8 @@ def test_wassersteinprocrustes_matches_assignments_on_equal_sizes(
     stats, capabilities, dtype: str, np_rng: np.random.Generator
 ):
     """Wasserstein-Procrustes against assignments alternated with Kabsch from the same 8 flip starts."""
-    a_packed = nk.shapes_pack(*concatenated(*[random_cloud(np_rng, 16) for _ in range(2)]), dtype=dtype)
-    b_packed = nk.shapes_pack(*concatenated(*[random_cloud(np_rng, 16) for _ in range(3)]), dtype=dtype)
+    a_packed = nk.ShapesPackedMatrix(*concatenated(*[random_cloud(np_rng, 16) for _ in range(2)]), dtype=dtype)
+    b_packed = nk.ShapesPackedMatrix(*concatenated(*[random_cloud(np_rng, 16) for _ in range(3)]), dtype=dtype)
     check_against_reference(
         stats,
         capabilities,
@@ -265,8 +265,8 @@ def test_wassersteinprocrustes_matches_transport_on_unequal_sizes(
     stats, capabilities, dtype: str, np_rng: np.random.Generator
 ):
     """Wasserstein-Procrustes against `linprog` transport alternated with Kabsch from the 8 flip starts."""
-    a_packed = nk.shapes_pack(*concatenated(*[random_cloud(np_rng, points) for points in (7, 12)]), dtype=dtype)
-    b_packed = nk.shapes_pack(*concatenated(*[random_cloud(np_rng, points) for points in (11, 5)]), dtype=dtype)
+    a_packed = nk.ShapesPackedMatrix(*concatenated(*[random_cloud(np_rng, points) for points in (7, 12)]), dtype=dtype)
+    b_packed = nk.ShapesPackedMatrix(*concatenated(*[random_cloud(np_rng, points) for points in (11, 5)]), dtype=dtype)
     check_against_reference(
         stats,
         capabilities,
@@ -284,8 +284,8 @@ def test_wassersteinprocrustes_matches_transport_on_unequal_sizes(
 @pytest.mark.parametrize("dtype", ["float64", "float32", "float16"])
 def test_gromovwassersteins_match_frank_wolfe(stats, capabilities, dtype: str, np_rng: np.random.Generator):
     """Gromov-Wasserstein against Frank-Wolfe with `linprog` linear steps from the same three starts."""
-    a_packed = nk.shapes_pack(*concatenated(*[random_cloud(np_rng, points) for points in (6, 9)]), dtype=dtype)
-    b_packed = nk.shapes_pack(*concatenated(*[random_cloud(np_rng, points) for points in (8, 6)]), dtype=dtype)
+    a_packed = nk.ShapesPackedMatrix(*concatenated(*[random_cloud(np_rng, points) for points in (6, 9)]), dtype=dtype)
+    b_packed = nk.ShapesPackedMatrix(*concatenated(*[random_cloud(np_rng, points) for points in (8, 6)]), dtype=dtype)
     check_against_reference(
         stats, capabilities, "gromovwassersteins", dtype, a_packed, b_packed, reference_gromovwasserstein
     )
@@ -300,8 +300,8 @@ def test_wassersteinprocrustes_equals_kabsch(capabilities, np_rng: np.random.Gen
     # Noise far below the spacing between points keeps the correspondence the optimal plan
     b = (a + np_rng.normal(scale=0.01, size=a.shape)) @ random_rotation(np_rng) + np_rng.normal(size=3)
     a_packed, b_packed = (
-        nk.shapes_pack(*concatenated(a), dtype="float32"),
-        nk.shapes_pack(*concatenated(b), dtype="float32"),
+        nk.ShapesPackedMatrix(*concatenated(a), dtype="f32"),
+        nk.ShapesPackedMatrix(*concatenated(b), dtype="f32"),
     )
     rotations = rotations_buffer(a_packed, b_packed)
     distances = nk.wassersteinprocrustes_packed(a_packed, b_packed, rotations=rotations, capabilities=capabilities)
@@ -324,8 +324,8 @@ def test_wassersteinprocrustes_stays_below_rdkit_best_rms(capabilities, np_rng: 
         probe.GetConformer().SetAtomPosition(atom, Point3D(*point))
     best_rms = rdMolAlign.GetBestRMS(probe, molecule)
     distances = nk.wassersteinprocrustes_packed(
-        nk.shapes_pack(*concatenated(reference), dtype="float32"),
-        nk.shapes_pack(*concatenated(perturbed), dtype="float32"),
+        nk.ShapesPackedMatrix(*concatenated(reference), dtype="f32"),
+        nk.ShapesPackedMatrix(*concatenated(perturbed), dtype="f32"),
         capabilities=capabilities,
     )
     assert float(distances[0, 0]) <= best_rms + 1e-6
@@ -339,8 +339,8 @@ def test_gromovwassersteins_end_no_worse_than_pot(capabilities, np_rng: np.rando
     a = random_cloud(np_rng, 12)
     b = (a + np_rng.normal(scale=0.02, size=a.shape))[np_rng.permutation(12)] @ random_rotation(np_rng)
     distances = nk.gromovwassersteins_packed(
-        nk.shapes_pack(*concatenated(a), dtype="float32"),
-        nk.shapes_pack(*concatenated(b), dtype="float32"),
+        nk.ShapesPackedMatrix(*concatenated(a), dtype="f32"),
+        nk.ShapesPackedMatrix(*concatenated(b), dtype="f32"),
         capabilities=capabilities,
     )
     weights = np.full(12, 1.0 / 12)
@@ -353,8 +353,12 @@ def test_gromovwassersteins_end_no_worse_than_pot(capabilities, np_rng: np.rando
 @pytest.mark.parametrize("kind", list(KINDS))
 def test_swapped_sides_transpose(capabilities, kind: str, dtype: str, np_rng: np.random.Generator):
     """Swapping the sides transposes the distances and the rotations with them, within tolerance."""
-    a_packed = nk.shapes_pack(*concatenated(*[random_cloud(np_rng, points) for points in (5, 9, 0)]), dtype=dtype)
-    b_packed = nk.shapes_pack(*concatenated(*[random_cloud(np_rng, points) for points in (8, 0, 6, 9)]), dtype=dtype)
+    a_packed = nk.ShapesPackedMatrix(
+        *concatenated(*[random_cloud(np_rng, points) for points in (5, 9, 0)]), dtype=dtype
+    )
+    b_packed = nk.ShapesPackedMatrix(
+        *concatenated(*[random_cloud(np_rng, points) for points in (8, 0, 6, 9)]), dtype=dtype
+    )
     forward_rotations, backward_rotations = rotations_buffer(a_packed, b_packed), rotations_buffer(b_packed, a_packed)
     forward = KINDS[kind](a_packed, b_packed, rotations=forward_rotations, capabilities=capabilities)
     backward = KINDS[kind](b_packed, a_packed, rotations=backward_rotations, capabilities=capabilities)
@@ -369,10 +373,13 @@ def test_shapes_threads_match_serial(capabilities, kind: str, threads: int, np_r
     """Packing and scoring on several threads lands within tolerance of the serial poses, distances and rotations."""
     a_clouds = [random_cloud(np_rng, points) for points in (5, 9, 0, 7, 3)]
     b_clouds = [random_cloud(np_rng, points) for points in (8, 0, 6)]
-    serial_a, serial_b = nk.shapes_pack(*concatenated(*a_clouds)), nk.shapes_pack(*concatenated(*b_clouds))
+    serial_a, serial_b = (
+        nk.ShapesPackedMatrix(*concatenated(*a_clouds)),
+        nk.ShapesPackedMatrix(*concatenated(*b_clouds)),
+    )
     parallel_a, parallel_b = (
-        nk.shapes_pack(*concatenated(*a_clouds), stream=nk.Stream.cpu(threads)),
-        nk.shapes_pack(*concatenated(*b_clouds), stream=nk.Stream.cpu(threads)),
+        nk.ShapesPackedMatrix(*concatenated(*a_clouds), stream=nk.Stream.cpu(threads)),
+        nk.ShapesPackedMatrix(*concatenated(*b_clouds), stream=nk.Stream.cpu(threads)),
     )
     assert_allclose(np.asarray(parallel_a.frames), np.asarray(serial_a.frames))
     serial_rotations, parallel_rotations = rotations_buffer(serial_a, serial_b), rotations_buffer(serial_a, serial_b)
@@ -393,10 +400,12 @@ def test_rigid_motions_preserve_distances(kind: str, dtype: str, np_rng: np.rand
     mirror = np.diag([1.0, -1.0, 1.0])
     moved = [cloud @ random_rotation(np_rng) @ mirror + np_rng.normal(scale=5.0, size=3) for cloud in clouds]
     original = KINDS[kind](
-        nk.shapes_pack(*concatenated(*clouds), dtype=dtype), nk.shapes_pack(*concatenated(*clouds[::-1]), dtype=dtype)
+        nk.ShapesPackedMatrix(*concatenated(*clouds), dtype=dtype),
+        nk.ShapesPackedMatrix(*concatenated(*clouds[::-1]), dtype=dtype),
     )
     rigid = KINDS[kind](
-        nk.shapes_pack(*concatenated(*moved), dtype=dtype), nk.shapes_pack(*concatenated(*moved[::-1]), dtype=dtype)
+        nk.ShapesPackedMatrix(*concatenated(*moved), dtype=dtype),
+        nk.ShapesPackedMatrix(*concatenated(*moved[::-1]), dtype=dtype),
     )
     assert_allclose(np.asarray(rigid), np.asarray(original), atol=INPUT_TOLERANCES[dtype], rtol=0)
 
@@ -409,7 +418,10 @@ def test_rotations_superpose_rigid_copies(capabilities, kind: str, dtype: str, n
     a = random_cloud(np_rng, 11)
     order = np_rng.permutation(11)
     b = a[order] @ random_rotation(np_rng) + np_rng.normal(scale=3.0, size=3)
-    a_packed, b_packed = nk.shapes_pack(*concatenated(a), dtype=dtype), nk.shapes_pack(*concatenated(b), dtype=dtype)
+    a_packed, b_packed = (
+        nk.ShapesPackedMatrix(*concatenated(a), dtype=dtype),
+        nk.ShapesPackedMatrix(*concatenated(b), dtype=dtype),
+    )
     rotations = rotations_buffer(a_packed, b_packed)
     distances = KINDS[kind](a_packed, b_packed, rotations=rotations, capabilities=capabilities)
     assert_allclose(float(distances[0, 0]), 0.0, atol=INPUT_TOLERANCES[dtype], rtol=0)
@@ -426,15 +438,15 @@ def test_normalized_packs_ignore_size(capabilities, dtype: str, np_rng: np.rando
     a = random_cloud(np_rng, 11)
     b = 3.7 * a @ random_rotation(np_rng) + np_rng.normal(scale=3.0, size=3)
     tolerance = INPUT_TOLERANCES[dtype]
-    scales = np.asarray(nk.shapes_pack_normalized(*concatenated(a, b), dtype=dtype).scales)
+    scales = np.asarray(nk.ShapesPackedMatrix.normalized(*concatenated(a, b), dtype=dtype).scales)
     radii = [math.sqrt(np.mean(np.sum((cloud - cloud.mean(axis=0)) ** 2, axis=1))) for cloud in (a, b)]
     assert scales.dtype == DISTANCE_DTYPES[dtype]
     assert_allclose(scales, radii, atol=0, rtol=tolerance)
     normalized = (
-        nk.shapes_pack_normalized(*concatenated(a), dtype=dtype),
-        nk.shapes_pack_normalized(*concatenated(b), dtype=dtype),
+        nk.ShapesPackedMatrix.normalized(*concatenated(a), dtype=dtype),
+        nk.ShapesPackedMatrix.normalized(*concatenated(b), dtype=dtype),
     )
-    plain = nk.shapes_pack(*concatenated(a), dtype=dtype), nk.shapes_pack(*concatenated(b), dtype=dtype)
+    plain = nk.ShapesPackedMatrix(*concatenated(a), dtype=dtype), nk.ShapesPackedMatrix(*concatenated(b), dtype=dtype)
     for kind, kernel in KINDS.items():
         scaled_away = kernel(*normalized, capabilities=capabilities)
         scaled_apart = kernel(*plain, capabilities=capabilities)
@@ -446,7 +458,7 @@ def test_normalized_packs_ignore_size(capabilities, dtype: str, np_rng: np.rando
 @pytest.mark.parametrize("kind", list(KINDS))
 def test_empty_clouds_are_zero_or_infinitely_apart(capabilities, kind: str, np_rng: np.random.Generator):
     """Two empty clouds are 0 apart, an empty and a non-empty one infinitely, with identity rotations."""
-    packed = nk.shapes_pack(*concatenated(np.zeros((0, 3)), random_cloud(np_rng, 4)))
+    packed = nk.ShapesPackedMatrix(*concatenated(np.zeros((0, 3)), random_cloud(np_rng, 4)))
     rotations = rotations_buffer(packed, packed)
     distances = np.asarray(KINDS[kind](packed, packed, rotations=rotations, capabilities=capabilities))
     assert_allclose(distances[0, 0], 0.0, atol=0, rtol=0)
@@ -463,7 +475,7 @@ def test_packed_poses_are_the_input_moments(dtype: str, np_rng: np.random.Genera
     """The centroids are the input means, the frames unit quaternions, and the spreads and radii the moments
     and norms of the packed points, the spreads also within a relative tolerance as squared lengths."""
     clouds = [random_cloud(np_rng, points) + np_rng.normal(scale=4.0, size=3) for points in (13, 1, 40)]
-    packed = nk.shapes_pack(*concatenated(*clouds), dtype=dtype)
+    packed = nk.ShapesPackedMatrix(*concatenated(*clouds), dtype=dtype)
     assert [len(packed.unpack(index)) for index in range(3)] == [13, 1, 40]
     field_dtype = DISTANCE_DTYPES[dtype]
     centroids, frames, spreads, max_radii = (
@@ -489,7 +501,7 @@ def test_unpack_round_trips(dtype: str, np_rng: np.random.Generator):
     """Unpacking returns every input point in the pack dtype within storage rounding, and normalized packs
     return them at their original scale."""
     clouds = [random_cloud(np_rng, points) + np_rng.normal(scale=4.0, size=3) for points in (13, 1, 0)]
-    for pack in (nk.shapes_pack, nk.shapes_pack_normalized):
+    for pack in (nk.ShapesPackedMatrix, nk.ShapesPackedMatrix.normalized):
         packed = pack(*concatenated(*clouds), dtype=dtype)
         for index, cloud in enumerate(clouds[:2]):
             unpacked = np.asarray(packed.unpack(index))
@@ -501,22 +513,22 @@ def test_unpack_round_trips(dtype: str, np_rng: np.random.Generator):
 
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
-def test_shapes_pack_picks_its_dtype(np_rng: np.random.Generator):
+def test_shapes_packs_pick_their_dtype(np_rng: np.random.Generator):
     """float16 input packs as float16, anything else as float32, unless `dtype` says otherwise."""
     cloud = random_cloud(np_rng, 6)
-    assert nk.shapes_pack(*concatenated(cloud)).dtype == "float32"
-    assert nk.shapes_pack(*concatenated(cloud.astype(np.float16))).dtype == "float16"
-    assert nk.shapes_pack(*concatenated(cloud.astype(np.float32)), dtype="float16").dtype == "float16"
-    assert nk.shapes_pack(*concatenated(cloud.astype(np.float16), cloud), dtype="float32").dtype == "float32"
+    assert nk.ShapesPackedMatrix(*concatenated(cloud)).dtype == "float32"
+    assert nk.ShapesPackedMatrix(*concatenated(cloud.astype(np.float16))).dtype == "float16"
+    assert nk.ShapesPackedMatrix(*concatenated(cloud.astype(np.float32)), dtype="f16").dtype == "float16"
+    assert nk.ShapesPackedMatrix(*concatenated(cloud.astype(np.float16), cloud), dtype="f32").dtype == "float32"
     spaced = np.repeat(cloud, 2, axis=0)
     strided = spaced[::2]
     strided_packed, contiguous_packed = (
-        nk.shapes_pack(strided, np.array([0, 6], dtype=np.uint32)),
-        nk.shapes_pack(*concatenated(cloud)),
+        nk.ShapesPackedMatrix(strided, np.array([0, 6], dtype=np.uint32)),
+        nk.ShapesPackedMatrix(*concatenated(cloud)),
     )
     assert_allclose(np.asarray(strided_packed.unpack(0)), np.asarray(contiguous_packed.unpack(0)))
     for dtype, distance_dtype in DISTANCE_DTYPES.items():
-        packed = nk.shapes_pack(*concatenated(cloud), dtype=dtype)
+        packed = nk.ShapesPackedMatrix(*concatenated(cloud), dtype=dtype)
         distances = np.asarray(nk.chamfers_packed(packed, packed))
         assert distances.dtype == distance_dtype
         assert distances.shape == (1, 1)
@@ -526,7 +538,7 @@ def test_shapes_pack_picks_its_dtype(np_rng: np.random.Generator):
 def test_packed_row_ranges_score_their_rows(np_rng: np.random.Generator):
     """`rows_begin` and `rows_end` score only their rows, as the whole call does, into one `out=`."""
     clouds = [random_cloud(np_rng, points) for points in (3, 5, 8, 13, 21)]
-    packed = nk.shapes_pack(*concatenated(*clouds))
+    packed = nk.ShapesPackedMatrix(*concatenated(*clouds))
     assert len(packed) == packed.clouds == 5
     assert packed.shape == (5, packed.points) == (5, 50)
     expected = np.asarray(nk.chamfers_packed(packed, packed))
@@ -551,7 +563,7 @@ def test_packed_row_ranges_score_their_rows(np_rng: np.random.Generator):
 @pytest.mark.parametrize("kind", list(KINDS))
 def test_copy_keeps_the_distances(kind: str, np_rng: np.random.Generator):
     """`copy` moves the packs into unified memory that outlives its source, and it scores as it did."""
-    packed = nk.shapes_pack(*concatenated(*[random_cloud(np_rng, points) for points in (3, 8, 21)]))
+    packed = nk.ShapesPackedMatrix(*concatenated(*[random_cloud(np_rng, points) for points in (3, 8, 21)]))
     expected = np.asarray(KINDS[kind](packed, packed))
     copied = packed.copy(capabilities=nk.capabilities_enabled_cpu)
     del packed
@@ -564,7 +576,7 @@ def test_copy_keeps_the_distances(kind: str, np_rng: np.random.Generator):
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
 def test_copy_refuses_what_it_cannot_place(np_rng: np.random.Generator):
     """`copy` names one group of capabilities, and a group without a device has no unified memory."""
-    packed = nk.shapes_pack(*concatenated(random_cloud(np_rng, 4)))
+    packed = nk.ShapesPackedMatrix(*concatenated(random_cloud(np_rng, 4)))
     missing = 1 << 59  # CDNA5, never compiled here
     with pytest.raises(RuntimeError):
         packed.copy(capabilities=missing)
@@ -581,7 +593,7 @@ def test_copy_refuses_what_it_cannot_place(np_rng: np.random.Generator):
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
 def test_unified_tensors_stay_fixed():
     """`copy(capabilities=)` keeps the values, its views keep the block alive, and its storage never moves."""
-    source = nk.zeros((2, 3), dtype="float32")
+    source = nk.zeros((2, 3), dtype="f32")
     np.asarray(source).fill(7.0)
     unified = source.copy(capabilities=nk.capabilities_enabled_cpu)
     view = unified[1]
@@ -589,13 +601,13 @@ def test_unified_tensors_stay_fixed():
     gc.collect()
     np.testing.assert_array_equal(np.asarray(view), np.full(3, 7.0, dtype=np.float32))
 
-    unified = nk.zeros((2, 3), dtype="float32").copy(capabilities=nk.capabilities_enabled_cpu)
+    unified = nk.zeros((2, 3), dtype="f32").copy(capabilities=nk.capabilities_enabled_cpu)
     with pytest.raises(BufferError):
         unified.resize(3, 2)
     with pytest.raises(BufferError):
         unified.reserve(64)
     with pytest.raises(TypeError):
-        unified.copy(out=nk.zeros((2, 3), dtype="float32"), capabilities=nk.capabilities_enabled_cpu)
+        unified.copy(out=nk.zeros((2, 3), dtype="f32"), capabilities=nk.capabilities_enabled_cpu)
     with pytest.raises(RuntimeError):
         unified.copy(capabilities=1 << 59)
     assert unified.copy().reserve(64) is None
@@ -616,8 +628,8 @@ def metal_operands(generator: np.random.Generator, kind: str, stream: nk.Stream 
     gpu = nk.capabilities_enabled_metal(0)
     points = (11, 11, 11) if kind == "rmsds" else (6, 11, 17)
     clouds = [random_cloud(generator, count).astype(np.float16) for count in points]
-    heap = nk.shapes_pack(*concatenated(*clouds), dtype="float16")
-    distances = nk.zeros((3, 3), dtype="float32").copy(capabilities=gpu, stream=stream)
+    heap = nk.ShapesPackedMatrix(*concatenated(*clouds), dtype="f16")
+    distances = nk.zeros((3, 3), dtype="f32").copy(capabilities=gpu, stream=stream)
     return gpu, heap, heap.copy(gpu, stream=stream), distances
 
 
@@ -630,7 +642,7 @@ def metal_call_arguments(kind: str, packs: nk.ShapesPackedMatrix, gpu, stream: n
     if kind not in sizes:
         return {}
     bytes_needed = sizes[kind](packs, packs, capabilities=gpu).device.fastest_bytes
-    return {"workspace": nk.zeros(bytes_needed, dtype="uint8").copy(capabilities=gpu, stream=stream)}
+    return {"workspace": nk.zeros(bytes_needed, dtype="u8").copy(capabilities=gpu, stream=stream)}
 
 
 METAL_KINDS = {"rmsds": nk.rmsds_packed, **KINDS}
@@ -645,7 +657,7 @@ def test_metal_matches_serial(kind: str, np_rng: np.random.Generator):
     expected = np.asarray(METAL_KINDS[kind](heap, heap, capabilities=nk.Capability.SERIAL))
     result = METAL_KINDS[kind](packs, packs, out=out, capabilities=gpu, **metal_call_arguments(kind, packs, gpu))
     assert result is out
-    nk.synchronize(gpu)
+    nk.stream_synchronize(gpu)
     assert_allclose(np.asarray(out), expected, atol=METAL_TOLERANCES[kind])
 
 
@@ -658,7 +670,7 @@ def test_metal_keeps_distances_within_the_limit(kind: str, np_rng: np.random.Gen
     exact = np.asarray(KINDS[kind](heap, heap, capabilities=nk.Capability.SERIAL))
     limit = float(np.median(exact))
     KINDS[kind](packs, packs, out=out, limit=limit, capabilities=gpu)
-    nk.synchronize(gpu)
+    nk.stream_synchronize(gpu)
     found = np.asarray(out)
     within = exact <= limit
     assert_allclose(found[within], exact[within], atol=METAL_TOLERANCES[kind])
@@ -676,13 +688,13 @@ def test_metal_rotations_superpose(kind: str, np_rng: np.random.Generator):
     rotation = random_rotation(np_rng)
     moved = (cloud.astype(np.float64) @ rotation.T).astype(np.float16)
     a, b = (
-        nk.shapes_pack(*concatenated(cloud), dtype="float16").copy(gpu),
-        nk.shapes_pack(*concatenated(moved), dtype="float16").copy(gpu),
+        nk.ShapesPackedMatrix(*concatenated(cloud), dtype="f16").copy(gpu),
+        nk.ShapesPackedMatrix(*concatenated(moved), dtype="f16").copy(gpu),
     )
-    out = nk.zeros((1, 1), dtype="float32").copy(capabilities=gpu)
-    rotations = nk.zeros((1, 1, 3, 3), dtype="float32").copy(capabilities=gpu)
+    out = nk.zeros((1, 1), dtype="f32").copy(capabilities=gpu)
+    rotations = nk.zeros((1, 1, 3, 3), dtype="f32").copy(capabilities=gpu)
     KINDS[kind](a, b, out=out, rotations=rotations, capabilities=gpu, **metal_call_arguments(kind, a, gpu))
-    nk.synchronize(gpu)
+    nk.stream_synchronize(gpu)
     rotation_found = np.asarray(rotations, dtype=np.float64).reshape(3, 3)
     centered_cloud, centered_moved = (
         points.astype(np.float64) - points.astype(np.float64).mean(0) for points in (cloud, moved)
@@ -693,14 +705,14 @@ def test_metal_rotations_superpose(kind: str, np_rng: np.random.Generator):
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
 @requires_metal
 def test_metal_stream_joins_and_keeps_borrows(np_rng: np.random.Generator):
-    """`nk.synchronize` waits for a stream of its own, whose packs and outputs may die before it does."""
+    """`nk.stream_synchronize` waits for a stream of its own, whose packs and outputs may die before it does."""
     gpu = nk.capabilities_enabled_metal(0)
     stream = nk.Stream.metal(0)
     _, heap, packs, out = metal_operands(np_rng, "chamfers", stream=stream)
     expected = np.asarray(nk.chamfers_packed(heap, heap, capabilities=nk.Capability.SERIAL))
     np.asarray(out).fill(-1.0)
     nk.chamfers_packed(packs, packs, out=out, capabilities=gpu, stream=stream)
-    nk.synchronize(gpu, stream=stream)
+    nk.stream_synchronize(gpu, stream=stream)
     assert_allclose(np.asarray(out), expected, atol=METAL_TOLERANCES["chamfers"])
 
     # Metal retains what a command uses, so nothing here dangles before the join
@@ -708,7 +720,7 @@ def test_metal_stream_joins_and_keeps_borrows(np_rng: np.random.Generator):
     nk.chamfers_packed(packs, packs, out=out, capabilities=gpu, stream=stream)
     del packs
     gc.collect()
-    nk.synchronize(gpu, stream=stream)
+    nk.stream_synchronize(gpu, stream=stream)
     assert_allclose(np.asarray(out), expected, atol=METAL_TOLERANCES["chamfers"])
 
 
@@ -725,7 +737,7 @@ def test_metal_refuses_what_it_cannot_reach(np_rng: np.random.Generator):
         nk.chamfers_packed(packs, packs, capabilities=gpu)
     with pytest.raises(BufferError):
         nk.chamfers_packed(packs, heap, out=out, capabilities=gpu)
-    nk.synchronize(gpu)
+    nk.stream_synchronize(gpu)
 
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
@@ -733,18 +745,18 @@ def test_shapes_refuse_malformed_inputs(np_rng: np.random.Generator):
     """Malformed clouds, dtypes, operands and rotation buffers raise before any kernel runs."""
     cloud = random_cloud(np_rng, 4)
     with pytest.raises(ValueError, match="matrix"):
-        nk.shapes_pack(*concatenated(cloud[:, :2]))
+        nk.ShapesPackedMatrix(*concatenated(cloud[:, :2]))
     with pytest.raises(ValueError, match="Unsupported shapes dtype"):
-        nk.shapes_pack(*concatenated(cloud), dtype="int32")
+        nk.ShapesPackedMatrix(*concatenated(cloud), dtype="i32")
     with pytest.raises(ValueError, match="offsets must be uint32"):
-        nk.shapes_pack(cloud, np.array([0, -1, 4], dtype=np.int64))
+        nk.ShapesPackedMatrix(cloud, np.array([0, -1, 4], dtype=np.int64))
     with pytest.raises(ValueError, match="offsets must end"):
-        nk.shapes_pack(cloud, np.array([0, 3], dtype=np.uint32))
+        nk.ShapesPackedMatrix(cloud, np.array([0, 3], dtype=np.uint32))
     with pytest.raises(ValueError, match="unexpected dimensions"):
-        nk.shapes_pack(cloud, np.array([0, 3, 2, 4], dtype=np.uint32))
+        nk.ShapesPackedMatrix(cloud, np.array([0, 3, 2, 4], dtype=np.uint32))
     half, single = (
-        nk.shapes_pack(*concatenated(cloud), dtype="float16"),
-        nk.shapes_pack(*concatenated(cloud), dtype="float32"),
+        nk.ShapesPackedMatrix(*concatenated(cloud), dtype="f16"),
+        nk.ShapesPackedMatrix(*concatenated(cloud), dtype="f32"),
     )
     with pytest.raises(TypeError):
         nk.chamfers_packed(half, single)
@@ -770,8 +782,8 @@ def test_shapes_refuse_malformed_inputs(np_rng: np.random.Generator):
 @pytest.mark.parametrize("kind", ["hausdorffs", "chamfers"])
 def test_limit_keeps_distances_within_it(capabilities, kind: str, dtype: str, np_rng: np.random.Generator):
     """A pair within `limit` stays exact, and one past it reports a lower bound still past it."""
-    a = nk.shapes_pack(*concatenated(*[random_cloud(np_rng, size) for size in (9, 33, 64)]), dtype=dtype)
-    b = nk.shapes_pack(
+    a = nk.ShapesPackedMatrix(*concatenated(*[random_cloud(np_rng, size) for size in (9, 33, 64)]), dtype=dtype)
+    b = nk.ShapesPackedMatrix(
         *concatenated(*[random_cloud(np_rng, size) * scale for size, scale in ((17, 1.0), (40, 6.0))]), dtype=dtype
     )
     packed = getattr(nk, f"{kind}_packed")
@@ -790,8 +802,8 @@ def test_limit_keeps_distances_within_it(capabilities, kind: str, dtype: str, np
 @pytest.mark.parametrize("threads", [1, 3])
 def test_workspace_matches_the_allocated_one(capabilities, kind: str, threads: int, np_rng: np.random.Generator):
     """A caller's `workspace` of either queried size scores as the allocated one, and a shorter one raises."""
-    a = nk.shapes_pack(*concatenated(*[random_cloud(np_rng, size) for size in (9, 21, 14, 7)]), dtype="float32")
-    b = nk.shapes_pack(*concatenated(*[random_cloud(np_rng, size) for size in (17, 11)]), dtype="float32")
+    a = nk.ShapesPackedMatrix(*concatenated(*[random_cloud(np_rng, size) for size in (9, 21, 14, 7)]), dtype="f32")
+    b = nk.ShapesPackedMatrix(*concatenated(*[random_cloud(np_rng, size) for size in (17, 11)]), dtype="f32")
     packed = getattr(nk, f"{kind}_packed")
     record = getattr(nk, f"{kind}_packed_workspace")(a, b, stream=nk.Stream.cpu(threads), capabilities=capabilities)
     assert isinstance(record, nk.Workspace)
@@ -813,19 +825,19 @@ def test_workspace_matches_the_allocated_one(capabilities, kind: str, threads: i
 @pytest.mark.parametrize("kind", ["chamfers", "wassersteinprocrustes", "gromovwassersteins"])
 def test_gpu_workspace_matches_the_allocated_one(kind: str, np_rng: np.random.Generator):
     """A GPU call scores alike in a caller workspace and its own, and refuses a short one."""
-    packs = nk.shapes_pack(*concatenated(*[random_cloud(np_rng, size) for size in (9, 21, 14)]), dtype="float32").copy(
-        GPU
-    )
+    packs = nk.ShapesPackedMatrix(
+        *concatenated(*[random_cloud(np_rng, size) for size in (9, 21, 14)]), dtype="f32"
+    ).copy(GPU)
     packed = getattr(nk, f"{kind}_packed")
     record = getattr(nk, f"{kind}_packed_workspace")(packs, packs, capabilities=GPU)
-    outs = [nk.zeros((3, 3), dtype="float64").copy(capabilities=GPU) for _ in range(2)]
-    workspace = nk.zeros((max(record.device.fastest_bytes, 1),), dtype="uint8").copy(capabilities=GPU)
+    outs = [nk.zeros((3, 3), dtype="f64").copy(capabilities=GPU) for _ in range(2)]
+    workspace = nk.zeros((max(record.device.fastest_bytes, 1),), dtype="u8").copy(capabilities=GPU)
     packed(packs, packs, out=outs[0], workspace=workspace, capabilities=GPU)
     packed(packs, packs, out=outs[1], capabilities=GPU)
-    nk.synchronize(GPU)
+    nk.stream_synchronize(GPU)
     assert_allclose(np.asarray(outs[0]), np.asarray(outs[1]), atol=1e-9, rtol=1e-6)
     if record.device.smallest_bytes:
-        short = nk.zeros((record.device.smallest_bytes - 1,), dtype="uint8").copy(capabilities=GPU)
+        short = nk.zeros((record.device.smallest_bytes - 1,), dtype="u8").copy(capabilities=GPU)
         with pytest.raises(ValueError, match="workspace needs at least"):
             packed(packs, packs, out=outs[0], workspace=short, capabilities=GPU)
         with pytest.raises(ValueError, match="workspace on a GPU"):
@@ -837,8 +849,8 @@ def test_gpu_workspace_matches_the_allocated_one(kind: str, np_rng: np.random.Ge
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
 def test_out_receives_the_distances(capabilities, np_rng: np.random.Generator):
     """`out` is filled and returned, and one of the wrong dtype or shape raises."""
-    a = nk.shapes_pack(*concatenated(*[random_cloud(np_rng, 12), random_cloud(np_rng, 12)]), dtype="float32")
-    b = nk.shapes_pack(*concatenated(random_cloud(np_rng, 12)), dtype="float32")
+    a = nk.ShapesPackedMatrix(*concatenated(*[random_cloud(np_rng, 12), random_cloud(np_rng, 12)]), dtype="f32")
+    b = nk.ShapesPackedMatrix(*concatenated(random_cloud(np_rng, 12)), dtype="f32")
     out = np.zeros((2, 1), dtype=np.float64)
     returned = nk.hausdorffs_packed(a, b, out=out, capabilities=capabilities)
     assert returned is out
@@ -857,8 +869,8 @@ def test_rmsds_match_kabsch(capabilities, dtype: str, np_rng: np.random.Generato
     a = random_cloud(np_rng, 32)
     b = (a + np_rng.normal(scale=0.1, size=a.shape)) @ random_rotation(np_rng) + np_rng.normal(size=3)
     distances = nk.rmsds_packed(
-        nk.shapes_pack(*concatenated(a), dtype=dtype),
-        nk.shapes_pack(*concatenated(b), dtype=dtype),
+        nk.ShapesPackedMatrix(*concatenated(a), dtype=dtype),
+        nk.ShapesPackedMatrix(*concatenated(b), dtype=dtype),
         capabilities=capabilities,
     )
     _, root_sum_squares = Rotation.align_vectors(a - a.mean(axis=0), b - b.mean(axis=0))
@@ -869,7 +881,7 @@ def test_rmsds_match_kabsch(capabilities, dtype: str, np_rng: np.random.Generato
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
 def test_each_kind_takes_only_its_own_keywords(np_rng: np.random.Generator):
     """The same `limit` and `workspace` a kind lacks in C++ and Rust is refused here."""
-    packed = nk.shapes_pack(*concatenated(random_cloud(np_rng, 8)), dtype="float32")
+    packed = nk.ShapesPackedMatrix(*concatenated(random_cloud(np_rng, 8)), dtype="f32")
     with pytest.raises(TypeError):
         nk.hausdorffs_packed(packed, packed, workspace=np.zeros(64, dtype=np.uint8))
     with pytest.raises(TypeError):

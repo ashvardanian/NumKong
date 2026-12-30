@@ -75,10 +75,10 @@
  *  nk_f64_t query_sumsq = ...;          // Precomputed squared L2 norm of the full query
  *  nk_b256_vec_t target_sumsqs = ...;   // Precomputed squared L2 norms of the full targets
  *  nk_b256_vec_t dots, distances;
- *  nk_dot_f32x4_state_haswell_t states[4];
- *  for (int i = 0; i != 4; ++i) nk_dot_f32x4_init_haswell(&states[i]);
- *  for (int i = 0; i != 4; ++i) nk_dot_f32x4_update_haswell(&states[i], query_block, target_blocks[i], 0, 4);
- *  nk_dot_f32x4_finalize_haswell(&states[0], &states[1], &states[2], &states[3], 4, &dots);
+ *  nk_dot_state_f32x4_haswell_t states[4];
+ *  for (int i = 0; i != 4; ++i) nk_dot_init_f32x4_haswell(&states[i]);
+ *  for (int i = 0; i != 4; ++i) nk_dot_update_f32x4_haswell(&states[i], query_block, target_blocks[i], 0, 4);
+ *  nk_dot_finalize_f32x4_haswell(&states[0], &states[1], &states[2], &states[3], 4, &dots);
  *  nk_angular_through_f64_from_dot_haswell_(&dots, query_sumsq, &target_sumsqs, &distances);
  *  @endcode
  *

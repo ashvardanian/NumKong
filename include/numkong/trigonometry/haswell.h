@@ -544,122 +544,122 @@ NUMKONG_INLINE __m256d nk_atan2_f64x4_haswell_(__m256d const ys_inputs, __m256d 
 #if NUMKONG_TARGET_HASWELL
 #if NUMKONG_FAMILY_TRIGONOMETRY
 
-NUMKONG_API nk_status_t nk_trig_sin_f32_haswell(nk_f32_t const *ins, nk_size_t n, nk_f32_t *outs, nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_trig_sin_f32_haswell(nk_f32_t const *a, nk_size_t n, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_size_t i = 0;
     for (; i + 8 <= n; i += 8) {
-        __m256 angles_f32x8 = _mm256_loadu_ps(ins + i);
+        __m256 angles_f32x8 = _mm256_loadu_ps(a + i);
         __m256 results_f32x8 = nk_sin_f32x8_haswell_(angles_f32x8);
-        _mm256_storeu_ps(outs + i, results_f32x8);
+        _mm256_storeu_ps(result + i, results_f32x8);
     }
     if (i < n) {
         nk_size_t remaining = n - i;
         nk_b256_vec_t angles_vec;
-        nk_partial_load_b32x8_haswell_(ins + i, &angles_vec, remaining);
+        nk_partial_load_b32x8_haswell_(a + i, &angles_vec, remaining);
         nk_b256_vec_t results_vec;
         results_vec.ymm_ps = nk_sin_f32x8_haswell_(angles_vec.ymm_ps);
-        nk_partial_store_b32x8_haswell_(&results_vec, outs + i, remaining);
+        nk_partial_store_b32x8_haswell_(&results_vec, result + i, remaining);
     }
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_trig_cos_f32_haswell(nk_f32_t const *ins, nk_size_t n, nk_f32_t *outs, nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_trig_cos_f32_haswell(nk_f32_t const *a, nk_size_t n, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_size_t i = 0;
     for (; i + 8 <= n; i += 8) {
-        __m256 angles_f32x8 = _mm256_loadu_ps(ins + i);
+        __m256 angles_f32x8 = _mm256_loadu_ps(a + i);
         __m256 results_f32x8 = nk_cos_f32x8_haswell_(angles_f32x8);
-        _mm256_storeu_ps(outs + i, results_f32x8);
+        _mm256_storeu_ps(result + i, results_f32x8);
     }
     if (i < n) {
         nk_size_t remaining = n - i;
         nk_b256_vec_t angles_vec;
-        nk_partial_load_b32x8_haswell_(ins + i, &angles_vec, remaining);
+        nk_partial_load_b32x8_haswell_(a + i, &angles_vec, remaining);
         nk_b256_vec_t results_vec;
         results_vec.ymm_ps = nk_cos_f32x8_haswell_(angles_vec.ymm_ps);
-        nk_partial_store_b32x8_haswell_(&results_vec, outs + i, remaining);
+        nk_partial_store_b32x8_haswell_(&results_vec, result + i, remaining);
     }
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_trig_atan_f32_haswell(nk_f32_t const *ins, nk_size_t n, nk_f32_t *outs, nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_trig_atan_f32_haswell(nk_f32_t const *a, nk_size_t n, nk_f32_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_size_t i = 0;
     for (; i + 8 <= n; i += 8) {
-        __m256 values_f32x8 = _mm256_loadu_ps(ins + i);
+        __m256 values_f32x8 = _mm256_loadu_ps(a + i);
         __m256 results_f32x8 = nk_atan_f32x8_haswell_(values_f32x8);
-        _mm256_storeu_ps(outs + i, results_f32x8);
+        _mm256_storeu_ps(result + i, results_f32x8);
     }
     if (i < n) {
         nk_size_t remaining = n - i;
         nk_b256_vec_t values_vec;
-        nk_partial_load_b32x8_haswell_(ins + i, &values_vec, remaining);
+        nk_partial_load_b32x8_haswell_(a + i, &values_vec, remaining);
         nk_b256_vec_t results_vec;
         results_vec.ymm_ps = nk_atan_f32x8_haswell_(values_vec.ymm_ps);
-        nk_partial_store_b32x8_haswell_(&results_vec, outs + i, remaining);
+        nk_partial_store_b32x8_haswell_(&results_vec, result + i, remaining);
     }
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_trig_sin_f64_haswell(nk_f64_t const *ins, nk_size_t n, nk_f64_t *outs, nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_trig_sin_f64_haswell(nk_f64_t const *a, nk_size_t n, nk_f64_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_size_t i = 0;
     for (; i + 4 <= n; i += 4) {
-        __m256d angles_f64x4 = _mm256_loadu_pd(ins + i);
+        __m256d angles_f64x4 = _mm256_loadu_pd(a + i);
         __m256d results_f64x4 = nk_sin_f64x4_haswell_(angles_f64x4);
-        _mm256_storeu_pd(outs + i, results_f64x4);
+        _mm256_storeu_pd(result + i, results_f64x4);
     }
     if (i < n) {
         nk_size_t remaining = n - i;
         nk_b256_vec_t angles_vec;
-        nk_partial_load_b64x4_haswell_(ins + i, &angles_vec, remaining);
+        nk_partial_load_b64x4_haswell_(a + i, &angles_vec, remaining);
         nk_b256_vec_t results_vec;
         results_vec.ymm_pd = nk_sin_f64x4_haswell_(angles_vec.ymm_pd);
-        nk_partial_store_b64x4_haswell_(&results_vec, outs + i, remaining);
+        nk_partial_store_b64x4_haswell_(&results_vec, result + i, remaining);
     }
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_trig_cos_f64_haswell(nk_f64_t const *ins, nk_size_t n, nk_f64_t *outs, nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_trig_cos_f64_haswell(nk_f64_t const *a, nk_size_t n, nk_f64_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_size_t i = 0;
     for (; i + 4 <= n; i += 4) {
-        __m256d angles_f64x4 = _mm256_loadu_pd(ins + i);
+        __m256d angles_f64x4 = _mm256_loadu_pd(a + i);
         __m256d results_f64x4 = nk_cos_f64x4_haswell_(angles_f64x4);
-        _mm256_storeu_pd(outs + i, results_f64x4);
+        _mm256_storeu_pd(result + i, results_f64x4);
     }
     if (i < n) {
         nk_size_t remaining = n - i;
         nk_b256_vec_t angles_vec;
-        nk_partial_load_b64x4_haswell_(ins + i, &angles_vec, remaining);
+        nk_partial_load_b64x4_haswell_(a + i, &angles_vec, remaining);
         nk_b256_vec_t results_vec;
         results_vec.ymm_pd = nk_cos_f64x4_haswell_(angles_vec.ymm_pd);
-        nk_partial_store_b64x4_haswell_(&results_vec, outs + i, remaining);
+        nk_partial_store_b64x4_haswell_(&results_vec, result + i, remaining);
     }
     return nk_success_k;
 }
 
-NUMKONG_API nk_status_t nk_trig_atan_f64_haswell(nk_f64_t const *ins, nk_size_t n, nk_f64_t *outs, nk_stream_t stream) {
+NUMKONG_API nk_status_t nk_trig_atan_f64_haswell(nk_f64_t const *a, nk_size_t n, nk_f64_t *result, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_size_t i = 0;
     for (; i + 4 <= n; i += 4) {
-        __m256d values_f64x4 = _mm256_loadu_pd(ins + i);
+        __m256d values_f64x4 = _mm256_loadu_pd(a + i);
         __m256d results_f64x4 = nk_atan_f64x4_haswell_(values_f64x4);
-        _mm256_storeu_pd(outs + i, results_f64x4);
+        _mm256_storeu_pd(result + i, results_f64x4);
     }
     if (i < n) {
         nk_size_t remaining = n - i;
         nk_b256_vec_t values_vec;
-        nk_partial_load_b64x4_haswell_(ins + i, &values_vec, remaining);
+        nk_partial_load_b64x4_haswell_(a + i, &values_vec, remaining);
         nk_b256_vec_t results_vec;
         results_vec.ymm_pd = nk_atan_f64x4_haswell_(values_vec.ymm_pd);
-        nk_partial_store_b64x4_haswell_(&results_vec, outs + i, remaining);
+        nk_partial_store_b64x4_haswell_(&results_vec, result + i, remaining);
     }
     return nk_success_k;
 }

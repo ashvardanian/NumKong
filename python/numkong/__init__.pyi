@@ -21,19 +21,30 @@ from numpy.typing import NDArray
 # region Forward Declarations and Shared Types
 
 _IntegralTypeName = Literal[
+    "u1",
     "uint1",
     # Sub-byte integers
+    "i4",
     "int4",
+    "u4",
     "uint4",
     # Signed integers
+    "i64",
     "int64",
+    "i32",
     "int32",
+    "i16",
     "int16",
+    "i8",
     "int8",
     # Unsigned integers
+    "u64",
     "uint64",
+    "u32",
     "uint32",
+    "u16",
     "uint16",
+    "u8",
     "uint8",
 ]
 """Integer dtype names, the first of the scalar dtype literals used throughout the API."""
@@ -56,11 +67,14 @@ _FloatTypeName = Literal[
     "float6_e3m2",  #! FP6 E3M2 format (long-form)
 ]
 _ComplexTypeName = Literal[
+    "f64c",
     "complex128",
+    "f32c",
     "complex64",
-    "bfloat16c",  #! Not supported by NumPy
     "bf16c",  #! Not supported by NumPy
+    "bfloat16c",  #! Not supported by NumPy
     "bcomplex32",  #! Not supported by NumPy
+    "f16c",  #! Not supported by NumPy
     "complex32",  #! Not supported by NumPy
 ]
 _BlockScaledTypeName = Literal[
@@ -90,10 +104,10 @@ _MetricName = Literal[
 
 # Scalar type classes for custom float formats, registered on the module at runtime by types.c.
 
-class bfloat16:
+class bf16:
     """BFloat16 scalar (sign + 8-bit exponent + 7-bit mantissa)."""
 
-    def __new__(cls, value: float | int = 0, /) -> bfloat16: ...
+    def __new__(cls, value: float | int = 0, /) -> bf16: ...
     def __repr__(self) -> str: ...
     def __float__(self) -> float: ...
     def __hash__(self) -> int: ...
@@ -103,17 +117,17 @@ class bfloat16:
     def __le__(self, other: object) -> bool: ...
     def __gt__(self, other: object) -> bool: ...
     def __ge__(self, other: object) -> bool: ...
-    def __add__(self, other: float | int | bfloat16) -> bfloat16: ...
-    def __sub__(self, other: float | int | bfloat16) -> bfloat16: ...
-    def __mul__(self, other: float | int | bfloat16) -> bfloat16: ...
-    def __truediv__(self, other: float | int | bfloat16) -> bfloat16: ...
-    def __neg__(self) -> bfloat16: ...
-    def __abs__(self) -> bfloat16: ...
+    def __add__(self, other: float | int | bf16) -> bf16: ...
+    def __sub__(self, other: float | int | bf16) -> bf16: ...
+    def __mul__(self, other: float | int | bf16) -> bf16: ...
+    def __truediv__(self, other: float | int | bf16) -> bf16: ...
+    def __neg__(self) -> bf16: ...
+    def __abs__(self) -> bf16: ...
 
-class float16:
+class f16:
     """IEEE 754 half-precision scalar."""
 
-    def __new__(cls, value: float | int = 0, /) -> float16: ...
+    def __new__(cls, value: float | int = 0, /) -> f16: ...
     def __repr__(self) -> str: ...
     def __float__(self) -> float: ...
     def __hash__(self) -> int: ...
@@ -123,17 +137,17 @@ class float16:
     def __le__(self, other: object) -> bool: ...
     def __gt__(self, other: object) -> bool: ...
     def __ge__(self, other: object) -> bool: ...
-    def __add__(self, other: float | int | float16) -> float16: ...
-    def __sub__(self, other: float | int | float16) -> float16: ...
-    def __mul__(self, other: float | int | float16) -> float16: ...
-    def __truediv__(self, other: float | int | float16) -> float16: ...
-    def __neg__(self) -> float16: ...
-    def __abs__(self) -> float16: ...
+    def __add__(self, other: float | int | f16) -> f16: ...
+    def __sub__(self, other: float | int | f16) -> f16: ...
+    def __mul__(self, other: float | int | f16) -> f16: ...
+    def __truediv__(self, other: float | int | f16) -> f16: ...
+    def __neg__(self) -> f16: ...
+    def __abs__(self) -> f16: ...
 
-class float8_e4m3:
+class e4m3:
     """FP8 E4M3 scalar."""
 
-    def __new__(cls, value: float | int = 0, /) -> float8_e4m3: ...
+    def __new__(cls, value: float | int = 0, /) -> e4m3: ...
     def __repr__(self) -> str: ...
     def __float__(self) -> float: ...
     def __hash__(self) -> int: ...
@@ -143,17 +157,17 @@ class float8_e4m3:
     def __le__(self, other: object) -> bool: ...
     def __gt__(self, other: object) -> bool: ...
     def __ge__(self, other: object) -> bool: ...
-    def __add__(self, other: float | int | float8_e4m3) -> float8_e4m3: ...
-    def __sub__(self, other: float | int | float8_e4m3) -> float8_e4m3: ...
-    def __mul__(self, other: float | int | float8_e4m3) -> float8_e4m3: ...
-    def __truediv__(self, other: float | int | float8_e4m3) -> float8_e4m3: ...
-    def __neg__(self) -> float8_e4m3: ...
-    def __abs__(self) -> float8_e4m3: ...
+    def __add__(self, other: float | int | e4m3) -> e4m3: ...
+    def __sub__(self, other: float | int | e4m3) -> e4m3: ...
+    def __mul__(self, other: float | int | e4m3) -> e4m3: ...
+    def __truediv__(self, other: float | int | e4m3) -> e4m3: ...
+    def __neg__(self) -> e4m3: ...
+    def __abs__(self) -> e4m3: ...
 
-class float8_e5m2:
+class e5m2:
     """FP8 E5M2 scalar."""
 
-    def __new__(cls, value: float | int = 0, /) -> float8_e5m2: ...
+    def __new__(cls, value: float | int = 0, /) -> e5m2: ...
     def __repr__(self) -> str: ...
     def __float__(self) -> float: ...
     def __hash__(self) -> int: ...
@@ -163,17 +177,17 @@ class float8_e5m2:
     def __le__(self, other: object) -> bool: ...
     def __gt__(self, other: object) -> bool: ...
     def __ge__(self, other: object) -> bool: ...
-    def __add__(self, other: float | int | float8_e5m2) -> float8_e5m2: ...
-    def __sub__(self, other: float | int | float8_e5m2) -> float8_e5m2: ...
-    def __mul__(self, other: float | int | float8_e5m2) -> float8_e5m2: ...
-    def __truediv__(self, other: float | int | float8_e5m2) -> float8_e5m2: ...
-    def __neg__(self) -> float8_e5m2: ...
-    def __abs__(self) -> float8_e5m2: ...
+    def __add__(self, other: float | int | e5m2) -> e5m2: ...
+    def __sub__(self, other: float | int | e5m2) -> e5m2: ...
+    def __mul__(self, other: float | int | e5m2) -> e5m2: ...
+    def __truediv__(self, other: float | int | e5m2) -> e5m2: ...
+    def __neg__(self) -> e5m2: ...
+    def __abs__(self) -> e5m2: ...
 
-class float6_e2m3:
+class e2m3:
     """FP6 E2M3 scalar."""
 
-    def __new__(cls, value: float | int = 0, /) -> float6_e2m3: ...
+    def __new__(cls, value: float | int = 0, /) -> e2m3: ...
     def __repr__(self) -> str: ...
     def __float__(self) -> float: ...
     def __hash__(self) -> int: ...
@@ -183,17 +197,17 @@ class float6_e2m3:
     def __le__(self, other: object) -> bool: ...
     def __gt__(self, other: object) -> bool: ...
     def __ge__(self, other: object) -> bool: ...
-    def __add__(self, other: float | int | float6_e2m3) -> float6_e2m3: ...
-    def __sub__(self, other: float | int | float6_e2m3) -> float6_e2m3: ...
-    def __mul__(self, other: float | int | float6_e2m3) -> float6_e2m3: ...
-    def __truediv__(self, other: float | int | float6_e2m3) -> float6_e2m3: ...
-    def __neg__(self) -> float6_e2m3: ...
-    def __abs__(self) -> float6_e2m3: ...
+    def __add__(self, other: float | int | e2m3) -> e2m3: ...
+    def __sub__(self, other: float | int | e2m3) -> e2m3: ...
+    def __mul__(self, other: float | int | e2m3) -> e2m3: ...
+    def __truediv__(self, other: float | int | e2m3) -> e2m3: ...
+    def __neg__(self) -> e2m3: ...
+    def __abs__(self) -> e2m3: ...
 
-class float6_e3m2:
+class e3m2:
     """FP6 E3M2 scalar."""
 
-    def __new__(cls, value: float | int = 0, /) -> float6_e3m2: ...
+    def __new__(cls, value: float | int = 0, /) -> e3m2: ...
     def __repr__(self) -> str: ...
     def __float__(self) -> float: ...
     def __hash__(self) -> int: ...
@@ -203,16 +217,14 @@ class float6_e3m2:
     def __le__(self, other: object) -> bool: ...
     def __gt__(self, other: object) -> bool: ...
     def __ge__(self, other: object) -> bool: ...
-    def __add__(self, other: float | int | float6_e3m2) -> float6_e3m2: ...
-    def __sub__(self, other: float | int | float6_e3m2) -> float6_e3m2: ...
-    def __mul__(self, other: float | int | float6_e3m2) -> float6_e3m2: ...
-    def __truediv__(self, other: float | int | float6_e3m2) -> float6_e3m2: ...
-    def __neg__(self) -> float6_e3m2: ...
-    def __abs__(self) -> float6_e3m2: ...
+    def __add__(self, other: float | int | e3m2) -> e3m2: ...
+    def __sub__(self, other: float | int | e3m2) -> e3m2: ...
+    def __mul__(self, other: float | int | e3m2) -> e3m2: ...
+    def __truediv__(self, other: float | int | e3m2) -> e3m2: ...
+    def __neg__(self) -> e3m2: ...
+    def __abs__(self) -> e3m2: ...
 
-type _MiniFloatType = (
-    type[bfloat16] | type[float16] | type[float8_e4m3] | type[float8_e5m2] | type[float6_e2m3] | type[float6_e3m2]
-)
+type _MiniFloatType = type[bf16] | type[f16] | type[e4m3] | type[e5m2] | type[e2m3] | type[e3m2]
 
 type _PlainTypeName = _IntegralTypeName | _FloatTypeName | _ComplexTypeName
 """Names of the dtypes whose values stand alone, beside `_BlockScaledTypeName`."""
@@ -407,7 +419,7 @@ class Tensor:
         ...
 
     @overload
-    def astype(
+    def cast(
         self,
         dtype: _BlockScaledDTypeLike,
         /,
@@ -416,7 +428,7 @@ class Tensor:
         stream: Stream | None = None,
     ) -> BlockScaledTensor: ...
     @overload
-    def astype(
+    def cast(
         self,
         dtype: _PlainDTypeLike,
         /,
@@ -551,7 +563,7 @@ class BlockScaledTensor:
     """Block-scaled tensor: the OCP MX family plus NVIDIA NVFP4.
 
     Holds packed elements, per-block scales, and an optional per-tensor scale.
-    Produced by `Tensor.astype('nvfp4')`, `Tensor.astype('mxfp4')`, and similar block-scaled targets.
+    Produced by `Tensor.cast('nvfp4')`, `Tensor.cast('mxfp4')`, and similar block-scaled targets.
     """
 
     @property
@@ -590,9 +602,9 @@ class BlockScaledTensor:
         ...
 
     @overload
-    def astype(self, dtype: _BlockScaledDTypeLike, /) -> BlockScaledTensor: ...
+    def cast(self, dtype: _BlockScaledDTypeLike, /) -> BlockScaledTensor: ...
     @overload
-    def astype(self, dtype: _PlainDTypeLike, /) -> Tensor:
+    def cast(self, dtype: _PlainDTypeLike, /) -> Tensor:
         """Materialize to a dense dtype, or transcode to another block-scaled dtype."""
         ...
 
@@ -621,10 +633,54 @@ class BlockScaledTensor:
 class DotsPackedMatrix:
     """Opaque pre-packed matrix for repeated cross operations.
 
-    Created by dots_pack() or hammings_pack() and used with
-    dots_packed(), hammings_packed(), jaccards_packed(), angulars_packed(),
+    Used with dots_packed(), hammings_packed(), jaccards_packed(), angulars_packed(),
     euclideans_packed(), or the @ operator.
     """
+
+    def __new__(
+        cls,
+        b: _PlainTensorLike,
+        /,
+        dtype: _PlainDTypeLike | None = None,
+        *,
+        out: Tensor | None = None,
+        **dispatch: Unpack[_Dispatch],
+    ) -> DotsPackedMatrix:
+        """Pack a matrix with contiguous rows for repeated dot-product cross operations.
+
+        Args:
+          b: Source matrix of shape [columns,depth], or a CUDA or ROCm Tensor from from_dlpack() to pack
+            on that GPU.
+          dtype: Packing dtype, inferred from `b` when None. Bits come eight per uint8 byte, so they
+            take 'uint1' for hammings_packed() and jaccards_packed().
+          out: C-contiguous Tensor on the GPU of `b` holding the pack, required for a GPU `b`, of at
+            least DotsPackedMatrix.pack_size() bytes.
+        """
+        ...
+
+    @classmethod
+    def transposed(
+        cls,
+        b: _PlainTensorLike,
+        /,
+        dtype: _PlainDTypeLike | None = None,
+        *,
+        out: Tensor | None = None,
+        **dispatch: Unpack[_Dispatch],
+    ) -> DotsPackedMatrix:
+        """Pack `b.T` of a `b` read as [depth,columns], without a copy.
+
+        dots_packed_gradients() takes such a pack for a weight `w` of `y = x @ w.T`.
+        """
+        ...
+
+    def assign(self, b: _PlainTensorLike, /, **dispatch: Unpack[_Dispatch]) -> None:
+        """Pack another matrix of the pack's dtype into the memory the pack holds, which must fit it."""
+        ...
+
+    def assign_transposed(self, b: _PlainTensorLike, /, **dispatch: Unpack[_Dispatch]) -> None:
+        """Pack `b.T` of another matrix, as transposed() does, into the memory the pack holds."""
+        ...
 
     @property
     def dtype(self) -> _PlainTypeName:
@@ -747,6 +803,27 @@ class Workspace(tuple[WorkspaceShape, WorkspaceShape]):
 class MaxSimPackedMatrix:
     """Opaque pre-packed matrix for MaxSim late-interaction scoring."""
 
+    def __new__(
+        cls,
+        b: _PlainTensorLike,
+        /,
+        dtype: _FloatTypeName | _MiniFloatType | None = None,
+        **dispatch: Unpack[_Dispatch],
+    ) -> MaxSimPackedMatrix:
+        """Pack a matrix for MaxSim late-interaction scoring with maxsim_packed().
+
+        Packing fuses no transposition, so transpose a depth-major matrix into a contiguous copy first.
+
+        Args:
+          b: Source matrix of shape [vectors,depth] with contiguous rows.
+          dtype: Packing dtype, inferred from `b` when None.
+        """
+        ...
+
+    def assign(self, b: _PlainTensorLike, /, **dispatch: Unpack[_Dispatch]) -> None:
+        """Pack another matrix of the pack's dtype into the memory the pack holds, which must fit it."""
+        ...
+
     @property
     def dtype(self) -> _PlainTypeName:
         """Data type of the packed vectors."""
@@ -780,10 +857,38 @@ class MaxSimPackedMatrix:
         ...
 
 class AttentionPackedMatrix:
-    """Opaque pre-packed ragged KV-cache for scaled-dot-product attention.
+    """Opaque pre-packed ragged KV-cache for scaled-dot-product attention, used with attention_packed()."""
 
-    Created by attention_pack() and used with attention_packed().
-    """
+    def __new__(
+        cls,
+        k: _PlainTensorLike,
+        v: _PlainTensorLike,
+        /,
+        key_offsets: _PlainTensorLike,
+        key_lengths: _PlainTensorLike | None = None,
+        depth: int | None = None,
+        out: Tensor | None = None,
+        **dispatch: Unpack[_Dispatch],
+    ) -> AttentionPackedMatrix:
+        """Pack ragged K/V token matrices into a backend-opaque KV-cache blob.
+
+        Segment s keeps its `key_lengths[s]` keys, by default the whole slot, from row
+        `key_offsets[s]`.
+        """
+        ...
+
+    def assign(
+        self,
+        k: _PlainTensorLike,
+        v: _PlainTensorLike,
+        /,
+        key_offsets: _PlainTensorLike,
+        key_lengths: _PlainTensorLike | None = None,
+        depth: int | None = None,
+        **dispatch: Unpack[_Dispatch],
+    ) -> None:
+        """Pack other keys and values of the pack's dtype into the memory the pack holds, which must fit them."""
+        ...
 
     @property
     def tokens(self) -> int:
@@ -929,7 +1034,7 @@ class _Dispatch(TypedDict, total=False):
     """The `Stream` a GPU queues the call on, None for its default one.
 
     On the CPU, a `Stream.cpu` whose threads share the call, None for the calling thread alone. A stream of the other
-    device raises BufferError. `maxsim_packed`, `haversines_packed`, `vincentys_packed`, `sum`, `norm` and `astype`
+    device raises BufferError. `maxsim_packed`, `haversines_packed`, `vincentys_packed`, `sum`, `norm` and `cast`
     run on one thread whatever its count, which never changes the bytes of a result.
     """
 
@@ -1035,7 +1140,7 @@ def capabilities_enabled_metal(ordinal: int, /) -> Capability:
     """The mask Metal device `ordinal` dispatches with, raising ValueError past the last one."""
     ...
 
-def synchronize(capabilities: Capability | int, stream: Stream | None = None) -> None:
+def stream_synchronize(capabilities: Capability | int, stream: Stream | None = None) -> None:
     """Wait for everything queued on `stream` of the device `capabilities` describes, None for its default."""
     ...
 
@@ -1088,7 +1193,7 @@ def cdist(
 
     Similar to `scipy.spatial.distance.cdist`. Two vectors give a scalar. Matrices give a
     [rows,columns] Tensor with a row per row of `a` and a column per row of `b`, or fill `out` and
-    return None. GPU tensors raise BufferError; pack `b` with dots_pack() and call the `_packed`
+    return None. GPU tensors raise BufferError; pack `b` with DotsPackedMatrix() and call the `_packed`
     functions instead.
 
     Args:
@@ -1451,11 +1556,27 @@ def sqeuclideans3d(a: _PlainTensorLike, b: _PlainTensorLike, /, **dispatch: Unpa
     ...
 
 class HaversinesPackedMatrix:
-    """Points packed by haversines_pack() as unit vectors on the mean sphere.
+    """Points packed as unit vectors on the mean sphere.
 
     The kernels read the point count from a header ahead of the planar arrays, so the only view is
     the whole pack, and a key selecting fewer points raises ValueError.
     """
+
+    def __new__(
+        cls, latitudes: _PlainTensorLike, longitudes: _PlainTensorLike, /, **dispatch: Unpack[_Dispatch]
+    ) -> HaversinesPackedMatrix:
+        """Pack [points] latitudes and longitudes in radians, cast to float64, for haversines_packed().
+
+        The layout is the same on every machine. On a GPU, the contiguous float64 points live in memory
+        the device reaches, and the pack lands in unified memory of its own, as copy() places one.
+        """
+        ...
+
+    def assign(
+        self, latitudes: _PlainTensorLike, longitudes: _PlainTensorLike, /, **dispatch: Unpack[_Dispatch]
+    ) -> None:
+        """Pack other points into the memory the pack holds, which must fit them."""
+        ...
 
     @property
     def shape(self) -> GeospatialPackedShape:
@@ -1485,11 +1606,26 @@ class HaversinesPackedMatrix:
         ...
 
 class VincentysPackedMatrix:
-    """Points packed by vincentys_pack() as longitudes and reduced latitudes on the WGS-84 ellipsoid.
+    """Points packed as longitudes and reduced latitudes on the WGS-84 ellipsoid.
 
     The kernels read the point count from a header ahead of the planar arrays, so the only view is
     the whole pack, and a key selecting fewer points raises ValueError.
     """
+
+    def __new__(
+        cls, latitudes: _PlainTensorLike, longitudes: _PlainTensorLike, /, **dispatch: Unpack[_Dispatch]
+    ) -> VincentysPackedMatrix:
+        """Pack [points] latitudes and longitudes in radians, cast to float64, for vincentys_packed().
+
+        On a GPU, the points and the pack live as in HaversinesPackedMatrix().
+        """
+        ...
+
+    def assign(
+        self, latitudes: _PlainTensorLike, longitudes: _PlainTensorLike, /, **dispatch: Unpack[_Dispatch]
+    ) -> None:
+        """Pack other points into the memory the pack holds, which must fit them."""
+        ...
 
     @property
     def shape(self) -> GeospatialPackedShape:
@@ -1517,27 +1653,6 @@ class VincentysPackedMatrix:
     def __repr__(self) -> str:
         """Return a string representation."""
         ...
-
-# Pack [points] latitudes and longitudes in radians, cast to float64, in the same layout on every
-# machine.
-def haversines_pack(
-    latitudes: _PlainTensorLike, longitudes: _PlainTensorLike, /, **dispatch: Unpack[_Dispatch]
-) -> HaversinesPackedMatrix:
-    """Pack every point as a unit vector on the mean sphere, for haversines_packed().
-
-    On a GPU, the contiguous float64 points live in memory the device reaches, and the pack lands in
-    unified memory of its own, as copy() places one.
-    """
-    ...
-
-def vincentys_pack(
-    latitudes: _PlainTensorLike, longitudes: _PlainTensorLike, /, **dispatch: Unpack[_Dispatch]
-) -> VincentysPackedMatrix:
-    """Pack every point as its longitude and reduced latitude on the WGS-84 ellipsoid, for vincentys_packed().
-
-    On a GPU, the points and the pack live as in haversines_pack().
-    """
-    ...
 
 # The many-to-many geodesics return [rows,columns] float64 distances in metres.
 def haversines_packed(
@@ -1584,9 +1699,9 @@ def sparse_intersect(a: _PlainTensorLike, b: _PlainTensorLike, /, **dispatch: Un
 
 def sparse_dot(
     a_indices: _PlainTensorLike,
-    a_values: _PlainTensorLike,
+    a_weights: _PlainTensorLike,
     b_indices: _PlainTensorLike,
-    b_values: _PlainTensorLike,
+    b_weights: _PlainTensorLike,
     /,
     **dispatch: Unpack[_Dispatch],
 ) -> float:
@@ -1594,9 +1709,9 @@ def sparse_dot(
 
     Args:
       a_indices: First sorted index array, uint16 or uint32.
-      a_values: Weights of `a_indices`, bfloat16 or float32.
+      a_weights: Weights of `a_indices`, bfloat16 or float32.
       b_indices: Second sorted index array, of the dtype of `a_indices`.
-      b_values: Weights of `b_indices`, of the dtype of `a_values`.
+      b_weights: Weights of `b_indices`, of the dtype of `a_weights`.
     """
     ...
 
@@ -1728,7 +1843,7 @@ def hash(
     """Tensor filled with deterministic pseudo-random bits (shape, dtype, seed → reproducible bytes)."""
     ...
 
-def astype(
+def cast(
     a: _PlainTensorLike,
     dtype: _PlainDTypeLike,
     /,
@@ -2549,31 +2664,6 @@ def euclideans_symmetric_workspace(
 
 # region Packed Matrix Operations
 
-def dots_pack(
-    b: _PlainTensorLike,
-    /,
-    dtype: _PlainDTypeLike | None = None,
-    *,
-    out: Tensor | None = None,
-    transposed: bool = False,
-    **dispatch: Unpack[_Dispatch],
-) -> DotsPackedMatrix:
-    """Pack a matrix with contiguous rows for repeated dot-product cross operations.
-
-    The pack serves dots_packed(), angulars_packed(), euclideans_packed() and the `@` operator of
-    Tensor. With `transposed`, `b` is read as [depth,columns] and `b.T` is packed without a copy.
-
-    Args:
-      b: Source matrix of shape [columns,depth], or a CUDA or ROCm Tensor from from_dlpack() to pack
-        on that GPU.
-      dtype: Packing dtype, inferred from `b` when None.
-      out: C-contiguous Tensor on the GPU of `b` holding the pack, required for a GPU `b`, of at
-        least DotsPackedMatrix.pack_size() bytes.
-      transposed: Read `b` as [depth,columns], packing its transpose, as dots_packed_gradients() needs
-        for a weight `w` of `y = x @ w.T`; CPU only.
-    """
-    ...
-
 def dots_packed(
     a: _PlainTensorLike,
     b: DotsPackedMatrix,
@@ -2585,14 +2675,14 @@ def dots_packed(
     rows_end: int | None = None,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor:
-    """Compute dot products between rows of `a` and a matrix packed by dots_pack(), like `a @ b.T`.
+    """Compute dot products between rows of `a` and a matrix packed by DotsPackedMatrix(), like `a @ b.T`.
 
     Returns a [rows,columns] Tensor, or `out` when given. On a GPU the call returns before the
     kernel finishes.
 
     Args:
       a: Query matrix of shape [rows,depth], on the device of `b`.
-      b: Matrix packed by dots_pack(), of shape [columns,depth].
+      b: Matrix packed by DotsPackedMatrix(), of shape [columns,depth].
       out: C-contiguous [rows,columns] output, required on the same GPU for a GPU-packed `b`.
       workspace: Writable contiguous scratch the call's device reaches, at least `device.smallest_bytes` of
         `dots_packed_workspace(a, b)`. With it the call allocates nothing and, on a GPU, enqueues and
@@ -2618,27 +2708,29 @@ def dots_packed_gradients(
 
     The gradient of `a` narrows `c_gradient` into the dtype of `a`, as mixed-precision training does,
     a few rows at a time on each worker's stack, or one row per worker in one allocation when
-    `c_gradient` rows outgrow it, and is `dots_packed` of that narrowed gradient. The gradient of
-    `b` sums the float32 `c_gradient` in row order in float32, within `(rows + 2) * 2**-22` of the
-    sum of magnitudes of its terms, plus `(rows + 1) * 2**-150` for products that round to
-    subnormals, on any thread count, and an output that leaves float32 sums again below its
-    largest exponent. A finite true gradient past float32's range saturates at its largest value.
+    `c_gradient` rows outgrow it, or whole in the workspace on a GPU, and is `dots_packed` of that
+    narrowed gradient. The gradient of `b` sums the float32 `c_gradient` in row order in float32,
+    within `(rows + 2) * 2**-22` of the sum of magnitudes of its terms, plus `(rows + 1) * 2**-150`
+    for products that round to subnormals, on any thread count, and an output that leaves float32
+    sums again without overflow. A finite true gradient past float32's range saturates at its
+    largest value.
     Inputs and outputs are aligned to their dtype, and outputs are writable, with rows apart from
     the inputs and from each other.
 
-    The gradient of `b` and the cast run on the CPU tiers of `capabilities`, every enabled one by
+    The gradient of `b` and the cast run on the tiers of `capabilities`, every enabled one by
     default, while the gradient of `a` runs on the tier that packed `b_transposed`, which
     `capabilities` must select too.
 
     Args:
       a: The forward's [rows,depth] bfloat16 or float16 input with contiguous rows.
-      b_transposed: `b` packed by `dots_pack(b, transposed=True)` in the dtype of `a`.
+      b_transposed: `b` packed by `DotsPackedMatrix.transposed(b)` in the dtype of `a`.
       c_gradient: float32 [rows,columns] gradient of `c` with contiguous rows.
       a_gradient: float32 [rows,depth] output, such as a slice of a fused buffer.
-      b_gradient: float32 [columns,depth] output, overwritten.
+      b_gradient: float32 [columns,depth] output, overwritten. A GPU needs both outputs.
       workspace: Writable contiguous scratch, at least `device.smallest_bytes` of
         `dots_packed_gradients_workspace(a, b_transposed, stream=stream)`. With it the call allocates
-        nothing; without it the call allocates `device.fastest_bytes` itself.
+        nothing and, on a GPU, enqueues and returns; without it the call allocates `device.fastest_bytes`
+        itself, and on a GPU waits on the device to free it.
 
     Returns:
       The gradients of `a` and `b`, the given ones or new ones.
@@ -2649,28 +2741,13 @@ def dots_packed_gradients_workspace(
     a: _PlainTensorLike,
     b_transposed: DotsPackedMatrix,
     /,
+    *,
+    columns: int | None = None,
     **dispatch: Unpack[_Dispatch],
 ) -> Workspace:
-    """Return the `workspace` dots_packed_gradients() takes for these operands and `stream`."""
-    ...
+    """Return the `workspace` dots_packed_gradients() takes for these operands and `stream`.
 
-def hammings_pack(
-    b: _PlainTensorLike,
-    /,
-    dtype: _PlainDTypeLike | None = None,
-    *,
-    out: Tensor | None = None,
-    **dispatch: Unpack[_Dispatch],
-) -> DotsPackedMatrix:
-    """Pack a matrix for repeated Hamming and Jaccard cross operations.
-
-    The pack serves hammings_packed() and jaccards_packed().
-
-    Args:
-      b: Source matrix of shape [columns,depth], with 'uint1' bits packed into uint8 bytes.
-      dtype: Packing dtype, 'uint1' when None.
-      out: C-contiguous Tensor on the GPU of `b` holding the pack, required for a GPU `b`, of at
-        least DotsPackedMatrix.pack_size() bytes.
+    Pass `columns` of `c` on a GPU, whose pack is never read here.
     """
     ...
 
@@ -2685,13 +2762,13 @@ def hammings_packed(
     rows_end: int | None = None,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor:
-    """Compute Hamming distances between rows of `a` and a matrix packed by hammings_pack().
+    """Compute Hamming distances between rows of `a` and a matrix packed by DotsPackedMatrix(b, 'uint1').
 
     Returns a [rows,columns] uint32 Tensor, or `out` when given.
 
     Args:
       a: Query matrix of shape [rows,depth].
-      b: Matrix packed by hammings_pack(), of shape [columns,depth].
+      b: Matrix packed by DotsPackedMatrix(b, 'uint1'), of shape [columns,depth].
       out: C-contiguous [rows,columns] output of dtype uint32.
       workspace: Writable contiguous scratch the call's device reaches, at least `device.smallest_bytes` of
         `hammings_packed_workspace(a, b)`. With it the call allocates nothing and, on a GPU, enqueues
@@ -2713,13 +2790,13 @@ def jaccards_packed(
     rows_end: int | None = None,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor:
-    """Compute Jaccard distances between rows of `a` and a matrix packed by hammings_pack().
+    """Compute Jaccard distances between rows of `a` and a matrix packed by DotsPackedMatrix(b, 'uint1').
 
     Returns a [rows,columns] Tensor, or `out` when given.
 
     Args:
       a: Query matrix of shape [rows,depth].
-      b: Matrix packed by hammings_pack(), of shape [columns,depth].
+      b: Matrix packed by DotsPackedMatrix(b, 'uint1'), of shape [columns,depth].
       out: C-contiguous [rows,columns] output.
       workspace: Writable contiguous scratch the call's device reaches, at least `device.smallest_bytes` of
         `jaccards_packed_workspace(a, b)`. With it the call allocates nothing and, on a GPU, enqueues
@@ -2741,14 +2818,14 @@ def angulars_packed(
     rows_end: int | None = None,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor:
-    """Compute angular distances between rows of `a` and a matrix packed by dots_pack().
+    """Compute angular distances between rows of `a` and a matrix packed by DotsPackedMatrix().
 
     Returns a [rows,columns] Tensor, or `out` when given. On a GPU the call returns before the
     kernel finishes.
 
     Args:
       a: Query matrix of shape [rows,depth], on the device of `b`.
-      b: Matrix packed by dots_pack(), of shape [columns,depth].
+      b: Matrix packed by DotsPackedMatrix(), of shape [columns,depth].
       out: C-contiguous [rows,columns] output, required on the same GPU for a GPU-packed `b`.
       workspace: Writable contiguous scratch the call's device reaches, at least `device.smallest_bytes` of
         `angulars_packed_workspace(a, b)`. With it the call allocates nothing and, on a GPU, enqueues
@@ -2770,14 +2847,14 @@ def euclideans_packed(
     rows_end: int | None = None,
     **dispatch: Unpack[_Dispatch],
 ) -> Tensor:
-    """Compute Euclidean distances between rows of `a` and a matrix packed by dots_pack().
+    """Compute Euclidean distances between rows of `a` and a matrix packed by DotsPackedMatrix().
 
     Returns a [rows,columns] Tensor, or `out` when given. On a GPU the call returns before the
     kernel finishes.
 
     Args:
       a: Query matrix of shape [rows,depth], on the device of `b`.
-      b: Matrix packed by dots_pack(), of shape [columns,depth].
+      b: Matrix packed by DotsPackedMatrix(), of shape [columns,depth].
       out: C-contiguous [rows,columns] output, required on the same GPU for a GPU-packed `b`.
       workspace: Writable contiguous scratch the call's device reaches, at least `device.smallest_bytes` of
         `euclideans_packed_workspace(a, b)`. With it the call allocates nothing and, on a GPU, enqueues
@@ -2871,19 +2948,6 @@ def euclideans_packed_workspace(
 # endregion Packed Matrix Operations
 
 # region MaxSim
-def maxsim_pack(
-    b: _PlainTensorLike, /, dtype: _FloatTypeName | _MiniFloatType | None = None, **dispatch: Unpack[_Dispatch]
-) -> MaxSimPackedMatrix:
-    """Pack a matrix for MaxSim late-interaction scoring with maxsim_packed().
-
-    Packing fuses no transposition, so transpose a depth-major matrix into a contiguous copy first.
-
-    Args:
-      b: Source matrix of shape [vectors,depth] with contiguous rows.
-      dtype: Packing dtype, inferred from `b` when None.
-    """
-    ...
-
 def maxsim_packed(
     queries: MaxSimPackedMatrix, documents: MaxSimPackedMatrix, /, **dispatch: Unpack[_Dispatch]
 ) -> float:
@@ -2892,25 +2956,8 @@ def maxsim_packed(
     Returns the sum of per-query minimum angular distances.
 
     Args:
-      queries: Query vectors packed by maxsim_pack().
-      documents: Document vectors packed by maxsim_pack().
-    """
-    ...
-
-def attention_pack(
-    k: _PlainTensorLike,
-    v: _PlainTensorLike,
-    /,
-    key_offsets: _PlainTensorLike,
-    key_lengths: _PlainTensorLike | None = None,
-    depth: int | None = None,
-    out: Tensor | None = None,
-    **dispatch: Unpack[_Dispatch],
-) -> AttentionPackedMatrix:
-    """Pack ragged K/V token matrices into a backend-opaque KV-cache blob.
-
-    Segment s keeps its `key_lengths[s]` keys, by default the whole slot, from row
-    `key_offsets[s]`.
+      queries: Query vectors packed by MaxSimPackedMatrix().
+      documents: Document vectors packed by MaxSimPackedMatrix().
     """
     ...
 
@@ -2980,7 +3027,7 @@ def attention_packed_gradients(
 ) -> tuple[Tensor, Tensor, Tensor]:
     """Compute the float32 query, key and value gradients of `attention_packed` under the same band.
 
-    The KV-cache must be bfloat16, the one dtype `attention_pack` takes with a gradients kernel.
+    The KV-cache must be bfloat16, the one dtype `AttentionPackedMatrix` takes with a gradients kernel.
     On a GPU, `query_gradient`, `key_gradient` and `value_gradient` are required.
 
     Args:
@@ -3031,35 +3078,57 @@ def attention_rope(
     """
     ...
 
-def maxsim(
-    queries: _PlainTensorLike,
-    documents: _PlainTensorLike,
-    /,
-    dtype: _FloatTypeName | _MiniFloatType | None = None,
-    **dispatch: Unpack[_Dispatch],
-) -> float:
-    """Pack both matrices and compute their MaxSim late-interaction score in one call.
-
-    Returns the sum of per-query minimum angular distances.
-
-    Args:
-      queries: Query matrix of shape [query_count,depth].
-      documents: Document matrix of shape [document_count,depth].
-      dtype: Packing dtype, inferred from the inputs when None.
-    """
-    ...
-
 # endregion MaxSim
 
 # region Shapes
 
 class ShapesPackedMatrix:
-    """Point clouds packed by shapes_pack() or shapes_pack_normalized(), centered and rotated onto principal axes.
+    """Point clouds packed centered and rotated onto principal axes.
 
     chamfers_packed() and its siblings score them as rows or columns. The pack layout is private:
     the properties report every cloud's pose and bounds, and unpack() returns any cloud in its
     original pose.
     """
+
+    def __new__(
+        cls,
+        points: _PlainTensorLike,
+        offsets: _PlainTensorLike,
+        /,
+        dtype: Literal["f16", "float16", "f32", "float32", "f64", "float64"] | type[f16] | None = None,
+        **dispatch: Unpack[_Dispatch],
+    ) -> ShapesPackedMatrix:
+        """Pack the clouds `offsets` cuts the [points,3] rows into, one more offset than clouds, from 0 up.
+
+        Every cloud is centered and rotated onto its principal axes on the host, float16 input as
+        float16, else float32. Packing takes no GPU `stream=`, raising BufferError for one.
+        """
+        ...
+
+    @classmethod
+    def normalized(
+        cls,
+        points: _PlainTensorLike,
+        offsets: _PlainTensorLike,
+        /,
+        dtype: Literal["f16", "float16", "f32", "float32", "f64", "float64"] | type[f16] | None = None,
+        **dispatch: Unpack[_Dispatch],
+    ) -> ShapesPackedMatrix:
+        """Pack every cloud as ShapesPackedMatrix() does and divide it by its RMS radius, which `scales` keeps.
+
+        Every kind then ignores its size.
+        """
+        ...
+
+    def assign(self, points: _PlainTensorLike, offsets: _PlainTensorLike, /, **dispatch: Unpack[_Dispatch]) -> None:
+        """Pack other clouds in the pack's dtype into the memory the pack holds, which must fit them."""
+        ...
+
+    def assign_normalized(
+        self, points: _PlainTensorLike, offsets: _PlainTensorLike, /, **dispatch: Unpack[_Dispatch]
+    ) -> None:
+        """Pack other clouds, as normalized() does, into the memory the pack holds."""
+        ...
 
     @property
     def clouds(self) -> int:
@@ -3126,29 +3195,6 @@ class ShapesPackedMatrix:
     def __repr__(self) -> str:
         """Return a string representation."""
         ...
-
-# Pack the clouds `offsets` cuts the [points,3] rows into, one more offset than clouds, from 0 up.
-def shapes_pack(
-    points: _PlainTensorLike,
-    offsets: _PlainTensorLike,
-    /,
-    dtype: Literal["f16", "float16", "f32", "float32", "f64", "float64"] | type[float16] | None = None,
-    **dispatch: Unpack[_Dispatch],
-) -> ShapesPackedMatrix:
-    """Center every cloud and rotate it onto its principal axes on the host, float16 input as float16, else
-    float32. Packing takes no GPU `stream=`, raising BufferError for one."""
-    ...
-
-# Pack like shapes_pack(), dividing each cloud by its RMS radius, which `scales` keeps.
-def shapes_pack_normalized(
-    points: _PlainTensorLike,
-    offsets: _PlainTensorLike,
-    /,
-    dtype: Literal["f16", "float16", "f32", "float32", "f64", "float64"] | type[float16] | None = None,
-    **dispatch: Unpack[_Dispatch],
-) -> ShapesPackedMatrix:
-    """Pack every cloud like shapes_pack() and divide it by its RMS radius, so every kind ignores its size."""
-    ...
 
 # The many-to-many distances return [rows,columns] distances, float32 for float16 packs and float64
 # for float32 ones. A `rotations` buffer, writable C-contiguous float32 of shape [rows,columns,3,3],

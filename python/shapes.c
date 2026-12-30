@@ -7,8 +7,9 @@
  *  This module owns:
  *  - @c ShapesPackedMatrix: point clouds packed onto their principal axes, and @c copy, which
  *    copies the device block into the unified memory a GPU reads.
- *  - @c shapes_pack: packs the clouds an offsets array cuts a points matrix into.
- *  - @c shapes_pack_normalized: packs them the same way, each divided by its RMS radius.
+ *  - Calling it and @c assign: pack the clouds an offsets array cuts a points matrix into.
+ *  - @c normalized and @c assign_normalized: pack them the same way, each divided by its RMS
+ *    radius.
  *  - @c rmsds_packed and its hausdorffs, chamfers, wassersteinprocrustes, gromovwassersteins and
  *    warpingprocrustes siblings: the distance between every row cloud and every column cloud.
  *  - @c chamfers_packed_workspace and its transport siblings: the @c Workspace record of the
@@ -218,7 +219,7 @@ static char const doc_ShapesPackedMatrix_copy[] =                               
     "copy(capabilities, *, stream=None) -> ShapesPackedMatrix\n\n"                                //
     "Copy the device block into the unified memory of `capabilities`, which shape\n"              //
     "functions of those capabilities read in place, and the host block beside it. The\n"          //
-    "block lives until the copy is gone, so keep it past nk.synchronize().\n\n"                   //
+    "block lives until the copy is gone, so keep it past nk.stream_synchronize().\n\n"            //
     "Args:\n"                                                                                     //
     "  capabilities (int): A producer's mask, like nk.capabilities_enabled_cuda(0).\n"            //
     "  stream (Stream, optional): A stream of that vendor, naming the device the block is made\n" //
@@ -271,7 +272,72 @@ static PyObject *ShapesPackedMatrix_copy(PyObject *self, PyObject *const *args, 
     return (PyObject *)copy;
 }
 
+static PyObject *shapes_pack_common(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames,
+                                    nk_kernel_kind_t pack_kind);
+
+static PyObject *ShapesPackedMatrix_pack(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
+    return shapes_pack_common(self, args, nargs, kwnames, nk_kernel_shapes_pack_k);
+}
+
+static PyObject *ShapesPackedMatrix_pack_normalized(PyObject *self, PyObject *const *args, Py_ssize_t nargs,
+                                                    PyObject *kwnames) {
+    return shapes_pack_common(self, args, nargs, kwnames, nk_kernel_shapes_pack_normalized_k);
+}
+
+static PyObject *ShapesPackedMatrix_tp_new(PyTypeObject *type, PyObject *args, PyObject *kwds) {
+    return new_through_fastcall(ShapesPackedMatrix_pack, type, args, kwds);
+}
+
+static char const doc_ShapesPackedMatrix[] =                                                         //
+    "Pack 3D point clouds for the many-to-many shape distances.\n\n"                                 //
+    "Each cloud is packed on its own: centered on its centroid and rotated onto its\n"               //
+    "principal axes, so a pack is in the same layout on every machine.\n\n"                          //
+    "Args:\n"                                                                                        //
+    "  points (array_like): Every cloud back to back, of shape [points,3].\n"                        //
+    "  offsets (array_like): The first row of each cloud, one more entry than there\n"               //
+    "    are clouds, rising from 0 to the number of points.\n"                                       //
+    "  dtype (string, optional): Packing dtype, 'float16', 'float32' or 'float64'.\n"                //
+    "    Default: float16 for float16 points, float32 otherwise.\n"                                  //
+    "  stream (Stream, optional): A Stream.cpu() of threads to share the call, or None for one.\n\n" //
+    "Returns:\n"                                                                                     //
+    "  ShapesPackedMatrix: The packed clouds, for hausdorffs_packed(),\n"                            //
+    "    chamfers_packed(), wassersteinprocrustes_packed(),\n"                                       //
+    "    gromovwassersteins_packed() and warpingprocrustes_packed().\n\n"                            //
+    "Signature:\n"                                                                                   //
+    "  >>> def __new__(cls, points, offsets, /, dtype=None, *,\n"                                    //
+    "  ...             stream=None) -> ShapesPackedMatrix: ...";
+
+static char const doc_ShapesPackedMatrix_normalized[] =                                     //
+    "Pack 3D point clouds as ShapesPackedMatrix() does, each also divided by its RMS\n"     //
+    "distance from the centroid, which the `scales` property keeps, so every kind\n"        //
+    "compares shapes regardless of size. A cloud with no spread keeps a scale of 1.\n"      //
+    "Between normalized packs, each rotation takes column cloud b onto row cloud a as:\n\n" //
+    "    aᵢ ≈ (scale_a / scale_b) × R × (bⱼ − b̄) + ā\n\n"                                   //
+    "Args:\n"                                                                               //
+    "  points, offsets, dtype, stream: As in ShapesPackedMatrix().\n\n"                     //
+    "Returns:\n"                                                                            //
+    "  ShapesPackedMatrix: The packed clouds, for the same functions.\n\n"                  //
+    "Signature:\n"                                                                          //
+    "  >>> def normalized(cls, points, offsets, /, dtype=None, *,\n"                        //
+    "  ...                stream=None) -> ShapesPackedMatrix: ...";
+
+static char const doc_ShapesPackedMatrix_assign[] =                                          //
+    "Pack other clouds in the pack's dtype into the memory the pack holds, which must fit\n" //
+    "them.\n\n"                                                                              //
+    "Signature:\n"                                                                           //
+    "  >>> def assign(self, points, offsets, /, *, stream=None) -> None: ...";
+
+static char const doc_ShapesPackedMatrix_assign_normalized[] =                     //
+    "Pack other clouds, as normalized() does, into the memory the pack holds.\n\n" //
+    "Signature:\n"                                                                 //
+    "  >>> def assign_normalized(self, points, offsets, /, *, stream=None) -> None: ...";
+
 static PyMethodDef ShapesPackedMatrix_methods[] = {
+    {"normalized", (PyCFunction)ShapesPackedMatrix_pack_normalized, METH_CLASS | METH_FASTCALL | METH_KEYWORDS,
+     doc_ShapesPackedMatrix_normalized},
+    {"assign", (PyCFunction)ShapesPackedMatrix_pack, METH_FASTCALL | METH_KEYWORDS, doc_ShapesPackedMatrix_assign},
+    {"assign_normalized", (PyCFunction)ShapesPackedMatrix_pack_normalized, METH_FASTCALL | METH_KEYWORDS,
+     doc_ShapesPackedMatrix_assign_normalized},
     {"copy", (PyCFunction)ShapesPackedMatrix_copy, METH_FASTCALL | METH_KEYWORDS, doc_ShapesPackedMatrix_copy},
     {"unpack", ShapesPackedMatrix_unpack, METH_O,
      "Return one cloud as [points,3] in the pack dtype and its original pose and scale, within one storage rounding."},
@@ -281,7 +347,8 @@ static PyMethodDef ShapesPackedMatrix_methods[] = {
 PyTypeObject *ShapesPackedMatrixType;
 
 static PyType_Slot ShapesPackedMatrix_slots[] = {
-    {Py_tp_doc, (void *)"Point clouds packed onto their principal axes, in a host block and a device block"},
+    {Py_tp_doc, (void *)doc_ShapesPackedMatrix},
+    {Py_tp_new, (void *)ShapesPackedMatrix_tp_new},
     {Py_tp_dealloc, (void *)ShapesPackedMatrix_dealloc},
     {Py_tp_getset, ShapesPackedMatrix_getset},
     {Py_tp_methods, ShapesPackedMatrix_methods},
@@ -295,7 +362,7 @@ PyType_Spec ShapesPackedMatrix_spec = {
     .name = "numkong.ShapesPackedMatrix",
     .basicsize = sizeof(ShapesPackedMatrix),
     .itemsize = sizeof(nk_byte_t),
-    .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE | Py_TPFLAGS_DISALLOW_INSTANTIATION,
+    .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE,
     .slots = ShapesPackedMatrix_slots,
 };
 
@@ -337,16 +404,22 @@ static nk_status_t shapes_pack_tile_(nk_size_t tile_index, nk_size_t worker_inde
     return task->kernel(task->points, task->offsets, task->clouds, task->host, task->device, begin, end, task->stream);
 }
 
-/** Packs the clouds @p offsets cuts the points into with the packing kernel of @p pack_kind. */
-static PyObject *shapes_pack_common(PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames,
+/** Packs the clouds @p offsets cuts the points into with the packing kernel of @p pack_kind, into
+ *  a new ShapesPackedMatrix, when @p self is the type, or again into the pack @p self is, which
+ *  keeps its dtype and both of its blocks. */
+static PyObject *shapes_pack_common(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames,
                                     nk_kernel_kind_t pack_kind) {
+    ShapesPackedMatrix *const into = PyType_Check(self) ? NULL : (ShapesPackedMatrix *)self;
     char const *name = nk_kernel_name(pack_kind);
     PyObject *dtype_argument = NULL;
     nk_capability_t capabilities = nk_cap_cpus_k;
     nk_stream_or_threads_t stream = {NULL, 0};
 
-    if (nargs < 2 || nargs > 3) {
-        PyErr_Format(PyExc_TypeError, "%s() requires 2-3 arguments: points, offsets, dtype=None", name);
+    if (nargs < 2 || nargs > (into ? 2 : 3)) {
+        PyErr_Format(PyExc_TypeError,
+                     into ? "%s into a pack requires 2 arguments: points, offsets"
+                          : "%s requires 2-3 arguments: points, offsets, dtype=None",
+                     name);
         return NULL;
     }
     if (nargs == 3) dtype_argument = args[2];
@@ -354,9 +427,9 @@ static PyObject *shapes_pack_common(PyObject *const *args, Py_ssize_t nargs, PyO
     Py_ssize_t const nkw = kwnames ? PyTuple_Size(kwnames) : 0;
     for (Py_ssize_t i = 0; i < nkw; i++) {
         PyObject *key = PyTuple_GetItem(kwnames, i);
-        if (PyUnicode_CompareWithASCIIString(key, "dtype") == 0) {
+        if (!into && PyUnicode_CompareWithASCIIString(key, "dtype") == 0) {
             if (nargs == 3) {
-                PyErr_Format(PyExc_TypeError, "%s() got multiple values for argument 'dtype'", name);
+                PyErr_Format(PyExc_TypeError, "%s got multiple values for argument 'dtype'", name);
                 return NULL;
             }
             dtype_argument = args[nargs + i];
@@ -366,7 +439,7 @@ static PyObject *shapes_pack_common(PyObject *const *args, Py_ssize_t nargs, PyO
     if (!check_cpu_dispatch(capabilities, &stream)) return NULL;
     if (dtype_argument == Py_None) dtype_argument = NULL;
 
-    nk_dtype_t dtype = dtype_argument ? py_object_to_nk_dtype(dtype_argument) : nk_dtype_unknown_k;
+    nk_dtype_t dtype = into ? into->dtype : dtype_argument ? py_object_to_nk_dtype(dtype_argument) : nk_dtype_unknown_k;
     if (dtype_argument && dtype == nk_dtype_unknown_k) return NULL;
     if (dtype_argument && nk_shapes_output_dtype(dtype) == nk_dtype_unknown_k) {
         PyErr_Format(PyExc_ValueError, "Unsupported shapes dtype '%s'", nk_dtype_to_pybuffer_typestr(dtype));
@@ -412,15 +485,25 @@ static PyObject *shapes_pack_common(PyObject *const *args, Py_ssize_t nargs, PyO
     nk_workspace_t workspace;
     if (!check_status(size_fn(offsets, clouds, &workspace))) goto cleanup;
     Py_ssize_t const storage_bytes = (Py_ssize_t)workspace.device.fastest_bytes;
-    storage = Tensor_new_unified(nk_u8_k, 1, &storage_bytes, nk_cap_cpus_k, NULL);
-    if (!storage) goto cleanup;
-    packed = PyObject_NewVar(ShapesPackedMatrix, ShapesPackedMatrixType,
-                             (Py_ssize_t)(workspace.host.fastest_bytes + nk_default_alignment_k - 1));
-    if (!packed) goto cleanup;
-    packed->host = (nk_byte_t *)nk_size_round_up_to_multiple_((nk_size_t)packed->bytes, nk_default_alignment_k);
-    packed->dtype = dtype;
-    packed->storage = (PyObject *)storage;
-    storage = NULL;
+    Py_ssize_t const host_bytes = (Py_ssize_t)(workspace.host.fastest_bytes + nk_default_alignment_k - 1);
+    if (into) {
+        if (Py_SIZE((PyObject *)into) < host_bytes || shapes_device_bytes(into) < storage_bytes) {
+            PyErr_SetString(PyExc_ValueError, "the pack holds fewer bytes than these clouds take");
+            goto cleanup;
+        }
+        packed = into;
+        Py_INCREF((PyObject *)packed);
+    }
+    else {
+        storage = Tensor_new_unified(nk_u8_k, 1, &storage_bytes, nk_cap_cpus_k, NULL);
+        if (!storage) goto cleanup;
+        packed = PyObject_NewVar(ShapesPackedMatrix, ShapesPackedMatrixType, host_bytes);
+        if (!packed) goto cleanup;
+        packed->host = (nk_byte_t *)nk_size_round_up_to_multiple_((nk_size_t)packed->bytes, nk_default_alignment_k);
+        packed->dtype = dtype;
+        packed->storage = (PyObject *)storage;
+        storage = NULL;
+    }
 
     // At least one window, so a pack of no clouds still writes its host block
     nk_size_t const windows = clouds ? nk_min_of_two(stream.threads, clouds) : 1;
@@ -443,53 +526,7 @@ cleanup:
     if (offsets != offsets_buffer.buf) PyMem_Free(offsets);
     PyBuffer_Release(&points_buffer);
     PyBuffer_Release(&offsets_buffer);
-    return (PyObject *)packed;
-}
-
-char const doc_shapes_pack[] =                                                                       //
-    "shapes_pack(points, offsets, /, dtype=None, *, stream=None) -> ShapesPackedMatrix\n\n"          //
-    "Pack 3D point clouds for the many-to-many shape distances.\n\n"                                 //
-    "Each cloud is packed on its own: centered on its centroid and rotated onto its\n"               //
-    "principal axes, so a pack is in the same layout on every machine.\n\n"                          //
-    "Args:\n"                                                                                        //
-    "  points (array_like): Every cloud back to back, of shape [points,3].\n"                        //
-    "  offsets (array_like): The first row of each cloud, one more entry than there\n"               //
-    "    are clouds, rising from 0 to the number of points.\n"                                       //
-    "  dtype (string, optional): Packing dtype, 'float16', 'float32' or 'float64'.\n"                //
-    "    Default: float16 for float16 points, float32 otherwise.\n"                                  //
-    "  stream (Stream, optional): A Stream.cpu() of threads to share the call, or None for one.\n\n" //
-    "Returns:\n"                                                                                     //
-    "  ShapesPackedMatrix: The packed clouds, for hausdorffs_packed(),\n"                            //
-    "    chamfers_packed(), wassersteinprocrustes_packed(),\n"                                       //
-    "    gromovwassersteins_packed() and warpingprocrustes_packed().\n\n"                            //
-    "Signature:\n"                                                                                   //
-    "  >>> def shapes_pack(points, offsets, /, dtype=None, *,\n"                                     //
-    "  ...                 stream=None) -> ShapesPackedMatrix: ...";
-
-PyObject *api_shapes_pack(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
-    nk_unused_(self);
-    return shapes_pack_common(args, nargs, kwnames, nk_kernel_shapes_pack_k);
-}
-
-char const doc_shapes_pack_normalized[] =                                                              //
-    "shapes_pack_normalized(points, offsets, /, dtype=None, *, stream=None) -> ShapesPackedMatrix\n\n" //
-    "Pack 3D point clouds like shapes_pack(), each also divided by its RMS distance\n"                 //
-    "from the centroid, which the `scales` property keeps, so every kind compares\n"                   //
-    "shapes regardless of size. A cloud with no spread keeps a scale of 1. Between\n"                  //
-    "normalized packs, each rotation takes column cloud b onto row cloud a as:\n\n"                    //
-    "    aᵢ ≈ (scale_a / scale_b) × R × (bⱼ − b̄) + ā\n\n"                                              //
-    "Args:\n"                                                                                          //
-    "  points, offsets, dtype, stream: As in shapes_pack().\n\n"                                       //
-    "Returns:\n"                                                                                       //
-    "  ShapesPackedMatrix: The packed clouds, for the same functions as\n"                             //
-    "    shapes_pack().\n\n"                                                                           //
-    "Signature:\n"                                                                                     //
-    "  >>> def shapes_pack_normalized(points, offsets, /, dtype=None, *,\n"                            //
-    "  ...                            stream=None) -> ShapesPackedMatrix: ...";
-
-PyObject *api_shapes_pack_normalized(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
-    nk_unused_(self);
-    return shapes_pack_common(args, nargs, kwnames, nk_kernel_shapes_pack_normalized_k);
+    return packing_result((PyObject *)packed, into != NULL);
 }
 
 /** Acquires @p object as a writable C-contiguous @p dtype buffer of @p rank and @p shape, or sets a
@@ -577,7 +614,7 @@ static PyObject *shapes_packed_common(PyObject *const *args, Py_ssize_t nargs, P
         return NULL;
     }
     if (!PyObject_TypeCheck(args[0], ShapesPackedMatrixType) || !PyObject_TypeCheck(args[1], ShapesPackedMatrixType)) {
-        PyErr_SetString(PyExc_TypeError, "a and b must be ShapesPackedMatrix (use shapes_pack() first)");
+        PyErr_SetString(PyExc_TypeError, "a and b must be ShapesPackedMatrix");
         return NULL;
     }
     ShapesPackedMatrix *a = (ShapesPackedMatrix *)args[0];
@@ -725,7 +762,7 @@ static PyObject *shapes_packed_workspace_common(PyObject *const *args, Py_ssize_
         return NULL;
     }
     if (!PyObject_TypeCheck(args[0], ShapesPackedMatrixType) || !PyObject_TypeCheck(args[1], ShapesPackedMatrixType)) {
-        PyErr_SetString(PyExc_TypeError, "a and b must be ShapesPackedMatrix (use shapes_pack() first)");
+        PyErr_SetString(PyExc_TypeError, "a and b must be ShapesPackedMatrix");
         return NULL;
     }
     ShapesPackedMatrix *a = (ShapesPackedMatrix *)args[0];
@@ -985,7 +1022,7 @@ char const doc_warpingprocrustes_packed[] =                                     
     "The distance is the root of the least residual, zero between two empty chains\n"                   //
     "and infinite between an empty and a non-empty one.\n\n"                                            //
     "Args:\n"                                                                                           //
-    "  a (ShapesPackedMatrix): Row chains, packed by shapes_pack() in point order.\n"                   //
+    "  a (ShapesPackedMatrix): Row chains, packed by ShapesPackedMatrix() in point order.\n"            //
     "  b (ShapesPackedMatrix): Column chains, packed in the same dtype.\n"                              //
     "  rotations (array_like, optional): As in hausdorffs_packed().\n"                                  //
     "  workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at\n"       //
