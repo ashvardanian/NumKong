@@ -150,7 +150,7 @@ NUMKONG_DEVICE void nk_quaternion_to_mat3x3_f32_blackwell_(nk_f32_t const *quate
 #pragma region RMSD
 
 /** Zeroes the unused A lanes, sets up the barriers and allocates the accumulator. */
-NUMKONG_DEVICE nk_u32_t nk_rmsds_initialize_blackwell_(nk_rmsds_shared_blackwell_t *shared) {
+NUMKONG_DEVICE nk_u32_t nk_rmsds_init_blackwell_(nk_rmsds_shared_blackwell_t *shared) {
     uint4 const zeros = {0, 0, 0, 0};
     for (unsigned index = threadIdx.x; index < 2 * 32 * 8; index += nk_shapes_threads_blackwell_k)
         *(uint4 *)(shared->a_operands[index >> 8] + nk_rmsds_operand_rows_blackwell_k * 128 +
@@ -576,7 +576,7 @@ static __global__ void __launch_bounds__(nk_shapes_threads_blackwell_k, 1)
     extern __shared__ unsigned char nk_rmsds_dynamic_shared_blackwell_[];
     nk_rmsds_shared_blackwell_t *shared = (nk_rmsds_shared_blackwell_t *)nk_shared_aligned_ampere_(
         nk_rmsds_dynamic_shared_blackwell_, 1024);
-    nk_u32_t const tensor_memory = nk_rmsds_initialize_blackwell_(shared);
+    nk_u32_t const tensor_memory = nk_rmsds_init_blackwell_(shared);
     nk_size_t const points =
         ((nk_shapes_packed_header_f32_t const *)nk_shapes_pack_simt_(schedule.a_packed, 0))->points;
     nk_size_t const axis_stride = nk_size_round_up_to_multiple_(points * sizeof(nk_f16_t), nk_shapes_alignment_k) /

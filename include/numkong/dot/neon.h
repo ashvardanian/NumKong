@@ -397,7 +397,7 @@ NUMKONG_INLINE void nk_partial_store_i8x128_neon_(nk_b1024_vec_t const *src, voi
 /*  Loaders of one depth step of a pack or panel, @p offset in dims: lifted values and their F32
  *  scales, one per block, in every lane for one-block steps. */
 
-/** Four scales @c nk_cross_scales_to_f32_neon_ staged, from block @p first on, a multiple of 4, in
+/** Four scales @c nk_dots_scales_to_f32_neon_ staged, from block @p first on, a multiple of 4, in
  *  block order. */
 NUMKONG_INLINE float32x4_t nk_load_staged_scales_f32x4_neon_(nk_u8_t const *scales, nk_size_t first) {
     return vld1q_f32((nk_f32_t const *)(scales - 16 * (first / 4 + 1)));
@@ -673,7 +673,7 @@ NUMKONG_INLINE void nk_dot_finalize_nvfp4x128_neon(                             
  *  code differences of each register with lanes 0-1 in its first block and 2-3 in its second.
  *  Blocks whose scaled scales match take those exact integers times the scale squared; the rest
  *  subtract exact F32 elements once. The step sums apart from the total, so error grows slower. */
-NUMKONG_INLINE void nk_dot_nvfp4x128_differences_join_neon_(float32x4_t *squares_f32x4,
+NUMKONG_INLINE void nk_dot_join_differences_nvfp4x128_neon_(float32x4_t *squares_f32x4,
                                                             nk_dot_operand_nvfp4x128_neon_t a,
                                                             nk_dot_operand_nvfp4x128_neon_t b, nk_f32_t a_factor,
                                                             nk_f32_t b_factor, int32x4_t const *code_squares_i32x4) {
@@ -873,7 +873,7 @@ NUMKONG_INLINE void nk_dot_update_differences_nvfp4x128_neon(float32x4_t *square
         vpaddlq_s16(vmlal_s8(vmull_s8(vget_low_s8(low_i8x16), vget_low_s8(low_i8x16)), vget_low_s8(high_i8x16),
                              vget_low_s8(high_i8x16))),
         vpaddlq_s16(vmlal_high_s8(vmull_high_s8(low_i8x16, low_i8x16), high_i8x16, high_i8x16)));
-    nk_dot_nvfp4x128_differences_join_neon_(squares_f32x4, a, b, a_factor, b_factor, code_squares_i32x4);
+    nk_dot_join_differences_nvfp4x128_neon_(squares_f32x4, a, b, a_factor, b_factor, code_squares_i32x4);
 }
 
 /** The operand of 128 values of 1 under unit scales, whose dot with a row sums the row. */
@@ -1166,7 +1166,7 @@ NUMKONG_INLINE void nk_dot_init_ue8m0_neon(nk_dot_state_ue8m0_neon_t *state) {
 /** Adds block j's partial in lane j of @p partials_f32x4 at the sum of its scale codes, rescaling
  *  the lane to the larger exponent by powers of two clamped at 2⁻¹²⁶, so each add rounds once:
  *  0x00 codes zero their block, 0xFF codes make it NaN, and zero partials keep the exponent. */
-NUMKONG_INLINE void nk_dot_ue8m0_flush_neon_(nk_dot_state_ue8m0_neon_t *state, float32x4_t partials_f32x4,
+NUMKONG_INLINE void nk_dot_flush_ue8m0_neon_(nk_dot_state_ue8m0_neon_t *state, float32x4_t partials_f32x4,
                                              int32x4_t a_scales_i32x4, int32x4_t b_scales_i32x4) {
     int32x4_t const zero_i32x4 = vdupq_n_s32(0), lowest_i32x4 = vdupq_n_s32(-126), nan_code_i32x4 = vdupq_n_s32(0xFF);
     uint32x4_t const zeroed_u32x4 = vorrq_u32(vceqzq_s32(a_scales_i32x4), vceqzq_s32(b_scales_i32x4));
@@ -1201,7 +1201,7 @@ NUMKONG_INLINE void nk_dot_update_ue8m0_i8x128_neon(nk_dot_state_ue8m0_neon_t *s
         low_i16x8 = vmlal_s8(low_i16x8, vget_low_s8(a.values_i8x16[index]), vget_low_s8(b.values_i8x16[index]));
         high_i16x8 = vmlal_high_s8(high_i16x8, a.values_i8x16[index], b.values_i8x16[index]);
     }
-    nk_dot_ue8m0_flush_neon_(state, vcvtq_f32_s32(vpaddq_s32(vpaddlq_s16(low_i16x8), vpaddlq_s16(high_i16x8))),
+    nk_dot_flush_ue8m0_neon_(state, vcvtq_f32_s32(vpaddq_s32(vpaddlq_s16(low_i16x8), vpaddlq_s16(high_i16x8))),
                              a.scales_i32x4, b.scales_i32x4);
 }
 
@@ -1222,7 +1222,7 @@ NUMKONG_INLINE void nk_dot_update_ue8m0_f32x128_neon(nk_dot_state_ue8m0_neon_t *
         third_f32x4 = vfmaq_f32(third_f32x4, a.values_f32x4[16 + offset], b.values_f32x4[16 + offset]);
         fourth_f32x4 = vfmaq_f32(fourth_f32x4, a.values_f32x4[24 + offset], b.values_f32x4[24 + offset]);
     }
-    nk_dot_ue8m0_flush_neon_(state,
+    nk_dot_flush_ue8m0_neon_(state,
                              vpaddq_f32(vpaddq_f32(first_f32x4, second_f32x4), vpaddq_f32(third_f32x4, fourth_f32x4)),
                              a.scales_i32x4, b.scales_i32x4);
 }
@@ -1323,7 +1323,7 @@ NUMKONG_INLINE void nk_dot_update_differences_ue8m0_f32x128_neon(nk_dot_state_ue
             b_fourth_factor_f32x4);
         fourth_f32x4 = vfmaq_f32(fourth_f32x4, fourth_difference_f32x4, fourth_difference_f32x4);
     }
-    nk_dot_ue8m0_flush_neon_(state,
+    nk_dot_flush_ue8m0_neon_(state,
                              vpaddq_f32(vpaddq_f32(first_f32x4, second_f32x4), vpaddq_f32(third_f32x4, fourth_f32x4)),
                              larger_i32x4, larger_i32x4);
 }
@@ -1370,7 +1370,7 @@ NUMKONG_INLINE void nk_dot_update_differences_ue8m0_i8x128_neon(nk_dot_state_ue8
             sums_f32x4[block] = vfmaq_f32(sums_f32x4[block], difference_f32x4, difference_f32x4);
         }
     }
-    nk_dot_ue8m0_flush_neon_(
+    nk_dot_flush_ue8m0_neon_(
         state, vpaddq_f32(vpaddq_f32(sums_f32x4[0], sums_f32x4[1]), vpaddq_f32(sums_f32x4[2], sums_f32x4[3])),
         larger_i32x4, larger_i32x4);
 }

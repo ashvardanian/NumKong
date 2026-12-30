@@ -836,9 +836,9 @@ enum { nk_dots_flush_steps_f64_smef64_ = 4096 };
 /** SVE Dot2 accumulator: sum += a × b with error compensation. Uses TwoProd, whose svnmls gives
  *  a × b - product in one rounding, and TwoSum error-free transformations. Always inlined, as an
  *  outlined call passes the accumulators through the stack, where streaming stores are slow. */
-NUMKONG_INLINE void nk_dot2_accumulate_f64_smef64_streaming_(svbool_t predicate_b64x, svfloat64_t *sum_f64x,
-                                                             svfloat64_t *compensation_f64x, svfloat64_t a_f64x,
-                                                             svfloat64_t b_f64x) NUMKONG_STREAMING_ {
+NUMKONG_INLINE void nk_dot2_update_f64_smef64_streaming_(svbool_t predicate_b64x, svfloat64_t *sum_f64x,
+                                                         svfloat64_t *compensation_f64x, svfloat64_t a_f64x,
+                                                         svfloat64_t b_f64x) NUMKONG_STREAMING_ {
     svfloat64_t product_f64x = svmul_f64_x(predicate_b64x, a_f64x, b_f64x);
     svfloat64_t product_error_f64x = svnmls_f64_x(predicate_b64x, product_f64x, a_f64x, b_f64x);
     svfloat64_t running_sum_f64x = svadd_f64_m(predicate_b64x, *sum_f64x, product_f64x);
@@ -990,24 +990,24 @@ NUMKONG_INLINE void nk_dots_fold_f64_smef64_(nk_size_t row, svfloat64_t *sum_f64
     svbool_t const predicate_all_b64x = svptrue_b64();
     svfloat64_t const zeros_f64x = svdup_f64(0.0);
     // Multiplying by a power of two leaves TwoProd exact, so each accumulation is a plain TwoSum
-    nk_dot2_accumulate_f64_smef64_streaming_(predicate_all_b64x, sum_f64x, compensation_f64x,
-                                             svread_hor_za64_f64_m(zeros_f64x, predicate_all_b64x, 1, row),
-                                             svdup_f64(0x1p-40));
-    nk_dot2_accumulate_f64_smef64_streaming_(predicate_all_b64x, sum_f64x, compensation_f64x,
-                                             svread_hor_za64_f64_m(zeros_f64x, predicate_all_b64x, 2, row),
-                                             svdup_f64(0x1p-60));
-    nk_dot2_accumulate_f64_smef64_streaming_(predicate_all_b64x, sum_f64x, compensation_f64x,
-                                             svread_hor_za64_f64_m(zeros_f64x, predicate_all_b64x, 3, row),
-                                             svdup_f64(0x1p-80));
-    nk_dot2_accumulate_f64_smef64_streaming_(predicate_all_b64x, sum_f64x, compensation_f64x,
-                                             svread_hor_za64_f64_m(zeros_f64x, predicate_all_b64x, 4, row),
-                                             svdup_f64(0x1p-100));
-    nk_dot2_accumulate_f64_smef64_streaming_(predicate_all_b64x, sum_f64x, compensation_f64x,
-                                             svread_hor_za64_f64_m(zeros_f64x, predicate_all_b64x, 5, row),
-                                             svdup_f64(0x1p-120));
-    nk_dot2_accumulate_f64_smef64_streaming_(predicate_all_b64x, sum_f64x, compensation_f64x,
-                                             svread_hor_za64_f64_m(zeros_f64x, predicate_all_b64x, 7, row),
-                                             svdup_f64(0x1p-20));
+    nk_dot2_update_f64_smef64_streaming_(predicate_all_b64x, sum_f64x, compensation_f64x,
+                                         svread_hor_za64_f64_m(zeros_f64x, predicate_all_b64x, 1, row),
+                                         svdup_f64(0x1p-40));
+    nk_dot2_update_f64_smef64_streaming_(predicate_all_b64x, sum_f64x, compensation_f64x,
+                                         svread_hor_za64_f64_m(zeros_f64x, predicate_all_b64x, 2, row),
+                                         svdup_f64(0x1p-60));
+    nk_dot2_update_f64_smef64_streaming_(predicate_all_b64x, sum_f64x, compensation_f64x,
+                                         svread_hor_za64_f64_m(zeros_f64x, predicate_all_b64x, 3, row),
+                                         svdup_f64(0x1p-80));
+    nk_dot2_update_f64_smef64_streaming_(predicate_all_b64x, sum_f64x, compensation_f64x,
+                                         svread_hor_za64_f64_m(zeros_f64x, predicate_all_b64x, 4, row),
+                                         svdup_f64(0x1p-100));
+    nk_dot2_update_f64_smef64_streaming_(predicate_all_b64x, sum_f64x, compensation_f64x,
+                                         svread_hor_za64_f64_m(zeros_f64x, predicate_all_b64x, 5, row),
+                                         svdup_f64(0x1p-120));
+    nk_dot2_update_f64_smef64_streaming_(predicate_all_b64x, sum_f64x, compensation_f64x,
+                                         svread_hor_za64_f64_m(zeros_f64x, predicate_all_b64x, 7, row),
+                                         svdup_f64(0x1p-20));
 }
 
 /** Byte offset of the column tiles in packed B, after the header and the per-column norms. */
@@ -1242,8 +1242,8 @@ __arm_new("za") NUMKONG_OUTLINED void nk_dots_pack_f64_smef64_streaming_( //
             nk_size_t const slice = step % tile_dimension;
             svfloat64_t sumsq_f64x = svread_ver_za64_f64_m(svdup_f64(0), predicate_all_b64x, 1, slice);
             svfloat64_t compensation_f64x = svread_ver_za64_f64_m(svdup_f64(0), predicate_all_b64x, 2, slice);
-            nk_dot2_accumulate_f64_smef64_streaming_(predicate_all_b64x, &sumsq_f64x, &compensation_f64x, row_f64x,
-                                                     row_f64x);
+            nk_dot2_update_f64_smef64_streaming_(predicate_all_b64x, &sumsq_f64x, &compensation_f64x, row_f64x,
+                                                 row_f64x);
             svwrite_ver_za64_f64_m(1, slice, predicate_all_b64x, sumsq_f64x);
             svwrite_ver_za64_f64_m(2, slice, predicate_all_b64x, compensation_f64x);
         }
@@ -1461,7 +1461,7 @@ NUMKONG_API nk_status_t nk_dots_packed_shape_f32_smef64(void const *b_packed, nk
                                                         nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    return nk_cross_packed_shape_(b_packed, columns, depth);
+    return nk_dots_packed_shape_(b_packed, columns, depth);
 }
 
 NUMKONG_API nk_status_t nk_dots_pack_f32_smef64(nk_f32_t const *b, nk_size_t columns, nk_size_t depth,
@@ -1508,7 +1508,7 @@ NUMKONG_API nk_status_t nk_dots_packed_f32_smef64( //
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
-    nk_status_t const packed_status = nk_cross_packed_validate_sme_(b_packed, columns, depth);
+    nk_status_t const packed_status = nk_dots_packed_validate_sme_(b_packed, columns, depth);
     if (packed_status != nk_success_k) return packed_status;
 
     nk_start_sme_streaming_();
@@ -1588,7 +1588,7 @@ NUMKONG_API nk_status_t nk_dots_packed_shape_f64_smef64(void const *b_packed, nk
                                                         nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    return nk_cross_packed_shape_(b_packed, columns, depth);
+    return nk_dots_packed_shape_(b_packed, columns, depth);
 }
 
 NUMKONG_API nk_status_t nk_dots_pack_f64_smef64(nk_f64_t const *b, nk_size_t columns, nk_size_t depth,
@@ -1640,7 +1640,7 @@ NUMKONG_API nk_status_t nk_dots_packed_f64_smef64( //
     if (!NUMKONG_DTYPE_F64) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
-    nk_status_t const packed_status = nk_cross_packed_validate_sme_(b_packed, columns, depth);
+    nk_status_t const packed_status = nk_dots_packed_validate_sme_(b_packed, columns, depth);
     if (packed_status != nk_success_k) return packed_status;
 
     nk_start_sme_streaming_();

@@ -244,15 +244,15 @@ NUMKONG_INLINE void nk_dot_finalize_f32x8_loongsonasx(                          
  *      accumulation is enough.
  *  @sa nk_dot_state_i8x32_loongsonasx_t, nk_dot_state_u8x32_loongsonasx_t
  */
-typedef struct nk_dot_through_i32_state_loongsonasx_t_ {
+typedef struct nk_dot_state_through_i32_loongsonasx_t_ {
     __m256i sum_i32x8;
-} nk_dot_through_i32_state_loongsonasx_t_;
+} nk_dot_state_through_i32_loongsonasx_t_;
 
 /**
  *  @brief Initializes 32-bit accumulators for integer dot-products.
  *  @sa nk_dot_update_i8x32_loongsonasx, nk_dot_update_u8x32_loongsonasx
  */
-NUMKONG_INLINE void nk_dot_through_i32_init_loongsonasx_(nk_dot_through_i32_state_loongsonasx_t_ *state) {
+NUMKONG_INLINE void nk_dot_init_through_i32_loongsonasx_(nk_dot_state_through_i32_loongsonasx_t_ *state) {
     state->sum_i32x8 = __lasx_xvreplgr2vr_w(0);
 }
 
@@ -260,9 +260,9 @@ NUMKONG_INLINE void nk_dot_through_i32_init_loongsonasx_(nk_dot_through_i32_stat
  *  @brief Finalizes 4x integer dot-products placing them into 4x consecutive 32-bit slots.
  *  @sa nk_dot_update_i8x32_loongsonasx, nk_dot_update_u8x32_loongsonasx
  */
-NUMKONG_INLINE void nk_dot_through_i32_finalize_loongsonasx_(                                                       //
-    nk_dot_through_i32_state_loongsonasx_t_ const *state_a, nk_dot_through_i32_state_loongsonasx_t_ const *state_b, //
-    nk_dot_through_i32_state_loongsonasx_t_ const *state_c, nk_dot_through_i32_state_loongsonasx_t_ const *state_d, //
+NUMKONG_INLINE void nk_dot_finalize_through_i32_loongsonasx_(                                                       //
+    nk_dot_state_through_i32_loongsonasx_t_ const *state_a, nk_dot_state_through_i32_loongsonasx_t_ const *state_b, //
+    nk_dot_state_through_i32_loongsonasx_t_ const *state_c, nk_dot_state_through_i32_loongsonasx_t_ const *state_d, //
     nk_size_t total_dimensions, nk_b128_vec_t *result) {
     nk_unused_(total_dimensions);
     // ILP-optimized 4-way horizontal reduction for i32 using LASX interleave
@@ -292,12 +292,12 @@ NUMKONG_INLINE void nk_dot_through_i32_finalize_loongsonasx_(                   
 
 /**
  *  @brief Running state for 128-bit dot accumulation over i8 scalars on LASX.
- *  @note Alias of nk_dot_through_i32_state_loongsonasx_t_
+ *  @note Alias of nk_dot_state_through_i32_loongsonasx_t_
  */
-typedef struct nk_dot_through_i32_state_loongsonasx_t_ nk_dot_state_i8x32_loongsonasx_t;
+typedef struct nk_dot_state_through_i32_loongsonasx_t_ nk_dot_state_i8x32_loongsonasx_t;
 
 NUMKONG_INLINE void nk_dot_init_i8x32_loongsonasx(nk_dot_state_i8x32_loongsonasx_t *state) {
-    nk_dot_through_i32_init_loongsonasx_(state);
+    nk_dot_init_through_i32_loongsonasx_(state);
 }
 
 NUMKONG_INLINE void nk_dot_update_i8x32_loongsonasx(nk_dot_state_i8x32_loongsonasx_t *state, nk_b256_vec_t a,
@@ -316,17 +316,17 @@ NUMKONG_INLINE void nk_dot_finalize_i8x32_loongsonasx(                          
     nk_dot_state_i8x32_loongsonasx_t const *state_a, nk_dot_state_i8x32_loongsonasx_t const *state_b, //
     nk_dot_state_i8x32_loongsonasx_t const *state_c, nk_dot_state_i8x32_loongsonasx_t const *state_d, //
     nk_size_t total_dimensions, nk_b128_vec_t *result) {
-    nk_dot_through_i32_finalize_loongsonasx_(state_a, state_b, state_c, state_d, total_dimensions, result);
+    nk_dot_finalize_through_i32_loongsonasx_(state_a, state_b, state_c, state_d, total_dimensions, result);
 }
 
 /**
  *  @brief Running state for 256-bit dot accumulation over u8 scalars on LASX.
- *  @note Alias of nk_dot_through_i32_state_loongsonasx_t_
+ *  @note Alias of nk_dot_state_through_i32_loongsonasx_t_
  */
-typedef struct nk_dot_through_i32_state_loongsonasx_t_ nk_dot_state_u8x32_loongsonasx_t;
+typedef struct nk_dot_state_through_i32_loongsonasx_t_ nk_dot_state_u8x32_loongsonasx_t;
 
 NUMKONG_INLINE void nk_dot_init_u8x32_loongsonasx(nk_dot_state_u8x32_loongsonasx_t *state) {
-    nk_dot_through_i32_init_loongsonasx_(state);
+    nk_dot_init_through_i32_loongsonasx_(state);
 }
 
 NUMKONG_INLINE void nk_dot_update_u8x32_loongsonasx(nk_dot_state_u8x32_loongsonasx_t *state, nk_b256_vec_t a,
@@ -345,7 +345,7 @@ NUMKONG_INLINE void nk_dot_finalize_u8x32_loongsonasx(                          
     nk_dot_state_u8x32_loongsonasx_t const *state_a, nk_dot_state_u8x32_loongsonasx_t const *state_b, //
     nk_dot_state_u8x32_loongsonasx_t const *state_c, nk_dot_state_u8x32_loongsonasx_t const *state_d, //
     nk_size_t total_dimensions, nk_b128_vec_t *result) {
-    nk_dot_through_i32_finalize_loongsonasx_(state_a, state_b, state_c, state_d, total_dimensions, result);
+    nk_dot_finalize_through_i32_loongsonasx_(state_a, state_b, state_c, state_d, total_dimensions, result);
 }
 
 /**
@@ -353,15 +353,15 @@ NUMKONG_INLINE void nk_dot_finalize_u8x32_loongsonasx(                          
  *      accumulation is enough.
  *  @sa nk_dot_state_bf16x16_loongsonasx_t
  */
-typedef struct nk_dot_through_f32_state_loongsonasx_t_ {
+typedef struct nk_dot_state_through_f32_loongsonasx_t_ {
     __m256i sum_f32x8;
-} nk_dot_through_f32_state_loongsonasx_t_;
+} nk_dot_state_through_f32_loongsonasx_t_;
 
 /**
  *  @brief Initializes 32-bit accumulators for low-precision dot-products.
  *  @sa nk_dot_init_bf16x16_loongsonasx
  */
-NUMKONG_INLINE void nk_dot_through_f32_init_loongsonasx_(nk_dot_through_f32_state_loongsonasx_t_ *state) {
+NUMKONG_INLINE void nk_dot_init_through_f32_loongsonasx_(nk_dot_state_through_f32_loongsonasx_t_ *state) {
     state->sum_f32x8 = __lasx_xvreplgr2vr_w(0);
 }
 
@@ -369,7 +369,7 @@ NUMKONG_INLINE void nk_dot_through_f32_init_loongsonasx_(nk_dot_through_f32_stat
  *  @brief Fuses 32-bit multiplication and accumulation for pre-converted f32 vectors.
  *  @sa nk_dot_update_bf16x16_loongsonasx
  */
-NUMKONG_INLINE void nk_dot_through_f32_update_loongsonasx_(nk_dot_through_f32_state_loongsonasx_t_ *state,
+NUMKONG_INLINE void nk_dot_update_through_f32_loongsonasx_(nk_dot_state_through_f32_loongsonasx_t_ *state,
                                                            nk_b256_vec_t a, nk_b256_vec_t b, nk_size_t depth_offset,
                                                            nk_size_t active_dimensions) {
     nk_unused_(depth_offset);
@@ -383,9 +383,9 @@ NUMKONG_INLINE void nk_dot_through_f32_update_loongsonasx_(nk_dot_through_f32_st
  *
  *  Computes 4x horizontal reductions, each involving 8x floats, using LASX interleave instructions.
  */
-NUMKONG_INLINE void nk_dot_through_f32_finalize_loongsonasx_(                                                       //
-    nk_dot_through_f32_state_loongsonasx_t_ const *state_a, nk_dot_through_f32_state_loongsonasx_t_ const *state_b, //
-    nk_dot_through_f32_state_loongsonasx_t_ const *state_c, nk_dot_through_f32_state_loongsonasx_t_ const *state_d, //
+NUMKONG_INLINE void nk_dot_finalize_through_f32_loongsonasx_(                                                       //
+    nk_dot_state_through_f32_loongsonasx_t_ const *state_a, nk_dot_state_through_f32_loongsonasx_t_ const *state_b, //
+    nk_dot_state_through_f32_loongsonasx_t_ const *state_c, nk_dot_state_through_f32_loongsonasx_t_ const *state_d, //
     nk_size_t total_dimensions, nk_b128_vec_t *result) {
     nk_unused_(total_dimensions);
     // 8 → 4 for all 4 states (add high 128-bit lane to low lane)
@@ -414,12 +414,12 @@ NUMKONG_INLINE void nk_dot_through_f32_finalize_loongsonasx_(                   
 
 /**
  *  @brief Running state for 128-bit dot accumulation over bf16 scalars on LASX.
- *  @note Alias of nk_dot_through_f32_state_loongsonasx_t_
+ *  @note Alias of nk_dot_state_through_f32_loongsonasx_t_
  */
-typedef struct nk_dot_through_f32_state_loongsonasx_t_ nk_dot_state_bf16x16_loongsonasx_t;
+typedef struct nk_dot_state_through_f32_loongsonasx_t_ nk_dot_state_bf16x16_loongsonasx_t;
 
 NUMKONG_INLINE void nk_dot_init_bf16x16_loongsonasx(nk_dot_state_bf16x16_loongsonasx_t *state) {
-    nk_dot_through_f32_init_loongsonasx_(state);
+    nk_dot_init_through_f32_loongsonasx_(state);
 }
 
 NUMKONG_INLINE void nk_dot_update_bf16x16_loongsonasx(nk_dot_state_bf16x16_loongsonasx_t *state, nk_b256_vec_t a,
@@ -442,7 +442,7 @@ NUMKONG_INLINE void nk_dot_finalize_bf16x16_loongsonasx(                        
     nk_dot_state_bf16x16_loongsonasx_t const *state_a, nk_dot_state_bf16x16_loongsonasx_t const *state_b, //
     nk_dot_state_bf16x16_loongsonasx_t const *state_c, nk_dot_state_bf16x16_loongsonasx_t const *state_d, //
     nk_size_t total_dimensions, nk_b128_vec_t *result) {
-    nk_dot_through_f32_finalize_loongsonasx_(state_a, state_b, state_c, state_d, total_dimensions, result);
+    nk_dot_finalize_through_f32_loongsonasx_(state_a, state_b, state_c, state_d, total_dimensions, result);
 }
 
 typedef struct nk_dot_state_u1x256_loongsonasx_t {
@@ -496,12 +496,12 @@ NUMKONG_INLINE void nk_dot_finalize_u1x256_loongsonasx(                         
 
 /**
  *  @brief Running state for 128-bit dot accumulation over f16 scalars on LASX.
- *  @note Alias of nk_dot_through_f32_state_loongsonasx_t_
+ *  @note Alias of nk_dot_state_through_f32_loongsonasx_t_
  */
-typedef struct nk_dot_through_f32_state_loongsonasx_t_ nk_dot_state_f16x16_loongsonasx_t;
+typedef struct nk_dot_state_through_f32_loongsonasx_t_ nk_dot_state_f16x16_loongsonasx_t;
 
 NUMKONG_INLINE void nk_dot_init_f16x16_loongsonasx(nk_dot_state_f16x16_loongsonasx_t *state) {
-    nk_dot_through_f32_init_loongsonasx_(state);
+    nk_dot_init_through_f32_loongsonasx_(state);
 }
 
 NUMKONG_INLINE void nk_dot_update_f16x16_loongsonasx(nk_dot_state_f16x16_loongsonasx_t *state, nk_b256_vec_t a,
@@ -521,7 +521,7 @@ NUMKONG_INLINE void nk_dot_finalize_f16x16_loongsonasx(                         
     nk_dot_state_f16x16_loongsonasx_t const *state_a, nk_dot_state_f16x16_loongsonasx_t const *state_b, //
     nk_dot_state_f16x16_loongsonasx_t const *state_c, nk_dot_state_f16x16_loongsonasx_t const *state_d, //
     nk_size_t total_dimensions, nk_b128_vec_t *result) {
-    nk_dot_through_f32_finalize_loongsonasx_(state_a, state_b, state_c, state_d, total_dimensions, result);
+    nk_dot_finalize_through_f32_loongsonasx_(state_a, state_b, state_c, state_d, total_dimensions, result);
 }
 
 #pragma endregion F16 and BF16 Floats

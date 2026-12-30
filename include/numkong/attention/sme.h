@@ -89,7 +89,7 @@ enum {
 /** Rounds two F32 weight vectors to BF16 and interleaves them pair-wise in one @c TRN2: lane <tt>2i</tt>
  *  gets <tt>even[i]</tt>, lane <tt>2i + 1</tt> gets <tt>odd[i]</tt> — the exact widening-BFMOPA operand layout,
  *  produced without any memory round-trip. */
-NUMKONG_INLINE svuint16_t nk_attention_bf16_pair_sme_(svfloat32_t even_f32x, svfloat32_t odd_f32x) NUMKONG_STREAMING_ {
+NUMKONG_INLINE svuint16_t nk_attention_pair_bf16_sme_(svfloat32_t even_f32x, svfloat32_t odd_f32x) NUMKONG_STREAMING_ {
     svbool_t const predicate_all_b32x = svptrue_b32();
     svuint32_t even_u32x = svreinterpret_u32_f32(even_f32x);
     svuint32_t odd_u32x = svreinterpret_u32_f32(odd_f32x);
@@ -100,8 +100,8 @@ NUMKONG_INLINE svuint16_t nk_attention_bf16_pair_sme_(svfloat32_t even_f32x, svf
     return svtrn2_u16(svreinterpret_u16_u32(even_u32x), svreinterpret_u16_u32(odd_u32x));
 }
 
-/** The F16 twin of @c nk_attention_bf16_pair_sme_, rounding to nearest even. */
-NUMKONG_INLINE svuint16_t nk_attention_f16_pair_sme_(svfloat32_t even_f32x, svfloat32_t odd_f32x) NUMKONG_STREAMING_ {
+/** The F16 twin of @c nk_attention_pair_bf16_sme_, rounding to nearest even. */
+NUMKONG_INLINE svuint16_t nk_attention_pair_f16_sme_(svfloat32_t even_f32x, svfloat32_t odd_f32x) NUMKONG_STREAMING_ {
     svbool_t const predicate_all_b32x = svptrue_b32();
     return svreinterpret_u16_f16(
         svcvtnt_f16_f32_m(svcvt_f16_f32_x(predicate_all_b32x, even_f32x), predicate_all_b32x, odd_f32x));
@@ -134,7 +134,7 @@ NUMKONG_INLINE svuint16_t nk_attention_e4m3_to_bf16_sme_(svbool_t predicate_b16x
     svfloat32_t const odd_f32x = svcvt_f32_f16_x(
         predicate_all_b32x,
         svreinterpret_f16_u32(svlsr_n_u32_x(predicate_all_b32x, svreinterpret_u32_f16(halves_f16x), 16)));
-    return nk_attention_bf16_pair_sme_(even_f32x, odd_f32x);
+    return nk_attention_pair_bf16_sme_(even_f32x, odd_f32x);
 }
 
 /** Bytes of a pack of 16-bit planes, positions padded to one vector of them. */
@@ -177,7 +177,7 @@ NUMKONG_INLINE void nk_attention_write_key_scales_sme_(nk_u8_t const *scales, nk
 
 /** Writes the NVFP4 key rows of positions @p position_begin up to @p position_end, whose codes and
  *  scales sit @p codes_stride and @p scales_stride bytes apart, into their tile of a plane: byte
- *  codes pair-interleaved through the ZA0.H transpose, as @c nk_pack_fp4_codes_sme_ lays them, then
+ *  codes pair-interleaved through the ZA0.H transpose, as @c nk_pack_codes_fp4_sme_ lays them, then
  *  per block one raw UE4M3 scale byte per position. Other positions keep their bytes. */
 __arm_new("za") NUMKONG_OUTLINED void nk_attention_write_keys_nvfp4_sme_streaming_(
     nk_u8_t const *codes, nk_size_t codes_stride, nk_u8_t const *scales, nk_size_t scales_stride,
@@ -809,7 +809,7 @@ NUMKONG_INLINE void nk_attention_drain_values_sme_streaming_(nk_f32_t *o_acc, nk
  *  @p output_stride_floats apart, and when @p log_sum_exp is not null, to it, @p log_sum_exp_stride
  *  apart. Rows that saw no key keep a zero sum and emit zeros.
  */
-NUMKONG_INLINE void nk_attention_finish_block_sme_streaming_(                                         //
+NUMKONG_INLINE void nk_attention_finalize_block_sme_streaming_(                                       //
     nk_f32_t const *o_acc, svfloat32_t running_max2_low_f32x, svfloat32_t running_max2_high_f32x,     //
     svfloat32_t running_sum_low_f32x, svfloat32_t running_sum_high_f32x, nk_size_t depth,             //
     nk_size_t block_rows, nk_size_t store_begin, nk_size_t store_end, nk_f32_t value_scale,           //
@@ -885,7 +885,7 @@ NUMKONG_INLINE void nk_attention_finish_block_sme_streaming_(                   
  *     vertical-slice drains fuse the correction FMA into the channel-major output accumulator,
  *     keeping queries in lanes end to end.
  *
- *  Scores multiply by @p scale2, and @c nk_attention_finish_block_sme_streaming_ stores the rows.
+ *  Scores multiply by @p scale2, and @c nk_attention_finalize_block_sme_streaming_ stores the rows.
  *  The block's first row sits at key position @p block_first_position under @p band.
  */
 NUMKONG_INLINE void nk_attention_block_bf16_sme_streaming_(                                //
@@ -996,9 +996,9 @@ NUMKONG_INLINE void nk_attention_block_bf16_sme_streaming_(                     
                 predicate_all_b32x, panel_sum_high_f32x,
                 svadd_f32_x(predicate_all_b32x, weight_even_high_f32x, weight_odd_high_f32x));
             svst1_u16(predicate_all_b16x, weights_panel + (pair_idx * 2 + 0) * vector_elements,
-                      nk_attention_bf16_pair_sme_(weight_even_low_f32x, weight_odd_low_f32x));
+                      nk_attention_pair_bf16_sme_(weight_even_low_f32x, weight_odd_low_f32x));
             svst1_u16(predicate_all_b16x, weights_panel + (pair_idx * 2 + 1) * vector_elements,
-                      nk_attention_bf16_pair_sme_(weight_even_high_f32x, weight_odd_high_f32x));
+                      nk_attention_pair_bf16_sme_(weight_even_high_f32x, weight_odd_high_f32x));
         }
         running_sum_low_f32x = svmad_f32_x(predicate_all_b32x, running_sum_low_f32x, correction_low_f32x,
                                            panel_sum_low_f32x);
@@ -1016,10 +1016,10 @@ NUMKONG_INLINE void nk_attention_block_bf16_sme_streaming_(                     
                                                      correction_high_f32x);
         }
     }
-    nk_attention_finish_block_sme_streaming_(o_acc, running_max2_low_f32x, running_max2_high_f32x, running_sum_low_f32x,
-                                             running_sum_high_f32x, depth, block_rows, store_begin, store_end,
-                                             value_scale, value_exponent, output, output_stride_floats, log_sum_exp,
-                                             log_sum_exp_stride);
+    nk_attention_finalize_block_sme_streaming_(o_acc, running_max2_low_f32x, running_max2_high_f32x,
+                                               running_sum_low_f32x, running_sum_high_f32x, depth, block_rows,
+                                               store_begin, store_end, value_scale, value_exponent, output,
+                                               output_stride_floats, log_sum_exp, log_sum_exp_stride);
 }
 
 /** @c nk_attention_block_bf16_sme_streaming_ over F16 queries, tiles and weights. */
@@ -1127,9 +1127,9 @@ NUMKONG_INLINE void nk_attention_block_f16_sme_streaming_(                      
                 predicate_all_b32x, panel_sum_high_f32x,
                 svadd_f32_x(predicate_all_b32x, weight_even_high_f32x, weight_odd_high_f32x));
             svst1_u16(predicate_all_b16x, weights_panel + (pair_idx * 2 + 0) * vector_elements,
-                      nk_attention_f16_pair_sme_(weight_even_low_f32x, weight_odd_low_f32x));
+                      nk_attention_pair_f16_sme_(weight_even_low_f32x, weight_odd_low_f32x));
             svst1_u16(predicate_all_b16x, weights_panel + (pair_idx * 2 + 1) * vector_elements,
-                      nk_attention_f16_pair_sme_(weight_even_high_f32x, weight_odd_high_f32x));
+                      nk_attention_pair_f16_sme_(weight_even_high_f32x, weight_odd_high_f32x));
         }
         running_sum_low_f32x = svmad_f32_x(predicate_all_b32x, running_sum_low_f32x, correction_low_f32x,
                                            panel_sum_low_f32x);
@@ -1147,10 +1147,10 @@ NUMKONG_INLINE void nk_attention_block_f16_sme_streaming_(                      
                                                      correction_high_f32x);
         }
     }
-    nk_attention_finish_block_sme_streaming_(o_acc, running_max2_low_f32x, running_max2_high_f32x, running_sum_low_f32x,
-                                             running_sum_high_f32x, depth, block_rows, store_begin, store_end,
-                                             value_scale, value_exponent, output, output_stride_floats, log_sum_exp,
-                                             log_sum_exp_stride);
+    nk_attention_finalize_block_sme_streaming_(o_acc, running_max2_low_f32x, running_max2_high_f32x,
+                                               running_sum_low_f32x, running_sum_high_f32x, depth, block_rows,
+                                               store_begin, store_end, value_scale, value_exponent, output,
+                                               output_stride_floats, log_sum_exp, log_sum_exp_stride);
 }
 
 /** The NVFP4 twin of @c nk_attention_scores_f16_sme_streaming_: each key tile's byte codes map
@@ -1387,9 +1387,9 @@ NUMKONG_INLINE void nk_attention_block_nvfp4_sme_streaming_(                    
                 predicate_all_b32x, panel_sum_high_f32x,
                 svadd_f32_x(predicate_all_b32x, weight_even_high_f32x, weight_odd_high_f32x));
             svst1_u16(predicate_all_b16x, weights_panel + (pair_idx * 2 + 0) * vector_elements,
-                      nk_attention_f16_pair_sme_(weight_even_low_f32x, weight_odd_low_f32x));
+                      nk_attention_pair_f16_sme_(weight_even_low_f32x, weight_odd_low_f32x));
             svst1_u16(predicate_all_b16x, weights_panel + (pair_idx * 2 + 1) * vector_elements,
-                      nk_attention_f16_pair_sme_(weight_even_high_f32x, weight_odd_high_f32x));
+                      nk_attention_pair_f16_sme_(weight_even_high_f32x, weight_odd_high_f32x));
         }
         running_sum_low_f32x = svmad_f32_x(predicate_all_b32x, running_sum_low_f32x, correction_low_f32x,
                                            panel_sum_low_f32x);
@@ -1411,10 +1411,10 @@ NUMKONG_INLINE void nk_attention_block_nvfp4_sme_streaming_(                    
                                                          panel_pairs, value_blocks, key_begins_low_u32x,
                                                          key_begins_high_u32x, key_ends_low_u32x, key_ends_high_u32x);
     }
-    nk_attention_finish_block_sme_streaming_(o_acc, running_max2_low_f32x, running_max2_high_f32x, running_sum_low_f32x,
-                                             running_sum_high_f32x, depth, block_rows, store_begin, store_end,
-                                             value_scale, value_exponent, output, output_stride_floats, log_sum_exp,
-                                             log_sum_exp_stride);
+    nk_attention_finalize_block_sme_streaming_(o_acc, running_max2_low_f32x, running_max2_high_f32x,
+                                               running_sum_low_f32x, running_sum_high_f32x, depth, block_rows,
+                                               store_begin, store_end, value_scale, value_exponent, output,
+                                               output_stride_floats, log_sum_exp, log_sum_exp_stride);
 }
 
 /** Bytes per position of an MXFP4 plane of byte codes: one per code, the depth padded to whole
@@ -1426,7 +1426,7 @@ NUMKONG_INLINE nk_size_t nk_attention_unit_bytes_mxfp4_sme_(nk_size_t depth,
 
 /** Writes the MXFP4 key rows of positions @p position_begin up to @p position_end, whose codes and
  *  scales sit @p codes_stride and @p scales_stride bytes apart, into their tile of a plane: byte
- *  codes pair-interleaved through the ZA0.H transpose, as @c nk_pack_fp4_codes_sme_ lays them, then
+ *  codes pair-interleaved through the ZA0.H transpose, as @c nk_pack_codes_fp4_sme_ lays them, then
  *  per block one raw UE8M0 scale code per position. Other positions keep their bytes. */
 __arm_new("za") NUMKONG_OUTLINED void nk_attention_write_keys_mxfp4_sme_streaming_(
     nk_u8_t const *codes, nk_size_t codes_stride, nk_u8_t const *scales, nk_size_t scales_stride,
@@ -1711,9 +1711,9 @@ NUMKONG_INLINE void nk_attention_block_mxfp4_sme_streaming_(                    
                 predicate_all_b32x, panel_sum_high_f32x,
                 svadd_f32_x(predicate_all_b32x, weight_even_high_f32x, weight_odd_high_f32x));
             svst1_u16(predicate_all_b16x, weights_panel + (pair_idx * 2 + 0) * vector_elements,
-                      nk_attention_bf16_pair_sme_(weight_even_low_f32x, weight_odd_low_f32x));
+                      nk_attention_pair_bf16_sme_(weight_even_low_f32x, weight_odd_low_f32x));
             svst1_u16(predicate_all_b16x, weights_panel + (pair_idx * 2 + 1) * vector_elements,
-                      nk_attention_bf16_pair_sme_(weight_even_high_f32x, weight_odd_high_f32x));
+                      nk_attention_pair_bf16_sme_(weight_even_high_f32x, weight_odd_high_f32x));
         }
         running_sum_low_f32x = svmad_f32_x(predicate_all_b32x, running_sum_low_f32x, correction_low_f32x,
                                            panel_sum_low_f32x);
@@ -1730,10 +1730,10 @@ NUMKONG_INLINE void nk_attention_block_mxfp4_sme_streaming_(                    
                                                      correction_high_f32x);
         }
     }
-    nk_attention_finish_block_sme_streaming_(o_acc, running_max2_low_f32x, running_max2_high_f32x, running_sum_low_f32x,
-                                             running_sum_high_f32x, depth, block_rows, store_begin, store_end, 1.0f,
-                                             value_exponent, output, output_stride_floats, log_sum_exp,
-                                             log_sum_exp_stride);
+    nk_attention_finalize_block_sme_streaming_(o_acc, running_max2_low_f32x, running_max2_high_f32x,
+                                               running_sum_low_f32x, running_sum_high_f32x, depth, block_rows,
+                                               store_begin, store_end, 1.0f, value_exponent, output,
+                                               output_stride_floats, log_sum_exp, log_sum_exp_stride);
 }
 
 /**
@@ -2164,7 +2164,7 @@ NUMKONG_INLINE nk_f32_t nk_attention_block_scale2_sme_(nk_u8_t const *scales, nk
 /** @p scale2 times 2 to the headroom the plane bases keep below their largest exponents, for MXFP4
  *  byte-code keys, which decode against their plane's largest scale code instead. */
 NUMKONG_INLINE nk_f32_t nk_attention_key_lift_mxfp4_sme_(nk_f32_t scale2) NUMKONG_STREAMABLE_ {
-    return nk_scale_f32_serial_(scale2, nk_cross_scaled_headroom_k);
+    return nk_scale_f32_serial_(scale2, nk_dots_scaled_headroom_k);
 }
 
 /** The rebasing exponent an MX plane at entry @p exponent stages under: its base, or
@@ -5628,8 +5628,8 @@ NUMKONG_INLINE void nk_attention_backward_powers_sme_(nk_i32_t exponent, nk_f32_
                                                       nk_f32_t *low) NUMKONG_STREAMABLE_ {
     nk_i32_t const smallest_normal_exponent = 1 - nk_f32_exponent_serial_(NUMKONG_F32_MIN);
     int const deep = exponent < smallest_normal_exponent;
-    *high = nk_scale_f32_serial_(1, deep ? exponent + nk_cross_scaled_headroom_k : exponent);
-    *low = deep ? nk_scale_f32_serial_(1, -nk_cross_scaled_headroom_k) : 1;
+    *high = nk_scale_f32_serial_(1, deep ? exponent + nk_dots_scaled_headroom_k : exponent);
+    *low = deep ? nk_scale_f32_serial_(1, -nk_dots_scaled_headroom_k) : 1;
 }
 
 /** Stages rows @p block_first up to @p block_first + @p live_rows of a task's (head, row) grid as
@@ -6410,9 +6410,8 @@ NUMKONG_INLINE void nk_attention_backward_nvfp4_sme_(
     int const tiled = depth <= nk_attention_max_depth_sme_k && tile_dimension <= nk_attention_max_tile_sme_k;
     nk_size_t const unit_bytes = tiled ? nk_attention_unit_bytes_nvfp4_sme_(depth, tile_dimension)
                                        : depth / 2 + depth / 16;
-    nk_f32_t const query_tensor_scale = nk_cross_tensor_scale_serial_(queries->tensor_scale);
-    nk_cross_tensor_factor_t const factor = nk_cross_tensor_factor_serial_(query_tensor_scale,
-                                                                           header->key_tensor_scale);
+    nk_f32_t const query_tensor_scale = nk_dots_tensor_scale_serial_(queries->tensor_scale);
+    nk_dots_tensor_factor_t const factor = nk_dots_tensor_factor_serial_(query_tensor_scale, header->key_tensor_scale);
     if (tasks_end > segment_count * key_value_head_count) tasks_end = segment_count * key_value_head_count;
     for (nk_size_t task_index = tasks_begin; task_index < tasks_end; task_index++) {
         nk_size_t const segment_index = task_index / key_value_head_count;
@@ -8556,8 +8555,8 @@ NUMKONG_API nk_status_t nk_attention_pack_nvfp4_sme(nk_size_t key_value_head_cou
                                  nk_attention_unit_bytes_nvfp4_sme_(depth, nk_cntw_sme_()));
     if (tasks_begin == 0) {
         nk_attention_packed_header_t *header = (nk_attention_packed_header_t *)key_value_packed;
-        header->key_tensor_scale = nk_cross_tensor_scale_serial_(keys->tensor_scale);
-        header->value_tensor_scale = nk_cross_tensor_scale_serial_(values->tensor_scale);
+        header->key_tensor_scale = nk_dots_tensor_scale_serial_(keys->tensor_scale);
+        header->value_tensor_scale = nk_dots_tensor_scale_serial_(values->tensor_scale);
     }
     nk_cross_operand_t const key_operand = nk_cross_operand_serial_(nk_nvfp4_k, keys, key_stride);
     nk_cross_operand_t const value_operand = nk_cross_operand_serial_(nk_nvfp4_k, values, value_stride);
@@ -8622,8 +8621,8 @@ NUMKONG_API nk_status_t nk_attention_packed_nvfp4_sme(
         return nk_success_k;
     }
     nk_attention_packed_header_t const *header = (nk_attention_packed_header_t const *)key_value_packed;
-    nk_cross_tensor_factor_t const factor = nk_cross_tensor_factor_serial_(
-        nk_cross_tensor_scale_serial_(queries->tensor_scale), header->key_tensor_scale);
+    nk_dots_tensor_factor_t const factor = nk_dots_tensor_factor_serial_(
+        nk_dots_tensor_scale_serial_(queries->tensor_scale), header->key_tensor_scale);
     nk_f32_t const scale2 = nk_scale_f32_serial_(scale * NUMKONG_F32_LOG2E_ * factor.mantissa, factor.exponent);
     nk_cross_operand_t const query_operand = nk_cross_operand_serial_(nk_nvfp4_k, queries, query_stride);
     nk_start_sme_streaming_();

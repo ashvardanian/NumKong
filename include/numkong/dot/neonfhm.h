@@ -111,15 +111,15 @@ NUMKONG_INLINE void nk_dot_finalize_f16x8_neonfhm(                              
 }
 
 /** Sums of FMLAL products over operands already widened to F16, 16 per depth step. */
-typedef struct nk_dot_through_f16_state_neonfhm_t_ {
+typedef struct nk_dot_state_through_f16_neonfhm_t_ {
     float32x4_t sum_f32x4;
-} nk_dot_through_f16_state_neonfhm_t_;
+} nk_dot_state_through_f16_neonfhm_t_;
 
-NUMKONG_INLINE void nk_dot_through_f16_init_neonfhm_(nk_dot_through_f16_state_neonfhm_t_ *state) {
+NUMKONG_INLINE void nk_dot_init_through_f16_neonfhm_(nk_dot_state_through_f16_neonfhm_t_ *state) {
     state->sum_f32x4 = vdupq_n_f32(0);
 }
 
-NUMKONG_INLINE void nk_dot_through_f16_update_neonfhm_(nk_dot_through_f16_state_neonfhm_t_ *state, nk_b256_vec_t a,
+NUMKONG_INLINE void nk_dot_update_through_f16_neonfhm_(nk_dot_state_through_f16_neonfhm_t_ *state, nk_b256_vec_t a,
                                                        nk_b256_vec_t b, nk_size_t depth_offset,
                                                        nk_size_t active_dimensions) {
     nk_unused_(depth_offset), nk_unused_(active_dimensions);
@@ -134,9 +134,9 @@ NUMKONG_INLINE void nk_dot_through_f16_update_neonfhm_(nk_dot_through_f16_state_
 }
 
 /** Four sums of products of exactly widened values, as E5M2 widens. */
-NUMKONG_INLINE void nk_dot_through_f16_finalize_neonfhm_(                                                   //
-    nk_dot_through_f16_state_neonfhm_t_ const *state_a, nk_dot_through_f16_state_neonfhm_t_ const *state_b, //
-    nk_dot_through_f16_state_neonfhm_t_ const *state_c, nk_dot_through_f16_state_neonfhm_t_ const *state_d, //
+NUMKONG_INLINE void nk_dot_finalize_through_f16_neonfhm_(                                                   //
+    nk_dot_state_through_f16_neonfhm_t_ const *state_a, nk_dot_state_through_f16_neonfhm_t_ const *state_b, //
+    nk_dot_state_through_f16_neonfhm_t_ const *state_c, nk_dot_state_through_f16_neonfhm_t_ const *state_d, //
     nk_size_t total_dimensions, nk_b128_vec_t *result) {
     nk_unused_(total_dimensions);
     float32x4_t const ab_f32x4 = vpaddq_f32(state_a->sum_f32x4, state_b->sum_f32x4);
@@ -145,9 +145,9 @@ NUMKONG_INLINE void nk_dot_through_f16_finalize_neonfhm_(                       
 }
 
 /** Four sums of E4M3 products decoded at 2⁻⁸ per side, scaled back by 2¹⁶. */
-NUMKONG_INLINE void nk_dot_e4m3_through_f16_finalize_neonfhm_(                                              //
-    nk_dot_through_f16_state_neonfhm_t_ const *state_a, nk_dot_through_f16_state_neonfhm_t_ const *state_b, //
-    nk_dot_through_f16_state_neonfhm_t_ const *state_c, nk_dot_through_f16_state_neonfhm_t_ const *state_d, //
+NUMKONG_INLINE void nk_dot_finalize_e4m3_through_f16_neonfhm_(                                              //
+    nk_dot_state_through_f16_neonfhm_t_ const *state_a, nk_dot_state_through_f16_neonfhm_t_ const *state_b, //
+    nk_dot_state_through_f16_neonfhm_t_ const *state_c, nk_dot_state_through_f16_neonfhm_t_ const *state_d, //
     nk_size_t total_dimensions, nk_b128_vec_t *result) {
     nk_unused_(total_dimensions);
     float32x4_t const ab_f32x4 = vpaddq_f32(state_a->sum_f32x4, state_b->sum_f32x4);
@@ -281,7 +281,7 @@ NUMKONG_INLINE void nk_dot_update_ue8m0_f16x128_neonfhm(nk_dot_state_ue8m0_neon_
     second_f32x4 = vfmlalq_high_f16(second_f32x4, a.values_f16x8[7], b.values_f16x8[7]);
     third_f32x4 = vfmlalq_high_f16(third_f32x4, a.values_f16x8[11], b.values_f16x8[11]);
     fourth_f32x4 = vfmlalq_high_f16(fourth_f32x4, a.values_f16x8[15], b.values_f16x8[15]);
-    nk_dot_ue8m0_flush_neon_(state,
+    nk_dot_flush_ue8m0_neon_(state,
                              vpaddq_f32(vpaddq_f32(first_f32x4, second_f32x4), vpaddq_f32(third_f32x4, fourth_f32x4)),
                              a.scales_i32x4, b.scales_i32x4);
 }
@@ -346,7 +346,7 @@ NUMKONG_INLINE void nk_dot_update_differences_ue8m0_f16x128_neonfhm(nk_dot_state
             vcvt_high_f32_f16(b.values_f16x8[12 + offset]), b_fourth_factor_f32x4);
         fourth_f32x4 = vfmaq_f32(fourth_f32x4, fourth_high_f32x4, fourth_high_f32x4);
     }
-    nk_dot_ue8m0_flush_neon_(state,
+    nk_dot_flush_ue8m0_neon_(state,
                              vpaddq_f32(vpaddq_f32(first_f32x4, second_f32x4), vpaddq_f32(third_f32x4, fourth_f32x4)),
                              larger_i32x4, larger_i32x4);
 }

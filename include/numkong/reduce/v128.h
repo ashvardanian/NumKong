@@ -551,7 +551,7 @@ NUMKONG_API nk_status_t nk_reduce_moments_bf16_v128(          //
     if (count <= (nk_size_t)(NUMKONG_U16_MAX + 1) * 4) {
         if (stride == sizeof(nk_bf16_t)) nk_reduce_moments_contiguous_bf16_v128_(data, count, sum, sumsq);
         else nk_reduce_moments_strided_bf16_serial_(data, count, stride, sum, sumsq);
-        nk_reduce_moments_rescan_bf16_serial_(data, count, stride, sum, sumsq);
+        nk_reduce_moments_recompute_bf16_serial_(data, count, stride, sum, sumsq);
     }
     else {
         nk_reduce_bf16_fixed_moments_t moments = {{0}, {0}, 0, 0, 0};

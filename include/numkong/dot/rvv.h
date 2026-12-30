@@ -196,7 +196,7 @@ NUMKONG_INLINE void nk_nvfp4_byte_products_rvv_(vuint8m1_t a_codes_u8m1, vuint8m
  *  of every block in register k, exact i16 block partials convert to F32 exactly, and their
  *  products with the exact scale products are exact, so only the F32 sums round. Writes the dot and
  *  both squared norms relative to the tensor scales. */
-NUMKONG_INLINE void nk_dot_nvfp4_with_norms_rvv_(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b, nk_size_t blocks,
+NUMKONG_INLINE void nk_dot_with_norms_nvfp4_rvv_(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b, nk_size_t blocks,
                                                  nk_f32_t *ab, nk_f32_t *aa, nk_f32_t *bb) {
     static nk_i8_t const lut_data[16] = {0, 1, 2, 3, 4, 6, 8, 12, 0, -1, -2, -3, -4, -6, -8, -12};
     vint8m1_t const lut_i8m1 = __riscv_vle8_v_i8m1(lut_data, 16);
@@ -400,7 +400,7 @@ NUMKONG_INLINE nk_f32_t nk_f32_times_power_of_two_rvv_(nk_f32_t value, nk_i32_t 
  *  rescaling each lane to the larger exponent by powers of two clamped at 2⁻¹²⁶, so each add rounds
  *  once: 0x00 codes zero their block, 0xFF codes make it NaN, and zero partials keep the exponent.
  *  Lanes past @p count stay as they are. */
-NUMKONG_INLINE void nk_dot_ue8m0_flush_rvv_(vfloat32m4_t *sums_f32m4, vint32m4_t *exponents_i32m4,
+NUMKONG_INLINE void nk_dot_flush_ue8m0_rvv_(vfloat32m4_t *sums_f32m4, vint32m4_t *exponents_i32m4,
                                             vfloat32m4_t partials_f32m4, vuint32m4_t a_scales_u32m4,
                                             vuint32m4_t b_scales_u32m4, nk_size_t count) {
     vbool8_t const zeroed_b8 = __riscv_vmor_mm_b8(__riscv_vmseq_vx_u32m4_b8(a_scales_u32m4, 0, count),
@@ -438,7 +438,7 @@ NUMKONG_INLINE void nk_dot_ue8m0_flush_rvv_(vfloat32m4_t *sums_f32m4, vint32m4_t
 
 /** The wide sums' lanes added by descending exponent level, so lanes that cancel exactly drop out
  *  before smaller ones join: returns the sum, and @p exponent gets the code sum less 254. */
-NUMKONG_INLINE nk_f32_t nk_dot_ue8m0_reduce_rvv_(vfloat32m4_t sums_f32m4, vint32m4_t exponents_i32m4,
+NUMKONG_INLINE nk_f32_t nk_dot_reduce_ue8m0_rvv_(vfloat32m4_t sums_f32m4, vint32m4_t exponents_i32m4,
                                                  nk_i32_t *exponent) {
     nk_size_t const lanes = __riscv_vsetvlmax_e32m4();
     vfloat32m1_t const zero_f32m1 = __riscv_vfmv_v_f_f32m1(0, 1);
@@ -487,7 +487,7 @@ NUMKONG_INLINE void nk_ue8m0_f32_products_rvv_(vfloat32m4_t a_f32m4, vfloat32m4_
  *
  *  @note MXFP4 sums doubled codes exactly in i16 lanes, so its exponents drop by 2.
  */
-NUMKONG_INLINE void nk_dot_mxfp4_with_norms_rvv_(nk_mxfp4_cref_t const *a, nk_mxfp4_cref_t const *b, nk_size_t n,
+NUMKONG_INLINE void nk_dot_with_norms_mxfp4_rvv_(nk_mxfp4_cref_t const *a, nk_mxfp4_cref_t const *b, nk_size_t n,
                                                  nk_f32_t *sums, nk_i32_t *exponents) {
     static nk_i8_t const lut_data[16] = {0, 1, 2, 3, 4, 6, 8, 12, 0, -1, -2, -3, -4, -6, -8, -12};
     vint8m1_t const lut_i8m1 = __riscv_vle8_v_i8m1(lut_data, 16);
@@ -510,18 +510,18 @@ NUMKONG_INLINE void nk_dot_mxfp4_with_norms_rvv_(nk_mxfp4_cref_t const *a, nk_mx
         vfloat32m4_t const bb_f32m4 = __riscv_vfwcvt_f_x_v_f32m4(bb_i16m2, count);
         vuint32m4_t const a_scales_u32m4 = __riscv_vzext_vf4_u32m4(__riscv_vle8_v_u8m1(a_scales + block, count), count);
         vuint32m4_t const b_scales_u32m4 = __riscv_vzext_vf4_u32m4(__riscv_vle8_v_u8m1(b_scales + block, count), count);
-        nk_dot_ue8m0_flush_rvv_(&ab_sums_f32m4, &ab_exponents_i32m4, ab_f32m4, a_scales_u32m4, b_scales_u32m4, count);
-        nk_dot_ue8m0_flush_rvv_(&aa_sums_f32m4, &aa_exponents_i32m4, aa_f32m4, a_scales_u32m4, a_scales_u32m4, count);
-        nk_dot_ue8m0_flush_rvv_(&bb_sums_f32m4, &bb_exponents_i32m4, bb_f32m4, b_scales_u32m4, b_scales_u32m4, count);
+        nk_dot_flush_ue8m0_rvv_(&ab_sums_f32m4, &ab_exponents_i32m4, ab_f32m4, a_scales_u32m4, b_scales_u32m4, count);
+        nk_dot_flush_ue8m0_rvv_(&aa_sums_f32m4, &aa_exponents_i32m4, aa_f32m4, a_scales_u32m4, a_scales_u32m4, count);
+        nk_dot_flush_ue8m0_rvv_(&bb_sums_f32m4, &bb_exponents_i32m4, bb_f32m4, b_scales_u32m4, b_scales_u32m4, count);
     }
-    sums[0] = nk_dot_ue8m0_reduce_rvv_(ab_sums_f32m4, ab_exponents_i32m4, &exponents[0]);
-    sums[1] = nk_dot_ue8m0_reduce_rvv_(aa_sums_f32m4, aa_exponents_i32m4, &exponents[1]);
-    sums[2] = nk_dot_ue8m0_reduce_rvv_(bb_sums_f32m4, bb_exponents_i32m4, &exponents[2]);
+    sums[0] = nk_dot_reduce_ue8m0_rvv_(ab_sums_f32m4, ab_exponents_i32m4, &exponents[0]);
+    sums[1] = nk_dot_reduce_ue8m0_rvv_(aa_sums_f32m4, aa_exponents_i32m4, &exponents[1]);
+    sums[2] = nk_dot_reduce_ue8m0_rvv_(bb_sums_f32m4, bb_exponents_i32m4, &exponents[2]);
     exponents[0] -= 2, exponents[1] -= 2, exponents[2] -= 2;
 }
 
-/** @copydoc nk_dot_mxfp4_with_norms_rvv_ */
-NUMKONG_INLINE void nk_dot_mxfp6e2m3_with_norms_rvv_(nk_mxfp6e2m3_cref_t const *a, nk_mxfp6e2m3_cref_t const *b,
+/** @copydoc nk_dot_with_norms_mxfp4_rvv_ */
+NUMKONG_INLINE void nk_dot_with_norms_mxfp6e2m3_rvv_(nk_mxfp6e2m3_cref_t const *a, nk_mxfp6e2m3_cref_t const *b,
                                                      nk_size_t n, nk_f32_t *sums, nk_i32_t *exponents) {
     nk_u8_t const *a_codes = (nk_u8_t const *)a->elements, *b_codes = (nk_u8_t const *)b->elements;
     nk_u8_t const *a_scales = (nk_u8_t const *)a->scales, *b_scales = (nk_u8_t const *)b->scales;
@@ -540,17 +540,17 @@ NUMKONG_INLINE void nk_dot_mxfp6e2m3_with_norms_rvv_(nk_mxfp6e2m3_cref_t const *
                 &ab_f32m4, &aa_f32m4, &bb_f32m4, count);
         vuint32m4_t const a_scales_u32m4 = __riscv_vzext_vf4_u32m4(__riscv_vle8_v_u8m1(a_scales + block, count), count);
         vuint32m4_t const b_scales_u32m4 = __riscv_vzext_vf4_u32m4(__riscv_vle8_v_u8m1(b_scales + block, count), count);
-        nk_dot_ue8m0_flush_rvv_(&ab_sums_f32m4, &ab_exponents_i32m4, ab_f32m4, a_scales_u32m4, b_scales_u32m4, count);
-        nk_dot_ue8m0_flush_rvv_(&aa_sums_f32m4, &aa_exponents_i32m4, aa_f32m4, a_scales_u32m4, a_scales_u32m4, count);
-        nk_dot_ue8m0_flush_rvv_(&bb_sums_f32m4, &bb_exponents_i32m4, bb_f32m4, b_scales_u32m4, b_scales_u32m4, count);
+        nk_dot_flush_ue8m0_rvv_(&ab_sums_f32m4, &ab_exponents_i32m4, ab_f32m4, a_scales_u32m4, b_scales_u32m4, count);
+        nk_dot_flush_ue8m0_rvv_(&aa_sums_f32m4, &aa_exponents_i32m4, aa_f32m4, a_scales_u32m4, a_scales_u32m4, count);
+        nk_dot_flush_ue8m0_rvv_(&bb_sums_f32m4, &bb_exponents_i32m4, bb_f32m4, b_scales_u32m4, b_scales_u32m4, count);
     }
-    sums[0] = nk_dot_ue8m0_reduce_rvv_(ab_sums_f32m4, ab_exponents_i32m4, &exponents[0]);
-    sums[1] = nk_dot_ue8m0_reduce_rvv_(aa_sums_f32m4, aa_exponents_i32m4, &exponents[1]);
-    sums[2] = nk_dot_ue8m0_reduce_rvv_(bb_sums_f32m4, bb_exponents_i32m4, &exponents[2]);
+    sums[0] = nk_dot_reduce_ue8m0_rvv_(ab_sums_f32m4, ab_exponents_i32m4, &exponents[0]);
+    sums[1] = nk_dot_reduce_ue8m0_rvv_(aa_sums_f32m4, aa_exponents_i32m4, &exponents[1]);
+    sums[2] = nk_dot_reduce_ue8m0_rvv_(bb_sums_f32m4, bb_exponents_i32m4, &exponents[2]);
 }
 
-/** @copydoc nk_dot_mxfp4_with_norms_rvv_ */
-NUMKONG_INLINE void nk_dot_mxfp6e3m2_with_norms_rvv_(nk_mxfp6e3m2_cref_t const *a, nk_mxfp6e3m2_cref_t const *b,
+/** @copydoc nk_dot_with_norms_mxfp4_rvv_ */
+NUMKONG_INLINE void nk_dot_with_norms_mxfp6e3m2_rvv_(nk_mxfp6e3m2_cref_t const *a, nk_mxfp6e3m2_cref_t const *b,
                                                      nk_size_t n, nk_f32_t *sums, nk_i32_t *exponents) {
     nk_u8_t const *a_codes = (nk_u8_t const *)a->elements, *b_codes = (nk_u8_t const *)b->elements;
     nk_u8_t const *a_scales = (nk_u8_t const *)a->scales, *b_scales = (nk_u8_t const *)b->scales;
@@ -569,17 +569,17 @@ NUMKONG_INLINE void nk_dot_mxfp6e3m2_with_norms_rvv_(nk_mxfp6e3m2_cref_t const *
                 &ab_f32m4, &aa_f32m4, &bb_f32m4, count);
         vuint32m4_t const a_scales_u32m4 = __riscv_vzext_vf4_u32m4(__riscv_vle8_v_u8m1(a_scales + block, count), count);
         vuint32m4_t const b_scales_u32m4 = __riscv_vzext_vf4_u32m4(__riscv_vle8_v_u8m1(b_scales + block, count), count);
-        nk_dot_ue8m0_flush_rvv_(&ab_sums_f32m4, &ab_exponents_i32m4, ab_f32m4, a_scales_u32m4, b_scales_u32m4, count);
-        nk_dot_ue8m0_flush_rvv_(&aa_sums_f32m4, &aa_exponents_i32m4, aa_f32m4, a_scales_u32m4, a_scales_u32m4, count);
-        nk_dot_ue8m0_flush_rvv_(&bb_sums_f32m4, &bb_exponents_i32m4, bb_f32m4, b_scales_u32m4, b_scales_u32m4, count);
+        nk_dot_flush_ue8m0_rvv_(&ab_sums_f32m4, &ab_exponents_i32m4, ab_f32m4, a_scales_u32m4, b_scales_u32m4, count);
+        nk_dot_flush_ue8m0_rvv_(&aa_sums_f32m4, &aa_exponents_i32m4, aa_f32m4, a_scales_u32m4, a_scales_u32m4, count);
+        nk_dot_flush_ue8m0_rvv_(&bb_sums_f32m4, &bb_exponents_i32m4, bb_f32m4, b_scales_u32m4, b_scales_u32m4, count);
     }
-    sums[0] = nk_dot_ue8m0_reduce_rvv_(ab_sums_f32m4, ab_exponents_i32m4, &exponents[0]);
-    sums[1] = nk_dot_ue8m0_reduce_rvv_(aa_sums_f32m4, aa_exponents_i32m4, &exponents[1]);
-    sums[2] = nk_dot_ue8m0_reduce_rvv_(bb_sums_f32m4, bb_exponents_i32m4, &exponents[2]);
+    sums[0] = nk_dot_reduce_ue8m0_rvv_(ab_sums_f32m4, ab_exponents_i32m4, &exponents[0]);
+    sums[1] = nk_dot_reduce_ue8m0_rvv_(aa_sums_f32m4, aa_exponents_i32m4, &exponents[1]);
+    sums[2] = nk_dot_reduce_ue8m0_rvv_(bb_sums_f32m4, bb_exponents_i32m4, &exponents[2]);
 }
 
-/** @copydoc nk_dot_mxfp4_with_norms_rvv_ */
-NUMKONG_INLINE void nk_dot_mxfp8e4m3_with_norms_rvv_(nk_mxfp8e4m3_cref_t const *a, nk_mxfp8e4m3_cref_t const *b,
+/** @copydoc nk_dot_with_norms_mxfp4_rvv_ */
+NUMKONG_INLINE void nk_dot_with_norms_mxfp8e4m3_rvv_(nk_mxfp8e4m3_cref_t const *a, nk_mxfp8e4m3_cref_t const *b,
                                                      nk_size_t n, nk_f32_t *sums, nk_i32_t *exponents) {
     nk_u8_t const *a_codes = (nk_u8_t const *)a->elements, *b_codes = (nk_u8_t const *)b->elements;
     nk_u8_t const *a_scales = (nk_u8_t const *)a->scales, *b_scales = (nk_u8_t const *)b->scales;
@@ -598,17 +598,17 @@ NUMKONG_INLINE void nk_dot_mxfp8e4m3_with_norms_rvv_(nk_mxfp8e4m3_cref_t const *
                 &ab_f32m4, &aa_f32m4, &bb_f32m4, count);
         vuint32m4_t const a_scales_u32m4 = __riscv_vzext_vf4_u32m4(__riscv_vle8_v_u8m1(a_scales + block, count), count);
         vuint32m4_t const b_scales_u32m4 = __riscv_vzext_vf4_u32m4(__riscv_vle8_v_u8m1(b_scales + block, count), count);
-        nk_dot_ue8m0_flush_rvv_(&ab_sums_f32m4, &ab_exponents_i32m4, ab_f32m4, a_scales_u32m4, b_scales_u32m4, count);
-        nk_dot_ue8m0_flush_rvv_(&aa_sums_f32m4, &aa_exponents_i32m4, aa_f32m4, a_scales_u32m4, a_scales_u32m4, count);
-        nk_dot_ue8m0_flush_rvv_(&bb_sums_f32m4, &bb_exponents_i32m4, bb_f32m4, b_scales_u32m4, b_scales_u32m4, count);
+        nk_dot_flush_ue8m0_rvv_(&ab_sums_f32m4, &ab_exponents_i32m4, ab_f32m4, a_scales_u32m4, b_scales_u32m4, count);
+        nk_dot_flush_ue8m0_rvv_(&aa_sums_f32m4, &aa_exponents_i32m4, aa_f32m4, a_scales_u32m4, a_scales_u32m4, count);
+        nk_dot_flush_ue8m0_rvv_(&bb_sums_f32m4, &bb_exponents_i32m4, bb_f32m4, b_scales_u32m4, b_scales_u32m4, count);
     }
-    sums[0] = nk_dot_ue8m0_reduce_rvv_(ab_sums_f32m4, ab_exponents_i32m4, &exponents[0]);
-    sums[1] = nk_dot_ue8m0_reduce_rvv_(aa_sums_f32m4, aa_exponents_i32m4, &exponents[1]);
-    sums[2] = nk_dot_ue8m0_reduce_rvv_(bb_sums_f32m4, bb_exponents_i32m4, &exponents[2]);
+    sums[0] = nk_dot_reduce_ue8m0_rvv_(ab_sums_f32m4, ab_exponents_i32m4, &exponents[0]);
+    sums[1] = nk_dot_reduce_ue8m0_rvv_(aa_sums_f32m4, aa_exponents_i32m4, &exponents[1]);
+    sums[2] = nk_dot_reduce_ue8m0_rvv_(bb_sums_f32m4, bb_exponents_i32m4, &exponents[2]);
 }
 
-/** @copydoc nk_dot_mxfp4_with_norms_rvv_ */
-NUMKONG_INLINE void nk_dot_mxfp8e5m2_with_norms_rvv_(nk_mxfp8e5m2_cref_t const *a, nk_mxfp8e5m2_cref_t const *b,
+/** @copydoc nk_dot_with_norms_mxfp4_rvv_ */
+NUMKONG_INLINE void nk_dot_with_norms_mxfp8e5m2_rvv_(nk_mxfp8e5m2_cref_t const *a, nk_mxfp8e5m2_cref_t const *b,
                                                      nk_size_t n, nk_f32_t *sums, nk_i32_t *exponents) {
     nk_u8_t const *a_codes = (nk_u8_t const *)a->elements, *b_codes = (nk_u8_t const *)b->elements;
     nk_u8_t const *a_scales = (nk_u8_t const *)a->scales, *b_scales = (nk_u8_t const *)b->scales;
@@ -627,13 +627,13 @@ NUMKONG_INLINE void nk_dot_mxfp8e5m2_with_norms_rvv_(nk_mxfp8e5m2_cref_t const *
                 &ab_f32m4, &aa_f32m4, &bb_f32m4, count);
         vuint32m4_t const a_scales_u32m4 = __riscv_vzext_vf4_u32m4(__riscv_vle8_v_u8m1(a_scales + block, count), count);
         vuint32m4_t const b_scales_u32m4 = __riscv_vzext_vf4_u32m4(__riscv_vle8_v_u8m1(b_scales + block, count), count);
-        nk_dot_ue8m0_flush_rvv_(&ab_sums_f32m4, &ab_exponents_i32m4, ab_f32m4, a_scales_u32m4, b_scales_u32m4, count);
-        nk_dot_ue8m0_flush_rvv_(&aa_sums_f32m4, &aa_exponents_i32m4, aa_f32m4, a_scales_u32m4, a_scales_u32m4, count);
-        nk_dot_ue8m0_flush_rvv_(&bb_sums_f32m4, &bb_exponents_i32m4, bb_f32m4, b_scales_u32m4, b_scales_u32m4, count);
+        nk_dot_flush_ue8m0_rvv_(&ab_sums_f32m4, &ab_exponents_i32m4, ab_f32m4, a_scales_u32m4, b_scales_u32m4, count);
+        nk_dot_flush_ue8m0_rvv_(&aa_sums_f32m4, &aa_exponents_i32m4, aa_f32m4, a_scales_u32m4, a_scales_u32m4, count);
+        nk_dot_flush_ue8m0_rvv_(&bb_sums_f32m4, &bb_exponents_i32m4, bb_f32m4, b_scales_u32m4, b_scales_u32m4, count);
     }
-    sums[0] = nk_dot_ue8m0_reduce_rvv_(ab_sums_f32m4, ab_exponents_i32m4, &exponents[0]);
-    sums[1] = nk_dot_ue8m0_reduce_rvv_(aa_sums_f32m4, aa_exponents_i32m4, &exponents[1]);
-    sums[2] = nk_dot_ue8m0_reduce_rvv_(bb_sums_f32m4, bb_exponents_i32m4, &exponents[2]);
+    sums[0] = nk_dot_reduce_ue8m0_rvv_(ab_sums_f32m4, ab_exponents_i32m4, &exponents[0]);
+    sums[1] = nk_dot_reduce_ue8m0_rvv_(aa_sums_f32m4, aa_exponents_i32m4, &exponents[1]);
+    sums[2] = nk_dot_reduce_ue8m0_rvv_(bb_sums_f32m4, bb_exponents_i32m4, &exponents[2]);
 }
 
 /** Adds one element of every block of both rows, aligned by @p a_factors_f32m4 and
@@ -711,9 +711,9 @@ NUMKONG_INLINE nk_f32_t nk_mxfp4_squared_differences_rvv_(nk_mxfp4_cref_t const 
                 __riscv_vfwcvt_f_x_v_f32m4(__riscv_vsext_vf2_i16m2(b_high_i8m1, count), count), a_factors_f32m4,
                 b_factors_f32m4, count);
         }
-        nk_dot_ue8m0_flush_rvv_(&sums_f32m4, &exponents_i32m4, squares_f32m4, larger_u32m4, larger_u32m4, count);
+        nk_dot_flush_ue8m0_rvv_(&sums_f32m4, &exponents_i32m4, squares_f32m4, larger_u32m4, larger_u32m4, count);
     }
-    nk_f32_t const sum = nk_dot_ue8m0_reduce_rvv_(sums_f32m4, exponents_i32m4, exponent);
+    nk_f32_t const sum = nk_dot_reduce_ue8m0_rvv_(sums_f32m4, exponents_i32m4, exponent);
     *exponent -= 2;
     return sum;
 }
@@ -739,9 +739,9 @@ NUMKONG_INLINE nk_f32_t nk_mxfp6e2m3_squared_differences_rvv_(nk_mxfp6e2m3_cref_
                 nk_e2m3m1_to_f32m4_rvv_(__riscv_vlse8_v_u8m1(a_codes + block * 32 + offset, 32, count), count),
                 nk_e2m3m1_to_f32m4_rvv_(__riscv_vlse8_v_u8m1(b_codes + block * 32 + offset, 32, count), count),
                 a_factors_f32m4, b_factors_f32m4, count);
-        nk_dot_ue8m0_flush_rvv_(&sums_f32m4, &exponents_i32m4, squares_f32m4, larger_u32m4, larger_u32m4, count);
+        nk_dot_flush_ue8m0_rvv_(&sums_f32m4, &exponents_i32m4, squares_f32m4, larger_u32m4, larger_u32m4, count);
     }
-    return nk_dot_ue8m0_reduce_rvv_(sums_f32m4, exponents_i32m4, exponent);
+    return nk_dot_reduce_ue8m0_rvv_(sums_f32m4, exponents_i32m4, exponent);
 }
 
 /** @copydoc nk_mxfp4_squared_differences_rvv_ */
@@ -765,9 +765,9 @@ NUMKONG_INLINE nk_f32_t nk_mxfp6e3m2_squared_differences_rvv_(nk_mxfp6e3m2_cref_
                 nk_e3m2m1_to_f32m4_rvv_(__riscv_vlse8_v_u8m1(a_codes + block * 32 + offset, 32, count), count),
                 nk_e3m2m1_to_f32m4_rvv_(__riscv_vlse8_v_u8m1(b_codes + block * 32 + offset, 32, count), count),
                 a_factors_f32m4, b_factors_f32m4, count);
-        nk_dot_ue8m0_flush_rvv_(&sums_f32m4, &exponents_i32m4, squares_f32m4, larger_u32m4, larger_u32m4, count);
+        nk_dot_flush_ue8m0_rvv_(&sums_f32m4, &exponents_i32m4, squares_f32m4, larger_u32m4, larger_u32m4, count);
     }
-    return nk_dot_ue8m0_reduce_rvv_(sums_f32m4, exponents_i32m4, exponent);
+    return nk_dot_reduce_ue8m0_rvv_(sums_f32m4, exponents_i32m4, exponent);
 }
 
 /** @copydoc nk_mxfp4_squared_differences_rvv_ */
@@ -791,9 +791,9 @@ NUMKONG_INLINE nk_f32_t nk_mxfp8e4m3_squared_differences_rvv_(nk_mxfp8e4m3_cref_
                 nk_e4m3m1_to_f32m4_rvv_(__riscv_vlse8_v_u8m1(a_codes + block * 32 + offset, 32, count), count),
                 nk_e4m3m1_to_f32m4_rvv_(__riscv_vlse8_v_u8m1(b_codes + block * 32 + offset, 32, count), count),
                 a_factors_f32m4, b_factors_f32m4, count);
-        nk_dot_ue8m0_flush_rvv_(&sums_f32m4, &exponents_i32m4, squares_f32m4, larger_u32m4, larger_u32m4, count);
+        nk_dot_flush_ue8m0_rvv_(&sums_f32m4, &exponents_i32m4, squares_f32m4, larger_u32m4, larger_u32m4, count);
     }
-    return nk_dot_ue8m0_reduce_rvv_(sums_f32m4, exponents_i32m4, exponent);
+    return nk_dot_reduce_ue8m0_rvv_(sums_f32m4, exponents_i32m4, exponent);
 }
 
 /** @copydoc nk_mxfp4_squared_differences_rvv_ */
@@ -817,9 +817,9 @@ NUMKONG_INLINE nk_f32_t nk_mxfp8e5m2_squared_differences_rvv_(nk_mxfp8e5m2_cref_
                 nk_e5m2m1_to_f32m4_rvv_(__riscv_vlse8_v_u8m1(a_codes + block * 32 + offset, 32, count), count),
                 nk_e5m2m1_to_f32m4_rvv_(__riscv_vlse8_v_u8m1(b_codes + block * 32 + offset, 32, count), count),
                 a_factors_f32m4, b_factors_f32m4, count);
-        nk_dot_ue8m0_flush_rvv_(&sums_f32m4, &exponents_i32m4, squares_f32m4, larger_u32m4, larger_u32m4, count);
+        nk_dot_flush_ue8m0_rvv_(&sums_f32m4, &exponents_i32m4, squares_f32m4, larger_u32m4, larger_u32m4, count);
     }
-    return nk_dot_ue8m0_reduce_rvv_(sums_f32m4, exponents_i32m4, exponent);
+    return nk_dot_reduce_ue8m0_rvv_(sums_f32m4, exponents_i32m4, exponent);
 }
 
 #pragma endregion MX One To One
@@ -1517,7 +1517,7 @@ NUMKONG_API nk_status_t nk_dot_nvfp4_rvv(nk_nvfp4_cref_t const *a, nk_nvfp4_cref
     if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_nvfp4_k);
     nk_f32_t ab, aa, bb;
-    nk_dot_nvfp4_with_norms_rvv_(a, b, n / 16, &ab, &aa, &bb);
+    nk_dot_with_norms_nvfp4_rvv_(a, b, n / 16, &ab, &aa, &bb);
     *result = nk_f32_tensor_scaled_serial_(ab, a->tensor_scale, b->tensor_scale);
     return nk_success_k;
 }
@@ -1529,7 +1529,7 @@ NUMKONG_API nk_status_t nk_dot_mxfp4_rvv(nk_mxfp4_cref_t const *a, nk_mxfp4_cref
     nk_assert_dims_(n, nk_mxfp4_k);
     nk_f32_t sums[3];
     nk_i32_t exponents[3];
-    nk_dot_mxfp4_with_norms_rvv_(a, b, n, sums, exponents);
+    nk_dot_with_norms_mxfp4_rvv_(a, b, n, sums, exponents);
     *result = nk_f32_times_power_of_two_rvv_(sums[0], exponents[0]);
     return nk_success_k;
 }
@@ -1541,7 +1541,7 @@ NUMKONG_API nk_status_t nk_dot_mxfp6e2m3_rvv(nk_mxfp6e2m3_cref_t const *a, nk_mx
     nk_assert_dims_(n, nk_mxfp6e2m3_k);
     nk_f32_t sums[3];
     nk_i32_t exponents[3];
-    nk_dot_mxfp6e2m3_with_norms_rvv_(a, b, n, sums, exponents);
+    nk_dot_with_norms_mxfp6e2m3_rvv_(a, b, n, sums, exponents);
     *result = nk_f32_times_power_of_two_rvv_(sums[0], exponents[0]);
     return nk_success_k;
 }
@@ -1553,7 +1553,7 @@ NUMKONG_API nk_status_t nk_dot_mxfp6e3m2_rvv(nk_mxfp6e3m2_cref_t const *a, nk_mx
     nk_assert_dims_(n, nk_mxfp6e3m2_k);
     nk_f32_t sums[3];
     nk_i32_t exponents[3];
-    nk_dot_mxfp6e3m2_with_norms_rvv_(a, b, n, sums, exponents);
+    nk_dot_with_norms_mxfp6e3m2_rvv_(a, b, n, sums, exponents);
     *result = nk_f32_times_power_of_two_rvv_(sums[0], exponents[0]);
     return nk_success_k;
 }
@@ -1565,7 +1565,7 @@ NUMKONG_API nk_status_t nk_dot_mxfp8e4m3_rvv(nk_mxfp8e4m3_cref_t const *a, nk_mx
     nk_assert_dims_(n, nk_mxfp8e4m3_k);
     nk_f32_t sums[3];
     nk_i32_t exponents[3];
-    nk_dot_mxfp8e4m3_with_norms_rvv_(a, b, n, sums, exponents);
+    nk_dot_with_norms_mxfp8e4m3_rvv_(a, b, n, sums, exponents);
     *result = nk_f32_times_power_of_two_rvv_(sums[0], exponents[0]);
     return nk_success_k;
 }
@@ -1577,7 +1577,7 @@ NUMKONG_API nk_status_t nk_dot_mxfp8e5m2_rvv(nk_mxfp8e5m2_cref_t const *a, nk_mx
     nk_assert_dims_(n, nk_mxfp8e5m2_k);
     nk_f32_t sums[3];
     nk_i32_t exponents[3];
-    nk_dot_mxfp8e5m2_with_norms_rvv_(a, b, n, sums, exponents);
+    nk_dot_with_norms_mxfp8e5m2_rvv_(a, b, n, sums, exponents);
     *result = nk_f32_times_power_of_two_rvv_(sums[0], exponents[0]);
     return nk_success_k;
 }

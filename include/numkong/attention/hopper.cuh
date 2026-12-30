@@ -169,7 +169,7 @@ NUMKONG_DEVICE void nk_attention_stage_rows_hopper_(unsigned char *shared, unsig
         unsigned const row = chunk / chunks_per_row, column = chunk - row * chunks_per_row;
         unsigned const offset = nk_swizzled_offset_xor_line_panels_simt_(
             row, column << 4, nk_attention_swizzle_bytes_hopper_k, nk_attention_block_bytes_hopper_k);
-        nk_copy_b128_async_ampere_(nk_shared_address_ampere_(shared + offset),
+        nk_copy_async_b128_ampere_(nk_shared_address_ampere_(shared + offset),
                                    plane + (first_position + row) * row_bytes + (column << 4), 16);
     }
 }
@@ -184,7 +184,7 @@ NUMKONG_DEVICE void nk_attention_stage_columns_hopper_(unsigned char *shared, un
         unsigned const row = chunk >> 2, column = chunk & 3;
         unsigned const offset = nk_swizzled_offset_xor_line_simt_(row, column << 4,
                                                                   nk_attention_swizzle_bytes_hopper_k);
-        nk_copy_b128_async_ampere_(nk_shared_address_ampere_(shared + offset),
+        nk_copy_async_b128_ampere_(nk_shared_address_ampere_(shared + offset),
                                    plane + row * positions_padded + first_position + (column << 4), 16);
     }
 }
@@ -299,8 +299,8 @@ NUMKONG_DEVICE void nk_attention_softmax_hopper_(nk_cross_epilogue_t epilogue, n
     unsigned const lane = threadIdx.x & 31, warp = threadIdx.x >> 5, group = lane >> 2, quad = lane & 3;
 #pragma unroll 32
     for (unsigned index = 0; index != 32; ++index)
-        tile_scores[index].f = (epilogue == nk_cross_epilogue_i32_to_f32_k ? (nk_f32_t)tile_scores[index].i
-                                                                           : tile_scores[index].f) *
+        tile_scores[index].f = (epilogue == nk_dots_epilogue_i32_to_f32_k ? (nk_f32_t)tile_scores[index].i
+                                                                          : tile_scores[index].f) *
                                scale2;
     // The warpgroup multiplies every panel, so a warp outside one masks all of it.
     if (nk_attention_tile_coverage_simt_(frame->band, frame->warp_first, frame->warp_rows, panel_position,
@@ -345,10 +345,10 @@ NUMKONG_DEVICE void nk_attention_softmax_hopper_(nk_cross_epilogue_t epilogue, n
 
 /** Writes the rows' outputs and log-sum-exps, @p unit being what the dtype's weights add for a
  *  probability of one. */
-NUMKONG_DEVICE void nk_attention_finish_hopper_(nk_attention_frame_hopper_t const *frame, unsigned max_blocks,
-                                                nk_fui32_t output[], nk_f32_t row_max[2], nk_f32_t row_sum[2],
-                                                nk_f32_t unit, nk_attention_arguments_t const *arguments,
-                                                nk_attention_work_t const *work) {
+NUMKONG_DEVICE void nk_attention_finalize_hopper_(nk_attention_frame_hopper_t const *frame, unsigned max_blocks,
+                                                  nk_fui32_t output[], nk_f32_t row_max[2], nk_f32_t row_sum[2],
+                                                  nk_f32_t unit, nk_attention_arguments_t const *arguments,
+                                                  nk_attention_work_t const *work) {
     unsigned const lane = threadIdx.x & 31, warp = threadIdx.x >> 5, group = lane >> 2, quad = lane & 3;
     nk_size_t const depth = arguments->depth;
 #pragma unroll 2
@@ -502,8 +502,8 @@ NUMKONG_DEVICE void nk_attention_block_bf16_hopper_(nk_attention_width_t width, 
         nk_wgmma_fence_operands_hopper_(output, max_blocks * 32, nk_cross_epilogue_f32_k);
     }
 
-    nk_attention_finish_hopper_(&frame, max_blocks, output, row_max, row_sum, nk_attention_weight_unit_bf16_ampere_(),
-                                arguments, work);
+    nk_attention_finalize_hopper_(&frame, max_blocks, output, row_max, row_sum, nk_attention_weight_unit_bf16_ampere_(),
+                                  arguments, work);
 }
 
 /**
@@ -622,8 +622,8 @@ NUMKONG_DEVICE void nk_attention_block_e4m3_hopper_(nk_attention_width_t width, 
         }
     }
 
-    nk_attention_finish_hopper_(&frame, max_blocks, output, row_max, row_sum, nk_attention_weight_unit_e4m3_ada_(),
-                                arguments, work);
+    nk_attention_finalize_hopper_(&frame, max_blocks, output, row_max, row_sum, nk_attention_weight_unit_e4m3_ada_(),
+                                  arguments, work);
 }
 
 /**
@@ -671,7 +671,7 @@ NUMKONG_DEVICE void nk_attention_block_i8_hopper_(nk_attention_width_t width, nk
         nk_fui32_t tile_scores[32];
 #pragma unroll 32
         for (unsigned index = 0; index != 32; ++index) tile_scores[index].u = 0;
-        nk_wgmma_fence_operands_hopper_(tile_scores, 32, nk_cross_epilogue_i32_to_f32_k);
+        nk_wgmma_fence_operands_hopper_(tile_scores, 32, nk_dots_epilogue_i32_to_f32_k);
         nk_wgmma_fence_hopper_();
 #pragma unroll nk_attention_blocks_hopper_k * 4
         for (unsigned step = 0; step != nk_attention_blocks_hopper_k * 4; ++step) {
@@ -686,10 +686,10 @@ NUMKONG_DEVICE void nk_attention_block_i8_hopper_(nk_attention_width_t width, nk
         }
         nk_wgmma_commit_hopper_();
         nk_wgmma_wait_hopper_();
-        nk_wgmma_fence_operands_hopper_(tile_scores, 32, nk_cross_epilogue_i32_to_f32_k);
+        nk_wgmma_fence_operands_hopper_(tile_scores, 32, nk_dots_epilogue_i32_to_f32_k);
 
         nk_f32_t correction[2];
-        nk_attention_softmax_hopper_(nk_cross_epilogue_i32_to_f32_k, tile_scores, &frame, work, scale2, panel_position,
+        nk_attention_softmax_hopper_(nk_dots_epilogue_i32_to_f32_k, tile_scores, &frame, work, scale2, panel_position,
                                      row_max, row_sum, correction);
         nk_u32_t probabilities[4][4];
 #pragma unroll 4
@@ -723,7 +723,7 @@ NUMKONG_DEVICE void nk_attention_block_i8_hopper_(nk_attention_width_t width, nk
             nk_fui32_t sums[32];
 #pragma unroll 32
             for (unsigned index = 0; index != 32; ++index) sums[index].u = 0;
-            nk_wgmma_fence_operands_hopper_(sums, 32, nk_cross_epilogue_i32_to_f32_k);
+            nk_wgmma_fence_operands_hopper_(sums, 32, nk_dots_epilogue_i32_to_f32_k);
             nk_wgmma_fence_hopper_();
 #pragma unroll 2
             for (unsigned step = 0; step != 2; ++step)
@@ -735,7 +735,7 @@ NUMKONG_DEVICE void nk_attention_block_i8_hopper_(nk_attention_width_t width, nk
                     step);
             nk_wgmma_commit_hopper_();
             nk_wgmma_wait_hopper_();
-            nk_wgmma_fence_operands_hopper_(sums, 32, nk_cross_epilogue_i32_to_f32_k);
+            nk_wgmma_fence_operands_hopper_(sums, 32, nk_dots_epilogue_i32_to_f32_k);
 #pragma unroll 32
             for (unsigned index = 0; index != 32; ++index)
                 output[block * 32 + index].f = fmaf(output[block * 32 + index].f, correction[(index >> 1) & 1],
@@ -743,8 +743,8 @@ NUMKONG_DEVICE void nk_attention_block_i8_hopper_(nk_attention_width_t width, nk
         }
     }
 
-    nk_attention_finish_hopper_(&frame, max_blocks, output, row_max, row_sum, nk_attention_weight_unit_u8_ampere_(),
-                                arguments, work);
+    nk_attention_finalize_hopper_(&frame, max_blocks, output, row_max, row_sum, nk_attention_weight_unit_u8_ampere_(),
+                                  arguments, work);
 }
 
 /** Eight E2M1 codes, the lowest in the low nibble, times the UE4M3 scale @p scale as four BF16
@@ -1030,8 +1030,8 @@ NUMKONG_DEVICE void nk_attention_block_nvfp4_hopper_(nk_attention_width_t width,
         if (index >= max_blocks * 32) continue;
         output[index].f *= header->value_tensor_scale;
     }
-    nk_attention_finish_hopper_(&frame, max_blocks, output, row_max, row_sum, nk_attention_weight_unit_bf16_ampere_(),
-                                arguments, work);
+    nk_attention_finalize_hopper_(&frame, max_blocks, output, row_max, row_sum, nk_attention_weight_unit_bf16_ampere_(),
+                                  arguments, work);
 }
 
 /** Dynamic shared memory of a launch, aligned up to the 512-byte boundary the 64-byte swizzle
@@ -1052,7 +1052,7 @@ NUMKONG_DEVICE void nk_attention_tile_bf16_hopper_(nk_attention_width_t width, n
     __shared__ nk_u64_t warp_totals[nk_attention_threads_k / 32];
     unsigned char *shared = nk_attention_dynamic_shared_hopper_();
     nk_attention_schedule_t schedule;
-    if (!nk_attention_schedule_start_cuda_(arguments, &schedule, prefix, warp_totals)) return;
+    if (!nk_attention_schedule_init_cuda_(arguments, &schedule, prefix, warp_totals)) return;
     nk_attention_work_t work;
     for (nk_size_t item = blockIdx.x; nk_attention_schedule_next_cuda_(&schedule, prefix, warp_totals, item, &work);
          item += gridDim.x)
@@ -1070,7 +1070,7 @@ NUMKONG_DEVICE void nk_attention_tile_e4m3_hopper_(nk_attention_width_t width, n
     __shared__ nk_u64_t warp_totals[nk_attention_threads_k / 32];
     unsigned char *shared = nk_attention_dynamic_shared_hopper_();
     nk_attention_schedule_t schedule;
-    if (!nk_attention_schedule_start_cuda_(arguments, &schedule, prefix, warp_totals)) return;
+    if (!nk_attention_schedule_init_cuda_(arguments, &schedule, prefix, warp_totals)) return;
     nk_attention_work_t work;
     for (nk_size_t item = blockIdx.x; nk_attention_schedule_next_cuda_(&schedule, prefix, warp_totals, item, &work);
          item += gridDim.x)
@@ -1088,7 +1088,7 @@ NUMKONG_DEVICE void nk_attention_tile_i8_hopper_(nk_attention_width_t width, nk_
     __shared__ nk_u64_t warp_totals[nk_attention_threads_k / 32];
     unsigned char *shared = nk_attention_dynamic_shared_hopper_();
     nk_attention_schedule_t schedule;
-    if (!nk_attention_schedule_start_cuda_(arguments, &schedule, prefix, warp_totals)) return;
+    if (!nk_attention_schedule_init_cuda_(arguments, &schedule, prefix, warp_totals)) return;
     nk_attention_work_t work;
     for (nk_size_t item = blockIdx.x; nk_attention_schedule_next_cuda_(&schedule, prefix, warp_totals, item, &work);
          item += gridDim.x)
@@ -1106,7 +1106,7 @@ NUMKONG_DEVICE void nk_attention_tile_nvfp4_hopper_(nk_attention_width_t width, 
     __shared__ nk_u64_t warp_totals[nk_attention_threads_k / 32];
     nk_byte_t *shared = nk_attention_dynamic_shared_hopper_();
     nk_attention_schedule_t schedule;
-    if (!nk_attention_schedule_start_cuda_(arguments, &schedule, prefix, warp_totals)) return;
+    if (!nk_attention_schedule_init_cuda_(arguments, &schedule, prefix, warp_totals)) return;
     nk_attention_work_t work;
     for (nk_size_t item = blockIdx.x; nk_attention_schedule_next_cuda_(&schedule, prefix, warp_totals, item, &work);
          item += gridDim.x)

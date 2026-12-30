@@ -1383,7 +1383,7 @@ inline long nk_shapes_plan_score_f16_metal_(thread nk_shapes_gromov_metal_t cons
 
 /** Loads the dense plan and gradient from the arcs of @p start_plan , returning ⟨G, P⟩ on the
  *  first lane. */
-inline long nk_shapes_start_plan_f16_metal_(thread nk_shapes_gromov_metal_t const &gromov,
+inline long nk_shapes_plan_start_f16_metal_(thread nk_shapes_gromov_metal_t const &gromov,
                                             device uint const *start_plan, uint lane) {
     uint const plan_stride = gromov.plan_stride, columns = gromov.columns, cells = gromov.rows * columns;
     nk_shapes_distance_gradient_f16_metal_(gromov, start_plan, gromov.gradient, lane);
@@ -1556,7 +1556,7 @@ inline float nk_gromovwassersteins_starts_f16_metal_(thread nk_shapes_network_me
         if (startable && (start == 2 || kept_costs[start] < INFINITY)) {
             long plan_score = 0;
             if (start != 2)
-                plan_score = nk_shapes_start_plan_f16_metal_(gromov, start ? improper_plan : proper_plan, lane);
+                plan_score = nk_shapes_plan_start_f16_metal_(gromov, start ? improper_plan : proper_plan, lane);
             else if (lane == 0) plan_score = nk_shapes_product_plan_f16_metal_(gromov);
             simdgroup_barrier(mem_flags::mem_device);
             plan_score = nk_shapes_frank_wolfe_f16_metal_(network, gromov, plan_score, lane);
@@ -2036,7 +2036,7 @@ inline void nk_cond_swap_f32_metal_(int condition, thread float &x, thread float
     x = condition ? y : x, y = condition ? kept : y;
 }
 
-inline void nk_negating_swap_f32_metal_(int condition, thread float &x, thread float &y) {
+inline void nk_conditional_negating_swap_f32_metal_(int condition, thread float &x, thread float &y) {
     float const negated = -x;
     x = condition ? y : x, y = condition ? negated : y;
 }
@@ -2070,13 +2070,16 @@ inline void nk_shapes_sorted_basis_f32_metal_(thread float const *spreads, threa
     nk_quaternion_to_mat3x3_f32_metal_(quaternion, axes);
     float eigenvalue_0 = spreads[0], eigenvalue_1 = spreads[2], eigenvalue_2 = spreads[5];
     bool should_swap = eigenvalue_0 < eigenvalue_1;
-    for (uint row = 0; row != 3; ++row) nk_negating_swap_f32_metal_(should_swap, axes[row * 3 + 0], axes[row * 3 + 1]);
+    for (uint row = 0; row != 3; ++row)
+        nk_conditional_negating_swap_f32_metal_(should_swap, axes[row * 3 + 0], axes[row * 3 + 1]);
     nk_cond_swap_f32_metal_(should_swap, eigenvalue_0, eigenvalue_1);
     should_swap = eigenvalue_0 < eigenvalue_2;
-    for (uint row = 0; row != 3; ++row) nk_negating_swap_f32_metal_(should_swap, axes[row * 3 + 0], axes[row * 3 + 2]);
+    for (uint row = 0; row != 3; ++row)
+        nk_conditional_negating_swap_f32_metal_(should_swap, axes[row * 3 + 0], axes[row * 3 + 2]);
     nk_cond_swap_f32_metal_(should_swap, eigenvalue_0, eigenvalue_2);
     should_swap = eigenvalue_1 < eigenvalue_2;
-    for (uint row = 0; row != 3; ++row) nk_negating_swap_f32_metal_(should_swap, axes[row * 3 + 1], axes[row * 3 + 2]);
+    for (uint row = 0; row != 3; ++row)
+        nk_conditional_negating_swap_f32_metal_(should_swap, axes[row * 3 + 1], axes[row * 3 + 2]);
     nk_cond_swap_f32_metal_(should_swap, eigenvalue_1, eigenvalue_2);
     float const tie = tie_tolerance * eigenvalue_0;
     upper_tied = eigenvalue_0 - eigenvalue_1 <= tie, lower_tied = eigenvalue_1 - eigenvalue_2 <= tie;

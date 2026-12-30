@@ -25,7 +25,7 @@ using nk_attention_qk_bf16_apple9_t = nk_attention_qk_apple9_t;
 /*  The Q · K steps of tiles staged in each stage type: zeroing the sums, multiplying a 32-channel
  *  slab into them, and storing them to the panel's scores. */
 
-inline nk_attention_qk_apple9_t nk_attention_qk_begin_f16_apple9_() {
+inline nk_attention_qk_apple9_t nk_attention_qk_init_f16_apple9_() {
     nk_attention_qk_apple9_t qk;
     for (uint column = 0; column < 8; ++column) qk.sums[column] = make_filled_simdgroup_matrix<float, 8, 8>(0);
     return qk;
@@ -44,7 +44,8 @@ inline void nk_attention_qk_step_f16_apple9_(thread nk_attention_qk_apple9_t &qk
     }
 }
 
-inline void nk_attention_qk_end_f16_apple9_(thread nk_attention_qk_apple9_t &qk, threadgroup float *scores, uint warp) {
+inline void nk_attention_qk_finalize_f16_apple9_(thread nk_attention_qk_apple9_t &qk, threadgroup float *scores,
+                                                 uint warp) {
     for (uint column = 0; column < 8; ++column)
         simdgroup_store(qk.sums[column], scores + warp * 8 * 64 + column * 8, 64);
     threadgroup_barrier(mem_flags::mem_threadgroup);
@@ -68,7 +69,7 @@ inline void nk_attention_weighted_values_apple9_(threadgroup stage_type_ *left, 
     threadgroup_barrier(mem_flags::mem_threadgroup);
 }
 
-inline nk_attention_qk_apple9_t nk_attention_qk_begin_bf16_apple9_() {
+inline nk_attention_qk_apple9_t nk_attention_qk_init_bf16_apple9_() {
     nk_attention_qk_apple9_t qk;
     for (uint column = 0; column < 8; ++column) qk.sums[column] = make_filled_simdgroup_matrix<float, 8, 8>(0);
     return qk;
@@ -87,8 +88,8 @@ inline void nk_attention_qk_step_bf16_apple9_(thread nk_attention_qk_apple9_t &q
     }
 }
 
-inline void nk_attention_qk_end_bf16_apple9_(thread nk_attention_qk_apple9_t &qk, threadgroup float *scores,
-                                             uint warp) {
+inline void nk_attention_qk_finalize_bf16_apple9_(thread nk_attention_qk_apple9_t &qk, threadgroup float *scores,
+                                                  uint warp) {
     for (uint column = 0; column < 8; ++column)
         simdgroup_store(qk.sums[column], scores + warp * 8 * 64 + column * 8, 64);
     threadgroup_barrier(mem_flags::mem_threadgroup);
@@ -199,9 +200,8 @@ inline void nk_attention_backward_scores_apple9_(device uchar const *queries, de
 
 /** Adds the 32 rows of @p weights times the 32 rows of 128 columns of @p values
  *  into @p gradient. */
-inline void nk_attention_backward_accumulate_apple9_(thread nk_attention_backward_gradient_apple9_t &gradient,
-                                                     threadgroup bfloat *weights, threadgroup bfloat *values,
-                                                     uint warp) {
+inline void nk_attention_backward_update_apple9_(thread nk_attention_backward_gradient_apple9_t &gradient,
+                                                 threadgroup bfloat *weights, threadgroup bfloat *values, uint warp) {
     for (uint depth = 0; depth < 32; depth += 8) {
         simdgroup_matrix<bfloat, 8, 8> weight;
         simdgroup_load(weight, weights + warp * 8 * 32 + depth, 32);

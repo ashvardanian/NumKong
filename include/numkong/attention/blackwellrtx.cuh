@@ -309,8 +309,9 @@ NUMKONG_DEVICE void nk_attention_block_e4m3_blackwellrtx_(nk_attention_width_t w
         }
     }
 
-    nk_attention_finish_ampere_(split, &frame, max_tiles, output, row_max, row_sum,
-                                nk_attention_weight_unit_e4m3_ada_(), arguments->output_scale, shared, arguments, work);
+    nk_attention_finalize_ampere_(split, &frame, max_tiles, output, row_max, row_sum,
+                                  nk_attention_weight_unit_e4m3_ada_(), arguments->output_scale, shared, arguments,
+                                  work);
 }
 
 /**
@@ -323,7 +324,7 @@ NUMKONG_DEVICE void nk_attention_tile_e4m3_blackwellrtx_(nk_attention_width_t wi
     __shared__ nk_u64_t prefix[nk_attention_threads_k + 1];
     __shared__ nk_u64_t warp_totals[nk_attention_threads_k / 32];
     nk_attention_schedule_t schedule;
-    if (!nk_attention_schedule_start_cuda_(arguments, &schedule, prefix, warp_totals)) return;
+    if (!nk_attention_schedule_init_cuda_(arguments, &schedule, prefix, warp_totals)) return;
     nk_attention_work_t work;
     for (nk_size_t item = blockIdx.x; nk_attention_schedule_next_cuda_(&schedule, prefix, warp_totals, item, &work);
          item += gridDim.x) {
@@ -672,9 +673,9 @@ NUMKONG_DEVICE void nk_attention_block_nvfp4_blackwellrtx_(nk_attention_width_t 
                 depth, max_tiles, output);
     }
 
-    nk_attention_finish_ampere_(split, &frame, max_tiles, output, row_max, row_sum,
-                                nk_attention_weight_unit_f16_ampere_(), header->value_tensor_scale, shared, arguments,
-                                work);
+    nk_attention_finalize_ampere_(split, &frame, max_tiles, output, row_max, row_sum,
+                                  nk_attention_weight_unit_f16_ampere_(), header->value_tensor_scale, shared, arguments,
+                                  work);
 }
 
 /**
@@ -687,7 +688,7 @@ NUMKONG_DEVICE void nk_attention_tile_nvfp4_blackwellrtx_(nk_attention_width_t w
     __shared__ nk_u64_t prefix[nk_attention_threads_k + 1];
     __shared__ nk_u64_t warp_totals[nk_attention_threads_k / 32];
     nk_attention_schedule_t schedule;
-    if (!nk_attention_schedule_start_cuda_(arguments, &schedule, prefix, warp_totals)) return;
+    if (!nk_attention_schedule_init_cuda_(arguments, &schedule, prefix, warp_totals)) return;
     nk_attention_work_t work;
     for (nk_size_t item = blockIdx.x; nk_attention_schedule_next_cuda_(&schedule, prefix, warp_totals, item, &work);
          item += gridDim.x) {

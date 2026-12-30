@@ -41,7 +41,7 @@
 extern "C" {
 #endif
 
-enum { nk_reduce_threads_simt_k = 1024, nk_reduce_finish_threads_simt_k = 1, nk_reduce_batch_simt_k = 8 };
+enum { nk_reduce_threads_simt_k = 1024, nk_reduce_finalize_threads_simt_k = 1, nk_reduce_batch_simt_k = 8 };
 
 /** Everything one reduction shares, passed by value as its kernel's only argument: @c first and
  *  @c second are the sum and sum of squares, or the minimum and maximum with their indices. */
@@ -507,7 +507,7 @@ static __device__ __noinline__ void nk_reduce_moments_rescan_f64_simt_(nk_reduce
 
 /** Sums the F64 values of @p arguments again in units of 2⁶⁴ once every block added its sums, when
  *  their sum left the finite range, so it overflows only where the exact sum does. */
-NUMKONG_DEVICE void nk_reduce_moments_finish_f64_simt_(nk_reduce_arguments_t const *arguments) {
+NUMKONG_DEVICE void nk_reduce_moments_finalize_f64_simt_(nk_reduce_arguments_t const *arguments) {
     nk_f64_t const sum = *(nk_f64_t const *)arguments->first;
     if (!nk_f64_is_nan_simt_(sum - sum)) return;
     nk_reduce_moments_rescan_f64_simt_(arguments);
@@ -577,7 +577,7 @@ NUMKONG_DEVICE void nk_reduce_moments_finish_f64_simt_(nk_reduce_arguments_t con
         nk_reduce_minmax_##input_type##_##isa_suffix##_kernel_(nk_reduce_arguments_t arguments) {                   \
         nk_reduce_minmax_simt_(nk_##input_type##_k, &arguments);                                                    \
     }                                                                                                               \
-    static __global__ void __launch_bounds__(nk_reduce_finish_threads_simt_k, 1)                                    \
+    static __global__ void __launch_bounds__(nk_reduce_finalize_threads_simt_k, 1)                                  \
         nk_reduce_minmax_##input_type##_finish_##isa_suffix##_kernel_(nk_reduce_arguments_t arguments) {            \
         nk_reduce_minmax_finish_simt_(nk_##input_type##_k, min_sentinel, max_sentinel, &arguments);                 \
     }                                                                                                               \

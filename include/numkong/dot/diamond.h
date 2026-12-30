@@ -24,7 +24,7 @@
  *  @section dot_diamond_stateful Stateful Streaming Logic
  *
  *  Defines stateful init/update/finalize helpers for tiled GEMM via the dots/ macros:
- *  - nk_dot_through_f16_state_diamond_t_ shared by both E4M3 and E5M2 (FP16 → VDPPHPS → FP32)
+ *  - nk_dot_state_through_f16_diamond_t_ shared by both E4M3 and E5M2 (FP16 → VDPPHPS → FP32)
  */
 #ifndef NUMKONG_DOT_DIAMOND_H
 #define NUMKONG_DOT_DIAMOND_H
@@ -35,7 +35,7 @@
 #include "numkong/types.h"          // `nk_size_t`
 #include "numkong/cast/diamond.h"   // `nk_load_e4m3x32_to_f16x32_diamond_`
 #include "numkong/reduce/skylake.h" // `nk_reduce_add_f32x16_skylake_`
-#include "numkong/dot/skylake.h"    // `nk_dot_through_f32_finalize_skylake_`
+#include "numkong/dot/skylake.h"    // `nk_dot_finalize_through_f32_skylake_`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -55,13 +55,13 @@ extern "C" {
                    "bmi", "bmi2")
 #endif
 
-typedef nk_dot_through_f32_state_skylake_t_ nk_dot_through_f16_state_diamond_t_;
+typedef nk_dot_state_through_f32_skylake_t_ nk_dot_state_through_f16_diamond_t_;
 
-NUMKONG_INLINE void nk_dot_through_f16_init_diamond_(nk_dot_through_f16_state_diamond_t_ *state) {
+NUMKONG_INLINE void nk_dot_init_through_f16_diamond_(nk_dot_state_through_f16_diamond_t_ *state) {
     state->sum_f32x16 = _mm512_setzero();
 }
 
-NUMKONG_INLINE void nk_dot_through_f16_update_diamond_(nk_dot_through_f16_state_diamond_t_ *state, nk_b512_vec_t a,
+NUMKONG_INLINE void nk_dot_update_through_f16_diamond_(nk_dot_state_through_f16_diamond_t_ *state, nk_b512_vec_t a,
                                                        nk_b512_vec_t b, nk_size_t depth_offset,
                                                        nk_size_t active_dimensions) {
     nk_unused_(depth_offset);
@@ -69,11 +69,11 @@ NUMKONG_INLINE void nk_dot_through_f16_update_diamond_(nk_dot_through_f16_state_
     state->sum_f32x16 = _mm512_dpph_ps(state->sum_f32x16, nk_m512h_from_m512i_(a.zmm), nk_m512h_from_m512i_(b.zmm));
 }
 
-NUMKONG_INLINE void nk_dot_through_f16_finalize_diamond_(                                                   //
-    nk_dot_through_f16_state_diamond_t_ const *state_a, nk_dot_through_f16_state_diamond_t_ const *state_b, //
-    nk_dot_through_f16_state_diamond_t_ const *state_c, nk_dot_through_f16_state_diamond_t_ const *state_d, //
+NUMKONG_INLINE void nk_dot_finalize_through_f16_diamond_(                                                   //
+    nk_dot_state_through_f16_diamond_t_ const *state_a, nk_dot_state_through_f16_diamond_t_ const *state_b, //
+    nk_dot_state_through_f16_diamond_t_ const *state_c, nk_dot_state_through_f16_diamond_t_ const *state_d, //
     nk_size_t total_dimensions, nk_b128_vec_t *result) {
-    nk_dot_through_f32_finalize_skylake_(state_a, state_b, state_c, state_d, total_dimensions, result);
+    nk_dot_finalize_through_f32_skylake_(state_a, state_b, state_c, state_d, total_dimensions, result);
 }
 
 /** AVX10.2 VPDPBSSD at 512 bits, signed by signed: lane j sums the products of block j / 2. */

@@ -141,9 +141,8 @@ NUMKONG_INLINE void nk_alignment_stage_f64_rvv_(nk_alignments_grid_f64_serial_t 
 
 /** Folds @p addend_f64m1 into the running sums and compensations of the first @p vector_length
  *  lanes, leaving the lanes past them undisturbed. */
-NUMKONG_INLINE void nk_superposition_accumulate_rvv_(vfloat64m1_t *sum_f64m1, vfloat64m1_t *compensation_f64m1,
-                                                     vfloat64m1_t addend_f64m1, int compensated,
-                                                     nk_size_t vector_length) {
+NUMKONG_INLINE void nk_superposition_update_rvv_(vfloat64m1_t *sum_f64m1, vfloat64m1_t *compensation_f64m1,
+                                                 vfloat64m1_t addend_f64m1, int compensated, nk_size_t vector_length) {
     vfloat64m1_t next_compensation_f64m1 = *compensation_f64m1;
     vfloat64m1_t const next_sum_f64m1 = nk_alignments_add_f64_rvv_(*sum_f64m1, &next_compensation_f64m1, addend_f64m1,
                                                                    compensated, vector_length);
@@ -208,18 +207,12 @@ NUMKONG_INLINE void nk_superposition_coordinates_rvv_(nk_superposition_pass_t co
         vfloat64m1_t b_y_f64m1 = nk_superposition_gather_rvv_(&pass->b, b_indices, 1, pass->b_rebase, vector_length);
         vfloat64m1_t b_z_f64m1 = nk_superposition_gather_rvv_(&pass->b, b_indices, 2, pass->b_rebase, vector_length);
 
-        nk_superposition_accumulate_rvv_(&a_x_sum_f64m1, &a_x_compensation_f64m1, a_x_f64m1, compensated,
-                                         vector_length);
-        nk_superposition_accumulate_rvv_(&a_y_sum_f64m1, &a_y_compensation_f64m1, a_y_f64m1, compensated,
-                                         vector_length);
-        nk_superposition_accumulate_rvv_(&a_z_sum_f64m1, &a_z_compensation_f64m1, a_z_f64m1, compensated,
-                                         vector_length);
-        nk_superposition_accumulate_rvv_(&b_x_sum_f64m1, &b_x_compensation_f64m1, b_x_f64m1, compensated,
-                                         vector_length);
-        nk_superposition_accumulate_rvv_(&b_y_sum_f64m1, &b_y_compensation_f64m1, b_y_f64m1, compensated,
-                                         vector_length);
-        nk_superposition_accumulate_rvv_(&b_z_sum_f64m1, &b_z_compensation_f64m1, b_z_f64m1, compensated,
-                                         vector_length);
+        nk_superposition_update_rvv_(&a_x_sum_f64m1, &a_x_compensation_f64m1, a_x_f64m1, compensated, vector_length);
+        nk_superposition_update_rvv_(&a_y_sum_f64m1, &a_y_compensation_f64m1, a_y_f64m1, compensated, vector_length);
+        nk_superposition_update_rvv_(&a_z_sum_f64m1, &a_z_compensation_f64m1, a_z_f64m1, compensated, vector_length);
+        nk_superposition_update_rvv_(&b_x_sum_f64m1, &b_x_compensation_f64m1, b_x_f64m1, compensated, vector_length);
+        nk_superposition_update_rvv_(&b_y_sum_f64m1, &b_y_compensation_f64m1, b_y_f64m1, compensated, vector_length);
+        nk_superposition_update_rvv_(&b_z_sum_f64m1, &b_z_compensation_f64m1, b_z_f64m1, compensated, vector_length);
     }
     sums[0] = nk_superposition_reduce_rvv_(a_x_sum_f64m1, a_x_compensation_f64m1, compensated);
     sums[1] = nk_superposition_reduce_rvv_(a_y_sum_f64m1, a_y_compensation_f64m1, compensated);
@@ -260,33 +253,33 @@ NUMKONG_INLINE void nk_superposition_products_rvv_(nk_superposition_pass_t const
         b_y_f64m1 = __riscv_vfsub_vf_f64m1(b_y_f64m1, pass->b_centroid[1], vector_length);
         b_z_f64m1 = __riscv_vfsub_vf_f64m1(b_z_f64m1, pass->b_centroid[2], vector_length);
 
-        nk_superposition_accumulate_rvv_(&xx_sum_f64m1, &xx_compensation_f64m1,
-                                         __riscv_vfmul_vv_f64m1(a_x_f64m1, b_x_f64m1, vector_length), compensated,
-                                         vector_length);
-        nk_superposition_accumulate_rvv_(&xy_sum_f64m1, &xy_compensation_f64m1,
-                                         __riscv_vfmul_vv_f64m1(a_x_f64m1, b_y_f64m1, vector_length), compensated,
-                                         vector_length);
-        nk_superposition_accumulate_rvv_(&xz_sum_f64m1, &xz_compensation_f64m1,
-                                         __riscv_vfmul_vv_f64m1(a_x_f64m1, b_z_f64m1, vector_length), compensated,
-                                         vector_length);
-        nk_superposition_accumulate_rvv_(&yx_sum_f64m1, &yx_compensation_f64m1,
-                                         __riscv_vfmul_vv_f64m1(a_y_f64m1, b_x_f64m1, vector_length), compensated,
-                                         vector_length);
-        nk_superposition_accumulate_rvv_(&yy_sum_f64m1, &yy_compensation_f64m1,
-                                         __riscv_vfmul_vv_f64m1(a_y_f64m1, b_y_f64m1, vector_length), compensated,
-                                         vector_length);
-        nk_superposition_accumulate_rvv_(&yz_sum_f64m1, &yz_compensation_f64m1,
-                                         __riscv_vfmul_vv_f64m1(a_y_f64m1, b_z_f64m1, vector_length), compensated,
-                                         vector_length);
-        nk_superposition_accumulate_rvv_(&zx_sum_f64m1, &zx_compensation_f64m1,
-                                         __riscv_vfmul_vv_f64m1(a_z_f64m1, b_x_f64m1, vector_length), compensated,
-                                         vector_length);
-        nk_superposition_accumulate_rvv_(&zy_sum_f64m1, &zy_compensation_f64m1,
-                                         __riscv_vfmul_vv_f64m1(a_z_f64m1, b_y_f64m1, vector_length), compensated,
-                                         vector_length);
-        nk_superposition_accumulate_rvv_(&zz_sum_f64m1, &zz_compensation_f64m1,
-                                         __riscv_vfmul_vv_f64m1(a_z_f64m1, b_z_f64m1, vector_length), compensated,
-                                         vector_length);
+        nk_superposition_update_rvv_(&xx_sum_f64m1, &xx_compensation_f64m1,
+                                     __riscv_vfmul_vv_f64m1(a_x_f64m1, b_x_f64m1, vector_length), compensated,
+                                     vector_length);
+        nk_superposition_update_rvv_(&xy_sum_f64m1, &xy_compensation_f64m1,
+                                     __riscv_vfmul_vv_f64m1(a_x_f64m1, b_y_f64m1, vector_length), compensated,
+                                     vector_length);
+        nk_superposition_update_rvv_(&xz_sum_f64m1, &xz_compensation_f64m1,
+                                     __riscv_vfmul_vv_f64m1(a_x_f64m1, b_z_f64m1, vector_length), compensated,
+                                     vector_length);
+        nk_superposition_update_rvv_(&yx_sum_f64m1, &yx_compensation_f64m1,
+                                     __riscv_vfmul_vv_f64m1(a_y_f64m1, b_x_f64m1, vector_length), compensated,
+                                     vector_length);
+        nk_superposition_update_rvv_(&yy_sum_f64m1, &yy_compensation_f64m1,
+                                     __riscv_vfmul_vv_f64m1(a_y_f64m1, b_y_f64m1, vector_length), compensated,
+                                     vector_length);
+        nk_superposition_update_rvv_(&yz_sum_f64m1, &yz_compensation_f64m1,
+                                     __riscv_vfmul_vv_f64m1(a_y_f64m1, b_z_f64m1, vector_length), compensated,
+                                     vector_length);
+        nk_superposition_update_rvv_(&zx_sum_f64m1, &zx_compensation_f64m1,
+                                     __riscv_vfmul_vv_f64m1(a_z_f64m1, b_x_f64m1, vector_length), compensated,
+                                     vector_length);
+        nk_superposition_update_rvv_(&zy_sum_f64m1, &zy_compensation_f64m1,
+                                     __riscv_vfmul_vv_f64m1(a_z_f64m1, b_y_f64m1, vector_length), compensated,
+                                     vector_length);
+        nk_superposition_update_rvv_(&zz_sum_f64m1, &zz_compensation_f64m1,
+                                     __riscv_vfmul_vv_f64m1(a_z_f64m1, b_z_f64m1, vector_length), compensated,
+                                     vector_length);
     }
     sums[0] = nk_superposition_reduce_rvv_(xx_sum_f64m1, xx_compensation_f64m1, compensated);
     sums[1] = nk_superposition_reduce_rvv_(xy_sum_f64m1, xy_compensation_f64m1, compensated);
@@ -339,9 +332,9 @@ NUMKONG_INLINE nk_f64_t nk_superposition_residuals_rvv_(nk_superposition_pass_t 
                                                                     : axis == 1 ? b_y_f64m1
                                                                                 : b_z_f64m1,
                                                                     vector_length);
-            nk_superposition_accumulate_rvv_(&squares_sum_f64m1, &squares_compensation_f64m1,
-                                             __riscv_vfmul_vv_f64m1(delta_f64m1, delta_f64m1, vector_length),
-                                             compensated, vector_length);
+            nk_superposition_update_rvv_(&squares_sum_f64m1, &squares_compensation_f64m1,
+                                         __riscv_vfmul_vv_f64m1(delta_f64m1, delta_f64m1, vector_length), compensated,
+                                         vector_length);
         }
     }
     return nk_superposition_reduce_rvv_(squares_sum_f64m1, squares_compensation_f64m1, compensated);
@@ -354,7 +347,7 @@ NUMKONG_INLINE void nk_superposition_chains_rvv_(nk_alignments_chain_serial_t co
                                                  nk_f64_t *rotation, nk_f64_t *translation, nk_f64_t *rmsd) {
     nk_superposition_pass_t pass;
     nk_f64_t sums[9];
-    if (!nk_superposition_open_serial_(&pass, a, b, pairs_a, pairs_b, pairs, compensated, rotation, translation, rmsd))
+    if (!nk_superposition_init_serial_(&pass, a, b, pairs_a, pairs_b, pairs, compensated, rotation, translation, rmsd))
         return;
     nk_superposition_coordinates_rvv_(&pass, sums);
     nk_superposition_centroids_serial_(&pass, sums);
@@ -441,12 +434,12 @@ NUMKONG_API nk_status_t nk_alignment_f64_rvv(nk_f64_t const *similarities, nk_si
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_size_t const begin = band_begins ? band_begins[row] : 0, end = band_ends ? band_ends[row] : columns;
         nk_alignments_load_f64_serial_(&grid, similarities, row, similarities_stride, begin, end, rebase);
-        nk_alignment_row_open_f64_serial_(&grid, row, begin, end);
+        nk_alignment_row_init_f64_serial_(&grid, row, begin, end);
         nk_alignment_stage_f64_rvv_(&grid, row, begin, end, open, extend);
         nk_alignment_sweep_f64_serial_(&grid, row, begin, end, open, extend);
         nk_alignment_best_f64_serial_(&grid, row, begin, end, rows, &best);
     }
-    *result = nk_alignment_finish_f64_serial_(&grid, &best, rows, rebase, path_rows, path_columns, path_count);
+    *result = nk_alignment_finalize_f64_serial_(&grid, &best, rows, rebase, path_rows, path_columns, path_count);
     return nk_success_k;
 }
 
@@ -470,12 +463,12 @@ NUMKONG_API nk_status_t nk_alignment_f32_rvv(nk_f32_t const *similarities, nk_si
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_size_t const begin = band_begins ? band_begins[row] : 0, end = band_ends ? band_ends[row] : columns;
         nk_alignments_load_f32_serial_(&grid, similarities, row, similarities_stride, begin, end, rebase);
-        nk_alignment_row_open_f64_serial_(&grid, row, begin, end);
+        nk_alignment_row_init_f64_serial_(&grid, row, begin, end);
         nk_alignment_stage_f64_rvv_(&grid, row, begin, end, open, extend);
         nk_alignment_sweep_f64_serial_(&grid, row, begin, end, open, extend);
         nk_alignment_best_f64_serial_(&grid, row, begin, end, rows, &best);
     }
-    *result = nk_alignment_finish_f64_serial_(&grid, &best, rows, rebase, path_rows, path_columns, path_count);
+    *result = nk_alignment_finalize_f64_serial_(&grid, &best, rows, rebase, path_rows, path_columns, path_count);
     return nk_success_k;
 }
 
@@ -495,11 +488,11 @@ NUMKONG_API nk_status_t nk_warping_f64_rvv(nk_f64_t const *costs, nk_size_t rows
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_size_t const begin = band_begins ? band_begins[row] : 0, end = band_ends ? band_ends[row] : columns;
         nk_alignments_load_f64_serial_(&grid, costs, row, costs_stride, begin, end, rebase);
-        nk_warping_row_open_f64_serial_(&grid, row, begin, end);
+        nk_warping_row_init_f64_serial_(&grid, row, begin, end);
         nk_warping_stage_f64_rvv_(&grid, row, begin, end);
         nk_warping_sweep_f64_serial_(&grid, row, begin, end);
     }
-    *result = nk_warping_finish_f64_serial_(&grid, rows, columns, path_rows, path_columns, path_count) / rebase;
+    *result = nk_warping_finalize_f64_serial_(&grid, rows, columns, path_rows, path_columns, path_count) / rebase;
     return nk_success_k;
 }
 
@@ -519,11 +512,11 @@ NUMKONG_API nk_status_t nk_warping_f32_rvv(nk_f32_t const *costs, nk_size_t rows
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_size_t const begin = band_begins ? band_begins[row] : 0, end = band_ends ? band_ends[row] : columns;
         nk_alignments_load_f32_serial_(&grid, costs, row, costs_stride, begin, end, rebase);
-        nk_warping_row_open_f64_serial_(&grid, row, begin, end);
+        nk_warping_row_init_f64_serial_(&grid, row, begin, end);
         nk_warping_stage_f64_rvv_(&grid, row, begin, end);
         nk_warping_sweep_f64_serial_(&grid, row, begin, end);
     }
-    *result = nk_warping_finish_f64_serial_(&grid, rows, columns, path_rows, path_columns, path_count) / rebase;
+    *result = nk_warping_finalize_f64_serial_(&grid, rows, columns, path_rows, path_columns, path_count) / rebase;
     return nk_success_k;
 }
 

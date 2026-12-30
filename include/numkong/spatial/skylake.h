@@ -348,7 +348,7 @@ nk_sqeuclidean_e3m2_skylake_cycle:
 
 /** One pass over two NVFP4 rows: their dot in every lane of @p dots_vec, the first's squared norm
  *  in @p a_norm and the second's in every lane of @p b_norms_vec, each times its tensor scales. */
-NUMKONG_INLINE void nk_dot_nvfp4_with_norms_skylake_(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b, nk_size_t n,
+NUMKONG_INLINE void nk_dot_with_norms_nvfp4_skylake_(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b, nk_size_t n,
                                                      nk_b128_vec_t *dots_vec, nk_f32_t *a_norm,
                                                      nk_b128_vec_t *b_norms_vec) {
     nk_dot_state_nvfp4x128_skylake_t dot_state, a_state, b_state;
@@ -479,7 +479,7 @@ NUMKONG_API nk_status_t nk_euclidean_f64_skylake(nk_f64_t const *a, nk_f64_t con
     if (stream) return nk_device_memory_mismatch_k;
     nk_f64_t distance_sq;
     nk_squared_distance_f64_skylake_(a, b, n, &distance_sq);
-    *result = nk_euclidean_rescan_f64_serial_(a, b, n, _mm_cvtsd_f64(_mm_sqrt_pd(_mm_set_sd(distance_sq))));
+    *result = nk_euclidean_recompute_f64_serial_(a, b, n, _mm_cvtsd_f64(_mm_sqrt_pd(_mm_set_sd(distance_sq))));
     return nk_success_k;
 }
 
@@ -856,7 +856,7 @@ NUMKONG_API nk_status_t nk_angular_nvfp4_skylake(nk_nvfp4_cref_t const *a, nk_nv
     nk_assert_dims_(n, nk_nvfp4_k);
     nk_b128_vec_t dots_vec, b_norms_vec, results_vec;
     nk_f32_t a_norm;
-    nk_dot_nvfp4_with_norms_skylake_(a, b, n, &dots_vec, &a_norm, &b_norms_vec);
+    nk_dot_with_norms_nvfp4_skylake_(a, b, n, &dots_vec, &a_norm, &b_norms_vec);
     nk_angular_through_f32_from_dot_haswell_(&dots_vec, a_norm, &b_norms_vec, &results_vec);
     *result = results_vec.f32s[0];
     return nk_success_k;
@@ -870,7 +870,7 @@ NUMKONG_API nk_status_t nk_euclidean_nvfp4_skylake(nk_nvfp4_cref_t const *a, nk_
     // Three exact-block dots answer when certified; near-equal rows subtract first instead
     nk_b128_vec_t dots_vec, b_norms_vec;
     nk_f32_t a_norm;
-    nk_dot_nvfp4_with_norms_skylake_(a, b, n, &dots_vec, &a_norm, &b_norms_vec);
+    nk_dot_with_norms_nvfp4_skylake_(a, b, n, &dots_vec, &a_norm, &b_norms_vec);
     nk_f32_t const norms = a_norm + b_norms_vec.f32s[0];
     nk_f32_t squares = norms - 2 * dots_vec.f32s[0];
     if (!nk_nvfp4_three_dot_certified_(squares, norms, n)) nk_nvfp4_squared_differences_skylake_(a, b, n, &squares);
@@ -887,7 +887,7 @@ NUMKONG_API nk_status_t nk_sqeuclidean_nvfp4_skylake(nk_nvfp4_cref_t const *a, n
     // Three exact-block dots answer when certified; near-equal rows subtract first instead
     nk_b128_vec_t dots_vec, b_norms_vec;
     nk_f32_t a_norm;
-    nk_dot_nvfp4_with_norms_skylake_(a, b, n, &dots_vec, &a_norm, &b_norms_vec);
+    nk_dot_with_norms_nvfp4_skylake_(a, b, n, &dots_vec, &a_norm, &b_norms_vec);
     nk_f32_t const norms = a_norm + b_norms_vec.f32s[0];
     nk_f32_t squares = norms - 2 * dots_vec.f32s[0];
     if (!nk_nvfp4_three_dot_certified_(squares, norms, n)) nk_nvfp4_squared_differences_skylake_(a, b, n, &squares);

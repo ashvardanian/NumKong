@@ -24,7 +24,7 @@
 #if NUMKONG_ARCH_LOONGARCH64_LOONGSONASX_
 
 #include "numkong/types.h"              // `nk_u32_t`
-#include "numkong/spatial/serial.h"     // `nk_euclidean_rescan_f64_serial_`
+#include "numkong/spatial/serial.h"     // `nk_euclidean_recompute_f64_serial_`
 #include "numkong/dot/loongsonasx.h"    // `nk_dot_stable_sum_f64x4_loongsonasx_`
 #include "numkong/cast/loongsonasx.h"   // `nk_f16x8_to_f32x8_loongsonasx_`
 #include "numkong/scalar/loongsonasx.h" // `nk_rsqrt_f32_loongsonasx_`, `nk_sqrt_f64_loongsonasx_`
@@ -764,7 +764,7 @@ NUMKONG_API nk_status_t nk_euclidean_f64_loongsonasx(nk_f64_t const *a, nk_f64_t
     if (stream) return nk_device_memory_mismatch_k;
     nk_f64_t distance_sq;
     nk_squared_distance_f64_loongsonasx_(a, b, n, &distance_sq);
-    *result = nk_euclidean_rescan_f64_serial_(a, b, n, nk_sqrt_f64_loongsonasx_(distance_sq));
+    *result = nk_euclidean_recompute_f64_serial_(a, b, n, nk_sqrt_f64_loongsonasx_(distance_sq));
     return nk_success_k;
 }
 
@@ -821,7 +821,7 @@ NUMKONG_API nk_status_t nk_euclidean_bf16_loongsonasx(nk_bf16_t const *a, nk_bf1
     if (stream) return nk_device_memory_mismatch_k;
     nk_f32_t distance_sq;
     nk_squared_distance_bf16_loongsonasx_(a, b, n, &distance_sq);
-    *result = nk_euclidean_rescan_bf16_serial_(a, b, n, nk_sqrt_f32_loongsonasx_(distance_sq));
+    *result = nk_euclidean_recompute_bf16_serial_(a, b, n, nk_sqrt_f32_loongsonasx_(distance_sq));
     return nk_success_k;
 }
 
@@ -865,8 +865,8 @@ nk_angular_bf16_loongsonasx_cycle:
     nk_f32_t dot = nk_reduce_add_f32x8_loongsonasx_(dot_f32x8);
     nk_f32_t a_sq = nk_reduce_add_f32x8_loongsonasx_(a_sq_f32x8);
     nk_f32_t b_sq = nk_reduce_add_f32x8_loongsonasx_(b_sq_f32x8);
-    *result = nk_angular_rescan_bf16_serial_(a, b, n, a_sq, b_sq,
-                                             nk_angular_normalize_f32_loongsonasx_(dot, a_sq, b_sq));
+    *result = nk_angular_recompute_bf16_serial_(a, b, n, a_sq, b_sq,
+                                                nk_angular_normalize_f32_loongsonasx_(dot, a_sq, b_sq));
     return nk_success_k;
 }
 

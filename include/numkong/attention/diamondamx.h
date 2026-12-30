@@ -71,7 +71,7 @@ enum {
  *  the score panel, one ZMM row per tile per iteration. Tiles 0/1 fill the top 16 rows, 2/3 the
  *  bottom 16; @c _tile_movrow takes the tile as a compile-time immediate, so all four are
  *  written out explicitly, each cast to @c __m512 as GCC returns that and Clang @c __m512i. */
-NUMKONG_INLINE void nk_attention_f32_store_grid_diamondamx_(nk_f32_t *scores_panel, nk_size_t pair_idx,
+NUMKONG_INLINE void nk_attention_store_grid_f32_diamondamx_(nk_f32_t *scores_panel, nk_size_t pair_idx,
                                                             nk_size_t panel_width) {
     for (unsigned row_idx = 0; row_idx < 16; row_idx++) {
         nk_f32_t *top_row = scores_panel + pair_idx * 32 + row_idx * panel_width;
@@ -86,10 +86,10 @@ NUMKONG_INLINE void nk_attention_f32_store_grid_diamondamx_(nk_f32_t *scores_pan
 /** Fuses the four FP32 accumulator tiles of one 2×2 register block into @p o_acc row-wise as o = o
  *  · correction + drained. Tiles 0/1 use the top row-tile's corrections, 2/3 the bottom's;
  *  @c _tile_movrow needs a compile-time tile immediate, so all four are written out explicitly,
- *  cast as in @c nk_attention_f32_store_grid_diamondamx_. */
-NUMKONG_INLINE void nk_attention_f32_accumulate_grid_diamondamx_(nk_size_t channel_start, nk_f32_t *o_acc,
-                                                                 nk_size_t output_stride_floats,
-                                                                 nk_f32_t const (*corrections)[16]) {
+ *  cast as in @c nk_attention_store_grid_f32_diamondamx_. */
+NUMKONG_INLINE void nk_attention_update_grid_f32_diamondamx_(nk_size_t channel_start, nk_f32_t *o_acc,
+                                                             nk_size_t output_stride_floats,
+                                                             nk_f32_t const (*corrections)[16]) {
     for (unsigned row_idx = 0; row_idx < 16; row_idx++) {
         nk_f32_t *top_row = o_acc + row_idx * output_stride_floats + channel_start;
         nk_f32_t *bottom_row = o_acc + (16 + row_idx) * output_stride_floats + channel_start;
@@ -333,7 +333,7 @@ NUMKONG_INLINE void nk_attention_score_panel_e4m3_diamondamx_(nk_dots_i8_a16x64_
             _tile_dphf8ps(2, 5, 6);
             _tile_dphf8ps(3, 5, 7);
         }
-        nk_attention_f32_store_grid_diamondamx_(scores_panel, pair_idx, panel_width);
+        nk_attention_store_grid_f32_diamondamx_(scores_panel, pair_idx, panel_width);
     }
 }
 
@@ -400,7 +400,7 @@ NUMKONG_INLINE void nk_attention_weighted_sum_panel_e4m3_diamondamx_(
             _tile_dphf8ps(2, 5, 6);
             _tile_dphf8ps(3, 5, 7);
         }
-        nk_attention_f32_accumulate_grid_diamondamx_(depth_tile_idx * 32, o_acc, output_stride_floats, corrections);
+        nk_attention_update_grid_f32_diamondamx_(depth_tile_idx * 32, o_acc, output_stride_floats, corrections);
     }
 }
 

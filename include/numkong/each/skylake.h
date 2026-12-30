@@ -3650,8 +3650,8 @@ NUMKONG_API nk_status_t nk_each_crossentropy_f32_skylake(nk_f32_t const *logits,
         nk_f32_t target_logit = 0, loss, row_log_sum_exp, shift, scale;
         if (target < classes) target_logit = logits_row[target];
         nk_f32_t const sum = nk_reduce_add_f32x16_skylake_(sum_f32x16);
-        nk_each_crossentropy_finish_serial_(maximum, sum, target_logit, target, classes, gradient_scale, &loss,
-                                            &row_log_sum_exp, &shift, &scale);
+        nk_each_crossentropy_finalize_serial_(maximum, sum, target_logit, target, classes, gradient_scale, &loss,
+                                              &row_log_sum_exp, &shift, &scale);
         if (losses) losses[row] = loss;
         if (log_sum_exp) log_sum_exp[row] = row_log_sum_exp;
         if (!logits_gradient) continue;
@@ -3756,8 +3756,8 @@ NUMKONG_API nk_status_t nk_each_crossentropy_bf16_skylake(nk_bf16_t const *logit
         nk_f32_t target_logit = 0, loss, row_log_sum_exp, shift, scale;
         if (target < classes) nk_bf16_to_f32_serial_(logits_row + target, &target_logit);
         nk_f32_t const sum = nk_reduce_add_f32x16_skylake_(sum_f32x16);
-        nk_each_crossentropy_finish_serial_(maximum, sum, target_logit, target, classes, gradient_scale, &loss,
-                                            &row_log_sum_exp, &shift, &scale);
+        nk_each_crossentropy_finalize_serial_(maximum, sum, target_logit, target, classes, gradient_scale, &loss,
+                                              &row_log_sum_exp, &shift, &scale);
         if (losses) losses[row] = loss;
         if (log_sum_exp) log_sum_exp[row] = row_log_sum_exp;
         if (!logits_gradient) continue;

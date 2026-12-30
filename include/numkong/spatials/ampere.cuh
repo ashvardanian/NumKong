@@ -22,7 +22,7 @@
 #if NUMKONG_ARCH_CUDA_
 #if NUMKONG_ARCH_CUDA_AMPERE_
 
-#include "numkong/dots/ampere.cuh" // `nk_cross_packed_f64_ampere_`
+#include "numkong/dots/ampere.cuh"   // `nk_dots_packed_f64_ampere_`
 #include "numkong/spatials/cuda.cuh" // `nk_define_cross_cuda_`
 
 #if defined(__cplusplus)
@@ -38,21 +38,21 @@ extern "C" {
 #if NUMKONG_DTYPE_F64
 NUMKONG_API nk_status_t nk_angulars_packed_workspace_f64_ampere(nk_size_t rows, nk_size_t columns, nk_size_t depth,
                                                                 nk_workspace_t *workspace, nk_stream_t stream) {
-    return nk_cross_workspace_packed_f64_ampere_(rows, columns, depth, workspace, stream);
+    return nk_dots_workspace_packed_f64_ampere_(rows, columns, depth, workspace, stream);
 }
 
 NUMKONG_API nk_status_t nk_angulars_packed_f64_ampere(nk_f64_t const *a, void const *b_packed, nk_f64_t *c,
                                                       nk_size_t rows, nk_size_t columns, nk_size_t depth,
                                                       nk_size_t a_stride, nk_size_t c_stride, void *workspace,
                                                       nk_size_t workspace_bytes, nk_stream_t stream) {
-    return nk_cross_packed_f64_ampere_(nk_cross_metric_angular_k, a, b_packed, c, rows, columns, depth, a_stride,
-                                       c_stride, workspace, workspace_bytes, stream);
+    return nk_dots_packed_f64_ampere_(nk_cross_metric_angular_k, a, b_packed, c, rows, columns, depth, a_stride,
+                                      c_stride, workspace, workspace_bytes, stream);
 }
 
 NUMKONG_API nk_status_t nk_angulars_symmetric_workspace_f64_ampere(nk_size_t vector_count, nk_size_t depth,
                                                                    nk_size_t rows_begin, nk_size_t rows_end,
                                                                    nk_workspace_t *workspace, nk_stream_t stream) {
-    return nk_cross_workspace_symmetric_f64_ampere_(vector_count, depth, rows_begin, rows_end, workspace, stream);
+    return nk_dots_workspace_symmetric_f64_ampere_(vector_count, depth, rows_begin, rows_end, workspace, stream);
 }
 
 NUMKONG_API nk_status_t nk_angulars_symmetric_f64_ampere(nk_f64_t const *vectors, nk_size_t vector_count,
@@ -60,27 +60,27 @@ NUMKONG_API nk_status_t nk_angulars_symmetric_f64_ampere(nk_f64_t const *vectors
                                                          nk_size_t result_stride, nk_size_t rows_begin,
                                                          nk_size_t rows_end, void *workspace, nk_size_t workspace_bytes,
                                                          nk_stream_t stream) {
-    return nk_cross_symmetric_f64_ampere_(nk_cross_metric_angular_k, vectors, vector_count, depth, stride, result,
-                                          result_stride, rows_begin, rows_end, workspace, workspace_bytes, stream);
+    return nk_dots_symmetric_f64_ampere_(nk_cross_metric_angular_k, vectors, vector_count, depth, stride, result,
+                                         result_stride, rows_begin, rows_end, workspace, workspace_bytes, stream);
 }
 
 NUMKONG_API nk_status_t nk_euclideans_packed_workspace_f64_ampere(nk_size_t rows, nk_size_t columns, nk_size_t depth,
                                                                   nk_workspace_t *workspace, nk_stream_t stream) {
-    return nk_cross_workspace_packed_f64_ampere_(rows, columns, depth, workspace, stream);
+    return nk_dots_workspace_packed_f64_ampere_(rows, columns, depth, workspace, stream);
 }
 
 NUMKONG_API nk_status_t nk_euclideans_packed_f64_ampere(nk_f64_t const *a, void const *b_packed, nk_f64_t *c,
                                                         nk_size_t rows, nk_size_t columns, nk_size_t depth,
                                                         nk_size_t a_stride, nk_size_t c_stride, void *workspace,
                                                         nk_size_t workspace_bytes, nk_stream_t stream) {
-    return nk_cross_packed_f64_ampere_(nk_cross_metric_euclidean_k, a, b_packed, c, rows, columns, depth, a_stride,
-                                       c_stride, workspace, workspace_bytes, stream);
+    return nk_dots_packed_f64_ampere_(nk_cross_metric_euclidean_k, a, b_packed, c, rows, columns, depth, a_stride,
+                                      c_stride, workspace, workspace_bytes, stream);
 }
 
 NUMKONG_API nk_status_t nk_euclideans_symmetric_workspace_f64_ampere(nk_size_t vector_count, nk_size_t depth,
                                                                      nk_size_t rows_begin, nk_size_t rows_end,
                                                                      nk_workspace_t *workspace, nk_stream_t stream) {
-    return nk_cross_workspace_symmetric_f64_ampere_(vector_count, depth, rows_begin, rows_end, workspace, stream);
+    return nk_dots_workspace_symmetric_f64_ampere_(vector_count, depth, rows_begin, rows_end, workspace, stream);
 }
 
 NUMKONG_API nk_status_t nk_euclideans_symmetric_f64_ampere(nk_f64_t const *vectors, nk_size_t vector_count,
@@ -88,8 +88,8 @@ NUMKONG_API nk_status_t nk_euclideans_symmetric_f64_ampere(nk_f64_t const *vecto
                                                            nk_size_t result_stride, nk_size_t rows_begin,
                                                            nk_size_t rows_end, void *workspace,
                                                            nk_size_t workspace_bytes, nk_stream_t stream) {
-    return nk_cross_symmetric_f64_ampere_(nk_cross_metric_euclidean_k, vectors, vector_count, depth, stride, result,
-                                          result_stride, rows_begin, rows_end, workspace, workspace_bytes, stream);
+    return nk_dots_symmetric_f64_ampere_(nk_cross_metric_euclidean_k, vectors, vector_count, depth, stride, result,
+                                         result_stride, rows_begin, rows_end, workspace, workspace_bytes, stream);
 }
 #endif
 

@@ -717,7 +717,7 @@ NUMKONG_DEVICE void nk_attention_append_advance_simt_(nk_u32_t const *append_cou
  *  @p row_bytes rows, one block per task, past the segment's stored length and within its slot:
  *  K rows position-major, and V rows too or, with @p values_transposed, a depth row of slots per
  *  1-byte element in @c nk_attention_slot_simt_ order. The new rows sit segment after segment in
- *  @p keys and @p values, and @c nk_attention_append_finish_simt_ advances the stored lengths. */
+ *  @p keys and @p values, and @c nk_attention_append_finalize_simt_ advances the stored lengths. */
 NUMKONG_DEVICE void nk_attention_append_planes_simt_(nk_byte_t const *keys, nk_byte_t const *values,
                                                      nk_size_t key_value_head_count, nk_size_t depth_bytes,
                                                      nk_size_t row_bytes, int values_transposed,
@@ -1025,9 +1025,9 @@ NUMKONG_DEVICE void nk_attention_append_payload_nvfp4_simt_(nk_cross_operand_t k
  *  in the window by the rows its append wrote, none when the append refused its rows, flags the
  *  header when a full slot clipped them, and returns the ticket and refusal to zero for whichever
  *  append comes next. */
-NUMKONG_DEVICE void nk_attention_append_finish_simt_(nk_u32_t const *append_counts, nk_size_t key_value_head_count,
-                                                     nk_size_t segment_count, nk_byte_t *packed, nk_size_t tasks_begin,
-                                                     nk_size_t tasks_end) {
+NUMKONG_DEVICE void nk_attention_append_finalize_simt_(nk_u32_t const *append_counts, nk_size_t key_value_head_count,
+                                                       nk_size_t segment_count, nk_byte_t *packed,
+                                                       nk_size_t tasks_begin, nk_size_t tasks_end) {
     __shared__ nk_u32_t ticket;
     nk_attention_packed_header_t *header = (nk_attention_packed_header_t *)packed;
     __threadfence();
@@ -1249,22 +1249,22 @@ NUMKONG_INLINE nk_attention_arguments_t nk_attention_arguments_init_simt_(
  */
 #define nk_define_attention_packed_simt_(input_type, isa_suffix, vendor)                                               \
     static __global__ void __launch_bounds__(nk_attention_threads_k, 1)                                                \
-        nk_attention_packed_##input_type##_narrow_##isa_suffix##_kernel_(nk_attention_arguments_t arguments) {         \
+        nk_attention_packed_narrow_##input_type##_##isa_suffix##_kernel_(nk_attention_arguments_t arguments) {         \
         nk_attention_tile_##input_type##_##isa_suffix##_(nk_attention_width_128_k, nk_attention_mask_none_k,           \
                                                          &arguments);                                                  \
     }                                                                                                                  \
     static __global__ void __launch_bounds__(nk_attention_threads_k, 1)                                                \
-        nk_attention_packed_##input_type##_wide_##isa_suffix##_kernel_(nk_attention_arguments_t arguments) {           \
+        nk_attention_packed_wide_##input_type##_##isa_suffix##_kernel_(nk_attention_arguments_t arguments) {           \
         nk_attention_tile_##input_type##_##isa_suffix##_(nk_attention_width_256_k, nk_attention_mask_none_k,           \
                                                          &arguments);                                                  \
     }                                                                                                                  \
     static __global__ void __launch_bounds__(nk_attention_threads_k, 1)                                                \
-        nk_attention_packed_##input_type##_narrow_masked_##isa_suffix##_kernel_(nk_attention_arguments_t arguments) {  \
+        nk_attention_packed_narrow_masked_##input_type##_##isa_suffix##_kernel_(nk_attention_arguments_t arguments) {  \
         nk_attention_tile_##input_type##_##isa_suffix##_(nk_attention_width_128_k, nk_attention_mask_diagonal_band_k,  \
                                                          &arguments);                                                  \
     }                                                                                                                  \
     static __global__ void __launch_bounds__(nk_attention_threads_k, 1)                                                \
-        nk_attention_packed_##input_type##_wide_masked_##isa_suffix##_kernel_(nk_attention_arguments_t arguments) {    \
+        nk_attention_packed_wide_masked_##input_type##_##isa_suffix##_kernel_(nk_attention_arguments_t arguments) {    \
         nk_attention_tile_##input_type##_##isa_suffix##_(nk_attention_width_256_k, nk_attention_mask_diagonal_band_k,  \
                                                          &arguments);                                                  \
     }                                                                                                                  \
@@ -1295,10 +1295,10 @@ NUMKONG_INLINE nk_attention_arguments_t nk_attention_arguments_init_simt_(
         if (reached != nk_success_k) return reached;                                                                   \
         int const masked = keys_before != NUMKONG_SIZE_MAX || keys_after != NUMKONG_SIZE_MAX;                          \
         return nk_attention_launch_##input_type##_##isa_suffix##_(                                                     \
-            masked ? (void const *)nk_attention_packed_##input_type##_narrow_masked_##isa_suffix##_kernel_             \
-                   : (void const *)nk_attention_packed_##input_type##_narrow_##isa_suffix##_kernel_,                   \
-            masked ? (void const *)nk_attention_packed_##input_type##_wide_masked_##isa_suffix##_kernel_               \
-                   : (void const *)nk_attention_packed_##input_type##_wide_##isa_suffix##_kernel_,                     \
+            masked ? (void const *)nk_attention_packed_narrow_masked_##input_type##_##isa_suffix##_kernel_             \
+                   : (void const *)nk_attention_packed_narrow_##input_type##_##isa_suffix##_kernel_,                   \
+            masked ? (void const *)nk_attention_packed_wide_masked_##input_type##_##isa_suffix##_kernel_               \
+                   : (void const *)nk_attention_packed_wide_##input_type##_##isa_suffix##_kernel_,                     \
             (void const *)nk_attention_packed_##input_type##_fallback_##isa_suffix##_kernel_, queries,                 \
             key_value_packed, output, log_sum_exp, head_count, key_value_head_count, depth, query_offsets,             \
             query_token_count, query_stride, output_stride, scale, keys_before, keys_after, tasks_begin, tasks_end,    \
@@ -1313,22 +1313,22 @@ NUMKONG_INLINE nk_attention_arguments_t nk_attention_arguments_init_simt_(
  */
 #define nk_define_attention_packed_scaled_simt_(input_type, isa_suffix, vendor, launch)                               \
     static __global__ void __launch_bounds__(nk_attention_threads_k, 1)                                               \
-        nk_attention_packed_##input_type##_narrow_##isa_suffix##_kernel_(nk_attention_arguments_t arguments) {        \
+        nk_attention_packed_narrow_##input_type##_##isa_suffix##_kernel_(nk_attention_arguments_t arguments) {        \
         nk_attention_tile_##input_type##_##isa_suffix##_(nk_attention_width_128_k, nk_attention_mask_none_k,          \
                                                          &arguments);                                                 \
     }                                                                                                                 \
     static __global__ void __launch_bounds__(nk_attention_threads_k, 1)                                               \
-        nk_attention_packed_##input_type##_wide_##isa_suffix##_kernel_(nk_attention_arguments_t arguments) {          \
+        nk_attention_packed_wide_##input_type##_##isa_suffix##_kernel_(nk_attention_arguments_t arguments) {          \
         nk_attention_tile_##input_type##_##isa_suffix##_(nk_attention_width_256_k, nk_attention_mask_none_k,          \
                                                          &arguments);                                                 \
     }                                                                                                                 \
     static __global__ void __launch_bounds__(nk_attention_threads_k, 1)                                               \
-        nk_attention_packed_##input_type##_narrow_masked_##isa_suffix##_kernel_(nk_attention_arguments_t arguments) { \
+        nk_attention_packed_narrow_masked_##input_type##_##isa_suffix##_kernel_(nk_attention_arguments_t arguments) { \
         nk_attention_tile_##input_type##_##isa_suffix##_(nk_attention_width_128_k, nk_attention_mask_diagonal_band_k, \
                                                          &arguments);                                                 \
     }                                                                                                                 \
     static __global__ void __launch_bounds__(nk_attention_threads_k, 1)                                               \
-        nk_attention_packed_##input_type##_wide_masked_##isa_suffix##_kernel_(nk_attention_arguments_t arguments) {   \
+        nk_attention_packed_wide_masked_##input_type##_##isa_suffix##_kernel_(nk_attention_arguments_t arguments) {   \
         nk_attention_tile_##input_type##_##isa_suffix##_(nk_attention_width_256_k, nk_attention_mask_diagonal_band_k, \
                                                          &arguments);                                                 \
     }                                                                                                                 \
@@ -1347,7 +1347,7 @@ NUMKONG_INLINE nk_attention_arguments_t nk_attention_arguments_init_simt_(
     NUMKONG_API nk_status_t nk_attention_packed_##input_type##_##isa_suffix(                                          \
         nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_u32_t const *query_offsets,         \
         nk_size_t query_token_count, nk_f32_t scale, nk_size_t keys_before, nk_size_t keys_after,                     \
-        nk_cross_##input_type##_operand_t const *queries, nk_size_t query_stride, void const *key_value_packed,       \
+        nk_dots_operand_##input_type##_t const *queries, nk_size_t query_stride, void const *key_value_packed,        \
         nk_f32_t *output, nk_size_t output_stride, nk_f32_t *log_sum_exp, nk_size_t tasks_begin, nk_size_t tasks_end, \
         void *workspace, nk_size_t workspace_bytes, nk_stream_t stream) {                                             \
         nk_unused_(workspace), nk_unused_(workspace_bytes);                                                           \
@@ -1360,10 +1360,10 @@ NUMKONG_INLINE nk_attention_arguments_t nk_attention_arguments_init_simt_(
             output_stride, log_sum_exp, stream);                                                                      \
         if (reached != nk_success_k) return reached;                                                                  \
         int const masked = keys_before != NUMKONG_SIZE_MAX || keys_after != NUMKONG_SIZE_MAX;                         \
-        return launch(masked ? (void const *)nk_attention_packed_##input_type##_narrow_masked_##isa_suffix##_kernel_  \
-                             : (void const *)nk_attention_packed_##input_type##_narrow_##isa_suffix##_kernel_,        \
-                      masked ? (void const *)nk_attention_packed_##input_type##_wide_masked_##isa_suffix##_kernel_    \
-                             : (void const *)nk_attention_packed_##input_type##_wide_##isa_suffix##_kernel_,          \
+        return launch(masked ? (void const *)nk_attention_packed_narrow_masked_##input_type##_##isa_suffix##_kernel_  \
+                             : (void const *)nk_attention_packed_narrow_##input_type##_##isa_suffix##_kernel_,        \
+                      masked ? (void const *)nk_attention_packed_wide_masked_##input_type##_##isa_suffix##_kernel_    \
+                             : (void const *)nk_attention_packed_wide_##input_type##_##isa_suffix##_kernel_,          \
                       (void const *)nk_attention_packed_##input_type##_fallback_##isa_suffix##_kernel_, &query,       \
                       key_value_packed, output, log_sum_exp, head_count, key_value_head_count, depth, query_offsets,  \
                       query_token_count, query_stride, output_stride, scale, keys_before, keys_after, tasks_begin,    \

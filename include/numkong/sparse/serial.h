@@ -16,8 +16,8 @@
 extern "C" {
 #endif
 
-#define nk_define_sparse_intersect_helpers_(input_type)                                                           \
-    NUMKONG_INLINE nk_size_t nk_sparse_intersect_##input_type##_galloping_search_serial_(                         \
+#define nk_define_sparse_intersect_(input_type)                                                                   \
+    NUMKONG_INLINE nk_size_t nk_sparse_intersect_galloping_search_##input_type##_serial_(                         \
         nk_##input_type##_t const *array, nk_size_t start, nk_size_t length, nk_##input_type##_t val) {           \
         nk_size_t low = start;                                                                                    \
         nk_size_t high = start + 1 < length ? start + 1 : length;                                                 \
@@ -33,7 +33,7 @@ extern "C" {
         }                                                                                                         \
         return low;                                                                                               \
     }                                                                                                             \
-    NUMKONG_INLINE nk_size_t nk_sparse_intersect_##input_type##_linear_scan_serial_(                              \
+    NUMKONG_INLINE nk_size_t nk_sparse_intersect_linear_scan_##input_type##_serial_(                              \
         nk_##input_type##_t const *a, nk_##input_type##_t const *b, nk_size_t a_length, nk_size_t b_length,       \
         nk_##input_type##_t *result) {                                                                            \
         nk_size_t intersection_size = 0;                                                                          \
@@ -75,7 +75,7 @@ extern "C" {
                                                                                                                   \
         /* Use the accurate implementation if galloping is not beneficial */                                      \
         if (longer_length < 64 * shorter_length) {                                                                \
-            *count = nk_sparse_intersect_##input_type##_linear_scan_serial_(shorter, longer, shorter_length,      \
+            *count = nk_sparse_intersect_linear_scan_##input_type##_serial_(shorter, longer, shorter_length,      \
                                                                             longer_length, result);               \
             return;                                                                                               \
         }                                                                                                         \
@@ -85,7 +85,7 @@ extern "C" {
         nk_size_t j = 0;                                                                                          \
         for (nk_size_t i = 0; i < shorter_length; ++i) {                                                          \
             nk_##input_type##_t shorter_i = shorter[i];                                                           \
-            j = nk_sparse_intersect_##input_type##_galloping_search_serial_(longer, j, longer_length, shorter_i); \
+            j = nk_sparse_intersect_galloping_search_##input_type##_serial_(longer, j, longer_length, shorter_i); \
             if (j < longer_length && longer[j] == shorter_i) {                                                    \
                 if (result) result[intersection_size] = shorter_i;                                                \
                 intersection_size++;                                                                              \
@@ -94,7 +94,7 @@ extern "C" {
         *count = intersection_size;                                                                               \
     }
 
-#define nk_define_sparse_intersect_(input_type)                                                                    \
+#define nk_define_sparse_intersect_entries_(input_type)                                                            \
     NUMKONG_API nk_status_t nk_sparse_intersect_##input_type##_serial(                                             \
         nk_##input_type##_t const *shorter, nk_##input_type##_t const *longer, nk_size_t shorter_length,           \
         nk_size_t longer_length, nk_##input_type##_t *result, nk_size_t *count, nk_stream_t stream) {              \
@@ -103,7 +103,7 @@ extern "C" {
         return nk_success_k;                                                                                       \
     }
 
-#define nk_define_sparse_dot_helpers_(input_type, weight_type, accumulator_type, load_and_convert)         \
+#define nk_define_sparse_dot_(input_type, weight_type, accumulator_type, load_and_convert)                 \
     /* Sums the weight products over the indices two ascending index arrays share. */                      \
     NUMKONG_INLINE void nk_sparse_dot_##input_type##weight_type##_serial_(                                 \
         nk_##input_type##_t const *a, nk_##input_type##_t const *b, nk_##weight_type##_t const *a_weights, \
@@ -126,7 +126,7 @@ extern "C" {
         *product = weights_product;                                                                        \
     }
 
-#define nk_define_sparse_dot_(input_type, weight_type, accumulator_type)                                            \
+#define nk_define_sparse_dot_entries_(input_type, weight_type, accumulator_type)                                    \
     NUMKONG_API nk_status_t nk_sparse_dot_##input_type##weight_type##_serial(                                       \
         nk_##input_type##_t const *a, nk_##input_type##_t const *b, nk_##weight_type##_t const *a_weights,          \
         nk_##weight_type##_t const *b_weights, nk_size_t a_length, nk_size_t b_length,                              \
@@ -136,11 +136,11 @@ extern "C" {
         return nk_success_k;                                                                                        \
     }
 
-nk_define_sparse_intersect_helpers_(u16)
-nk_define_sparse_intersect_helpers_(u32)
-nk_define_sparse_intersect_helpers_(u64)
-nk_define_sparse_dot_helpers_(u16, bf16, f32, nk_bf16_to_f32_serial_)
-nk_define_sparse_dot_helpers_(u32, f32, f64, nk_assign_from_to_)
+nk_define_sparse_intersect_(u16)
+nk_define_sparse_intersect_(u32)
+nk_define_sparse_intersect_(u64)
+nk_define_sparse_dot_(u16, bf16, f32, nk_bf16_to_f32_serial_)
+nk_define_sparse_dot_(u32, f32, f64, nk_assign_from_to_)
 
 #if NUMKONG_TARGET_SERIAL
 #if NUMKONG_FAMILY_SPARSE
@@ -158,20 +158,20 @@ nk_define_sparse_dot_helpers_(u32, f32, f64, nk_assign_from_to_)
 #endif
 
 #if NUMKONG_DTYPE_U16
-nk_define_sparse_intersect_(u16) // nk_sparse_intersect_u16_serial
+nk_define_sparse_intersect_entries_(u16) // nk_sparse_intersect_u16_serial
 #endif
 #if NUMKONG_DTYPE_U32
-nk_define_sparse_intersect_(u32) // nk_sparse_intersect_u32_serial
+nk_define_sparse_intersect_entries_(u32) // nk_sparse_intersect_u32_serial
 #endif
 #if NUMKONG_DTYPE_U64
-nk_define_sparse_intersect_(u64) // nk_sparse_intersect_u64_serial
+nk_define_sparse_intersect_entries_(u64) // nk_sparse_intersect_u64_serial
 #endif
 
 #if NUMKONG_DTYPE_BF16 && NUMKONG_DTYPE_U16
-nk_define_sparse_dot_(u16, bf16, f32) // nk_sparse_dot_u16bf16_serial
+nk_define_sparse_dot_entries_(u16, bf16, f32) // nk_sparse_dot_u16bf16_serial
 #endif
 #if NUMKONG_DTYPE_F32 && NUMKONG_DTYPE_U32
-nk_define_sparse_dot_(u32, f32, f64)  // nk_sparse_dot_u32f32_serial
+nk_define_sparse_dot_entries_(u32, f32, f64) // nk_sparse_dot_u32f32_serial
 #endif
 
 #if NUMKONG_DTYPE_U16 || NUMKONG_DTYPE_U32 || NUMKONG_DTYPE_U64 || (NUMKONG_DTYPE_BF16 && NUMKONG_DTYPE_U16) || \

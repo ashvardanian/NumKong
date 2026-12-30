@@ -58,7 +58,7 @@ NUMKONG_INLINE nk_status_t nk_reduce_minmax_launch_cuda_(void const *kernel, voi
     void *launch_arguments[1];
     launch_arguments[0] = &arguments;
     return status == nk_success_k
-               ? nk_launch_cuda_(finish_kernel, 1, nk_reduce_finish_threads_simt_k, launch_arguments, 0, stream)
+               ? nk_launch_cuda_(finish_kernel, 1, nk_reduce_finalize_threads_simt_k, launch_arguments, 0, stream)
                : status;
 }
 
@@ -68,11 +68,11 @@ NUMKONG_INLINE nk_status_t nk_reduce_minmax_launch_cuda_(void const *kernel, voi
 
 /** Sums F64 values again in units of 2⁶⁴ after the grid, when their sum left the finite range. */
 static __global__ void __launch_bounds__(nk_reduce_threads_simt_k, 1)
-    nk_reduce_moments_f64_finish_cuda_kernel_(nk_reduce_arguments_t arguments) {
-    nk_reduce_moments_finish_f64_simt_(&arguments);
+    nk_reduce_moments_finalize_f64_cuda_kernel_(nk_reduce_arguments_t arguments) {
+    nk_reduce_moments_finalize_f64_simt_(&arguments);
 }
 nk_define_reduce_moments_simt_(f64, f64, 1, compensated, f64, f64, cuda, cuda, nk_assign_from_to_,
-                               (void const *)&nk_reduce_moments_f64_finish_cuda_kernel_)
+                               (void const *)&nk_reduce_moments_finalize_f64_cuda_kernel_)
 #endif
 #if NUMKONG_DTYPE_F32
 nk_define_reduce_moments_simt_(f32, f32, 1, f64, f64, f64, cuda, cuda, nk_assign_from_to_, NUMKONG_NULL)
@@ -85,11 +85,11 @@ nk_define_reduce_moments_simt_(f16, f16, 1, f32, f32, f32, cuda, cuda, nk_f16_to
 /** Rescans BF16 moments in fixed point after the grid, when their F32 sum of squares nears F32's
  *  range. */
 static __global__ void __launch_bounds__(nk_reduce_threads_simt_k, 1)
-    nk_reduce_moments_bf16_finish_cuda_kernel_(nk_reduce_arguments_t arguments) {
+    nk_reduce_moments_finalize_bf16_cuda_kernel_(nk_reduce_arguments_t arguments) {
     nk_reduce_moments_finish_bf16_simt_(&arguments);
 }
 nk_define_reduce_moments_simt_(bf16, bf16, 1, f32, f32, f32, cuda, cuda, nk_bf16_to_f32_simt_,
-                               (void const *)&nk_reduce_moments_bf16_finish_cuda_kernel_)
+                               (void const *)&nk_reduce_moments_finalize_bf16_cuda_kernel_)
 #endif
 #if NUMKONG_DTYPE_E4M3
 nk_define_reduce_moments_simt_(e4m3, e4m3, 1, f32, f32, f32, cuda, cuda, nk_e4m3_to_f32_simt_, NUMKONG_NULL)

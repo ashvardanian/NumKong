@@ -223,8 +223,8 @@ NUMKONG_DEVICE void nk_attention_block_bf16_cdna4_(nk_attention_width_t width, n
         __syncthreads();
     }
 
-    nk_attention_finish_cdna3_(&frame, output, row_max, row_sum, nk_attention_weight_unit_bf16_cdna3_(),
-                               arguments->output_scale, arguments, work);
+    nk_attention_finalize_cdna3_(&frame, output, row_max, row_sum, nk_attention_weight_unit_bf16_cdna3_(),
+                                 arguments->output_scale, arguments, work);
 }
 
 /**
@@ -236,7 +236,7 @@ NUMKONG_DEVICE void nk_attention_tile_bf16_cdna4_(nk_attention_width_t width, nk
     __shared__ nk_u64_t prefix[nk_attention_threads_k + 1];
     __shared__ nk_u64_t warp_totals[nk_attention_threads_k / 32];
     nk_attention_schedule_t schedule;
-    if (!nk_attention_schedule_start_rocm_(arguments, &schedule, prefix, warp_totals)) return;
+    if (!nk_attention_schedule_init_rocm_(arguments, &schedule, prefix, warp_totals)) return;
     nk_attention_work_t work;
     for (nk_size_t item = blockIdx.x; nk_attention_schedule_next_rocm_(&schedule, prefix, warp_totals, item, &work);
          item += gridDim.x)
@@ -363,8 +363,8 @@ NUMKONG_DEVICE void nk_attention_block_e4m3_cdna4_(nk_attention_width_t width, n
         __syncthreads();
     }
 
-    nk_attention_finish_cdna3_(&frame, output, row_max, row_sum, nk_attention_weight_unit_f16_cdna3_(),
-                               arguments->output_scale, arguments, work);
+    nk_attention_finalize_cdna3_(&frame, output, row_max, row_sum, nk_attention_weight_unit_f16_cdna3_(),
+                                 arguments->output_scale, arguments, work);
 }
 
 /**
@@ -376,7 +376,7 @@ NUMKONG_DEVICE void nk_attention_tile_e4m3_cdna4_(nk_attention_width_t width, nk
     __shared__ nk_u64_t prefix[nk_attention_threads_k + 1];
     __shared__ nk_u64_t warp_totals[nk_attention_threads_k / 32];
     nk_attention_schedule_t schedule;
-    if (!nk_attention_schedule_start_rocm_(arguments, &schedule, prefix, warp_totals)) return;
+    if (!nk_attention_schedule_init_rocm_(arguments, &schedule, prefix, warp_totals)) return;
     nk_attention_work_t work;
     for (nk_size_t item = blockIdx.x; nk_attention_schedule_next_rocm_(&schedule, prefix, warp_totals, item, &work);
          item += gridDim.x)
@@ -453,7 +453,7 @@ NUMKONG_DEVICE void nk_attention_block_i8_cdna4_(nk_attention_width_t width, nk_
         nk_f32_t correction[2] = {1.0f, 1.0f};
 #pragma unroll 2
         for (unsigned tile = 0; tile != 2; ++tile) {
-            nk_attention_scale_cdna3_(nk_cross_epilogue_i32_to_f32_k, tile_scores[tile], scale2);
+            nk_attention_scale_cdna3_(nk_dots_epilogue_i32_to_f32_k, tile_scores[tile], scale2);
             if (masked[tile]) nk_attention_mask_cdna3_(tile_scores[tile], visible[tile], 1);
             nk_f32_t const subtrahend = nk_attention_statistics_cdna3_(tile_scores[tile], &row_max[tile],
                                                                        &row_sum[tile], &correction[tile]);
@@ -503,8 +503,8 @@ NUMKONG_DEVICE void nk_attention_block_i8_cdna4_(nk_attention_width_t width, nk_
         __syncthreads();
     }
 
-    nk_attention_finish_cdna3_(&frame, output, row_max, row_sum, nk_attention_weight_unit_u8_cdna3_(),
-                               arguments->output_scale, arguments, work);
+    nk_attention_finalize_cdna3_(&frame, output, row_max, row_sum, nk_attention_weight_unit_u8_cdna3_(),
+                                 arguments->output_scale, arguments, work);
 }
 
 /**
@@ -516,7 +516,7 @@ NUMKONG_DEVICE void nk_attention_tile_i8_cdna4_(nk_attention_width_t width, nk_a
     __shared__ nk_u64_t prefix[nk_attention_threads_k + 1];
     __shared__ nk_u64_t warp_totals[nk_attention_threads_k / 32];
     nk_attention_schedule_t schedule;
-    if (!nk_attention_schedule_start_rocm_(arguments, &schedule, prefix, warp_totals)) return;
+    if (!nk_attention_schedule_init_rocm_(arguments, &schedule, prefix, warp_totals)) return;
     nk_attention_work_t work;
     for (nk_size_t item = blockIdx.x; nk_attention_schedule_next_rocm_(&schedule, prefix, warp_totals, item, &work);
          item += gridDim.x)
@@ -676,8 +676,8 @@ NUMKONG_DEVICE void nk_attention_block_nvfp4_cdna4_(nk_attention_width_t width, 
         __syncthreads();
     }
 
-    nk_attention_finish_cdna3_(&frame, output, row_max, row_sum, nk_attention_weight_unit_f16_cdna3_(),
-                               header->value_tensor_scale, arguments, work);
+    nk_attention_finalize_cdna3_(&frame, output, row_max, row_sum, nk_attention_weight_unit_f16_cdna3_(),
+                                 header->value_tensor_scale, arguments, work);
 }
 
 /**
@@ -689,7 +689,7 @@ NUMKONG_DEVICE void nk_attention_tile_nvfp4_cdna4_(nk_attention_width_t width, n
     __shared__ nk_u64_t prefix[nk_attention_threads_k + 1];
     __shared__ nk_u64_t warp_totals[nk_attention_threads_k / 32];
     nk_attention_schedule_t schedule;
-    if (!nk_attention_schedule_start_rocm_(arguments, &schedule, prefix, warp_totals)) return;
+    if (!nk_attention_schedule_init_rocm_(arguments, &schedule, prefix, warp_totals)) return;
     nk_attention_work_t work;
     for (nk_size_t item = blockIdx.x; nk_attention_schedule_next_rocm_(&schedule, prefix, warp_totals, item, &work);
          item += gridDim.x)

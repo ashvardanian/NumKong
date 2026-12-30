@@ -42,7 +42,7 @@ using nk_attention_qk_f16_apple10_t =
     nk_attention_qk_multiply_apple10_t::cooperative_tensor_destination_t<nk_attention_qk_queries_f16_apple10_t,
                                                                          nk_attention_qk_keys_f16_apple10_t, float>;
 
-inline nk_attention_qk_f16_apple10_t nk_attention_qk_begin_f16_apple10_() {
+inline nk_attention_qk_f16_apple10_t nk_attention_qk_init_f16_apple10_() {
     nk_attention_qk_f16_apple10_t tile =
         nk_attention_qk_multiply_apple10_t {}
             .get_destination_cooperative_tensor<nk_attention_qk_queries_f16_apple10_t,
@@ -62,8 +62,8 @@ inline void nk_attention_qk_step_f16_apple10_(thread nk_attention_qk_f16_apple10
     multiply.run(query, key, tile);
 }
 
-inline void nk_attention_qk_end_f16_apple10_(thread nk_attention_qk_f16_apple10_t &tile, threadgroup float *scores,
-                                             uint) {
+inline void nk_attention_qk_finalize_f16_apple10_(thread nk_attention_qk_f16_apple10_t &tile, threadgroup float *scores,
+                                                  uint) {
     tensor<threadgroup float, extents<int32_t, 64, 32>, tensor_inline> scores_tile(scores, extents<int32_t, 64, 32>());
     tile.store(scores_tile);
     threadgroup_barrier(mem_flags::mem_threadgroup);
@@ -95,7 +95,7 @@ using nk_attention_qk_bf16_apple10_t =
     nk_attention_qk_multiply_apple10_t::cooperative_tensor_destination_t<nk_attention_qk_queries_bf16_apple10_t,
                                                                          nk_attention_qk_keys_bf16_apple10_t, float>;
 
-inline nk_attention_qk_bf16_apple10_t nk_attention_qk_begin_bf16_apple10_() {
+inline nk_attention_qk_bf16_apple10_t nk_attention_qk_init_bf16_apple10_() {
     nk_attention_qk_bf16_apple10_t tile =
         nk_attention_qk_multiply_apple10_t {}
             .get_destination_cooperative_tensor<nk_attention_qk_queries_bf16_apple10_t,
@@ -115,8 +115,8 @@ inline void nk_attention_qk_step_bf16_apple10_(thread nk_attention_qk_bf16_apple
     multiply.run(query, key, tile);
 }
 
-inline void nk_attention_qk_end_bf16_apple10_(thread nk_attention_qk_bf16_apple10_t &tile, threadgroup float *scores,
-                                              uint) {
+inline void nk_attention_qk_finalize_bf16_apple10_(thread nk_attention_qk_bf16_apple10_t &tile,
+                                                   threadgroup float *scores, uint) {
     tensor<threadgroup float, extents<int32_t, 64, 32>, tensor_inline> scores_tile(scores, extents<int32_t, 64, 32>());
     tile.store(scores_tile);
     threadgroup_barrier(mem_flags::mem_threadgroup);
@@ -151,7 +151,7 @@ using nk_attention_qk_i8_apple10_t =
     nk_attention_qk_multiply_i8_apple10_t::cooperative_tensor_destination_t<nk_attention_qk_queries_i8_apple10_t,
                                                                             nk_attention_qk_keys_i8_apple10_t, int>;
 
-inline nk_attention_qk_i8_apple10_t nk_attention_qk_begin_i8_apple10_() {
+inline nk_attention_qk_i8_apple10_t nk_attention_qk_init_i8_apple10_() {
     nk_attention_qk_i8_apple10_t tile =
         nk_attention_qk_multiply_i8_apple10_t {}
             .get_destination_cooperative_tensor<nk_attention_qk_queries_i8_apple10_t, nk_attention_qk_keys_i8_apple10_t,
@@ -169,8 +169,8 @@ inline void nk_attention_qk_step_i8_apple10_(thread nk_attention_qk_i8_apple10_t
     multiply.run(query, key, tile);
 }
 
-inline void nk_attention_qk_end_i8_apple10_(thread nk_attention_qk_i8_apple10_t &tile, threadgroup float *scores,
-                                            uint) {
+inline void nk_attention_qk_finalize_i8_apple10_(thread nk_attention_qk_i8_apple10_t &tile, threadgroup float *scores,
+                                                 uint) {
     for (uint16_t i = 0; i < tile.get_capacity(); ++i) {
         if (!tile.is_valid_element(i)) continue;
         array<int, 2> const cell = tile.get_multidimensional_index(i);
@@ -566,8 +566,8 @@ inline void nk_attention_backward_scores_apple10_(device uchar const *queries, d
 
 /** Adds the 32 rows of @p weights times the 32 rows of 128 columns of @p values
  *  into @p gradient. */
-inline void nk_attention_backward_accumulate_apple10_(thread nk_attention_backward_gradient_apple10_t &gradient,
-                                                      threadgroup bfloat *weights, threadgroup bfloat *values, uint) {
+inline void nk_attention_backward_update_apple10_(thread nk_attention_backward_gradient_apple10_t &gradient,
+                                                  threadgroup bfloat *weights, threadgroup bfloat *values, uint) {
     nk_attention_backward_multiply_apple10_t multiply;
     nk_attention_backward_tile_apple10_t weight(weights, extents<int32_t, 32, 32>());
     nk_attention_backward_slice_apple10_t value(values, extents<int32_t, 128, 32>());

@@ -552,7 +552,7 @@ NUMKONG_DEVICE void nk_attention_scale_cdna3_(nk_cross_epilogue_t epilogue, nk_f
 #pragma unroll 4
         for (unsigned element = 0; element != 4; ++element) {
             nk_fui32_t *score = &tile_scores[position_tile][element];
-            score->f = (epilogue == nk_cross_epilogue_i32_to_f32_k ? (nk_f32_t)score->i : score->f) * scale2;
+            score->f = (epilogue == nk_dots_epilogue_i32_to_f32_k ? (nk_f32_t)score->i : score->f) * scale2;
         }
 }
 
@@ -610,11 +610,11 @@ NUMKONG_DEVICE nk_f32_t nk_attention_statistics_cdna3_(nk_fui32_t const tile_sco
 
 /** Writes the rows' outputs, times @p output_scale, and log-sum-exps, @p unit being what the
  *  dtype's weights add for a probability of one. */
-NUMKONG_DEVICE void nk_attention_finish_cdna3_(nk_attention_frame_cdna3_t const *frame,
-                                               nk_fui32_t output[2][nk_attention_tiles_cdna3_k][4], nk_f32_t row_max[2],
-                                               nk_f32_t row_sum[2], nk_f32_t unit, nk_f32_t output_scale,
-                                               nk_attention_arguments_t const *arguments,
-                                               nk_attention_work_t const *work) {
+NUMKONG_DEVICE void nk_attention_finalize_cdna3_(nk_attention_frame_cdna3_t const *frame,
+                                                 nk_fui32_t output[2][nk_attention_tiles_cdna3_k][4],
+                                                 nk_f32_t row_max[2], nk_f32_t row_sum[2], nk_f32_t unit,
+                                                 nk_f32_t output_scale, nk_attention_arguments_t const *arguments,
+                                                 nk_attention_work_t const *work) {
     unsigned const lane = threadIdx.x & 63, wave = threadIdx.x >> 6, group = lane >> 4, column = lane & 15;
     nk_f32_t inverses[2][4];
 #pragma unroll 2
@@ -844,8 +844,8 @@ NUMKONG_DEVICE void nk_attention_block_bf16_cdna3_(nk_attention_width_t width, n
         __syncthreads();
     }
 
-    nk_attention_finish_cdna3_(&frame, output, row_max, row_sum, nk_attention_weight_unit_bf16_cdna3_(),
-                               arguments->output_scale, arguments, work);
+    nk_attention_finalize_cdna3_(&frame, output, row_max, row_sum, nk_attention_weight_unit_bf16_cdna3_(),
+                                 arguments->output_scale, arguments, work);
 }
 
 /**
@@ -857,7 +857,7 @@ NUMKONG_DEVICE void nk_attention_tile_bf16_cdna3_(nk_attention_width_t width, nk
     __shared__ nk_u64_t prefix[nk_attention_threads_k + 1];
     __shared__ nk_u64_t warp_totals[nk_attention_threads_k / 32];
     nk_attention_schedule_t schedule;
-    if (!nk_attention_schedule_start_rocm_(arguments, &schedule, prefix, warp_totals)) return;
+    if (!nk_attention_schedule_init_rocm_(arguments, &schedule, prefix, warp_totals)) return;
     nk_attention_work_t work;
     for (nk_size_t item = blockIdx.x; nk_attention_schedule_next_rocm_(&schedule, prefix, warp_totals, item, &work);
          item += gridDim.x)
@@ -934,7 +934,7 @@ NUMKONG_DEVICE void nk_attention_block_i8_cdna3_(nk_attention_width_t width, nk_
         nk_f32_t correction[2] = {1.0f, 1.0f};
 #pragma unroll 2
         for (unsigned tile = 0; tile != 2; ++tile) {
-            nk_attention_scale_cdna3_(nk_cross_epilogue_i32_to_f32_k, tile_scores[tile], scale2);
+            nk_attention_scale_cdna3_(nk_dots_epilogue_i32_to_f32_k, tile_scores[tile], scale2);
             if (masked[tile]) nk_attention_mask_cdna3_(tile_scores[tile], visible[tile], 1);
             nk_f32_t const subtrahend = nk_attention_statistics_cdna3_(tile_scores[tile], &row_max[tile],
                                                                        &row_sum[tile], &correction[tile]);
@@ -984,8 +984,8 @@ NUMKONG_DEVICE void nk_attention_block_i8_cdna3_(nk_attention_width_t width, nk_
         __syncthreads();
     }
 
-    nk_attention_finish_cdna3_(&frame, output, row_max, row_sum, nk_attention_weight_unit_u8_cdna3_(),
-                               arguments->output_scale, arguments, work);
+    nk_attention_finalize_cdna3_(&frame, output, row_max, row_sum, nk_attention_weight_unit_u8_cdna3_(),
+                                 arguments->output_scale, arguments, work);
 }
 
 /**
@@ -997,7 +997,7 @@ NUMKONG_DEVICE void nk_attention_tile_i8_cdna3_(nk_attention_width_t width, nk_a
     __shared__ nk_u64_t prefix[nk_attention_threads_k + 1];
     __shared__ nk_u64_t warp_totals[nk_attention_threads_k / 32];
     nk_attention_schedule_t schedule;
-    if (!nk_attention_schedule_start_rocm_(arguments, &schedule, prefix, warp_totals)) return;
+    if (!nk_attention_schedule_init_rocm_(arguments, &schedule, prefix, warp_totals)) return;
     nk_attention_work_t work;
     for (nk_size_t item = blockIdx.x; nk_attention_schedule_next_rocm_(&schedule, prefix, warp_totals, item, &work);
          item += gridDim.x)
@@ -1176,8 +1176,8 @@ NUMKONG_DEVICE void nk_attention_block_nvfp4_cdna3_(nk_attention_width_t width, 
         __syncthreads();
     }
 
-    nk_attention_finish_cdna3_(&frame, output, row_max, row_sum, nk_attention_weight_unit_f16_cdna3_(),
-                               header->value_tensor_scale, arguments, work);
+    nk_attention_finalize_cdna3_(&frame, output, row_max, row_sum, nk_attention_weight_unit_f16_cdna3_(),
+                                 header->value_tensor_scale, arguments, work);
 }
 
 /**
@@ -1189,7 +1189,7 @@ NUMKONG_DEVICE void nk_attention_tile_nvfp4_cdna3_(nk_attention_width_t width, n
     __shared__ nk_u64_t prefix[nk_attention_threads_k + 1];
     __shared__ nk_u64_t warp_totals[nk_attention_threads_k / 32];
     nk_attention_schedule_t schedule;
-    if (!nk_attention_schedule_start_rocm_(arguments, &schedule, prefix, warp_totals)) return;
+    if (!nk_attention_schedule_init_rocm_(arguments, &schedule, prefix, warp_totals)) return;
     nk_attention_work_t work;
     for (nk_size_t item = blockIdx.x; nk_attention_schedule_next_rocm_(&schedule, prefix, warp_totals, item, &work);
          item += gridDim.x)

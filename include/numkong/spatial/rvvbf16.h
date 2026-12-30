@@ -68,7 +68,7 @@ NUMKONG_API nk_status_t nk_euclidean_bf16_rvvbf16(nk_bf16_t const *a_scalars, nk
     if (stream) return nk_device_memory_mismatch_k;
     nk_f32_t distance_sq;
     nk_squared_distance_bf16_rvvbf16_(a_scalars, b_scalars, count_scalars, &distance_sq);
-    *result = nk_euclidean_rescan_bf16_serial_(
+    *result = nk_euclidean_recompute_bf16_serial_(
         a_scalars, b_scalars, count_scalars,
         __riscv_vfmv_f_s_f32m1_f32(__riscv_vfsqrt_v_f32m1(__riscv_vfmv_s_f_f32m1(distance_sq, 1), 1)));
     return nk_success_k;
@@ -119,7 +119,7 @@ NUMKONG_API nk_status_t nk_angular_bf16_rvvbf16(nk_bf16_t const *a_scalars, nk_b
         nk_f32_t unclipped = 1.0f - dot * nk_rsqrt_f32_rvv_(a_sq) * nk_rsqrt_f32_rvv_(b_sq);
         distance = unclipped < 0.0f ? 0.0f : unclipped;
     }
-    *result = nk_angular_rescan_bf16_serial_(a_row, b_row, depth, a_sq, b_sq, distance);
+    *result = nk_angular_recompute_bf16_serial_(a_row, b_row, depth, a_sq, b_sq, distance);
     return nk_success_k;
 }
 #endif // NUMKONG_FAMILY_SPATIAL

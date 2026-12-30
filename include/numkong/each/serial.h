@@ -231,10 +231,10 @@ NUMKONG_INLINE nk_f32_t nk_each_power_f32_serial_(nk_i32_t exponent) {
  *  z into its probability, exp(z − shift) × scale. An ignored target, not below @p classes, takes
  *  precedence with a zero loss and scale; a row of −∞ logits has an infinite loss and a zero scale,
  *  NaN for a non-finite @p gradient_scale, and a NaN or +∞ log-sum-exp makes the scale NaN. */
-NUMKONG_INLINE void nk_each_crossentropy_finish_serial_(nk_f32_t maximum, nk_f32_t sum, nk_f32_t target_logit,
-                                                        nk_u32_t target, nk_size_t classes, nk_f32_t gradient_scale,
-                                                        nk_f32_t *loss, nk_f32_t *log_sum_exp, nk_f32_t *shift,
-                                                        nk_f32_t *scale) {
+NUMKONG_INLINE void nk_each_crossentropy_finalize_serial_(nk_f32_t maximum, nk_f32_t sum, nk_f32_t target_logit,
+                                                          nk_u32_t target, nk_size_t classes, nk_f32_t gradient_scale,
+                                                          nk_f32_t *loss, nk_f32_t *log_sum_exp, nk_f32_t *shift,
+                                                          nk_f32_t *scale) {
     // Only a finite maximum has a meaningful sum, so ±∞ and NaN pass straight through
     nk_f64_t const log_sum = maximum - maximum == 0 ? nk_f64_log_serial_((nk_f64_t)sum) : 0;
     nk_f32_t const result = maximum - maximum == 0 ? (nk_f32_t)(maximum + log_sum) : maximum;
@@ -802,7 +802,7 @@ nk_define_each_rmsnorm_(rmscast, u32, u8, nk_f32_t, nk_assign_from_to_, nk_f32_t
  *  32 values at a time through the serial cast's encoder of the type, with the codes of each row
  *  @c y_stride bytes apart, its scales that over the block's code bytes, and @p tensor_scale a
  *  field of @c y or NULL. */
-#define nk_define_each_rmscast_block_scaled_(output_type, tensor_scale)                                                \
+#define nk_define_each_rmscast_block_scaled_entries_(output_type, tensor_scale)                                        \
     NUMKONG_API nk_status_t nk_each_rmscast_##output_type##_serial(                                                    \
         nk_f32_t const *x, nk_f32_t const *gamma, nk_##output_type##_ref_t const *y, nk_size_t rows, nk_size_t groups, \
         nk_size_t columns, nk_size_t x_stride, nk_size_t y_stride, nk_f32_t epsilon, nk_stream_t stream) {             \
@@ -839,27 +839,27 @@ nk_define_each_rmsnorm_(rmscast, u32, u8, nk_f32_t, nk_assign_from_to_, nk_f32_t
     }
 
 #if NUMKONG_DTYPE_NVFP4
-nk_define_each_rmscast_block_scaled_(nvfp4, y->tensor_scale)
+nk_define_each_rmscast_block_scaled_entries_(nvfp4, y->tensor_scale)
 #endif
 #if NUMKONG_DTYPE_MXFP4
-nk_define_each_rmscast_block_scaled_(mxfp4, NUMKONG_NULL)
+nk_define_each_rmscast_block_scaled_entries_(mxfp4, NUMKONG_NULL)
 #endif
 #if NUMKONG_DTYPE_MXFP6E2M3
-nk_define_each_rmscast_block_scaled_(mxfp6e2m3, NUMKONG_NULL)
+nk_define_each_rmscast_block_scaled_entries_(mxfp6e2m3, NUMKONG_NULL)
 #endif
 #if NUMKONG_DTYPE_MXFP6E3M2
-nk_define_each_rmscast_block_scaled_(mxfp6e3m2, NUMKONG_NULL)
+nk_define_each_rmscast_block_scaled_entries_(mxfp6e3m2, NUMKONG_NULL)
 #endif
 #if NUMKONG_DTYPE_MXFP8E4M3
-nk_define_each_rmscast_block_scaled_(mxfp8e4m3, NUMKONG_NULL)
+nk_define_each_rmscast_block_scaled_entries_(mxfp8e4m3, NUMKONG_NULL)
 #endif
 #if NUMKONG_DTYPE_MXFP8E5M2
-nk_define_each_rmscast_block_scaled_(mxfp8e5m2, NUMKONG_NULL)
+nk_define_each_rmscast_block_scaled_entries_(mxfp8e5m2, NUMKONG_NULL)
 #endif
 #if NUMKONG_DTYPE_MXINT8
-nk_define_each_rmscast_block_scaled_(mxint8, NUMKONG_NULL)
+nk_define_each_rmscast_block_scaled_entries_(mxint8, NUMKONG_NULL)
 #endif
-#undef nk_define_each_rmscast_block_scaled_
+#undef nk_define_each_rmscast_block_scaled_entries_
 
 NUMKONG_API nk_status_t nk_each_rmsnorm_f32_serial(nk_f32_t const *x, nk_f32_t const *gamma, nk_f32_t *y,
                                                    nk_size_t rows, nk_size_t groups, nk_size_t columns,
@@ -1180,8 +1180,8 @@ NUMKONG_API nk_status_t nk_each_crossentropy_f32_serial(nk_f32_t const *logits, 
         nk_u32_t const target = targets[row];
         nk_f32_t target_logit = 0, loss, row_log_sum_exp, shift, scale;
         if (target < classes) target_logit = logits_row[target];
-        nk_each_crossentropy_finish_serial_(maximum, sum, target_logit, target, classes, gradient_scale, &loss,
-                                            &row_log_sum_exp, &shift, &scale);
+        nk_each_crossentropy_finalize_serial_(maximum, sum, target_logit, target, classes, gradient_scale, &loss,
+                                              &row_log_sum_exp, &shift, &scale);
         if (losses) losses[row] = loss;
         if (log_sum_exp) log_sum_exp[row] = row_log_sum_exp;
         if (!logits_gradient) continue;
@@ -1261,8 +1261,8 @@ NUMKONG_API nk_status_t nk_each_crossentropy_bf16_serial(nk_bf16_t const *logits
         nk_u32_t const target = targets[row];
         nk_f32_t target_logit = 0, loss, row_log_sum_exp, shift, scale;
         if (target < classes) nk_bf16_to_f32_serial_(logits_row + target, &target_logit);
-        nk_each_crossentropy_finish_serial_(maximum, sum, target_logit, target, classes, gradient_scale, &loss,
-                                            &row_log_sum_exp, &shift, &scale);
+        nk_each_crossentropy_finalize_serial_(maximum, sum, target_logit, target, classes, gradient_scale, &loss,
+                                              &row_log_sum_exp, &shift, &scale);
         if (losses) losses[row] = loss;
         if (log_sum_exp) log_sum_exp[row] = row_log_sum_exp;
         if (!logits_gradient) continue;

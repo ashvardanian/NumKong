@@ -616,7 +616,7 @@ NUMKONG_API nk_status_t nk_dots_packed_shape_u1_smebi32(void const *b_packed, nk
                                                         nk_stream_t stream) {
     if (!NUMKONG_DTYPE_U1) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    return nk_cross_packed_shape_(b_packed, columns, depth);
+    return nk_dots_packed_shape_(b_packed, columns, depth);
 }
 
 NUMKONG_API nk_status_t nk_dots_pack_u1_smebi32(nk_u1x8_t const *b, nk_size_t columns, nk_size_t depth_bits,

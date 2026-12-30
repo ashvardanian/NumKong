@@ -36,12 +36,12 @@
  *  - nk_dot_u4x32 for 4-bit unsigned integer products.
  *
  *  @code{.c}
- *  nk_dot_through_i32_state_haswell_t_ state_first, state_second, state_third, state_fourth;
+ *  nk_dot_state_through_i32_haswell_t_ state_first, state_second, state_third, state_fourth;
  *  nk_b128_vec_t query_i8x16, target_first_i8x16, target_second_i8x16, target_third_i8x16, target_fourth_i8x16,
- *  nk_dot_through_i32_init_haswell_(&state_first);
- *  nk_dot_through_i32_init_haswell_(&state_second);
- *  nk_dot_through_i32_init_haswell_(&state_third);
- *  nk_dot_through_i32_init_haswell_(&state_fourth);
+ *  nk_dot_init_through_i32_haswell_(&state_first);
+ *  nk_dot_init_through_i32_haswell_(&state_second);
+ *  nk_dot_init_through_i32_haswell_(&state_third);
+ *  nk_dot_init_through_i32_haswell_(&state_fourth);
  *  for (nk_size_t index = 0; index + 16 <= depth; index += 16) {
  *      query_i8x16.xmm = _mm_loadu_si128(query_ptr + index);
  *      target_first_i8x16.xmm = _mm_loadu_si128(target_first_ptr + index);
@@ -54,7 +54,7 @@
  *      nk_dot_update_i8x16_haswell(&state_fourth, query_i8x16, target_fourth_i8x16, index, 16);
  *  }
  *  nk_b128_vec_t results_i32x4;
- *  nk_dot_through_i32_finalize_haswell_(&state_first, &state_second, &state_third, &state_fourth,
+ *  nk_dot_finalize_through_i32_haswell_(&state_first, &state_second, &state_third, &state_fourth,
  *      depth, &results_i32x4);
  *  @endcode
  *
@@ -63,25 +63,25 @@
  *  with native FMA instructions, sharing the @c nk_dot_through_f32 accumulation logic:
  *
  *  @code{.c}
- *  nk_dot_through_f32_state_haswell_t_ state_first, state_second, state_third, state_fourth;
+ *  nk_dot_state_through_f32_haswell_t_ state_first, state_second, state_third, state_fourth;
  *  nk_b256_vec_t query_f32x8, target_first_f32x8, target_second_f32x8, target_third_f32x8, target_fourth_f32x8;
- *  nk_dot_through_f32_init_haswell_(&state_first);
- *  nk_dot_through_f32_init_haswell_(&state_second);
- *  nk_dot_through_f32_init_haswell_(&state_third);
- *  nk_dot_through_f32_init_haswell_(&state_fourth);
+ *  nk_dot_init_through_f32_haswell_(&state_first);
+ *  nk_dot_init_through_f32_haswell_(&state_second);
+ *  nk_dot_init_through_f32_haswell_(&state_third);
+ *  nk_dot_init_through_f32_haswell_(&state_fourth);
  *  for (nk_size_t index = 0; index + 8 <= depth; index += 8) {
  *      query_f32x8.ymm_ps = nk_e4m3x8_to_f32x8_haswell_(_mm_loadl_epi64(query_ptr + index));
  *      target_first_f32x8.ymm_ps = nk_e4m3x8_to_f32x8_haswell_(_mm_loadl_epi64(target_first_ptr + index));
  *      target_second_f32x8.ymm_ps = nk_e4m3x8_to_f32x8_haswell_(_mm_loadl_epi64(target_second_ptr + index));
  *      target_third_f32x8.ymm_ps = nk_e4m3x8_to_f32x8_haswell_(_mm_loadl_epi64(target_third_ptr + index));
  *      target_fourth_f32x8.ymm_ps = nk_e4m3x8_to_f32x8_haswell_(_mm_loadl_epi64(target_fourth_ptr + index));
- *      nk_dot_through_f32_update_haswell_(&state_first, query_f32x8, target_first_f32x8, index, 8);
- *      nk_dot_through_f32_update_haswell_(&state_second, query_f32x8, target_second_f32x8, index, 8);
- *      nk_dot_through_f32_update_haswell_(&state_third, query_f32x8, target_third_f32x8, index, 8);
- *      nk_dot_through_f32_update_haswell_(&state_fourth, query_f32x8, target_fourth_f32x8, index, 8);
+ *      nk_dot_update_through_f32_haswell_(&state_first, query_f32x8, target_first_f32x8, index, 8);
+ *      nk_dot_update_through_f32_haswell_(&state_second, query_f32x8, target_second_f32x8, index, 8);
+ *      nk_dot_update_through_f32_haswell_(&state_third, query_f32x8, target_third_f32x8, index, 8);
+ *      nk_dot_update_through_f32_haswell_(&state_fourth, query_f32x8, target_fourth_f32x8, index, 8);
  *  }
  *  nk_b128_vec_t results_f32x4;
- *  nk_dot_through_f32_finalize_haswell_(&state_first, &state_second, &state_third, &state_fourth,
+ *  nk_dot_finalize_through_f32_haswell_(&state_first, &state_second, &state_third, &state_fourth,
  *      depth, &results_f32x4);
  *  @endcode
  */
@@ -340,24 +340,24 @@ nk_dot_f16_haswell_cycle:
  *      accumulation is enough.
  *  @sa nk_dot_state_bf16x16_haswell_t
  */
-typedef struct nk_dot_through_f32_state_haswell_t_ {
+typedef struct nk_dot_state_through_f32_haswell_t_ {
     __m256 sum_f32x8;
-} nk_dot_through_f32_state_haswell_t_;
+} nk_dot_state_through_f32_haswell_t_;
 
 /**
  *  @brief Initializes 32-bit accumulators for low-precision dot-products.
  *  @sa nk_dot_init_bf16x16_haswell
  */
-NUMKONG_INLINE void nk_dot_through_f32_init_haswell_(nk_dot_through_f32_state_haswell_t_ *state) {
+NUMKONG_INLINE void nk_dot_init_through_f32_haswell_(nk_dot_state_through_f32_haswell_t_ *state) {
     state->sum_f32x8 = _mm256_setzero_ps();
 }
 
 /**
  *  @brief Fuses 32-bit multiplication and accumulation for low-precision dot-products.
- *  @sa nk_dot_update_bf16x16_haswell, nk_dot_e4m3x32_update_haswell_,
- *      nk_dot_e5m2x32_update_haswell_
+ *  @sa nk_dot_update_bf16x16_haswell, nk_dot_update_e4m3x32_haswell_,
+ *      nk_dot_update_e5m2x32_haswell_
  */
-NUMKONG_INLINE void nk_dot_through_f32_update_haswell_(nk_dot_through_f32_state_haswell_t_ *state, nk_b256_vec_t a,
+NUMKONG_INLINE void nk_dot_update_through_f32_haswell_(nk_dot_state_through_f32_haswell_t_ *state, nk_b256_vec_t a,
                                                        nk_b256_vec_t b, nk_size_t depth_offset,
                                                        nk_size_t active_dimensions) {
     nk_unused_(depth_offset);
@@ -385,7 +385,7 @@ NUMKONG_INLINE void nk_load_e5m2x8_to_f32x8_haswell_(void const *src, nk_b256_ve
 
 /** E5M2 byte-batched update: consumes 32 raw E5M2 bytes per call and widens inline. Two independent
  *  FMA chains (each 2-deep) merge into the single __m256 state accumulator. */
-NUMKONG_INLINE void nk_dot_e5m2x32_update_haswell_(nk_dot_through_f32_state_haswell_t_ *state, nk_b256_vec_t a_bytes,
+NUMKONG_INLINE void nk_dot_update_e5m2x32_haswell_(nk_dot_state_through_f32_haswell_t_ *state, nk_b256_vec_t a_bytes,
                                                    nk_b256_vec_t b_bytes, nk_size_t depth_offset,
                                                    nk_size_t active_dimensions) {
     nk_unused_(depth_offset);
@@ -420,7 +420,7 @@ NUMKONG_INLINE void nk_dot_e5m2x32_update_haswell_(nk_dot_through_f32_state_hasw
 
 /** E4M3 byte-batched update: consumes 32 raw E4M3 bytes per call. Widens through the Giesen cast
  *  helper. Two independent FMA chains merge into the single state accumulator. */
-NUMKONG_INLINE void nk_dot_e4m3x32_update_haswell_(nk_dot_through_f32_state_haswell_t_ *state, nk_b256_vec_t a_bytes,
+NUMKONG_INLINE void nk_dot_update_e4m3x32_haswell_(nk_dot_state_through_f32_haswell_t_ *state, nk_b256_vec_t a_bytes,
                                                    nk_b256_vec_t b_bytes, nk_size_t depth_offset,
                                                    nk_size_t active_dimensions) {
     nk_unused_(depth_offset);
@@ -453,9 +453,9 @@ NUMKONG_INLINE void nk_dot_e4m3x32_update_haswell_(nk_dot_through_f32_state_hasw
  *  producing a tree-like reduction. This kernel allows combining some of those operations between
  *  different dot products.
  */
-NUMKONG_INLINE void nk_dot_through_f32_finalize_haswell_(                                                   //
-    nk_dot_through_f32_state_haswell_t_ const *state_a, nk_dot_through_f32_state_haswell_t_ const *state_b, //
-    nk_dot_through_f32_state_haswell_t_ const *state_c, nk_dot_through_f32_state_haswell_t_ const *state_d, //
+NUMKONG_INLINE void nk_dot_finalize_through_f32_haswell_(                                                   //
+    nk_dot_state_through_f32_haswell_t_ const *state_a, nk_dot_state_through_f32_haswell_t_ const *state_b, //
+    nk_dot_state_through_f32_haswell_t_ const *state_c, nk_dot_state_through_f32_haswell_t_ const *state_d, //
     nk_size_t total_dimensions, nk_b128_vec_t *result) {
     nk_unused_(total_dimensions);
 
@@ -484,10 +484,10 @@ NUMKONG_INLINE void nk_dot_through_f32_finalize_haswell_(                       
  *  @brief Running state for 256-bit dot accumulation over bf16 scalars on Haswell.
  *  @note Processes 16 bf16 per tile step via unpack(zero, bf16) → 2×8 f32 FMA.
  */
-typedef struct nk_dot_through_f32_state_haswell_t_ nk_dot_state_bf16x16_haswell_t;
+typedef struct nk_dot_state_through_f32_haswell_t_ nk_dot_state_bf16x16_haswell_t;
 
 NUMKONG_INLINE void nk_dot_init_bf16x16_haswell(nk_dot_state_bf16x16_haswell_t *state) {
-    nk_dot_through_f32_init_haswell_(state);
+    nk_dot_init_through_f32_haswell_(state);
 }
 
 NUMKONG_INLINE void nk_dot_update_bf16x16_haswell(nk_dot_state_bf16x16_haswell_t *state, nk_b256_vec_t a,
@@ -508,7 +508,7 @@ NUMKONG_INLINE void nk_dot_finalize_bf16x16_haswell(                            
     nk_dot_state_bf16x16_haswell_t const *state_a, nk_dot_state_bf16x16_haswell_t const *state_b, //
     nk_dot_state_bf16x16_haswell_t const *state_c, nk_dot_state_bf16x16_haswell_t const *state_d, //
     nk_size_t total_dimensions, nk_b128_vec_t *result) {
-    nk_dot_through_f32_finalize_haswell_(state_a, state_b, state_c, state_d, total_dimensions, result);
+    nk_dot_finalize_through_f32_haswell_(state_a, state_b, state_c, state_d, total_dimensions, result);
 }
 
 /** Integer LUT batch state for e2m3 dot-products on Haswell (AVX2). Uses VPMADDUBSW (u8 × i8 → i16)
@@ -670,15 +670,15 @@ NUMKONG_INLINE void nk_dot_finalize_e2m1x64_haswell(                            
  *      accumulation is enough.
  *  @sa nk_dot_state_i8x16_haswell_t, nk_dot_state_u8x16_haswell_t
  */
-typedef struct nk_dot_through_i32_state_haswell_t_ {
+typedef struct nk_dot_state_through_i32_haswell_t_ {
     __m256i sum_i32x8;
-} nk_dot_through_i32_state_haswell_t_;
+} nk_dot_state_through_i32_haswell_t_;
 
 /**
  *  @brief Initializes 32-bit accumulators for integer dot-products.
  *  @sa nk_dot_update_i8x16_haswell, nk_dot_update_u8x16_haswell
  */
-NUMKONG_INLINE void nk_dot_through_i32_init_haswell_(nk_dot_through_i32_state_haswell_t_ *state) {
+NUMKONG_INLINE void nk_dot_init_through_i32_haswell_(nk_dot_state_through_i32_haswell_t_ *state) {
     state->sum_i32x8 = _mm256_setzero_si256();
 }
 
@@ -686,9 +686,9 @@ NUMKONG_INLINE void nk_dot_through_i32_init_haswell_(nk_dot_through_i32_state_ha
  *  @brief Finalizes 4x integer dot-products placing them into 4x consecutive 32-bit slots.
  *  @sa nk_dot_update_i8x16_haswell, nk_dot_update_u8x16_haswell
  */
-NUMKONG_INLINE void nk_dot_through_i32_finalize_haswell_(                                                   //
-    nk_dot_through_i32_state_haswell_t_ const *state_a, nk_dot_through_i32_state_haswell_t_ const *state_b, //
-    nk_dot_through_i32_state_haswell_t_ const *state_c, nk_dot_through_i32_state_haswell_t_ const *state_d, //
+NUMKONG_INLINE void nk_dot_finalize_through_i32_haswell_(                                                   //
+    nk_dot_state_through_i32_haswell_t_ const *state_a, nk_dot_state_through_i32_haswell_t_ const *state_b, //
+    nk_dot_state_through_i32_haswell_t_ const *state_c, nk_dot_state_through_i32_haswell_t_ const *state_d, //
     nk_size_t total_dimensions, nk_b128_vec_t *result) {
     nk_unused_(total_dimensions);
     // ILP-optimized 4-way horizontal reduction for i32 in AVX2
@@ -718,12 +718,12 @@ NUMKONG_INLINE void nk_dot_through_i32_finalize_haswell_(                       
 
 /**
  *  @brief Running state for 128-bit dot accumulation over i8 scalars on Haswell.
- *  @note Alias of nk_dot_through_i32_state_haswell_t_
+ *  @note Alias of nk_dot_state_through_i32_haswell_t_
  */
-typedef struct nk_dot_through_i32_state_haswell_t_ nk_dot_state_i8x16_haswell_t;
+typedef struct nk_dot_state_through_i32_haswell_t_ nk_dot_state_i8x16_haswell_t;
 
 NUMKONG_INLINE void nk_dot_init_i8x16_haswell(nk_dot_state_i8x16_haswell_t *state) {
-    nk_dot_through_i32_init_haswell_(state);
+    nk_dot_init_through_i32_haswell_(state);
 }
 
 NUMKONG_INLINE void nk_dot_update_i8x16_haswell(nk_dot_state_i8x16_haswell_t *state, nk_b128_vec_t a, nk_b128_vec_t b,
@@ -739,17 +739,17 @@ NUMKONG_INLINE void nk_dot_finalize_i8x16_haswell(                              
     nk_dot_state_i8x16_haswell_t const *state_a, nk_dot_state_i8x16_haswell_t const *state_b, //
     nk_dot_state_i8x16_haswell_t const *state_c, nk_dot_state_i8x16_haswell_t const *state_d, //
     nk_size_t total_dimensions, nk_b128_vec_t *result) {
-    nk_dot_through_i32_finalize_haswell_(state_a, state_b, state_c, state_d, total_dimensions, result);
+    nk_dot_finalize_through_i32_haswell_(state_a, state_b, state_c, state_d, total_dimensions, result);
 }
 
 /**
  *  @brief Running state for 128-bit dot accumulation over u8 scalars on Haswell.
- *  @note Alias of nk_dot_through_i32_state_haswell_t_
+ *  @note Alias of nk_dot_state_through_i32_haswell_t_
  */
-typedef struct nk_dot_through_i32_state_haswell_t_ nk_dot_state_u8x16_haswell_t;
+typedef struct nk_dot_state_through_i32_haswell_t_ nk_dot_state_u8x16_haswell_t;
 
 NUMKONG_INLINE void nk_dot_init_u8x16_haswell(nk_dot_state_u8x16_haswell_t *state) {
-    nk_dot_through_i32_init_haswell_(state);
+    nk_dot_init_through_i32_haswell_(state);
 }
 
 NUMKONG_INLINE void nk_dot_update_u8x16_haswell(nk_dot_state_u8x16_haswell_t *state, nk_b128_vec_t a, nk_b128_vec_t b,
@@ -765,17 +765,17 @@ NUMKONG_INLINE void nk_dot_finalize_u8x16_haswell(                              
     nk_dot_state_u8x16_haswell_t const *state_a, nk_dot_state_u8x16_haswell_t const *state_b, //
     nk_dot_state_u8x16_haswell_t const *state_c, nk_dot_state_u8x16_haswell_t const *state_d, //
     nk_size_t total_dimensions, nk_b128_vec_t *result) {
-    nk_dot_through_i32_finalize_haswell_(state_a, state_b, state_c, state_d, total_dimensions, result);
+    nk_dot_finalize_through_i32_haswell_(state_a, state_b, state_c, state_d, total_dimensions, result);
 }
 
 /**
  *  @brief Running state for 32-nibble dot accumulation over i4 scalars on Haswell.
- *  @note Alias of nk_dot_through_i32_state_haswell_t_
+ *  @note Alias of nk_dot_state_through_i32_haswell_t_
  */
-typedef struct nk_dot_through_i32_state_haswell_t_ nk_dot_state_i4x32_haswell_t;
+typedef struct nk_dot_state_through_i32_haswell_t_ nk_dot_state_i4x32_haswell_t;
 
 NUMKONG_INLINE void nk_dot_init_i4x32_haswell(nk_dot_state_i4x32_haswell_t *state) {
-    nk_dot_through_i32_init_haswell_(state);
+    nk_dot_init_through_i32_haswell_(state);
 }
 
 NUMKONG_INLINE void nk_dot_update_i4x32_haswell(nk_dot_state_i4x32_haswell_t *state, nk_b128_vec_t a, nk_b128_vec_t b,
@@ -796,7 +796,7 @@ NUMKONG_INLINE void nk_dot_finalize_i4x32_haswell(                              
     nk_dot_state_i4x32_haswell_t const *state_a, nk_dot_state_i4x32_haswell_t const *state_b, //
     nk_dot_state_i4x32_haswell_t const *state_c, nk_dot_state_i4x32_haswell_t const *state_d, //
     nk_size_t total_dimensions, nk_b128_vec_t *result) {
-    nk_dot_through_i32_finalize_haswell_(state_a, state_b, state_c, state_d, total_dimensions, result);
+    nk_dot_finalize_through_i32_haswell_(state_a, state_b, state_c, state_d, total_dimensions, result);
 }
 
 /** State for batched u4 dot products on Haswell. Processes 32 nibbles (16 bytes) per update
@@ -912,12 +912,12 @@ NUMKONG_INLINE void nk_partial_load_e3m2x32_to_i16x32_haswell_(void const *src, 
 
 /**
  *  @brief Running state for 32-value dot accumulation over decoded e3m2 scalars on Haswell.
- *  @note Alias of nk_dot_through_i32_state_haswell_t_
+ *  @note Alias of nk_dot_state_through_i32_haswell_t_
  */
-typedef struct nk_dot_through_i32_state_haswell_t_ nk_dot_state_e3m2x32_haswell_t;
+typedef struct nk_dot_state_through_i32_haswell_t_ nk_dot_state_e3m2x32_haswell_t;
 
 NUMKONG_INLINE void nk_dot_init_e3m2x32_haswell(nk_dot_state_e3m2x32_haswell_t *state) {
-    nk_dot_through_i32_init_haswell_(state);
+    nk_dot_init_through_i32_haswell_(state);
 }
 
 NUMKONG_INLINE void nk_dot_update_e3m2x32_haswell(nk_dot_state_e3m2x32_haswell_t *state, nk_b512_vec_t a,
@@ -933,7 +933,7 @@ NUMKONG_INLINE void nk_dot_finalize_e3m2x32_haswell(                            
     nk_dot_state_e3m2x32_haswell_t const *state_a, nk_dot_state_e3m2x32_haswell_t const *state_b, //
     nk_dot_state_e3m2x32_haswell_t const *state_c, nk_dot_state_e3m2x32_haswell_t const *state_d, //
     nk_size_t total_dimensions, nk_b128_vec_t *result) {
-    nk_dot_through_i32_finalize_haswell_(state_a, state_b, state_c, state_d, total_dimensions, result);
+    nk_dot_finalize_through_i32_haswell_(state_a, state_b, state_c, state_d, total_dimensions, result);
     __m128 sum_f32x4 = _mm_mul_ps(_mm_cvtepi32_ps(result->xmm), _mm_set1_ps(1.0f / 256.0f));
     result->xmm = _mm_castps_si128(sum_f32x4);
 }
@@ -1569,7 +1569,7 @@ NUMKONG_INLINE void nk_dot_init_ue8m0_haswell(nk_dot_state_ue8m0_haswell_t *stat
 /** Adds block j's partial in lane j of @p partials_f32x4 at the sum of its scale codes, rescaling
  *  the lane to the larger exponent by powers of two clamped at 2⁻¹²⁶, so each add rounds once:
  *  0x00 codes zero their block, 0xFF codes make it NaN, and zero partials keep the exponent. */
-NUMKONG_INLINE void nk_dot_ue8m0_flush_haswell_(nk_dot_state_ue8m0_haswell_t *state, __m128 partials_f32x4,
+NUMKONG_INLINE void nk_dot_flush_ue8m0_haswell_(nk_dot_state_ue8m0_haswell_t *state, __m128 partials_f32x4,
                                                 __m128i a_scales_i32x4, __m128i b_scales_i32x4) {
     __m128i const zero_i32x4 = _mm_setzero_si128(), lowest_i32x4 = _mm_set1_epi32(-126);
     __m128i const nan_code_i32x4 = _mm_set1_epi32(0xFF);
@@ -1624,7 +1624,7 @@ NUMKONG_INLINE void nk_dot_update_ue8m0_f32x128_haswell(nk_dot_state_ue8m0_haswe
     fourth_f32x8 = _mm256_fmadd_ps(a.values_f32x8[15], b.values_f32x8[15], fourth_f32x8);
     __m256 const halves_f32x8 = _mm256_hadd_ps(_mm256_hadd_ps(first_f32x8, second_f32x8),
                                                _mm256_hadd_ps(third_f32x8, fourth_f32x8));
-    nk_dot_ue8m0_flush_haswell_(
+    nk_dot_flush_ue8m0_haswell_(
         state, _mm_add_ps(_mm256_castps256_ps128(halves_f32x8), _mm256_extractf128_ps(halves_f32x8, 1)), a.scales_i32x4,
         b.scales_i32x4);
 }
@@ -1752,7 +1752,7 @@ NUMKONG_INLINE void nk_dot_update_differences_ue8m0_f32x128_haswell(nk_dot_state
     fourth_f32x8 = _mm256_fmadd_ps(fourth_difference_f32x8, fourth_difference_f32x8, fourth_f32x8);
     __m256 const halves_f32x8 = _mm256_hadd_ps(_mm256_hadd_ps(first_f32x8, second_f32x8),
                                                _mm256_hadd_ps(third_f32x8, fourth_f32x8));
-    nk_dot_ue8m0_flush_haswell_(
+    nk_dot_flush_ue8m0_haswell_(
         state, _mm_add_ps(_mm256_castps256_ps128(halves_f32x8), _mm256_extractf128_ps(halves_f32x8, 1)), larger_i32x4,
         larger_i32x4);
 }

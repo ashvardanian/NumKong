@@ -50,7 +50,7 @@
 
 #include "numkong/types.h"         // `nk_f64_t`
 #include "numkong/reduce/sve.h"    // `nk_svaddv_f64_`
-#include "numkong/dots/smef64.h"   // `nk_dot2_accumulate_f64_smef64_streaming_`, `nk_sme_zero_za64_tile_0_k`
+#include "numkong/dots/smef64.h"   // `nk_dot2_update_f64_smef64_streaming_`, `nk_sme_zero_za64_tile_0_k`
 #include "numkong/dots/sme.h"      // `nk_start_sme_streaming_`, `nk_stop_sme_streaming_`
 #include "numkong/curved/serial.h" // `nk_bilinear_f64_serial`
 #include "numkong/dot/serial.h"    // `nk_dot_f16c_serial`, `nk_vdot_f16c_serial`
@@ -186,14 +186,14 @@ NUMKONG_OUTLINED void nk_bilinear_f64_smef64_streaming_( //
 
         while (svptest_first(predicate_all_b64x, predicate_b64x)) {
             svfloat64_t b_f64x = svld1_f64(predicate_b64x, b + j);
-            nk_dot2_accumulate_f64_smef64_streaming_(predicate_b64x, &sum_0_f64x, &compensation_0_f64x,
-                                                     svld1_f64(predicate_b64x, c + (row + 0) * dimensions + j), b_f64x);
-            nk_dot2_accumulate_f64_smef64_streaming_(predicate_b64x, &sum_1_f64x, &compensation_1_f64x,
-                                                     svld1_f64(predicate_b64x, c + (row + 1) * dimensions + j), b_f64x);
-            nk_dot2_accumulate_f64_smef64_streaming_(predicate_b64x, &sum_2_f64x, &compensation_2_f64x,
-                                                     svld1_f64(predicate_b64x, c + (row + 2) * dimensions + j), b_f64x);
-            nk_dot2_accumulate_f64_smef64_streaming_(predicate_b64x, &sum_3_f64x, &compensation_3_f64x,
-                                                     svld1_f64(predicate_b64x, c + (row + 3) * dimensions + j), b_f64x);
+            nk_dot2_update_f64_smef64_streaming_(predicate_b64x, &sum_0_f64x, &compensation_0_f64x,
+                                                 svld1_f64(predicate_b64x, c + (row + 0) * dimensions + j), b_f64x);
+            nk_dot2_update_f64_smef64_streaming_(predicate_b64x, &sum_1_f64x, &compensation_1_f64x,
+                                                 svld1_f64(predicate_b64x, c + (row + 1) * dimensions + j), b_f64x);
+            nk_dot2_update_f64_smef64_streaming_(predicate_b64x, &sum_2_f64x, &compensation_2_f64x,
+                                                 svld1_f64(predicate_b64x, c + (row + 2) * dimensions + j), b_f64x);
+            nk_dot2_update_f64_smef64_streaming_(predicate_b64x, &sum_3_f64x, &compensation_3_f64x,
+                                                 svld1_f64(predicate_b64x, c + (row + 3) * dimensions + j), b_f64x);
             j += svcntd();
             predicate_b64x = svwhilelt_b64(j, dimensions);
         }
@@ -215,9 +215,9 @@ NUMKONG_OUTLINED void nk_bilinear_f64_smef64_streaming_( //
         svbool_t predicate_b64x = svwhilelt_b64(j, dimensions);
 
         while (svptest_first(predicate_all_b64x, predicate_b64x)) {
-            nk_dot2_accumulate_f64_smef64_streaming_(predicate_b64x, &sum_f64x, &compensation_f64x,
-                                                     svld1_f64(predicate_b64x, c + row * dimensions + j),
-                                                     svld1_f64(predicate_b64x, b + j));
+            nk_dot2_update_f64_smef64_streaming_(predicate_b64x, &sum_f64x, &compensation_f64x,
+                                                 svld1_f64(predicate_b64x, c + row * dimensions + j),
+                                                 svld1_f64(predicate_b64x, b + j));
             j += svcntd();
             predicate_b64x = svwhilelt_b64(j, dimensions);
         }
@@ -286,14 +286,14 @@ NUMKONG_OUTLINED nk_f64_t nk_mahalanobis_f64_smef64_streaming_( //
             svfloat64_t const c_1_f64x = svld1_f64(predicate_b64x, c + (row + 1) * dimensions + j);
             svfloat64_t const c_2_f64x = svld1_f64(predicate_b64x, c + (row + 2) * dimensions + j);
             svfloat64_t const c_3_f64x = svld1_f64(predicate_b64x, c + (row + 3) * dimensions + j);
-            nk_dot2_accumulate_f64_smef64_streaming_(predicate_b64x, &sum_0_f64x, &compensation_0_f64x, c_0_f64x,
-                                                     difference_f64x);
-            nk_dot2_accumulate_f64_smef64_streaming_(predicate_b64x, &sum_1_f64x, &compensation_1_f64x, c_1_f64x,
-                                                     difference_f64x);
-            nk_dot2_accumulate_f64_smef64_streaming_(predicate_b64x, &sum_2_f64x, &compensation_2_f64x, c_2_f64x,
-                                                     difference_f64x);
-            nk_dot2_accumulate_f64_smef64_streaming_(predicate_b64x, &sum_3_f64x, &compensation_3_f64x, c_3_f64x,
-                                                     difference_f64x);
+            nk_dot2_update_f64_smef64_streaming_(predicate_b64x, &sum_0_f64x, &compensation_0_f64x, c_0_f64x,
+                                                 difference_f64x);
+            nk_dot2_update_f64_smef64_streaming_(predicate_b64x, &sum_1_f64x, &compensation_1_f64x, c_1_f64x,
+                                                 difference_f64x);
+            nk_dot2_update_f64_smef64_streaming_(predicate_b64x, &sum_2_f64x, &compensation_2_f64x, c_2_f64x,
+                                                 difference_f64x);
+            nk_dot2_update_f64_smef64_streaming_(predicate_b64x, &sum_3_f64x, &compensation_3_f64x, c_3_f64x,
+                                                 difference_f64x);
             compensation_0_f64x = svmla_f64_m(predicate_b64x, compensation_0_f64x, c_0_f64x, difference_error_f64x);
             compensation_1_f64x = svmla_f64_m(predicate_b64x, compensation_1_f64x, c_1_f64x, difference_error_f64x);
             compensation_2_f64x = svmla_f64_m(predicate_b64x, compensation_2_f64x, c_2_f64x, difference_error_f64x);
@@ -324,8 +324,8 @@ NUMKONG_OUTLINED nk_f64_t nk_mahalanobis_f64_smef64_streaming_( //
                                                 svld1_f64(predicate_b64x, b + j), &difference_f64x,
                                                 &difference_error_f64x);
             svfloat64_t const c_f64x = svld1_f64(predicate_b64x, c + row * dimensions + j);
-            nk_dot2_accumulate_f64_smef64_streaming_(predicate_b64x, &sum_f64x, &compensation_f64x, c_f64x,
-                                                     difference_f64x);
+            nk_dot2_update_f64_smef64_streaming_(predicate_b64x, &sum_f64x, &compensation_f64x, c_f64x,
+                                                 difference_f64x);
             compensation_f64x = svmla_f64_m(predicate_b64x, compensation_f64x, c_f64x, difference_error_f64x);
             j += svcntd();
             predicate_b64x = svwhilelt_b64(j, dimensions);
@@ -450,9 +450,9 @@ NUMKONG_OUTLINED void nk_bilinear_f64c_smef64_streaming_( //
             // 2 Dot2 accumulators instead of 4:
             // sum_real_f64x accumulates [c_real × b_real, c_imag × b_imag, …] (sign-flip deferred)
             // sum_imag_f64x accumulates [c_imag × b_real, c_real × b_imag, …] (all positive)
-            nk_dot2_accumulate_f64_smef64_streaming_(predicate_b64x, &sum_real_f64x, &comp_real_f64x, c_f64x, b_f64x);
-            nk_dot2_accumulate_f64_smef64_streaming_(predicate_b64x, &sum_imag_f64x, &comp_imag_f64x, c_swapped_f64x,
-                                                     b_f64x);
+            nk_dot2_update_f64_smef64_streaming_(predicate_b64x, &sum_real_f64x, &comp_real_f64x, c_f64x, b_f64x);
+            nk_dot2_update_f64_smef64_streaming_(predicate_b64x, &sum_imag_f64x, &comp_imag_f64x, c_swapped_f64x,
+                                                 b_f64x);
 
             j += svcntd();
             predicate_b64x = svwhilelt_b64(j, n2);

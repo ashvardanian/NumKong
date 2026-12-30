@@ -44,7 +44,7 @@ NUMKONG_INLINE void nk_store_u64_serial_(nk_u64_t const *src, void *dst) {
 
 /** Reads the first @p bytes, at most 16, as two native words in memory order, zeros past them,
  *  never reading beyond. */
-NUMKONG_INLINE void nk_partial_load_b128_words_serial_(void const *source, nk_u64_t *low, nk_u64_t *high,
+NUMKONG_INLINE void nk_partial_load_words_b128_serial_(void const *source, nk_u64_t *low, nk_u64_t *high,
                                                        nk_size_t bytes) {
     nk_byte_t const *s = (nk_byte_t const *)source;
     nk_u64_t first = 0, second = 0;
@@ -74,7 +74,7 @@ NUMKONG_INLINE void nk_partial_load_b128_words_serial_(void const *source, nk_u6
 
 /** Writes the first @p bytes, at most 16, of two native words in memory order, never writing
  *  beyond. */
-NUMKONG_INLINE void nk_partial_store_b128_words_serial_(nk_u64_t const *low, nk_u64_t const *high, void *destination,
+NUMKONG_INLINE void nk_partial_store_words_b128_serial_(nk_u64_t const *low, nk_u64_t const *high, void *destination,
                                                         nk_size_t bytes) {
     nk_byte_t *d = (nk_byte_t *)destination;
     nk_size_t const offset = bytes > 8 ? 8 : 0, rest = bytes - offset;
@@ -143,7 +143,7 @@ NUMKONG_INLINE void nk_store_b256_serial_(nk_b256_vec_t const *src, void *dst) {
 
 /** Partial load of @p n bytes, up to 16, into a 128-bit vector, zeros past them. */
 NUMKONG_INLINE void nk_partial_load_b8x16_serial_(void const *src, nk_b128_vec_t *dst, nk_size_t n) {
-    nk_partial_load_b128_words_serial_(src, &dst->u64s[0], &dst->u64s[1], n < 16 ? n : 16);
+    nk_partial_load_words_b128_serial_(src, &dst->u64s[0], &dst->u64s[1], n < 16 ? n : 16);
 }
 
 /** Partial store of @p n bytes, up to 16, from a 128-bit vector. */
@@ -177,7 +177,7 @@ NUMKONG_INLINE void nk_partial_load_b8x32_serial_(void const *src, nk_b256_vec_t
     nk_size_t const bytes = n < 32 ? n : 32, offset = bytes > 16 ? 16 : 0;
     nk_u64_t first = 0, second = 0, low, high;
     if (offset) nk_load_u64_serial_(s, &first), nk_load_u64_serial_(s + 8, &second);
-    nk_partial_load_b128_words_serial_(s + offset, &low, &high, bytes - offset);
+    nk_partial_load_words_b128_serial_(s + offset, &low, &high, bytes - offset);
     dst->u64s[0] = offset ? first : low, dst->u64s[1] = offset ? second : high;
     dst->u64s[2] = offset ? low : 0, dst->u64s[3] = offset ? high : 0;
 }
@@ -315,7 +315,7 @@ NUMKONG_INLINE void nk_partial_store_b16x4_serial_(nk_b64_vec_t const *src, void
 
 /** Partial load of @p n 16-bit values, up to 8, into a 128-bit vector, zeros past them. */
 NUMKONG_INLINE void nk_partial_load_b16x8_serial_(void const *src, nk_b128_vec_t *dst, nk_size_t n) {
-    nk_partial_load_b128_words_serial_(src, &dst->u64s[0], &dst->u64s[1], (n < 8 ? n : 8) * sizeof(nk_u16_t));
+    nk_partial_load_words_b128_serial_(src, &dst->u64s[0], &dst->u64s[1], (n < 8 ? n : 8) * sizeof(nk_u16_t));
 }
 
 /** Partial store of @p n 16-bit values, up to 8, from a 128-bit vector. */
@@ -379,12 +379,12 @@ NUMKONG_INLINE void nk_partial_load_b32x2_serial_(void const *src, nk_b64_vec_t 
 
 /** Partial load of @p n 32-bit values, up to 4, into a 128-bit vector, zeros past them. */
 NUMKONG_INLINE void nk_partial_load_b32x4_serial_(void const *src, nk_b128_vec_t *dst, nk_size_t n) {
-    nk_partial_load_b128_words_serial_(src, &dst->u64s[0], &dst->u64s[1], (n < 4 ? n : 4) * sizeof(nk_u32_t));
+    nk_partial_load_words_b128_serial_(src, &dst->u64s[0], &dst->u64s[1], (n < 4 ? n : 4) * sizeof(nk_u32_t));
 }
 
 /** Partial store of @p n 32-bit values, up to 4, from a 128-bit vector. */
 NUMKONG_INLINE void nk_partial_store_b32x4_serial_(nk_b128_vec_t const *src, void *dst, nk_size_t n) {
-    nk_partial_store_b128_words_serial_(&src->u64s[0], &src->u64s[1], dst, (n < 4 ? n : 4) * sizeof(nk_u32_t));
+    nk_partial_store_words_b128_serial_(&src->u64s[0], &src->u64s[1], dst, (n < 4 ? n : 4) * sizeof(nk_u32_t));
 }
 
 /** Partial load of @p n 32-bit values, up to 8, into a 256-bit vector, zeros past them. */
@@ -399,7 +399,7 @@ NUMKONG_INLINE void nk_partial_store_b32x8_serial_(nk_b256_vec_t const *src, voi
     nk_u64_t const first = src->u64s[0], second = src->u64s[1];
     nk_u64_t const low = offset ? src->u64s[2] : first, high = offset ? src->u64s[3] : second;
     if (offset) nk_store_u64_serial_(&first, d), nk_store_u64_serial_(&second, d + 8);
-    nk_partial_store_b128_words_serial_(&low, &high, d + offset, bytes - offset);
+    nk_partial_store_words_b128_serial_(&low, &high, d + offset, bytes - offset);
 }
 
 /** Partial load of @p n 64-bit values, up to 2, into a 128-bit vector, zeros past them. */
@@ -416,7 +416,7 @@ NUMKONG_INLINE void nk_partial_load_b64x2_serial_(void const *src, nk_b128_vec_t
 
 /** Partial store of @p n 64-bit values, up to 2, from a 128-bit vector. */
 NUMKONG_INLINE void nk_partial_store_b64x2_serial_(nk_b128_vec_t const *src, void *dst, nk_size_t n) {
-    nk_partial_store_b128_words_serial_(&src->u64s[0], &src->u64s[1], dst, (n < 2 ? n : 2) * sizeof(nk_u64_t));
+    nk_partial_store_words_b128_serial_(&src->u64s[0], &src->u64s[1], dst, (n < 2 ? n : 2) * sizeof(nk_u64_t));
 }
 
 /** Partial load of @p n 64-bit values, up to 4, into a 256-bit vector, zeros past them. */
@@ -441,7 +441,7 @@ NUMKONG_INLINE void nk_partial_store_b64x4_serial_(nk_b256_vec_t const *src, voi
 /** Partial load of @p n 4-bit nibbles, up to 16, into a 64-bit vector, in whole bytes. */
 NUMKONG_INLINE void nk_partial_load_b4x16_serial_(void const *src, nk_b64_vec_t *dst, nk_size_t n) {
     nk_u64_t high;
-    nk_partial_load_b128_words_serial_(src, &dst->u64, &high, (n < 16 ? n : 16) / NUMKONG_NIBBLES_PER_BYTE);
+    nk_partial_load_words_b128_serial_(src, &dst->u64, &high, (n < 16 ? n : 16) / NUMKONG_NIBBLES_PER_BYTE);
 }
 
 /** Partial load of @p n 4-bit nibbles, up to 32, into a 128-bit vector, in whole bytes. */
@@ -2324,7 +2324,7 @@ NUMKONG_INLINE void nk_cast_elementwise_serial_(void const *from, nk_dtype_t fro
 
 /** Whether F32 holds every value of @p dtype exactly, so a cast between two such types never
  *  needs the F64 hub. */
-NUMKONG_CONSTEXPR int nk_dtype_f32_exact_serial_(nk_dtype_t dtype) {
+NUMKONG_CONSTEXPR int nk_dtype_exact_f32_serial_(nk_dtype_t dtype) {
     nk_dtype_family_t const family = nk_dtype_family(dtype);
     nk_size_t const bits = nk_dtype_bits(dtype);
     return dtype != nk_f64_k && dtype != nk_f64c_k &&
@@ -2411,7 +2411,7 @@ NUMKONG_CONSTEXPR int nk_cast_plan_serial_(nk_dtype_t from_dtype, nk_dtype_t to_
         plan->hub = nk_cast_hub_u64_k;
     }
     else if (from_integer && to_integer) { plan->hub = nk_cast_hub_i64_k; }
-    else if (nk_dtype_f32_exact_serial_(from_dtype) && nk_dtype_f32_exact_serial_(to_dtype)) {
+    else if (nk_dtype_exact_f32_serial_(from_dtype) && nk_dtype_exact_f32_serial_(to_dtype)) {
         plan->hub = nk_cast_hub_f32c_k;
     }
     else { plan->hub = nk_cast_hub_f64c_k; }

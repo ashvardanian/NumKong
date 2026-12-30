@@ -83,39 +83,39 @@ AttributeMacros:
   - NUMKONG_OUTLINED
   - NUMKONG_DEVICE
 StatementMacros:
-  - nk_define_bilinear_
-  - nk_define_bilinear_complex_
-  - nk_define_mahalanobis_
+  - nk_define_curved_bilinear_entries_
+  - nk_define_curved_bilinear_complex_entries_
+  - nk_define_curved_mahalanobis_entries_
   - nk_define_dot_
   - nk_define_dot_complex_
-  - nk_define_vdot_complex_
-  - nk_define_dot_serial_
-  - nk_define_kullbackleibler_
-  - nk_define_jensenshannon_
-  - nk_define_sparse_intersect_helpers_
+  - nk_define_dot_vdot_complex_
+  - nk_define_dot_entries_
+  - nk_define_probability_kullbackleibler_entries_
+  - nk_define_probability_jensenshannon_entries_
   - nk_define_sparse_intersect_
-  - nk_define_sparse_dot_helpers_
+  - nk_define_sparse_intersect_entries_
   - nk_define_sparse_dot_
+  - nk_define_sparse_dot_entries_
   - nk_define_each_scale_
   - nk_define_each_sum_
   - nk_define_each_blend_
   - nk_define_each_fma_
   - nk_define_each_swiglu_
   - nk_define_each_rmsnorm_
-  - nk_define_sqeuclidean_
-  - nk_define_sqeuclidean_serial_
-  - nk_define_euclidean_
-  - nk_define_angular_
+  - nk_define_spatial_sqeuclidean_
+  - nk_define_spatial_sqeuclidean_entries_
+  - nk_define_spatial_euclidean_entries_
+  - nk_define_spatial_angular_entries_
   - nk_define_cond_swap_
   - nk_define_conditional_negating_swap_
-  - nk_define_jacobi_
-  - nk_define_quaternion_to_mat3x3_
-  - nk_define_qr_givens_quaternion_
-  - nk_define_sort_singular_values_
-  - nk_define_qr_orthogonal_factor_
+  - nk_define_alignments_jacobi_
+  - nk_define_alignments_quaternion_to_mat3x3_
+  - nk_define_alignments_qr_givens_quaternion_
+  - nk_define_alignments_sort_singular_values_
+  - nk_define_alignments_qr_orthogonal_factor_
   - nk_define_svd3x3_
-  - nk_define_det3x3_
-  - nk_define_sum_two_products_
+  - nk_define_alignments_det3x3_
+  - nk_define_alignments_sum_two_products_
   - nk_define_shapes_settle_
   - nk_define_shapes_pack_
   - nk_define_shapes_pack_simt_
@@ -135,7 +135,7 @@ StatementMacros:
   - nk_define_shapes_team_sum_simt_
   - nk_define_shapes_wassersteinprocrustes_warp_simt_
   - nk_define_shapes_warpingprocrustes_slot_simt_
-  - nk_define_shapes_wassersteinprocrustes_finish_simt_
+  - nk_define_shapes_wassersteinprocrustes_finalize_simt_
   - nk_define_shapes_points_simt_
   - nk_define_dots_norms_simt_
   - nk_define_dots_baseline_tile_simt_
@@ -151,7 +151,7 @@ StatementMacros:
   - nk_define_shapes_nearest_
   - nk_define_shapes_workspace_
   - nk_define_shapes_transport_
-  - nk_define_shapes_
+  - nk_define_shapes_entries_
   - nk_define_shapes_sizes_
   - nk_define_cross_pack_size_
   - nk_define_cross_packed_shape_
@@ -186,7 +186,7 @@ StatementMacros:
   - nk_define_cross_metal_
   - nk_define_spatials_metal_
   - nk_define_cross_tile_metal_
-  - nk_define_lane_sumsq_metal_
+  - nk_define_dots_sumsq_lane_metal_
   - nk_define_cross_pack_rows_metal_
   - nk_define_each_sum_metal_
   - nk_define_each_swiglu_metal_
@@ -199,13 +199,13 @@ StatementMacros:
   - nk_define_attention_backward_metal_
   - nk_define_lane_sumsq_simt_
   - nk_define_each_sum_simt_
-  - nk_define_each_sum_saturating_simt_
+  - nk_define_each_add_saturating_entries_simt_
   - nk_define_each_complex_simt_
   - nk_define_each_rmsnorm_simt_
   - nk_define_each_rmsnorm_kernel_simt_
   - nk_define_each_rmscast_block_scaled_simt_
   - nk_define_each_rmscast_block_scaled_kernel_simt_
-  - nk_define_each_rmscast_block_scaled_
+  - nk_define_each_rmscast_block_scaled_entries_
   - nk_define_each_swiglu_simt_
   - nk_define_each_scale_simt_
   - nk_define_each_blend_simt_

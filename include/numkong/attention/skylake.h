@@ -602,7 +602,7 @@ NUMKONG_INLINE void nk_attention_transpose_b32x16x16_skylake_(__m512i rows_b32x1
     }
 }
 
-/** SIMD twin of @c nk_attention_backward_begin_serial_: zeroes the gradient rows of
+/** SIMD twin of @c nk_attention_backward_init_serial_: zeroes the gradient rows of
  *  task @p task_index. */
 NUMKONG_INLINE void nk_attention_backward_zero_skylake_(void const *key_value_packed, nk_f32_t *query_gradient,
                                                         nk_f32_t *key_gradient, nk_f32_t *value_gradient,

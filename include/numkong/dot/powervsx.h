@@ -1159,7 +1159,7 @@ NUMKONG_INLINE void nk_dot_init_ue8m0_powervsx(nk_dot_state_ue8m0_powervsx_t *st
 /** Adds block j's partial in lane j of @p partials_f32x4 at the sum of its scale codes, rescaling
  *  the lane to the larger exponent by powers of two clamped at 2⁻¹²⁶, so each add rounds once:
  *  0x00 codes zero their block, 0xFF codes make it NaN, and zero partials keep the exponent. */
-NUMKONG_INLINE void nk_dot_ue8m0_flush_powervsx_(nk_dot_state_ue8m0_powervsx_t *state, nk_vf32x4_t partials_f32x4,
+NUMKONG_INLINE void nk_dot_flush_ue8m0_powervsx_(nk_dot_state_ue8m0_powervsx_t *state, nk_vf32x4_t partials_f32x4,
                                                  nk_vi32x4_t a_scales_i32x4, nk_vi32x4_t b_scales_i32x4) {
     nk_vi32x4_t const zero_i32x4 = vec_splats((nk_i32_t)0), lowest_i32x4 = vec_splats((nk_i32_t)-126);
     nk_vi32x4_t const nan_code_i32x4 = vec_splats((nk_i32_t)0xFF);
@@ -1216,7 +1216,7 @@ NUMKONG_INLINE void nk_dot_update_ue8m0_f32x128_powervsx(nk_dot_state_ue8m0_powe
         third_f32x4 = vec_madd(a.values_f32x4[16 + offset], b.values_f32x4[16 + offset], third_f32x4);
         fourth_f32x4 = vec_madd(a.values_f32x4[24 + offset], b.values_f32x4[24 + offset], fourth_f32x4);
     }
-    nk_dot_ue8m0_flush_powervsx_(
+    nk_dot_flush_ue8m0_powervsx_(
         state, nk_f32x4x4_transpose_add_powervsx_(first_f32x4, second_f32x4, third_f32x4, fourth_f32x4), a.scales_i32x4,
         b.scales_i32x4);
 }
@@ -1308,7 +1308,7 @@ NUMKONG_INLINE void nk_dot_update_differences_ue8m0_f32x128_powervsx(nk_dot_stat
             vec_mul(a.values_f32x4[24 + offset], a_fourth_factor_f32x4));
         fourth_f32x4 = vec_madd(fourth_difference_f32x4, fourth_difference_f32x4, fourth_f32x4);
     }
-    nk_dot_ue8m0_flush_powervsx_(
+    nk_dot_flush_ue8m0_powervsx_(
         state, nk_f32x4x4_transpose_add_powervsx_(first_f32x4, second_f32x4, third_f32x4, fourth_f32x4), larger_i32x4,
         larger_i32x4);
 }

@@ -25,8 +25,8 @@
 #include "numkong/maxsim/icelake.h" // `nk_maxsim_coarse_dots_icelake_`
 #include "numkong/dot/genoa.h"      // `nk_dot_bf16_through_f32_genoa_`
 #include "numkong/cast/icelake.h"   // `nk_e5m2x32_to_bf16x32_icelake_`
-#include "numkong/dot/skylake.h"    // `nk_dot_through_f32_finalize_skylake_`
-#include "numkong/maxsim/serial.h"  // `nk_maxsim_packed_header_setup_serial_`, `nk_maxsim_pack_size_serial_`
+#include "numkong/dot/skylake.h"    // `nk_dot_finalize_through_f32_skylake_`
+#include "numkong/maxsim/serial.h"  // `nk_maxsim_packed_header_init_serial_`, `nk_maxsim_pack_size_serial_`
 #include "numkong/reduce/skylake.h" // `nk_reduce_add_f32x16_skylake_`
 
 #if defined(__cplusplus)
@@ -91,7 +91,7 @@ NUMKONG_API nk_status_t nk_maxsim_pack_bf16_genoa( //
     if (stream) return nk_device_memory_mismatch_k;
 
     nk_size_t const element_bytes = sizeof(nk_bf16_t);
-    nk_size_t depth_i8_padded = nk_maxsim_packed_header_setup_serial_(packed, vector_count, depth, 64, element_bytes);
+    nk_size_t depth_i8_padded = nk_maxsim_packed_header_init_serial_(packed, vector_count, depth, 64, element_bytes);
 
     nk_maxsim_packed_header_t const *header = (nk_maxsim_packed_header_t const *)packed;
     nk_i8_t *quantized_i8 = (nk_i8_t *)nk_advance_bytes_(packed, header->offset_i8_data);
@@ -135,8 +135,8 @@ NUMKONG_API nk_status_t nk_maxsim_packed_bf16_genoa( //
         nk_maxsim_screen_error_t errors[32];
         nk_f32_t lower_bounds[32];
         nk_f32_t best_cosines[32];
-        nk_maxsim_query_tile_begin_f32_serial_(&regions, query_start, query_tile, residue, depth, errors, lower_bounds,
-                                               best_cosines);
+        nk_maxsim_query_tile_init_f32_serial_(&regions, query_start, query_tile, residue, depth, errors, lower_bounds,
+                                              best_cosines);
 
         for (nk_size_t document_start = 0; document_start < document_count; document_start += 128) {
             nk_size_t const document_tile = document_count - document_start < 128 ? document_count - document_start
@@ -160,7 +160,7 @@ NUMKONG_API nk_status_t nk_maxsim_packed_bf16_genoa( //
             }
         }
 
-        nk_maxsim_angular_accumulate_f32_serial_(best_cosines, query_tile, &total_angular_distance);
+        nk_maxsim_angular_update_f32_serial_(best_cosines, query_tile, &total_angular_distance);
     }
     *result = total_angular_distance;
     return nk_success_k;

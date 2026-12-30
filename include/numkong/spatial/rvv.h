@@ -30,7 +30,7 @@
 #include "numkong/scalar/rvv.h"     // `nk_rsqrt_f32_rvv_`
 #include "numkong/cast/rvv.h"       // `nk_e4m3m1_to_f32m4_rvv_`
 #include "numkong/dot/rvv.h"        // `nk_dot_stable_sum_f64m1_rvv_`
-#include "numkong/spatial/serial.h" // `nk_euclidean_rescan_f64_serial_`, `nk_euclidean_rescan_bf16_serial_`
+#include "numkong/spatial/serial.h" // `nk_euclidean_recompute_f64_serial_`, `nk_euclidean_recompute_bf16_serial_`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -415,10 +415,10 @@ NUMKONG_INLINE void nk_squared_distance_u4_rvv_(nk_u4x2_t const *a_scalars, nk_u
 
 /** The angular distance of two NVFP4 rows of @p depth dimensions, as @c nk_angular_nvfp4_rvv
  *  finds it, from one pass over both. */
-NUMKONG_INLINE nk_f32_t nk_angular_nvfp4_pair_rvv_(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b,
+NUMKONG_INLINE nk_f32_t nk_angular_pair_nvfp4_rvv_(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b,
                                                    nk_size_t depth) {
     nk_f32_t ab, aa, bb;
-    nk_dot_nvfp4_with_norms_rvv_(a, b, depth / 16, &ab, &aa, &bb);
+    nk_dot_with_norms_nvfp4_rvv_(a, b, depth / 16, &ab, &aa, &bb);
     ab = nk_f32_tensor_scaled_serial_(ab, a->tensor_scale, b->tensor_scale);
     aa = nk_f32_tensor_scaled_serial_(aa, a->tensor_scale, a->tensor_scale);
     bb = nk_f32_tensor_scaled_serial_(bb, b->tensor_scale, b->tensor_scale);
@@ -430,10 +430,10 @@ NUMKONG_INLINE nk_f32_t nk_angular_nvfp4_pair_rvv_(nk_nvfp4_cref_t const *a, nk_
 }
 
 /** The euclidean distance of two NVFP4 rows of @p depth dimensions, clamped at zero, NaNs kept. */
-NUMKONG_INLINE nk_f32_t nk_euclidean_nvfp4_pair_rvv_(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b,
+NUMKONG_INLINE nk_f32_t nk_euclidean_pair_nvfp4_rvv_(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b,
                                                      nk_size_t depth) {
     nk_f32_t ab, aa, bb;
-    nk_dot_nvfp4_with_norms_rvv_(a, b, depth / 16, &ab, &aa, &bb);
+    nk_dot_with_norms_nvfp4_rvv_(a, b, depth / 16, &ab, &aa, &bb);
     ab = nk_f32_tensor_scaled_serial_(ab, a->tensor_scale, b->tensor_scale);
     aa = nk_f32_tensor_scaled_serial_(aa, a->tensor_scale, a->tensor_scale);
     bb = nk_f32_tensor_scaled_serial_(bb, b->tensor_scale, b->tensor_scale);
@@ -540,7 +540,7 @@ NUMKONG_API nk_status_t nk_euclidean_f64_rvv(nk_f64_t const *a_scalars, nk_f64_t
     if (stream) return nk_device_memory_mismatch_k;
     nk_f64_t distance_sq;
     nk_squared_distance_f64_rvv_(a_scalars, b_scalars, count_scalars, &distance_sq);
-    *result = nk_euclidean_rescan_f64_serial_(
+    *result = nk_euclidean_recompute_f64_serial_(
         a_scalars, b_scalars, count_scalars,
         __riscv_vfmv_f_s_f64m1_f64(__riscv_vfsqrt_v_f64m1(__riscv_vfmv_s_f_f64m1(distance_sq, 1), 1)));
     return nk_success_k;
@@ -802,7 +802,7 @@ NUMKONG_API nk_status_t nk_euclidean_bf16_rvv(nk_bf16_t const *a_scalars, nk_bf1
     if (stream) return nk_device_memory_mismatch_k;
     nk_f32_t distance_sq;
     nk_squared_distance_bf16_rvv_(a_scalars, b_scalars, count_scalars, &distance_sq);
-    *result = nk_euclidean_rescan_bf16_serial_(
+    *result = nk_euclidean_recompute_bf16_serial_(
         a_scalars, b_scalars, count_scalars,
         __riscv_vfmv_f_s_f32m1_f32(__riscv_vfsqrt_v_f32m1(__riscv_vfmv_s_f_f32m1(distance_sq, 1), 1)));
     return nk_success_k;
@@ -851,7 +851,7 @@ NUMKONG_API nk_status_t nk_angular_bf16_rvv(nk_bf16_t const *a_scalars, nk_bf16_
         nk_f32_t unclipped = 1.0f - dot_f32 * nk_rsqrt_f32_rvv_(a_norm_sq_f32) * nk_rsqrt_f32_rvv_(b_norm_sq_f32);
         distance = unclipped < 0.0f ? 0.0f : unclipped;
     }
-    *result = nk_angular_rescan_bf16_serial_(a_row, b_row, depth, a_norm_sq_f32, b_norm_sq_f32, distance);
+    *result = nk_angular_recompute_bf16_serial_(a_row, b_row, depth, a_norm_sq_f32, b_norm_sq_f32, distance);
     return nk_success_k;
 }
 
@@ -1262,7 +1262,7 @@ NUMKONG_API nk_status_t nk_angular_nvfp4_rvv(nk_nvfp4_cref_t const *a, nk_nvfp4_
     if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_nvfp4_k);
     nk_f32_t ab, aa, bb;
-    nk_dot_nvfp4_with_norms_rvv_(a, b, n / 16, &ab, &aa, &bb);
+    nk_dot_with_norms_nvfp4_rvv_(a, b, n / 16, &ab, &aa, &bb);
     ab = nk_f32_tensor_scaled_serial_(ab, a->tensor_scale, b->tensor_scale);
     aa = nk_f32_tensor_scaled_serial_(aa, a->tensor_scale, a->tensor_scale);
     bb = nk_f32_tensor_scaled_serial_(bb, b->tensor_scale, b->tensor_scale);
@@ -1282,7 +1282,7 @@ NUMKONG_API nk_status_t nk_euclidean_nvfp4_rvv(nk_nvfp4_cref_t const *a, nk_nvfp
     nk_assert_dims_(n, nk_nvfp4_k);
     // Three exact-block dots answer when certified; near-equal rows subtract first instead
     nk_f32_t ab, aa, bb;
-    nk_dot_nvfp4_with_norms_rvv_(a, b, n / 16, &ab, &aa, &bb);
+    nk_dot_with_norms_nvfp4_rvv_(a, b, n / 16, &ab, &aa, &bb);
     ab = nk_f32_tensor_scaled_serial_(ab, a->tensor_scale, b->tensor_scale);
     aa = nk_f32_tensor_scaled_serial_(aa, a->tensor_scale, a->tensor_scale);
     bb = nk_f32_tensor_scaled_serial_(bb, b->tensor_scale, b->tensor_scale);
@@ -1300,7 +1300,7 @@ NUMKONG_API nk_status_t nk_sqeuclidean_nvfp4_rvv(nk_nvfp4_cref_t const *a, nk_nv
     nk_assert_dims_(n, nk_nvfp4_k);
     // Three exact-block dots answer when certified; near-equal rows subtract first instead
     nk_f32_t ab, aa, bb;
-    nk_dot_nvfp4_with_norms_rvv_(a, b, n / 16, &ab, &aa, &bb);
+    nk_dot_with_norms_nvfp4_rvv_(a, b, n / 16, &ab, &aa, &bb);
     ab = nk_f32_tensor_scaled_serial_(ab, a->tensor_scale, b->tensor_scale);
     aa = nk_f32_tensor_scaled_serial_(aa, a->tensor_scale, a->tensor_scale);
     bb = nk_f32_tensor_scaled_serial_(bb, b->tensor_scale, b->tensor_scale);
@@ -1318,7 +1318,7 @@ NUMKONG_API nk_status_t nk_angular_mxfp4_rvv(nk_mxfp4_cref_t const *a, nk_mxfp4_
     nk_assert_dims_(n, nk_mxfp4_k);
     nk_f32_t sums[3];
     nk_i32_t exponents[3];
-    nk_dot_mxfp4_with_norms_rvv_(a, b, n, sums, exponents);
+    nk_dot_with_norms_mxfp4_rvv_(a, b, n, sums, exponents);
     *result = nk_angular_from_wide_f32_rvv_(sums, exponents);
     return nk_success_k;
 }
@@ -1352,7 +1352,7 @@ NUMKONG_API nk_status_t nk_angular_mxfp6e2m3_rvv(nk_mxfp6e2m3_cref_t const *a, n
     nk_assert_dims_(n, nk_mxfp6e2m3_k);
     nk_f32_t sums[3];
     nk_i32_t exponents[3];
-    nk_dot_mxfp6e2m3_with_norms_rvv_(a, b, n, sums, exponents);
+    nk_dot_with_norms_mxfp6e2m3_rvv_(a, b, n, sums, exponents);
     *result = nk_angular_from_wide_f32_rvv_(sums, exponents);
     return nk_success_k;
 }
@@ -1386,7 +1386,7 @@ NUMKONG_API nk_status_t nk_angular_mxfp6e3m2_rvv(nk_mxfp6e3m2_cref_t const *a, n
     nk_assert_dims_(n, nk_mxfp6e3m2_k);
     nk_f32_t sums[3];
     nk_i32_t exponents[3];
-    nk_dot_mxfp6e3m2_with_norms_rvv_(a, b, n, sums, exponents);
+    nk_dot_with_norms_mxfp6e3m2_rvv_(a, b, n, sums, exponents);
     *result = nk_angular_from_wide_f32_rvv_(sums, exponents);
     return nk_success_k;
 }
@@ -1420,7 +1420,7 @@ NUMKONG_API nk_status_t nk_angular_mxfp8e4m3_rvv(nk_mxfp8e4m3_cref_t const *a, n
     nk_assert_dims_(n, nk_mxfp8e4m3_k);
     nk_f32_t sums[3];
     nk_i32_t exponents[3];
-    nk_dot_mxfp8e4m3_with_norms_rvv_(a, b, n, sums, exponents);
+    nk_dot_with_norms_mxfp8e4m3_rvv_(a, b, n, sums, exponents);
     *result = nk_angular_from_wide_f32_rvv_(sums, exponents);
     return nk_success_k;
 }
@@ -1454,7 +1454,7 @@ NUMKONG_API nk_status_t nk_angular_mxfp8e5m2_rvv(nk_mxfp8e5m2_cref_t const *a, n
     nk_assert_dims_(n, nk_mxfp8e5m2_k);
     nk_f32_t sums[3];
     nk_i32_t exponents[3];
-    nk_dot_mxfp8e5m2_with_norms_rvv_(a, b, n, sums, exponents);
+    nk_dot_with_norms_mxfp8e5m2_rvv_(a, b, n, sums, exponents);
     *result = nk_angular_from_wide_f32_rvv_(sums, exponents);
     return nk_success_k;
 }

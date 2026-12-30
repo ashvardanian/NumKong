@@ -29,7 +29,7 @@
 #include "numkong/reduce/v128.h" // `nk_reduce_add_f32x4_v128_`, `nk_reduce_add_i32x4_to_i64_v128_`
 #include "numkong/cast/serial.h" // `nk_partial_load_b8x16_serial_`
 #include "numkong/cast/v128.h"      // `nk_load_b128_v128_`
-#include "numkong/spatial/serial.h" // `nk_euclidean_rescan_bf16_serial_`
+#include "numkong/spatial/serial.h" // `nk_euclidean_recompute_bf16_serial_`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -345,8 +345,8 @@ NUMKONG_API nk_status_t nk_euclidean_bf16_v128(nk_bf16_t const *a, nk_bf16_t con
     if (stream) return nk_device_memory_mismatch_k;
     nk_f32_t l2sq;
     nk_squared_distance_bf16_v128_(a, b, n, &l2sq);
-    *result = nk_euclidean_rescan_bf16_serial_(a, b, n,
-                                               wasm_f32x4_extract_lane(wasm_f32x4_sqrt(wasm_f32x4_splat(l2sq)), 0));
+    *result = nk_euclidean_recompute_bf16_serial_(a, b, n,
+                                                  wasm_f32x4_extract_lane(wasm_f32x4_sqrt(wasm_f32x4_splat(l2sq)), 0));
     return nk_success_k;
 }
 
@@ -389,7 +389,7 @@ nk_angular_bf16_v128_cycle:
     nk_f32_t a2 = nk_reduce_add_f32x4_v128_(a2_f32x4);
     nk_f32_t b2 = nk_reduce_add_f32x4_v128_(b2_f32x4);
 
-    *result = nk_angular_rescan_bf16_serial_(a, b, n, a2, b2, nk_angular_normalize_f32_v128_(ab, a2, b2));
+    *result = nk_angular_recompute_bf16_serial_(a, b, n, a2, b2, nk_angular_normalize_f32_v128_(ab, a2, b2));
     return nk_success_k;
 }
 

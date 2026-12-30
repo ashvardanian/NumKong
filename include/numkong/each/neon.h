@@ -1619,7 +1619,7 @@ NUMKONG_INLINE void nk_each_store_f32x4_to_e4m3x4_neon_(nk_e4m3_t *target, float
 /** The rows of @c nk_each_swiglu_e4m3_neon from @p row and @p column on by the direct formula,
  *  call-free, so its constants stay in registers. Stops at the first vector that needs the carried
  *  path, returning zero with its position. */
-NUMKONG_OUTLINED int nk_each_swiglu_e4m3_plain_neon_(nk_e4m3_t const *gate, nk_e4m3_t const *up, nk_e4m3_t *y,
+NUMKONG_OUTLINED int nk_each_swiglu_plain_e4m3_neon_(nk_e4m3_t const *gate, nk_e4m3_t const *up, nk_e4m3_t *y,
                                                      nk_size_t rows, nk_size_t columns, nk_size_t gate_stride,
                                                      nk_size_t up_stride, nk_size_t y_stride, nk_f32_t gate_scale,
                                                      nk_f32_t output_scale, nk_f32_t widest, nk_size_t *row,
@@ -1657,7 +1657,7 @@ NUMKONG_INLINE void nk_each_store_f32x4_to_f16x4_neon_(nk_f16_t *target, float32
 /** The rows of @c nk_each_swiglu_f16_neon from @p row and @p column on by the direct formula,
  *  call-free, so its constants stay in registers. Stops at the first vector that needs the carried
  *  path, returning zero with its position. */
-NUMKONG_OUTLINED int nk_each_swiglu_f16_plain_neon_(nk_f16_t const *gate, nk_f16_t const *up, nk_f16_t *y,
+NUMKONG_OUTLINED int nk_each_swiglu_plain_f16_neon_(nk_f16_t const *gate, nk_f16_t const *up, nk_f16_t *y,
                                                     nk_size_t rows, nk_size_t columns, nk_size_t gate_stride,
                                                     nk_size_t up_stride, nk_size_t y_stride, nk_f32_t gate_scale,
                                                     nk_f32_t output_scale, nk_f32_t widest, nk_size_t *row,
@@ -1695,7 +1695,7 @@ NUMKONG_INLINE void nk_each_store_f32x4_to_bf16x4_neon_(nk_bf16_t *target, float
 /** The rows of @c nk_each_swiglu_bf16_neon from @p row and @p column on by the direct formula,
  *  call-free, so its constants stay in registers. Stops at the first vector that needs the carried
  *  path, returning zero with its position. */
-NUMKONG_OUTLINED int nk_each_swiglu_bf16_plain_neon_(nk_bf16_t const *gate, nk_bf16_t const *up, nk_bf16_t *y,
+NUMKONG_OUTLINED int nk_each_swiglu_plain_bf16_neon_(nk_bf16_t const *gate, nk_bf16_t const *up, nk_bf16_t *y,
                                                      nk_size_t rows, nk_size_t columns, nk_size_t gate_stride,
                                                      nk_size_t up_stride, nk_size_t y_stride, nk_f32_t gate_scale,
                                                      nk_f32_t output_scale, nk_f32_t widest, nk_size_t *row,
@@ -1724,7 +1724,7 @@ NUMKONG_OUTLINED int nk_each_swiglu_bf16_plain_neon_(nk_bf16_t const *gate, nk_b
 
 /** SwiGLU over up to 16 columns of row @p row from @p column on through the per-vector choice
  *  in @c nk_swiglu_scaled_f32x4_neon_ , outlined so the plain loops beside it make no call. */
-NUMKONG_OUTLINED void nk_each_swiglu_f32_block_neon_(nk_f32_t const *gate, nk_f32_t const *up, nk_f32_t *y,
+NUMKONG_OUTLINED void nk_each_swiglu_block_f32_neon_(nk_f32_t const *gate, nk_f32_t const *up, nk_f32_t *y,
                                                      nk_size_t columns, nk_size_t gate_stride, nk_size_t up_stride,
                                                      nk_size_t y_stride, nk_f32_t gate_scale, nk_f32_t output_scale,
                                                      nk_size_t row, nk_size_t column) {
@@ -1745,7 +1745,7 @@ NUMKONG_OUTLINED void nk_each_swiglu_f32_block_neon_(nk_f32_t const *gate, nk_f3
 /** The plain rows of @c nk_each_swiglu_f32_neon from @p row and @p column on, 16 columns per check:
  *  the four vectors' limits fold into one branch, so the compares stay off the FMAs' path. Stops at
  *  the first block that needs the carried path, returning zero with its position. */
-NUMKONG_OUTLINED int nk_each_swiglu_f32_plain_neon_(nk_f32_t const *gate, nk_f32_t const *up, nk_f32_t *y,
+NUMKONG_OUTLINED int nk_each_swiglu_plain_f32_neon_(nk_f32_t const *gate, nk_f32_t const *up, nk_f32_t *y,
                                                     nk_size_t rows, nk_size_t columns, nk_size_t gate_stride,
                                                     nk_size_t up_stride, nk_size_t y_stride, nk_f32_t gate_scale,
                                                     nk_f32_t output_scale, nk_f32_t widest, nk_size_t *row,
@@ -1789,7 +1789,7 @@ NUMKONG_OUTLINED int nk_each_swiglu_f32_plain_neon_(nk_f32_t const *gate, nk_f32
 }
 
 /** Scales one row of @p columns E4M3 values by @p inv_rms and the optional @p gamma. */
-NUMKONG_INLINE void nk_each_rmsnorm_e4m3_row_neon_(nk_e4m3_t const *input, nk_f32_t const *gamma, nk_e4m3_t *output,
+NUMKONG_INLINE void nk_each_rmsnorm_row_e4m3_neon_(nk_e4m3_t const *input, nk_f32_t const *gamma, nk_e4m3_t *output,
                                                    nk_size_t columns, nk_f32_t inv_rms) {
     for (nk_size_t c = 0; c < columns; c += 4) {
         nk_size_t count = columns - c;
@@ -1810,7 +1810,7 @@ NUMKONG_INLINE void nk_each_rmsnorm_e4m3_row_neon_(nk_e4m3_t const *input, nk_f3
 }
 
 /** Scales one row of @p columns F16 values by @p inv_rms and the optional @p gamma. */
-NUMKONG_INLINE void nk_each_rmsnorm_f16_row_neon_(nk_f16_t const *input, nk_f32_t const *gamma, nk_f16_t *output,
+NUMKONG_INLINE void nk_each_rmsnorm_row_f16_neon_(nk_f16_t const *input, nk_f32_t const *gamma, nk_f16_t *output,
                                                   nk_size_t columns, nk_f32_t inv_rms) {
     for (nk_size_t c = 0; c < columns; c += 4) {
         nk_size_t count = columns - c;
@@ -1844,7 +1844,7 @@ NUMKONG_INLINE nk_f32_t nk_each_sumsq_bf16_neon_(nk_bf16_t const *input, nk_size
 }
 
 /** Scales one row of @p columns BF16 values by @p inv_rms and the optional @p gamma. */
-NUMKONG_INLINE void nk_each_rmsnorm_bf16_row_neon_(nk_bf16_t const *input, nk_f32_t const *gamma, nk_bf16_t *output,
+NUMKONG_INLINE void nk_each_rmsnorm_row_bf16_neon_(nk_bf16_t const *input, nk_f32_t const *gamma, nk_bf16_t *output,
                                                    nk_size_t columns, nk_f32_t scale, nk_f32_t inv_rms) {
     for (nk_size_t c = 0; c < columns; c += 4) {
         nk_size_t count = columns - c;
@@ -1866,7 +1866,7 @@ NUMKONG_INLINE void nk_each_rmsnorm_bf16_row_neon_(nk_bf16_t const *input, nk_f3
 
 /** Scales one row of @p columns F32 values by @p prescale, then @p factor, and the optional
  *  @p gamma. */
-NUMKONG_INLINE void nk_each_rmsnorm_f32_row_neon_(nk_f32_t const *input, nk_f32_t const *gamma, nk_f32_t *output,
+NUMKONG_INLINE void nk_each_rmsnorm_row_f32_neon_(nk_f32_t const *input, nk_f32_t const *gamma, nk_f32_t *output,
                                                   nk_size_t columns, nk_f32_t prescale, nk_f32_t factor) {
     for (nk_size_t c = 0; c < columns; c += 4) {
         nk_size_t count = columns - c;
@@ -3131,7 +3131,7 @@ NUMKONG_API nk_status_t nk_each_swiglu_e4m3_neon(nk_e4m3_t const *gate, nk_e4m3_
     nk_size_t row = 0, column = 0;
     // Plain vectors run until one needs the carried path, which takes only that vector
     while (columns && row != rows) {
-        if (widest != 0 && nk_each_swiglu_e4m3_plain_neon_(gate, up, y, rows, columns, gate_stride, up_stride, y_stride,
+        if (widest != 0 && nk_each_swiglu_plain_e4m3_neon_(gate, up, y, rows, columns, gate_stride, up_stride, y_stride,
                                                            gate_scale, output_scale, widest, &row, &column))
             break;
         nk_e4m3_t const *gate_row = (nk_e4m3_t const *)nk_advance_bytes_const_(gate, row * gate_stride);
@@ -3160,7 +3160,7 @@ NUMKONG_API nk_status_t nk_each_swiglu_f16_neon(nk_f16_t const *gate, nk_f16_t c
     nk_size_t row = 0, column = 0;
     // Plain vectors run until one needs the carried path, which takes only that vector
     while (columns && row != rows) {
-        if (widest != 0 && nk_each_swiglu_f16_plain_neon_(gate, up, y, rows, columns, gate_stride, up_stride, y_stride,
+        if (widest != 0 && nk_each_swiglu_plain_f16_neon_(gate, up, y, rows, columns, gate_stride, up_stride, y_stride,
                                                           gate_scale, output_scale, widest, &row, &column))
             break;
         nk_f16_t const *gate_row = (nk_f16_t const *)nk_advance_bytes_const_(gate, row * gate_stride);
@@ -3189,7 +3189,7 @@ NUMKONG_API nk_status_t nk_each_swiglu_bf16_neon(nk_bf16_t const *gate, nk_bf16_
     nk_size_t row = 0, column = 0;
     // Plain vectors run until one needs the carried path, which takes only that vector
     while (columns && row != rows) {
-        if (widest != 0 && nk_each_swiglu_bf16_plain_neon_(gate, up, y, rows, columns, gate_stride, up_stride, y_stride,
+        if (widest != 0 && nk_each_swiglu_plain_bf16_neon_(gate, up, y, rows, columns, gate_stride, up_stride, y_stride,
                                                            gate_scale, output_scale, widest, &row, &column))
             break;
         nk_bf16_t const *gate_row = (nk_bf16_t const *)nk_advance_bytes_const_(gate, row * gate_stride);
@@ -3218,10 +3218,10 @@ NUMKONG_API nk_status_t nk_each_swiglu_f32_neon(nk_f32_t const *gate, nk_f32_t c
     nk_size_t row = 0, column = 0;
     // Plain blocks run until one needs the carried path, which takes only that block
     while (columns && row != rows) {
-        if (widest != 0 && nk_each_swiglu_f32_plain_neon_(gate, up, y, rows, columns, gate_stride, up_stride, y_stride,
+        if (widest != 0 && nk_each_swiglu_plain_f32_neon_(gate, up, y, rows, columns, gate_stride, up_stride, y_stride,
                                                           gate_scale, output_scale, widest, &row, &column))
             break;
-        nk_each_swiglu_f32_block_neon_(gate, up, y, columns, gate_stride, up_stride, y_stride, gate_scale, output_scale,
+        nk_each_swiglu_block_f32_neon_(gate, up, y, columns, gate_stride, up_stride, y_stride, gate_scale, output_scale,
                                        row, column);
         column += 16;
         if (column >= columns) column = 0, ++row;
@@ -3248,7 +3248,7 @@ NUMKONG_API nk_status_t nk_each_rmsnorm_e4m3_neon(nk_e4m3_t const *x, nk_f32_t c
                 sumsq += partial_sumsq;
             }
             nk_f32_t const inv_rms = nk_rsqrt_f32_neon_(sumsq / (nk_f32_t)columns + epsilon);
-            nk_each_rmsnorm_e4m3_row_neon_(input, gamma, output, columns, inv_rms);
+            nk_each_rmsnorm_row_e4m3_neon_(input, gamma, output, columns, inv_rms);
         }
     }
     return nk_success_k;
@@ -3272,7 +3272,7 @@ NUMKONG_API nk_status_t nk_each_rmsnorm_f16_neon(nk_f16_t const *x, nk_f32_t con
                 sumsq += partial_sumsq;
             }
             nk_f32_t const inv_rms = nk_rsqrt_f32_neon_(sumsq / (nk_f32_t)columns + epsilon);
-            nk_each_rmsnorm_f16_row_neon_(input, gamma, output, columns, inv_rms);
+            nk_each_rmsnorm_row_f16_neon_(input, gamma, output, columns, inv_rms);
         }
     }
     return nk_success_k;
@@ -3299,7 +3299,7 @@ NUMKONG_API nk_status_t nk_each_rmsnorm_bf16_neon(nk_bf16_t const *x, nk_f32_t c
             nk_f32_t const scale = nk_each_rms_scale_f32_serial_(sumsq, epsilon);
             if (scale != 1) sumsq = nk_each_sumsq_bf16_neon_(input, columns, scale);
             nk_f32_t const inv_rms = nk_rsqrt_f32_neon_(sumsq / (nk_f32_t)columns + epsilon * scale * scale);
-            nk_each_rmsnorm_bf16_row_neon_(input, gamma, output, columns, scale, inv_rms);
+            nk_each_rmsnorm_row_bf16_neon_(input, gamma, output, columns, scale, inv_rms);
         }
     }
     return nk_success_k;
@@ -3320,7 +3320,7 @@ NUMKONG_API nk_status_t nk_each_rmsnorm_f32_neon(nk_f32_t const *x, nk_f32_t con
             nk_reduce_moments_contiguous_f32_neon_(input, columns, &sum, &sumsq);
             nk_f32_t prescale, factor;
             nk_each_prescale_f32_serial_(nk_rsqrt_f64_serial_(sumsq / (nk_f64_t)columns + epsilon), &prescale, &factor);
-            nk_each_rmsnorm_f32_row_neon_(input, gamma, output, columns, prescale, factor);
+            nk_each_rmsnorm_row_f32_neon_(input, gamma, output, columns, prescale, factor);
         }
     }
     return nk_success_k;
@@ -3873,8 +3873,8 @@ NUMKONG_API nk_status_t nk_each_crossentropy_f32_neon(nk_f32_t const *logits, nk
         nk_f32_t target_logit = 0, loss, row_log_sum_exp, shift, scale;
         if (target < classes) target_logit = logits_row[target];
         nk_f32_t const sum = vaddvq_f32(sum_f32x4);
-        nk_each_crossentropy_finish_serial_(maximum, sum, target_logit, target, classes, gradient_scale, &loss,
-                                            &row_log_sum_exp, &shift, &scale);
+        nk_each_crossentropy_finalize_serial_(maximum, sum, target_logit, target, classes, gradient_scale, &loss,
+                                              &row_log_sum_exp, &shift, &scale);
         if (losses) losses[row] = loss;
         if (log_sum_exp) log_sum_exp[row] = row_log_sum_exp;
         if (!logits_gradient) continue;
@@ -3988,8 +3988,8 @@ NUMKONG_API nk_status_t nk_each_crossentropy_bf16_neon(nk_bf16_t const *logits, 
         nk_f32_t target_logit = 0, loss, row_log_sum_exp, shift, scale;
         if (target < classes) nk_bf16_to_f32_serial_(logits_row + target, &target_logit);
         nk_f32_t const sum = vaddvq_f32(sum_f32x4);
-        nk_each_crossentropy_finish_serial_(maximum, sum, target_logit, target, classes, gradient_scale, &loss,
-                                            &row_log_sum_exp, &shift, &scale);
+        nk_each_crossentropy_finalize_serial_(maximum, sum, target_logit, target, classes, gradient_scale, &loss,
+                                              &row_log_sum_exp, &shift, &scale);
         if (losses) losses[row] = loss;
         if (log_sum_exp) log_sum_exp[row] = row_log_sum_exp;
         if (!logits_gradient) continue;

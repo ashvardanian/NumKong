@@ -36,11 +36,11 @@ extern "C" {
 
 /** Type-generic SVD helper macros, starting with this conditional swap, generate f32 and f64
  *  versions of the 3×3 helper functions used by packing and the transport kinds. */
-#define nk_define_cond_swap_(type)                                                                 \
-    NUMKONG_INLINE void nk_cond_swap_##type##_serial_(int c, nk_##type##_t *x, nk_##type##_t *y) { \
-        nk_##type##_t temp = *x;                                                                   \
-        *x = c ? *y : *x;                                                                          \
-        *y = c ? temp : *y;                                                                        \
+#define nk_define_cond_swap_(type)                                                                        \
+    NUMKONG_INLINE void nk_conditional_swap_##type##_serial_(int c, nk_##type##_t *x, nk_##type##_t *y) { \
+        nk_##type##_t temp = *x;                                                                          \
+        *x = c ? *y : *x;                                                                                 \
+        *y = c ? temp : *y;                                                                               \
     }
 
 #define nk_define_conditional_negating_swap_(type)                                                                 \
@@ -52,7 +52,7 @@ extern "C" {
 
 /** a × b + c × d with each product in its own statement, which no compiler contracts into an
  *  FMA under this project's flags, so packing rounds alike with and without FMA units. */
-#define nk_define_sum_two_products_(type)                                                                            \
+#define nk_define_alignments_sum_two_products_(type)                                                                 \
     NUMKONG_INLINE nk_##type##_t nk_sum_two_products_##type##_serial_(nk_##type##_t left_0, nk_##type##_t right_0,   \
                                                                       nk_##type##_t left_1, nk_##type##_t right_1) { \
         nk_##type##_t const product_0 = left_0 * right_0;                                                            \
@@ -64,8 +64,8 @@ extern "C" {
  *  triangle row by row in @c matrix, which every capability spells around its own reciprocal square
  *  root: a half angle returns the value to root, then the conjugation takes that root's reciprocal,
  *  and the quaternion's length squared goes through the same root to rescale it. */
-#define nk_define_jacobi_(type, gamma, cstar, sstar)                                                              \
-    NUMKONG_INLINE void nk_jacobi_start_##type##_serial_(nk_##type##_t *quaternion) {                             \
+#define nk_define_alignments_jacobi_(type, gamma, cstar, sstar)                                                   \
+    NUMKONG_INLINE void nk_jacobi_init_##type##_serial_(nk_##type##_t *quaternion) {                              \
         quaternion[0] = 0, quaternion[1] = 0, quaternion[2] = 0, quaternion[3] = 1;                               \
     }                                                                                                             \
     NUMKONG_INLINE nk_##type##_t nk_jacobi_half_angle_##type##_serial_(nk_##type##_t const *matrix) {             \
@@ -130,7 +130,7 @@ extern "C" {
         quaternion[2] *= root, quaternion[3] *= root;                                                             \
     }
 
-#define nk_define_quaternion_to_mat3x3_(type)                                                                        \
+#define nk_define_alignments_quaternion_to_mat3x3_(type)                                                             \
     NUMKONG_INLINE void nk_quaternion_to_mat3x3_##type##_serial_(nk_##type##_t const *quat, nk_##type##_t *matrix) { \
         nk_##type##_t w = quat[3], x = quat[0], y = quat[1], z = quat[2];                                            \
         nk_##type##_t q_xx = x * x, q_yy = y * y, q_zz = z * z;                                                      \
@@ -144,7 +144,7 @@ extern "C" {
         matrix[8] = 1 - 2 * (q_xx + q_yy);                                                                           \
     }
 
-#define nk_define_qr_givens_quaternion_(type, epsilon, compute_rsqrt)                                                \
+#define nk_define_alignments_qr_givens_quaternion_(type, epsilon, compute_rsqrt)                                     \
     NUMKONG_INLINE void nk_qr_givens_quaternion_##type##_serial_(nk_##type##_t a1, nk_##type##_t a2,                 \
                                                                  nk_##type##_t *cos_half, nk_##type##_t *sin_half) { \
         nk_##type##_t a1_sq_plus_a2_sq = a1 * a1 + a2 * a2;                                                          \
@@ -155,46 +155,46 @@ extern "C" {
         nk_##type##_t max_rho = rho > epsilon ? rho : epsilon;                                                       \
         *cos_half = abs_a1 + max_rho;                                                                                \
         int should_swap = a1 < 0;                                                                                    \
-        nk_cond_swap_##type##_serial_(should_swap, sin_half, cos_half);                                              \
+        nk_conditional_swap_##type##_serial_(should_swap, sin_half, cos_half);                                       \
         nk_##type##_t w = compute_rsqrt((*cos_half) * (*cos_half) + (*sin_half) * (*sin_half));                      \
         *cos_half *= w, *sin_half *= w;                                                                              \
     }
 
-#define nk_define_sort_singular_values_(type)                                                          \
-    NUMKONG_INLINE void nk_sort_singular_values_##type##_serial_(nk_##type##_t *b, nk_##type##_t *v) { \
-        nk_##type##_t column_norm_squared_0 = b[0] * b[0] + b[3] * b[3] + b[6] * b[6];                 \
-        nk_##type##_t column_norm_squared_1 = b[1] * b[1] + b[4] * b[4] + b[7] * b[7];                 \
-        nk_##type##_t column_norm_squared_2 = b[2] * b[2] + b[5] * b[5] + b[8] * b[8];                 \
-        int should_swap;                                                                               \
-        /* Sort columns by descending singular value magnitude */                                      \
-        should_swap = column_norm_squared_0 < column_norm_squared_1;                                   \
-        nk_conditional_negating_swap_##type##_serial_(should_swap, &b[0], &b[1]);                      \
-        nk_conditional_negating_swap_##type##_serial_(should_swap, &v[0], &v[1]);                      \
-        nk_conditional_negating_swap_##type##_serial_(should_swap, &b[3], &b[4]);                      \
-        nk_conditional_negating_swap_##type##_serial_(should_swap, &v[3], &v[4]);                      \
-        nk_conditional_negating_swap_##type##_serial_(should_swap, &b[6], &b[7]);                      \
-        nk_conditional_negating_swap_##type##_serial_(should_swap, &v[6], &v[7]);                      \
-        nk_cond_swap_##type##_serial_(should_swap, &column_norm_squared_0, &column_norm_squared_1);    \
-        should_swap = column_norm_squared_0 < column_norm_squared_2;                                   \
-        nk_conditional_negating_swap_##type##_serial_(should_swap, &b[0], &b[2]);                      \
-        nk_conditional_negating_swap_##type##_serial_(should_swap, &v[0], &v[2]);                      \
-        nk_conditional_negating_swap_##type##_serial_(should_swap, &b[3], &b[5]);                      \
-        nk_conditional_negating_swap_##type##_serial_(should_swap, &v[3], &v[5]);                      \
-        nk_conditional_negating_swap_##type##_serial_(should_swap, &b[6], &b[8]);                      \
-        nk_conditional_negating_swap_##type##_serial_(should_swap, &v[6], &v[8]);                      \
-        nk_cond_swap_##type##_serial_(should_swap, &column_norm_squared_0, &column_norm_squared_2);    \
-        should_swap = column_norm_squared_1 < column_norm_squared_2;                                   \
-        nk_conditional_negating_swap_##type##_serial_(should_swap, &b[1], &b[2]);                      \
-        nk_conditional_negating_swap_##type##_serial_(should_swap, &v[1], &v[2]);                      \
-        nk_conditional_negating_swap_##type##_serial_(should_swap, &b[4], &b[5]);                      \
-        nk_conditional_negating_swap_##type##_serial_(should_swap, &v[4], &v[5]);                      \
-        nk_conditional_negating_swap_##type##_serial_(should_swap, &b[7], &b[8]);                      \
-        nk_conditional_negating_swap_##type##_serial_(should_swap, &v[7], &v[8]);                      \
+#define nk_define_alignments_sort_singular_values_(type)                                                   \
+    NUMKONG_INLINE void nk_sort_singular_values_##type##_serial_(nk_##type##_t *b, nk_##type##_t *v) {     \
+        nk_##type##_t column_norm_squared_0 = b[0] * b[0] + b[3] * b[3] + b[6] * b[6];                     \
+        nk_##type##_t column_norm_squared_1 = b[1] * b[1] + b[4] * b[4] + b[7] * b[7];                     \
+        nk_##type##_t column_norm_squared_2 = b[2] * b[2] + b[5] * b[5] + b[8] * b[8];                     \
+        int should_swap;                                                                                   \
+        /* Sort columns by descending singular value magnitude */                                          \
+        should_swap = column_norm_squared_0 < column_norm_squared_1;                                       \
+        nk_conditional_negating_swap_##type##_serial_(should_swap, &b[0], &b[1]);                          \
+        nk_conditional_negating_swap_##type##_serial_(should_swap, &v[0], &v[1]);                          \
+        nk_conditional_negating_swap_##type##_serial_(should_swap, &b[3], &b[4]);                          \
+        nk_conditional_negating_swap_##type##_serial_(should_swap, &v[3], &v[4]);                          \
+        nk_conditional_negating_swap_##type##_serial_(should_swap, &b[6], &b[7]);                          \
+        nk_conditional_negating_swap_##type##_serial_(should_swap, &v[6], &v[7]);                          \
+        nk_conditional_swap_##type##_serial_(should_swap, &column_norm_squared_0, &column_norm_squared_1); \
+        should_swap = column_norm_squared_0 < column_norm_squared_2;                                       \
+        nk_conditional_negating_swap_##type##_serial_(should_swap, &b[0], &b[2]);                          \
+        nk_conditional_negating_swap_##type##_serial_(should_swap, &v[0], &v[2]);                          \
+        nk_conditional_negating_swap_##type##_serial_(should_swap, &b[3], &b[5]);                          \
+        nk_conditional_negating_swap_##type##_serial_(should_swap, &v[3], &v[5]);                          \
+        nk_conditional_negating_swap_##type##_serial_(should_swap, &b[6], &b[8]);                          \
+        nk_conditional_negating_swap_##type##_serial_(should_swap, &v[6], &v[8]);                          \
+        nk_conditional_swap_##type##_serial_(should_swap, &column_norm_squared_0, &column_norm_squared_2); \
+        should_swap = column_norm_squared_1 < column_norm_squared_2;                                       \
+        nk_conditional_negating_swap_##type##_serial_(should_swap, &b[1], &b[2]);                          \
+        nk_conditional_negating_swap_##type##_serial_(should_swap, &v[1], &v[2]);                          \
+        nk_conditional_negating_swap_##type##_serial_(should_swap, &b[4], &b[5]);                          \
+        nk_conditional_negating_swap_##type##_serial_(should_swap, &v[4], &v[5]);                          \
+        nk_conditional_negating_swap_##type##_serial_(should_swap, &b[7], &b[8]);                          \
+        nk_conditional_negating_swap_##type##_serial_(should_swap, &v[7], &v[8]);                          \
     }
 
 /** Q-only QR via three Givens rotations. The R upper-triangular factor is unused by the SVD caller,
  *  so we skip computing it (saves the third cos_theta/sin_theta and 9 R stores per call). */
-#define nk_define_qr_orthogonal_factor_(type)                                                                        \
+#define nk_define_alignments_qr_orthogonal_factor_(type)                                                             \
     NUMKONG_INLINE void nk_qr_orthogonal_factor_##type##_serial_(nk_##type##_t const *input, nk_##type##_t *q) {     \
         nk_##type##_t cos_half_1, sin_half_1;                                                                        \
         nk_##type##_t cos_half_2, sin_half_2;                                                                        \
@@ -303,7 +303,7 @@ extern "C" {
         svd_diagonal[8] = compute_sqrt(singular_value_squared_2) / shrink;                                     \
     }
 
-#define nk_define_det3x3_(type)                                                          \
+#define nk_define_alignments_det3x3_(type)                                               \
     NUMKONG_INLINE nk_##type##_t nk_det3x3_##type##_serial_(nk_##type##_t const *m) {    \
         return m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) + \
                m[2] * (m[3] * m[7] - m[4] * m[6]);                                       \
@@ -396,15 +396,15 @@ NUMKONG_INLINE void nk_rotation_from_svd_f64_serial_(nk_f64_t const *svd_left, n
 
 nk_define_cond_swap_(f32)
 nk_define_conditional_negating_swap_(f32)
-nk_define_sum_two_products_(f32)
-nk_define_jacobi_(f32, NUMKONG_F32_SVD_GAMMA_, NUMKONG_F32_SVD_CSTAR_, NUMKONG_F32_SVD_SSTAR_)
-nk_define_quaternion_to_mat3x3_(f32)
-nk_define_qr_givens_quaternion_(f32, NUMKONG_F32_SVD_EPSILON_, nk_rsqrt_f32_serial_)
-nk_define_sort_singular_values_(f32)
-nk_define_qr_orthogonal_factor_(f32)
+nk_define_alignments_sum_two_products_(f32)
+nk_define_alignments_jacobi_(f32, NUMKONG_F32_SVD_GAMMA_, NUMKONG_F32_SVD_CSTAR_, NUMKONG_F32_SVD_SSTAR_)
+nk_define_alignments_quaternion_to_mat3x3_(f32)
+nk_define_alignments_qr_givens_quaternion_(f32, NUMKONG_F32_SVD_EPSILON_, nk_rsqrt_f32_serial_)
+nk_define_alignments_sort_singular_values_(f32)
+nk_define_alignments_qr_orthogonal_factor_(f32)
 
 NUMKONG_INLINE void nk_jacobi_eigenanalysis_f32_serial_(nk_f32_t *matrix, nk_f32_t *quaternion) {
-    nk_jacobi_start_f32_serial_(quaternion);
+    nk_jacobi_init_f32_serial_(quaternion);
     for (int sweep = 0; sweep != 16; ++sweep) {
         for (int axis = 0; axis != 3; ++axis) {
             nk_f32_t const norm = nk_jacobi_half_angle_f32_serial_(matrix);
@@ -419,19 +419,19 @@ NUMKONG_INLINE void nk_jacobi_eigenanalysis_f32_serial_(nk_f32_t *matrix, nk_f32
 
 /** Entries up to 2^((max_exponent − 12) / 4) keep every Jacobi term of Aᵀ × A finite. */
 nk_define_svd3x3_(f32, nk_sqrt_f32_serial_, 0x1p29f)
-nk_define_det3x3_(f32)
+nk_define_alignments_det3x3_(f32)
 
 nk_define_cond_swap_(f64)
 nk_define_conditional_negating_swap_(f64)
-nk_define_sum_two_products_(f64)
-nk_define_jacobi_(f64, NUMKONG_F64_SVD_GAMMA_, NUMKONG_F64_SVD_CSTAR_, NUMKONG_F64_SVD_SSTAR_)
-nk_define_quaternion_to_mat3x3_(f64)
-nk_define_qr_givens_quaternion_(f64, NUMKONG_F64_SVD_EPSILON_, nk_rsqrt_f64_serial_)
-nk_define_sort_singular_values_(f64)
-nk_define_qr_orthogonal_factor_(f64)
+nk_define_alignments_sum_two_products_(f64)
+nk_define_alignments_jacobi_(f64, NUMKONG_F64_SVD_GAMMA_, NUMKONG_F64_SVD_CSTAR_, NUMKONG_F64_SVD_SSTAR_)
+nk_define_alignments_quaternion_to_mat3x3_(f64)
+nk_define_alignments_qr_givens_quaternion_(f64, NUMKONG_F64_SVD_EPSILON_, nk_rsqrt_f64_serial_)
+nk_define_alignments_sort_singular_values_(f64)
+nk_define_alignments_qr_orthogonal_factor_(f64)
 
 NUMKONG_INLINE void nk_jacobi_eigenanalysis_f64_serial_(nk_f64_t *matrix, nk_f64_t *quaternion) {
-    nk_jacobi_start_f64_serial_(quaternion);
+    nk_jacobi_init_f64_serial_(quaternion);
     for (int sweep = 0; sweep != 16; ++sweep) {
         for (int axis = 0; axis != 3; ++axis) {
             nk_f64_t const norm = nk_jacobi_half_angle_f64_serial_(matrix);
@@ -444,7 +444,7 @@ NUMKONG_INLINE void nk_jacobi_eigenanalysis_f64_serial_(nk_f64_t *matrix, nk_f64
 }
 
 nk_define_svd3x3_(f64, nk_sqrt_f64_serial_, 0x1p253)
-nk_define_det3x3_(f64)
+nk_define_alignments_det3x3_(f64)
 
 /** The traceback steps a cell records: the diagonal, the cell above, or the cell to the left, in
  *  the low bits, and for an alignment whether its left and upper gaps extend rather than open. */
@@ -481,7 +481,7 @@ NUMKONG_INLINE nk_size_t nk_alignments_grid_bytes_f64_serial_(nk_size_t rows, nk
 
 /** Carves the grid out of @p workspace and fills both rows with @p outside , the value of a cell no
  *  band covers. */
-NUMKONG_INLINE void nk_alignments_grid_open_f64_serial_(nk_alignments_grid_f64_serial_t *grid, nk_size_t columns,
+NUMKONG_INLINE void nk_alignments_grid_init_f64_serial_(nk_alignments_grid_f64_serial_t *grid, nk_size_t columns,
                                                         void *workspace, nk_f64_t outside, int compensated) {
     nk_size_t const row_bytes = nk_size_round_up_to_multiple_((columns + 1) * sizeof(nk_f64_t), 64);
     nk_byte_t *cursor = (nk_byte_t *)workspace;
@@ -549,7 +549,7 @@ NUMKONG_INLINE void nk_alignments_grid_row_f64_serial_(nk_alignments_grid_f64_se
 
 /** Opens warping row @p row over the band of [ @p begin , @p end ) and its virtual column D[i][−1],
  *  which no path enters. */
-NUMKONG_INLINE void nk_warping_row_open_f64_serial_(nk_alignments_grid_f64_serial_t *grid, nk_size_t row,
+NUMKONG_INLINE void nk_warping_row_init_f64_serial_(nk_alignments_grid_f64_serial_t *grid, nk_size_t row,
                                                     nk_size_t begin, nk_size_t end) {
     nk_alignments_grid_row_f64_serial_(grid, row, begin, end, NUMKONG_F64_INF);
     nk_size_t const parity = row & 1;
@@ -598,7 +598,7 @@ NUMKONG_INLINE void nk_warping_sweep_f64_serial_(nk_alignments_grid_f64_serial_t
 
 /** Opens alignment row @p row over the band of [ @p begin , @p end ) and its virtual column
  *  H[i][−1] = 0, the free leading gap of the longer chain. */
-NUMKONG_INLINE void nk_alignment_row_open_f64_serial_(nk_alignments_grid_f64_serial_t *grid, nk_size_t row,
+NUMKONG_INLINE void nk_alignment_row_init_f64_serial_(nk_alignments_grid_f64_serial_t *grid, nk_size_t row,
                                                       nk_size_t begin, nk_size_t end) {
     nk_alignments_grid_row_f64_serial_(grid, row, begin, end, -NUMKONG_F64_INF);
     nk_size_t const parity = row & 1;
@@ -842,10 +842,10 @@ typedef struct nk_alignment_best_f64_serial_t {
 /** Opens a semiglobal alignment, as documented in @c nk_alignment_f64_best , once its arguments
  *  checked and its matrix scanned to @p rebase : a zero virtual row above the first, the free
  *  leading gaps of the shorter chain, and no best cell yet. */
-NUMKONG_INLINE void nk_alignment_open_f64_serial_(nk_alignments_grid_f64_serial_t *grid, nk_size_t rows,
+NUMKONG_INLINE void nk_alignment_init_f64_serial_(nk_alignments_grid_f64_serial_t *grid, nk_size_t rows,
                                                   nk_size_t columns, void *workspace, int compensated,
                                                   nk_alignment_best_f64_serial_t *best) {
-    nk_alignments_grid_open_f64_serial_(grid, columns, workspace, -NUMKONG_F64_INF, compensated);
+    nk_alignments_grid_init_f64_serial_(grid, columns, workspace, -NUMKONG_F64_INF, compensated);
     for (nk_size_t index = 0; index <= columns; ++index) grid->values[1][index] = 0;
     grid->stale_begins[1] = 1, grid->stale_ends[1] = columns + 1;
     best->value = 0, best->row = rows, best->column = columns;
@@ -869,10 +869,10 @@ NUMKONG_INLINE void nk_alignment_best_f64_serial_(nk_alignments_grid_f64_serial_
 
 /** Reads an alignment's result back in the units of the matrix, and its path from its best end
  *  unless that is a virtual cell. */
-NUMKONG_INLINE nk_f64_t nk_alignment_finish_f64_serial_(nk_alignments_grid_f64_serial_t const *grid,
-                                                        nk_alignment_best_f64_serial_t const *best, nk_size_t rows,
-                                                        nk_f64_t rebase, nk_u32_t *path_rows, nk_u32_t *path_columns,
-                                                        nk_size_t *path_count) {
+NUMKONG_INLINE nk_f64_t nk_alignment_finalize_f64_serial_(nk_alignments_grid_f64_serial_t const *grid,
+                                                          nk_alignment_best_f64_serial_t const *best, nk_size_t rows,
+                                                          nk_f64_t rebase, nk_u32_t *path_rows, nk_u32_t *path_columns,
+                                                          nk_size_t *path_count) {
     if (best->row != rows)
         *path_count = nk_alignment_trace_serial_(grid->steps, grid->columns, best->row, best->column, path_rows,
                                                  path_columns);
@@ -881,17 +881,17 @@ NUMKONG_INLINE nk_f64_t nk_alignment_finish_f64_serial_(nk_alignments_grid_f64_s
 
 /** Opens warping, as documented in @c nk_warping_f64_best , once its arguments checked and its
  *  matrix scanned: every cell unreachable but the anchor D[−1][−1] = 0 of the first. */
-NUMKONG_INLINE void nk_warping_open_f64_serial_(nk_alignments_grid_f64_serial_t *grid, nk_size_t columns,
+NUMKONG_INLINE void nk_warping_init_f64_serial_(nk_alignments_grid_f64_serial_t *grid, nk_size_t columns,
                                                 void *workspace, int compensated) {
-    nk_alignments_grid_open_f64_serial_(grid, columns, workspace, NUMKONG_F64_INF, compensated);
+    nk_alignments_grid_init_f64_serial_(grid, columns, workspace, NUMKONG_F64_INF, compensated);
     grid->values[1][0] = 0;
 }
 
 /** Reads warping's result and path once every row ran: +∞ with no path when the last cell stayed
  *  unreachable, as documented in @c nk_warping_f64_best . */
-NUMKONG_INLINE nk_f64_t nk_warping_finish_f64_serial_(nk_alignments_grid_f64_serial_t const *grid, nk_size_t rows,
-                                                      nk_size_t columns, nk_u32_t *path_rows, nk_u32_t *path_columns,
-                                                      nk_size_t *path_count) {
+NUMKONG_INLINE nk_f64_t nk_warping_finalize_f64_serial_(nk_alignments_grid_f64_serial_t const *grid, nk_size_t rows,
+                                                        nk_size_t columns, nk_u32_t *path_rows, nk_u32_t *path_columns,
+                                                        nk_size_t *path_count) {
     nk_f64_t const total = nk_alignments_grid_value_f64_serial_(grid, rows - 1, columns - 1);
     *path_count = 0;
     if (total == NUMKONG_F64_INF || nk_alignments_nan_f64_serial_(total)) return total;
@@ -924,7 +924,7 @@ NUMKONG_INLINE void nk_warping_grid_carve_f32_serial_(nk_warping_grid_f32_serial
 }
 
 /** Opens warping over @p columns columns: every cell unreachable but the anchor D[−1][−1] = 0. */
-NUMKONG_INLINE void nk_warping_open_f32_serial_(nk_warping_grid_f32_serial_t *grid, nk_size_t columns) {
+NUMKONG_INLINE void nk_warping_init_f32_serial_(nk_warping_grid_f32_serial_t *grid, nk_size_t columns) {
     grid->columns = columns;
     for (nk_size_t index = 0; index <= columns; ++index)
         grid->values[0][index] = grid->values[1][index] = NUMKONG_F32_INF;
@@ -962,7 +962,7 @@ NUMKONG_INLINE int nk_warping_start_f64_serial_(nk_f64_t const *costs, nk_size_t
     if (!nk_alignments_scan_f64_serial_(costs, rows, columns, stride, rebase)) return 0;
     *result = NUMKONG_F64_INF;
     if (!rows || !columns) return 0;
-    nk_warping_open_f64_serial_(grid, columns, workspace, 1);
+    nk_warping_init_f64_serial_(grid, columns, workspace, 1);
     return 1;
 }
 
@@ -981,7 +981,7 @@ NUMKONG_INLINE int nk_warping_start_f32_serial_(nk_f32_t const *costs, nk_size_t
     if (!nk_alignments_scan_f32_serial_(costs, rows, columns, stride, rebase)) return 0;
     *result = NUMKONG_F64_INF;
     if (!rows || !columns) return 0;
-    nk_warping_open_f64_serial_(grid, columns, workspace, 0);
+    nk_warping_init_f64_serial_(grid, columns, workspace, 0);
     return 1;
 }
 
@@ -1005,7 +1005,7 @@ NUMKONG_INLINE int nk_alignment_start_f64_serial_(nk_f64_t const *similarities, 
         return 0;
     *result = 0;
     if (!rows || !columns) return 0;
-    nk_alignment_open_f64_serial_(grid, rows, columns, workspace, 1, best);
+    nk_alignment_init_f64_serial_(grid, rows, columns, workspace, 1, best);
     return 1;
 }
 
@@ -1027,7 +1027,7 @@ NUMKONG_INLINE int nk_alignment_start_f32_serial_(nk_f32_t const *similarities, 
         return 0;
     *result = 0;
     if (!rows || !columns) return 0;
-    nk_alignment_open_f64_serial_(grid, rows, columns, workspace, 0, best);
+    nk_alignment_init_f64_serial_(grid, rows, columns, workspace, 0, best);
     return 1;
 }
 
@@ -1123,7 +1123,7 @@ NUMKONG_INLINE void nk_superposition_undefined_serial_(nk_f64_t *rotation, nk_f6
 /** Opens the proper rigid fit taking chain @p a onto chain @p b over the given pairs, as documented
  *  in @c nk_superposition_f64_best : writes the identity, or NaN when a matched coordinate is NaN
  *  or infinite, and fills @p pass with both chains' rebases. Returns whether pairs remain. */
-NUMKONG_INLINE int nk_superposition_open_serial_(nk_superposition_pass_t *pass, nk_alignments_chain_serial_t const *a,
+NUMKONG_INLINE int nk_superposition_init_serial_(nk_superposition_pass_t *pass, nk_alignments_chain_serial_t const *a,
                                                  nk_alignments_chain_serial_t const *b, nk_u32_t const *pairs_a,
                                                  nk_u32_t const *pairs_b, nk_size_t pairs, int compensated,
                                                  nk_f64_t *rotation, nk_f64_t *translation, nk_f64_t *rmsd) {
@@ -1200,7 +1200,7 @@ NUMKONG_INLINE void nk_superposition_chains_serial_(nk_alignments_chain_serial_t
                                                     nk_f64_t *rotation, nk_f64_t *translation, nk_f64_t *rmsd) {
     nk_superposition_pass_t pass;
     nk_f64_t sums[9];
-    if (!nk_superposition_open_serial_(&pass, a, b, pairs_a, pairs_b, pairs, compensated, rotation, translation, rmsd))
+    if (!nk_superposition_init_serial_(&pass, a, b, pairs_a, pairs_b, pairs, compensated, rotation, translation, rmsd))
         return;
     nk_superposition_coordinates_serial_(&pass, sums);
     nk_superposition_centroids_serial_(&pass, sums);
@@ -1272,12 +1272,12 @@ NUMKONG_API nk_status_t nk_alignment_f64_serial(nk_f64_t const *similarities, nk
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_size_t const begin = band_begins ? band_begins[row] : 0, end = band_ends ? band_ends[row] : columns;
         nk_alignments_load_f64_serial_(&grid, similarities, row, similarities_stride, begin, end, rebase);
-        nk_alignment_row_open_f64_serial_(&grid, row, begin, end);
+        nk_alignment_row_init_f64_serial_(&grid, row, begin, end);
         nk_alignment_stage_f64_serial_(&grid, row, begin, end, open, extend);
         nk_alignment_sweep_f64_serial_(&grid, row, begin, end, open, extend);
         nk_alignment_best_f64_serial_(&grid, row, begin, end, rows, &best);
     }
-    *result = nk_alignment_finish_f64_serial_(&grid, &best, rows, rebase, path_rows, path_columns, path_count);
+    *result = nk_alignment_finalize_f64_serial_(&grid, &best, rows, rebase, path_rows, path_columns, path_count);
     return nk_success_k;
 }
 
@@ -1301,12 +1301,12 @@ NUMKONG_API nk_status_t nk_alignment_f32_serial(nk_f32_t const *similarities, nk
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_size_t const begin = band_begins ? band_begins[row] : 0, end = band_ends ? band_ends[row] : columns;
         nk_alignments_load_f32_serial_(&grid, similarities, row, similarities_stride, begin, end, rebase);
-        nk_alignment_row_open_f64_serial_(&grid, row, begin, end);
+        nk_alignment_row_init_f64_serial_(&grid, row, begin, end);
         nk_alignment_stage_f64_serial_(&grid, row, begin, end, open, extend);
         nk_alignment_sweep_f64_serial_(&grid, row, begin, end, open, extend);
         nk_alignment_best_f64_serial_(&grid, row, begin, end, rows, &best);
     }
-    *result = nk_alignment_finish_f64_serial_(&grid, &best, rows, rebase, path_rows, path_columns, path_count);
+    *result = nk_alignment_finalize_f64_serial_(&grid, &best, rows, rebase, path_rows, path_columns, path_count);
     return nk_success_k;
 }
 
@@ -1326,11 +1326,11 @@ NUMKONG_API nk_status_t nk_warping_f64_serial(nk_f64_t const *costs, nk_size_t r
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_size_t const begin = band_begins ? band_begins[row] : 0, end = band_ends ? band_ends[row] : columns;
         nk_alignments_load_f64_serial_(&grid, costs, row, costs_stride, begin, end, rebase);
-        nk_warping_row_open_f64_serial_(&grid, row, begin, end);
+        nk_warping_row_init_f64_serial_(&grid, row, begin, end);
         nk_warping_stage_f64_serial_(&grid, row, begin, end);
         nk_warping_sweep_f64_serial_(&grid, row, begin, end);
     }
-    *result = nk_warping_finish_f64_serial_(&grid, rows, columns, path_rows, path_columns, path_count) / rebase;
+    *result = nk_warping_finalize_f64_serial_(&grid, rows, columns, path_rows, path_columns, path_count) / rebase;
     return nk_success_k;
 }
 
@@ -1350,11 +1350,11 @@ NUMKONG_API nk_status_t nk_warping_f32_serial(nk_f32_t const *costs, nk_size_t r
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_size_t const begin = band_begins ? band_begins[row] : 0, end = band_ends ? band_ends[row] : columns;
         nk_alignments_load_f32_serial_(&grid, costs, row, costs_stride, begin, end, rebase);
-        nk_warping_row_open_f64_serial_(&grid, row, begin, end);
+        nk_warping_row_init_f64_serial_(&grid, row, begin, end);
         nk_warping_stage_f64_serial_(&grid, row, begin, end);
         nk_warping_sweep_f64_serial_(&grid, row, begin, end);
     }
-    *result = nk_warping_finish_f64_serial_(&grid, rows, columns, path_rows, path_columns, path_count) / rebase;
+    *result = nk_warping_finalize_f64_serial_(&grid, rows, columns, path_rows, path_columns, path_count) / rebase;
     return nk_success_k;
 }
 
@@ -1397,14 +1397,14 @@ NUMKONG_API nk_status_t nk_superposition_f32_serial(nk_f32_t const *a_points, nk
 #undef NUMKONG_F64_SVD_EPSILON_
 #undef nk_define_cond_swap_
 #undef nk_define_conditional_negating_swap_
-#undef nk_define_sum_two_products_
-#undef nk_define_jacobi_
-#undef nk_define_quaternion_to_mat3x3_
-#undef nk_define_qr_givens_quaternion_
-#undef nk_define_sort_singular_values_
-#undef nk_define_qr_orthogonal_factor_
+#undef nk_define_alignments_sum_two_products_
+#undef nk_define_alignments_jacobi_
+#undef nk_define_alignments_quaternion_to_mat3x3_
+#undef nk_define_alignments_qr_givens_quaternion_
+#undef nk_define_alignments_sort_singular_values_
+#undef nk_define_alignments_qr_orthogonal_factor_
 #undef nk_define_svd3x3_
-#undef nk_define_det3x3_
+#undef nk_define_alignments_det3x3_
 
 #if defined(NDEBUG)
 #if defined(_MSC_VER)

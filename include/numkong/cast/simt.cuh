@@ -248,7 +248,7 @@ NUMKONG_DEVICE nk_f32_t nk_f32_quiet_simt_(nk_f32_t value) {
 
 /** Rounds @p value to the nearest integer from @p smallest to @p largest, ties to even and a NaN
  *  to zero, with one F32 add instead of a conversion, for bounds within ±2²². */
-NUMKONG_DEVICE nk_i32_t nk_cast_f32_rint_simt_(nk_f32_t value, nk_f32_t smallest, nk_f32_t largest) {
+NUMKONG_DEVICE nk_i32_t nk_cast_rint_f32_simt_(nk_f32_t value, nk_f32_t smallest, nk_f32_t largest) {
     if (value != value) return 0;
     nk_f32_t const clamped = value > largest ? largest : value < smallest ? smallest : value;
     return (nk_i32_t)(__float_as_uint(__fadd_rn(clamped, 0x1.8p23f)) - 0x4B400000u);
@@ -258,16 +258,16 @@ NUMKONG_DEVICE nk_i32_t nk_cast_f32_rint_simt_(nk_f32_t value, nk_f32_t smallest
  *  sources through the conversions, which saturate and round to nearest even like the serial
  *  casts, while a test on the bits, off the F64 pipe, zeroes NaN as they do. */
 NUMKONG_DEVICE void nk_f32_to_i8_simt_(nk_f32_t const *src, nk_i8_t *dest) {
-    *dest = (nk_i8_t)nk_cast_f32_rint_simt_(*src, -128.0f, 127.0f);
+    *dest = (nk_i8_t)nk_cast_rint_f32_simt_(*src, -128.0f, 127.0f);
 }
 NUMKONG_DEVICE void nk_f32_to_u8_simt_(nk_f32_t const *src, nk_u8_t *dest) {
-    *dest = (nk_u8_t)nk_cast_f32_rint_simt_(*src, 0.0f, 255.0f);
+    *dest = (nk_u8_t)nk_cast_rint_f32_simt_(*src, 0.0f, 255.0f);
 }
 NUMKONG_DEVICE void nk_f32_to_i16_simt_(nk_f32_t const *src, nk_i16_t *dest) {
-    *dest = (nk_i16_t)nk_cast_f32_rint_simt_(*src, -32768.0f, 32767.0f);
+    *dest = (nk_i16_t)nk_cast_rint_f32_simt_(*src, -32768.0f, 32767.0f);
 }
 NUMKONG_DEVICE void nk_f32_to_u16_simt_(nk_f32_t const *src, nk_u16_t *dest) {
-    *dest = (nk_u16_t)nk_cast_f32_rint_simt_(*src, 0.0f, 65535.0f);
+    *dest = (nk_u16_t)nk_cast_rint_f32_simt_(*src, 0.0f, 65535.0f);
 }
 NUMKONG_DEVICE int nk_f64_is_nan_simt_(nk_f64_t value) {
     return ((nk_u64_t)__double_as_longlong(value) << 1) > 0xFFE0000000000000ull;
@@ -380,10 +380,10 @@ NUMKONG_DEVICE void nk_cast_store_f32c_simt_(nk_f32c_t const *value, unsigned ch
     case nk_e3m2_k: nk_f32_to_e3m2_serial_(&value->real, bytes + index); break;
     case nk_ue8m0_k: nk_f32_to_ue8m0_serial_(&value->real, bytes + index); break;
     case nk_ue4m3_k: nk_f32_to_ue4m3_serial_(&value->real, bytes + index); break;
-    case nk_i8_k: i8_values[index] = (nk_i8_t)nk_cast_f32_rint_simt_(value->real, -128.0f, 127.0f); break;
-    case nk_u8_k: bytes[index] = (nk_u8_t)nk_cast_f32_rint_simt_(value->real, 0.0f, 255.0f); break;
-    case nk_i16_k: i16_values[index] = (nk_i16_t)nk_cast_f32_rint_simt_(value->real, -32768.0f, 32767.0f); break;
-    case nk_u16_k: u16_values[index] = (nk_u16_t)nk_cast_f32_rint_simt_(value->real, 0.0f, 65535.0f); break;
+    case nk_i8_k: i8_values[index] = (nk_i8_t)nk_cast_rint_f32_simt_(value->real, -128.0f, 127.0f); break;
+    case nk_u8_k: bytes[index] = (nk_u8_t)nk_cast_rint_f32_simt_(value->real, 0.0f, 255.0f); break;
+    case nk_i16_k: i16_values[index] = (nk_i16_t)nk_cast_rint_f32_simt_(value->real, -32768.0f, 32767.0f); break;
+    case nk_u16_k: u16_values[index] = (nk_u16_t)nk_cast_rint_f32_simt_(value->real, 0.0f, 65535.0f); break;
     default: break;
     }
 }
@@ -394,8 +394,8 @@ NUMKONG_DEVICE nk_u32_t nk_cast_code_f32c_simt_(nk_f32c_t const *value, nk_dtype
     nk_f32_t const real = value->real;
     nk_u8_t code = 0;
     switch (dtype) {
-    case nk_i4_k: return (nk_u32_t)nk_cast_f32_rint_simt_(real, -8.0f, 7.0f) & 0x0Fu;
-    case nk_u4_k: return (nk_u32_t)nk_cast_f32_rint_simt_(real, 0.0f, 15.0f);
+    case nk_i4_k: return (nk_u32_t)nk_cast_rint_f32_simt_(real, -8.0f, 7.0f) & 0x0Fu;
+    case nk_u4_k: return (nk_u32_t)nk_cast_rint_f32_simt_(real, 0.0f, 15.0f);
     case nk_u1_k: return real != 0.0f;
     case nk_e2m1_k: nk_f32_to_e2m1_nibble_serial_(real, &code); return code;
     default: return 0;
@@ -810,7 +810,7 @@ NUMKONG_DEVICE void nk_cast_decode_f32s_simt_(unsigned char const *bytes, nk_dty
     arguments.from = bytes + first * bits / NUMKONG_BITS_PER_BYTE, arguments.to = (unsigned char *)values;
     arguments.plan.count = count, arguments.plan.from_dtype = dtype, arguments.plan.to_dtype = nk_f32_k;
     arguments.plan.unit_values = bits < NUMKONG_BITS_PER_BYTE ? (nk_u32_t)(NUMKONG_BITS_PER_BYTE / bits) : 1;
-    arguments.plan.hub = nk_dtype_f32_exact_serial_(dtype) ? nk_cast_hub_f32c_k : nk_cast_hub_f64c_k;
+    arguments.plan.hub = nk_dtype_exact_f32_serial_(dtype) ? nk_cast_hub_f32c_k : nk_cast_hub_f64c_k;
     for (nk_size_t unit = 0; unit * arguments.plan.unit_values < count; ++unit) nk_cast_unit_simt_(&arguments, unit);
 }
 
@@ -830,7 +830,7 @@ NUMKONG_DEVICE void nk_cast_encode_f32s_simt_(nk_f32_t const *values, nk_size_t 
     arguments.plan.count = count, arguments.plan.from_dtype = nk_f32_k, arguments.plan.to_dtype = dtype;
     arguments.plan.unit_values = bits < NUMKONG_BITS_PER_BYTE ? (nk_u32_t)(NUMKONG_BITS_PER_BYTE / bits) : 1;
     arguments.plan.hub = dtype == nk_bf16_k                  ? nk_cast_hub_bf16_from_f32_k
-                         : nk_dtype_f32_exact_serial_(dtype) ? nk_cast_hub_f32c_k
+                         : nk_dtype_exact_f32_serial_(dtype) ? nk_cast_hub_f32c_k
                                                              : nk_cast_hub_f64c_k;
     for (nk_size_t unit = 0; unit * arguments.plan.unit_values < count; ++unit) nk_cast_unit_simt_(&arguments, unit);
 }

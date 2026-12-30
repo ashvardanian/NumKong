@@ -46,19 +46,19 @@ NUMKONG_DEVICE nk_f32_t nk_sum_three_products_f32_simt_(nk_f32_t left_0, nk_f32_
 
 /** Generates the @p math_type swaps of the singular value and eigenvalue sorts, the second
  *  negating the value it moves, as @c nk_define_cond_swap_ and its negating twin do. */
-#define nk_define_alignments_swaps_simt_(math_type)                                                \
-    NUMKONG_DEVICE void nk_cond_swap_##math_type##_simt_(int condition, nk_##math_type##_t *x,     \
-                                                         nk_##math_type##_t *y) {                  \
-        nk_##math_type##_t const kept = *x;                                                        \
-        *x = condition ? *y : *x;                                                                  \
-        *y = condition ? kept : *y;                                                                \
-    }                                                                                              \
-                                                                                                   \
-    NUMKONG_DEVICE void nk_negating_swap_##math_type##_simt_(int condition, nk_##math_type##_t *x, \
-                                                             nk_##math_type##_t *y) {              \
-        nk_##math_type##_t const negated = -*x;                                                    \
-        *x = condition ? *y : *x;                                                                  \
-        *y = condition ? negated : *y;                                                             \
+#define nk_define_alignments_swaps_simt_(math_type)                                                            \
+    NUMKONG_DEVICE void nk_conditional_swap_##math_type##_simt_(int condition, nk_##math_type##_t *x,          \
+                                                                nk_##math_type##_t *y) {                       \
+        nk_##math_type##_t const kept = *x;                                                                    \
+        *x = condition ? *y : *x;                                                                              \
+        *y = condition ? kept : *y;                                                                            \
+    }                                                                                                          \
+                                                                                                               \
+    NUMKONG_DEVICE void nk_conditional_negating_swap_##math_type##_simt_(int condition, nk_##math_type##_t *x, \
+                                                                         nk_##math_type##_t *y) {              \
+        nk_##math_type##_t const negated = -*x;                                                                \
+        *x = condition ? *y : *x;                                                                              \
+        *y = condition ? negated : *y;                                                                         \
     }
 
 nk_define_alignments_swaps_simt_(f64)
@@ -100,24 +100,24 @@ nk_define_alignments_swaps_simt_(f32)
         nk_##math_type##_t norm_2 = multiply(b[2], b[2]) + multiply(b[5], b[5]) + multiply(b[8], b[8]);              \
         int swap = norm_0 < norm_1;                                                                                  \
         for (int row = 0; row != 9; row += 3)                                                                        \
-            nk_negating_swap_##math_type##_simt_(swap, &b[row], &b[row + 1]),                                        \
-                nk_negating_swap_##math_type##_simt_(swap, &v[row], &v[row + 1]);                                    \
+            nk_conditional_negating_swap_##math_type##_simt_(swap, &b[row], &b[row + 1]),                            \
+                nk_conditional_negating_swap_##math_type##_simt_(swap, &v[row], &v[row + 1]);                        \
         if (swap) {                                                                                                  \
             nk_##math_type##_t const kept = norm_0;                                                                  \
             norm_0 = norm_1, norm_1 = kept;                                                                          \
         }                                                                                                            \
         swap = norm_0 < norm_2;                                                                                      \
         for (int row = 0; row != 9; row += 3)                                                                        \
-            nk_negating_swap_##math_type##_simt_(swap, &b[row], &b[row + 2]),                                        \
-                nk_negating_swap_##math_type##_simt_(swap, &v[row], &v[row + 2]);                                    \
+            nk_conditional_negating_swap_##math_type##_simt_(swap, &b[row], &b[row + 2]),                            \
+                nk_conditional_negating_swap_##math_type##_simt_(swap, &v[row], &v[row + 2]);                        \
         if (swap) {                                                                                                  \
             nk_##math_type##_t const kept = norm_0;                                                                  \
             norm_0 = norm_2, norm_2 = kept;                                                                          \
         }                                                                                                            \
         swap = norm_1 < norm_2;                                                                                      \
         for (int row = 0; row != 9; row += 3)                                                                        \
-            nk_negating_swap_##math_type##_simt_(swap, &b[row + 1], &b[row + 2]),                                    \
-                nk_negating_swap_##math_type##_simt_(swap, &v[row + 1], &v[row + 2]);                                \
+            nk_conditional_negating_swap_##math_type##_simt_(swap, &b[row + 1], &b[row + 2]),                        \
+                nk_conditional_negating_swap_##math_type##_simt_(swap, &v[row + 1], &v[row + 2]);                    \
     }                                                                                                                \
                                                                                                                      \
     NUMKONG_DEVICE nk_##math_type##_t nk_det3x3_##math_type##_##suffix##_(nk_##math_type##_t const *m) {             \

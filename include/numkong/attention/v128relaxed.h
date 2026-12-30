@@ -345,7 +345,7 @@ NUMKONG_INLINE void nk_attention_backward_zero_row_v128relaxed_(nk_f32_t *row, n
         nk_dots_store_b32x4_v128relaxed_((nk_u32_t *)row + channel, wasm_i32x4_splat(0), count - channel);
 }
 
-/** SIMD twin of @c nk_attention_backward_begin_serial_: zeroes the gradient rows of
+/** SIMD twin of @c nk_attention_backward_init_serial_: zeroes the gradient rows of
  *  task @p task_index. */
 NUMKONG_INLINE void nk_attention_backward_zero_v128relaxed_(void const *key_value_packed, nk_f32_t *query_gradient,
                                                             nk_f32_t *key_gradient, nk_f32_t *value_gradient,

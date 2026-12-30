@@ -86,9 +86,9 @@ NUMKONG_DEVICE int nk_attention_schedule_next_cuda_(nk_attention_schedule_t *sch
 
 /** @c nk_attention_schedule_init_simt_, then primes the schedule's first chunk; every thread of the
  *  block calls it in step. */
-NUMKONG_DEVICE int nk_attention_schedule_start_cuda_(nk_attention_arguments_t const *arguments,
-                                                     nk_attention_schedule_t *schedule, nk_u64_t *prefix,
-                                                     nk_u64_t *warp_totals) {
+NUMKONG_DEVICE int nk_attention_schedule_init_cuda_(nk_attention_arguments_t const *arguments,
+                                                    nk_attention_schedule_t *schedule, nk_u64_t *prefix,
+                                                    nk_u64_t *warp_totals) {
     if (!nk_attention_schedule_init_simt_(arguments, schedule)) return 0;
     nk_attention_schedule_chunk_cuda_(schedule, prefix, warp_totals);
     return 1;
@@ -163,7 +163,7 @@ NUMKONG_DEVICE void nk_attention_fallback_bf16_cuda_(nk_attention_arguments_t co
     nk_size_t const row_bytes = nk_size_round_up_to_multiple_(depth * element_bytes, nk_attention_step_bytes_k);
     nk_f32_t const scale2 = arguments->scale2;
     nk_attention_schedule_t schedule;
-    if (!nk_attention_schedule_start_cuda_(arguments, &schedule, prefix, warp_totals)) return;
+    if (!nk_attention_schedule_init_cuda_(arguments, &schedule, prefix, warp_totals)) return;
     nk_attention_work_t work;
     for (nk_size_t item = blockIdx.x; nk_attention_schedule_next_cuda_(&schedule, prefix, warp_totals, item, &work);
          item += gridDim.x) {
@@ -216,7 +216,7 @@ NUMKONG_DEVICE void nk_attention_fallback_f16_cuda_(nk_attention_arguments_t con
     nk_size_t const row_bytes = nk_size_round_up_to_multiple_(depth * element_bytes, nk_attention_step_bytes_k);
     nk_f32_t const scale2 = arguments->scale2;
     nk_attention_schedule_t schedule;
-    if (!nk_attention_schedule_start_cuda_(arguments, &schedule, prefix, warp_totals)) return;
+    if (!nk_attention_schedule_init_cuda_(arguments, &schedule, prefix, warp_totals)) return;
     nk_attention_work_t work;
     for (nk_size_t item = blockIdx.x; nk_attention_schedule_next_cuda_(&schedule, prefix, warp_totals, item, &work);
          item += gridDim.x) {
@@ -268,7 +268,7 @@ NUMKONG_DEVICE void nk_attention_fallback_e4m3_cuda_(nk_attention_arguments_t co
     nk_size_t const row_bytes = nk_size_round_up_to_multiple_(depth * element_bytes, nk_attention_step_bytes_k);
     nk_f32_t const scale2 = arguments->scale2;
     nk_attention_schedule_t schedule;
-    if (!nk_attention_schedule_start_cuda_(arguments, &schedule, prefix, warp_totals)) return;
+    if (!nk_attention_schedule_init_cuda_(arguments, &schedule, prefix, warp_totals)) return;
     nk_attention_work_t work;
     for (nk_size_t item = blockIdx.x; nk_attention_schedule_next_cuda_(&schedule, prefix, warp_totals, item, &work);
          item += gridDim.x) {
@@ -322,7 +322,7 @@ NUMKONG_DEVICE void nk_attention_fallback_i8_cuda_(nk_attention_arguments_t cons
     nk_size_t const row_bytes = nk_size_round_up_to_multiple_(depth * element_bytes, nk_attention_step_bytes_k);
     nk_f32_t const scale2 = arguments->scale2;
     nk_attention_schedule_t schedule;
-    if (!nk_attention_schedule_start_cuda_(arguments, &schedule, prefix, warp_totals)) return;
+    if (!nk_attention_schedule_init_cuda_(arguments, &schedule, prefix, warp_totals)) return;
     nk_attention_work_t work;
     for (nk_size_t item = blockIdx.x; nk_attention_schedule_next_cuda_(&schedule, prefix, warp_totals, item, &work);
          item += gridDim.x) {
@@ -398,7 +398,7 @@ NUMKONG_DEVICE void nk_attention_fallback_nvfp4_cuda_(nk_attention_arguments_t c
     nk_f32_split_powers_simt_(query_exponent + key_exponent, score_powers);
     nk_f32_t const value_tensor_scale = header->value_tensor_scale;
     nk_attention_schedule_t schedule;
-    if (!nk_attention_schedule_start_cuda_(arguments, &schedule, prefix, warp_totals)) return;
+    if (!nk_attention_schedule_init_cuda_(arguments, &schedule, prefix, warp_totals)) return;
     nk_attention_work_t work;
     for (nk_size_t item = blockIdx.x; nk_attention_schedule_next_cuda_(&schedule, prefix, warp_totals, item, &work);
          item += gridDim.x) {
@@ -903,8 +903,8 @@ NUMKONG_INLINE nk_status_t nk_attention_rope_launch_cuda_(void const *kernel, nk
     }                                                                                                                 \
     NUMKONG_API nk_status_t nk_attention_pack_##input_type_name##_##isa_suffix(                                       \
         nk_size_t key_value_head_count, nk_size_t depth, nk_u32_t const *key_offsets, nk_u32_t const *key_lengths,    \
-        nk_size_t segment_count, nk_cross_##input_type_name##_operand_t const *keys, nk_size_t key_stride,            \
-        nk_cross_##input_type_name##_operand_t const *values, nk_size_t value_stride, void *key_value_packed,         \
+        nk_size_t segment_count, nk_dots_operand_##input_type_name##_t const *keys, nk_size_t key_stride,             \
+        nk_dots_operand_##input_type_name##_t const *values, nk_size_t value_stride, void *key_value_packed,          \
         nk_size_t tasks_begin, nk_size_t tasks_end, nk_stream_t stream) {                                             \
         if (!nk_cross_whole_blocks_serial_(nk_##input_type_name##_k, depth)) return nk_unexpected_dimensions_k;       \
         nk_cross_operand_t const key = nk_cross_operand_serial_(nk_##input_type_name##_k, keys, key_stride);          \
@@ -929,13 +929,13 @@ NUMKONG_INLINE nk_status_t nk_attention_rope_launch_cuda_(void const *kernel, nk
         nk_attention_append_payload_##input_value_type##_simt_(keys, values, key_value_head_count, depth,              \
                                                                append_counts, segment_count, key_stride, value_stride, \
                                                                packed, tasks_begin, tasks_end);                        \
-        nk_attention_append_finish_simt_(append_counts, key_value_head_count, segment_count, packed, tasks_begin,      \
-                                         tasks_end);                                                                   \
+        nk_attention_append_finalize_simt_(append_counts, key_value_head_count, segment_count, packed, tasks_begin,    \
+                                           tasks_end);                                                                 \
     }                                                                                                                  \
     NUMKONG_API nk_status_t nk_attention_append_##input_type_name##_##isa_suffix(                                      \
         nk_size_t key_value_head_count, nk_size_t depth, nk_u32_t const *append_counts, nk_size_t segment_count,       \
-        nk_cross_##input_type_name##_operand_t const *keys, nk_size_t key_stride,                                      \
-        nk_cross_##input_type_name##_operand_t const *values, nk_size_t value_stride, void *key_value_packed,          \
+        nk_dots_operand_##input_type_name##_t const *keys, nk_size_t key_stride,                                       \
+        nk_dots_operand_##input_type_name##_t const *values, nk_size_t value_stride, void *key_value_packed,           \
         nk_size_t tasks_begin, nk_size_t tasks_end, nk_stream_t stream) {                                              \
         if (!nk_cross_whole_blocks_serial_(nk_##input_type_name##_k, depth)) return nk_unexpected_dimensions_k;        \
         nk_cross_operand_t const key = nk_cross_operand_serial_(nk_##input_type_name##_k, keys, key_stride);           \
@@ -973,7 +973,7 @@ NUMKONG_INLINE nk_status_t nk_attention_rope_launch_cuda_(void const *kernel, nk
     NUMKONG_API nk_status_t nk_attention_packed_##input_type_name##_##isa_suffix(                                     \
         nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_u32_t const *query_offsets,         \
         nk_size_t query_token_count, nk_f32_t scale, nk_size_t keys_before, nk_size_t keys_after,                     \
-        nk_cross_##input_type_name##_operand_t const *queries, nk_size_t query_stride, void const *key_value_packed,  \
+        nk_dots_operand_##input_type_name##_t const *queries, nk_size_t query_stride, void const *key_value_packed,   \
         nk_f32_t *output, nk_size_t output_stride, nk_f32_t *log_sum_exp, nk_size_t tasks_begin, nk_size_t tasks_end, \
         void *workspace, nk_size_t workspace_bytes, nk_stream_t stream) {                                             \
         nk_unused_(workspace), nk_unused_(workspace_bytes);                                                           \
@@ -1178,7 +1178,7 @@ NUMKONG_INLINE nk_status_t nk_attention_pack_launch_cuda_(
 }
 
 /** Launches @p kernel over an append's window of whole segments, a block per task up to 65535, the
- *  block count its @ref nk_attention_append_finish_simt_ counts tickets to. Appends into one pack
+ *  block count its @ref nk_attention_append_finalize_simt_ counts tickets to. Appends into one pack
  *  share the header's ticket, so they run one after another on a stream. */
 NUMKONG_INLINE nk_status_t nk_attention_append_launch_cuda_(void const *kernel, nk_cross_operand_t const *keys,
                                                             nk_cross_operand_t const *values,

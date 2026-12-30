@@ -37,24 +37,24 @@ enum {
     nk_cross_tile_cdna3_k = 128,
     nk_cross_slab_bytes_cdna3_k = 128,
     nk_cross_shared_bytes_cdna3_k = 0,
-    nk_cross_stage_bytes_cdna3_k = nk_cross_tile_cdna3_k * nk_cross_slab_bytes_cdna3_k,
-    nk_cross_loads_cdna3_k = nk_cross_stage_bytes_cdna3_k / 16 / nk_cross_threads_cdna3_k,
+    nk_dots_stage_bytes_cdna3_k = nk_cross_tile_cdna3_k * nk_cross_slab_bytes_cdna3_k,
+    nk_dots_loads_cdna3_k = nk_dots_stage_bytes_cdna3_k / 16 / nk_cross_threads_cdna3_k,
 };
 
 /** Shared memory of a tile: two stages, A then B in each, whose first holds the row norms, column
  *  norms, row byte sums and column byte sums, a tile's worth each, once every product is done. */
 typedef union {
-    unsigned char stages[2][2][nk_cross_stage_bytes_cdna3_k];
+    unsigned char stages[2][2][nk_dots_stage_bytes_cdna3_k];
     nk_fui32_t statistics[4 * nk_cross_tile_cdna3_k];
-} nk_cross_shared_cdna3_t;
+} nk_dots_shared_cdna3_t;
 
 /** What a tensor tile carries from one run of a piece to the next: the fragment sums of its
  *  products, and the running squared norms and byte sums of the lines its threads stage. */
 typedef struct {
     nk_fui32_t sums[4][4][4];
-    nk_u32_t integer_norms[2][nk_cross_loads_cdna3_k], byte_sums[2][nk_cross_loads_cdna3_k];
-    nk_f32_t real_norms[2][nk_cross_loads_cdna3_k];
-} nk_cross_accumulators_cdna3_t;
+    nk_u32_t integer_norms[2][nk_dots_loads_cdna3_k], byte_sums[2][nk_dots_loads_cdna3_k];
+    nk_f32_t real_norms[2][nk_dots_loads_cdna3_k];
+} nk_dots_accumulators_cdna3_t;
 
 #pragma endregion Configuration
 
@@ -172,14 +172,14 @@ NUMKONG_DEVICE void nk_u4_norm_update_cdna3_(nk_u32_t const words[4], nk_u32_t *
 }
 
 /** Adds the running squares of the staged chunks of each operand, for the dtype in the name. */
-NUMKONG_DEVICE void nk_cross_stage_norms_bf16_cdna3_(int row_squares, int column_squares,
-                                                     uint4 const chunks[2][nk_cross_loads_cdna3_k],
-                                                     nk_u32_t integer_norms[2][nk_cross_loads_cdna3_k],
-                                                     nk_f32_t real_norms[2][nk_cross_loads_cdna3_k]) {
+NUMKONG_DEVICE void nk_dots_stage_norms_bf16_cdna3_(int row_squares, int column_squares,
+                                                    uint4 const chunks[2][nk_dots_loads_cdna3_k],
+                                                    nk_u32_t integer_norms[2][nk_dots_loads_cdna3_k],
+                                                    nk_f32_t real_norms[2][nk_dots_loads_cdna3_k]) {
 #pragma unroll 2
     for (unsigned operand = 0; operand != 2; ++operand)
-#pragma unroll nk_cross_loads_cdna3_k
-        for (unsigned step = 0; step != nk_cross_loads_cdna3_k; ++step) {
+#pragma unroll nk_dots_loads_cdna3_k
+        for (unsigned step = 0; step != nk_dots_loads_cdna3_k; ++step) {
             if (!(operand ? column_squares : row_squares)) continue;
             uint4 const chunk = chunks[operand][step];
             nk_u32_t const words[4] = {chunk.x, chunk.y, chunk.z, chunk.w};
@@ -189,16 +189,16 @@ NUMKONG_DEVICE void nk_cross_stage_norms_bf16_cdna3_(int row_squares, int column
 
 /** Rescans the BF16 norms of a tile's rows, and of its columns for a Gram matrix, whose F32 sums
  *  near F32's range, before the 8 threads staging each line merge them: when the shares, merged as
- *  @c nk_cross_write_statistics_cdna3_ merges them, near either end, the first thread takes the
+ *  @c nk_dots_write_statistics_cdna3_ merges them, near either end, the first thread takes the
  *  fixed-point norm of the whole line and the others none. */
-NUMKONG_DEVICE void nk_cross_rescan_norms_bf16_cdna3_(int row_squares, int column_squares,
-                                                      nk_cross_tile_arguments_t const *arguments, nk_size_t first_row,
-                                                      nk_size_t first_column,
-                                                      nk_f32_t real_norms[2][nk_cross_loads_cdna3_k]) {
+NUMKONG_DEVICE void nk_dots_recompute_norms_bf16_cdna3_(int row_squares, int column_squares,
+                                                        nk_cross_tile_arguments_t const *arguments, nk_size_t first_row,
+                                                        nk_size_t first_column,
+                                                        nk_f32_t real_norms[2][nk_dots_loads_cdna3_k]) {
 #pragma unroll 2
     for (unsigned operand = 0; operand != 2; ++operand)
-#pragma unroll nk_cross_loads_cdna3_k
-        for (unsigned step = 0; step != nk_cross_loads_cdna3_k; ++step) {
+#pragma unroll nk_dots_loads_cdna3_k
+        for (unsigned step = 0; step != nk_dots_loads_cdna3_k; ++step) {
             if (!(operand ? column_squares : row_squares)) continue;
             nk_f32_t merged_norm = real_norms[operand][step];
 #pragma unroll 3
@@ -212,18 +212,18 @@ NUMKONG_DEVICE void nk_cross_rescan_norms_bf16_cdna3_(int row_squares, int colum
             nk_size_t const stride = operand ? arguments->b_stride : arguments->a_stride;
             real_norms[operand][step] = (threadIdx.x & 7) || line >= count
                                             ? 0
-                                            : nk_bf16_sumsq_fixed_simt_(lines + line * stride, arguments->depth);
+                                            : nk_dots_sumsq_fixed_bf16_simt_(lines + line * stride, arguments->depth);
         }
 }
 
-NUMKONG_DEVICE void nk_cross_stage_norms_f16_cdna3_(int row_squares, int column_squares,
-                                                    uint4 const chunks[2][nk_cross_loads_cdna3_k],
-                                                    nk_u32_t integer_norms[2][nk_cross_loads_cdna3_k],
-                                                    nk_f32_t real_norms[2][nk_cross_loads_cdna3_k]) {
+NUMKONG_DEVICE void nk_dots_stage_norms_f16_cdna3_(int row_squares, int column_squares,
+                                                   uint4 const chunks[2][nk_dots_loads_cdna3_k],
+                                                   nk_u32_t integer_norms[2][nk_dots_loads_cdna3_k],
+                                                   nk_f32_t real_norms[2][nk_dots_loads_cdna3_k]) {
 #pragma unroll 2
     for (unsigned operand = 0; operand != 2; ++operand)
-#pragma unroll nk_cross_loads_cdna3_k
-        for (unsigned step = 0; step != nk_cross_loads_cdna3_k; ++step) {
+#pragma unroll nk_dots_loads_cdna3_k
+        for (unsigned step = 0; step != nk_dots_loads_cdna3_k; ++step) {
             if (!(operand ? column_squares : row_squares)) continue;
             uint4 const chunk = chunks[operand][step];
             nk_u32_t const words[4] = {chunk.x, chunk.y, chunk.z, chunk.w};
@@ -231,14 +231,14 @@ NUMKONG_DEVICE void nk_cross_stage_norms_f16_cdna3_(int row_squares, int column_
         }
 }
 
-NUMKONG_DEVICE void nk_cross_stage_norms_i8_cdna3_(int row_squares, int column_squares,
-                                                   uint4 const chunks[2][nk_cross_loads_cdna3_k],
-                                                   nk_u32_t integer_norms[2][nk_cross_loads_cdna3_k],
-                                                   nk_f32_t real_norms[2][nk_cross_loads_cdna3_k]) {
+NUMKONG_DEVICE void nk_dots_stage_norms_i8_cdna3_(int row_squares, int column_squares,
+                                                  uint4 const chunks[2][nk_dots_loads_cdna3_k],
+                                                  nk_u32_t integer_norms[2][nk_dots_loads_cdna3_k],
+                                                  nk_f32_t real_norms[2][nk_dots_loads_cdna3_k]) {
 #pragma unroll 2
     for (unsigned operand = 0; operand != 2; ++operand)
-#pragma unroll nk_cross_loads_cdna3_k
-        for (unsigned step = 0; step != nk_cross_loads_cdna3_k; ++step) {
+#pragma unroll nk_dots_loads_cdna3_k
+        for (unsigned step = 0; step != nk_dots_loads_cdna3_k; ++step) {
             if (!(operand ? column_squares : row_squares)) continue;
             uint4 const chunk = chunks[operand][step];
             nk_u32_t const words[4] = {chunk.x, chunk.y, chunk.z, chunk.w};
@@ -246,14 +246,14 @@ NUMKONG_DEVICE void nk_cross_stage_norms_i8_cdna3_(int row_squares, int column_s
         }
 }
 
-NUMKONG_DEVICE void nk_cross_stage_norms_u8_cdna3_(int row_squares, int column_squares,
-                                                   uint4 const chunks[2][nk_cross_loads_cdna3_k],
-                                                   nk_u32_t integer_norms[2][nk_cross_loads_cdna3_k],
-                                                   nk_f32_t real_norms[2][nk_cross_loads_cdna3_k]) {
+NUMKONG_DEVICE void nk_dots_stage_norms_u8_cdna3_(int row_squares, int column_squares,
+                                                  uint4 const chunks[2][nk_dots_loads_cdna3_k],
+                                                  nk_u32_t integer_norms[2][nk_dots_loads_cdna3_k],
+                                                  nk_f32_t real_norms[2][nk_dots_loads_cdna3_k]) {
 #pragma unroll 2
     for (unsigned operand = 0; operand != 2; ++operand)
-#pragma unroll nk_cross_loads_cdna3_k
-        for (unsigned step = 0; step != nk_cross_loads_cdna3_k; ++step) {
+#pragma unroll nk_dots_loads_cdna3_k
+        for (unsigned step = 0; step != nk_dots_loads_cdna3_k; ++step) {
             if (!(operand ? column_squares : row_squares)) continue;
             uint4 const chunk = chunks[operand][step];
             nk_u32_t const words[4] = {chunk.x, chunk.y, chunk.z, chunk.w};
@@ -261,14 +261,14 @@ NUMKONG_DEVICE void nk_cross_stage_norms_u8_cdna3_(int row_squares, int column_s
         }
 }
 
-NUMKONG_DEVICE void nk_cross_stage_norms_i4_cdna3_(int row_squares, int column_squares,
-                                                   uint4 const chunks[2][nk_cross_loads_cdna3_k],
-                                                   nk_u32_t integer_norms[2][nk_cross_loads_cdna3_k],
-                                                   nk_f32_t real_norms[2][nk_cross_loads_cdna3_k]) {
+NUMKONG_DEVICE void nk_dots_stage_norms_i4_cdna3_(int row_squares, int column_squares,
+                                                  uint4 const chunks[2][nk_dots_loads_cdna3_k],
+                                                  nk_u32_t integer_norms[2][nk_dots_loads_cdna3_k],
+                                                  nk_f32_t real_norms[2][nk_dots_loads_cdna3_k]) {
 #pragma unroll 2
     for (unsigned operand = 0; operand != 2; ++operand)
-#pragma unroll nk_cross_loads_cdna3_k
-        for (unsigned step = 0; step != nk_cross_loads_cdna3_k; ++step) {
+#pragma unroll nk_dots_loads_cdna3_k
+        for (unsigned step = 0; step != nk_dots_loads_cdna3_k; ++step) {
             if (!(operand ? column_squares : row_squares)) continue;
             uint4 const chunk = chunks[operand][step];
             nk_u32_t const words[4] = {chunk.x, chunk.y, chunk.z, chunk.w};
@@ -276,14 +276,14 @@ NUMKONG_DEVICE void nk_cross_stage_norms_i4_cdna3_(int row_squares, int column_s
         }
 }
 
-NUMKONG_DEVICE void nk_cross_stage_norms_u4_cdna3_(int row_squares, int column_squares,
-                                                   uint4 const chunks[2][nk_cross_loads_cdna3_k],
-                                                   nk_u32_t integer_norms[2][nk_cross_loads_cdna3_k],
-                                                   nk_f32_t real_norms[2][nk_cross_loads_cdna3_k]) {
+NUMKONG_DEVICE void nk_dots_stage_norms_u4_cdna3_(int row_squares, int column_squares,
+                                                  uint4 const chunks[2][nk_dots_loads_cdna3_k],
+                                                  nk_u32_t integer_norms[2][nk_dots_loads_cdna3_k],
+                                                  nk_f32_t real_norms[2][nk_dots_loads_cdna3_k]) {
 #pragma unroll 2
     for (unsigned operand = 0; operand != 2; ++operand)
-#pragma unroll nk_cross_loads_cdna3_k
-        for (unsigned step = 0; step != nk_cross_loads_cdna3_k; ++step) {
+#pragma unroll nk_dots_loads_cdna3_k
+        for (unsigned step = 0; step != nk_dots_loads_cdna3_k; ++step) {
             if (!(operand ? column_squares : row_squares)) continue;
             uint4 const chunk = chunks[operand][step];
             nk_u32_t const words[4] = {chunk.x, chunk.y, chunk.z, chunk.w};
@@ -312,9 +312,9 @@ NUMKONG_DEVICE uint4 nk_cross_load_chunk_cdna3_(unsigned char const *row, nk_siz
 
 /** Loads this thread's chunks of slab @p slab, A's rows from @p first_row and B's from
  *  @p first_column, as zeros past each operand's last row. */
-NUMKONG_DEVICE void nk_cross_load_slab_cdna3_(uint4 chunks[2][nk_cross_loads_cdna3_k],
-                                              nk_cross_tile_arguments_t const *arguments, nk_size_t first_row,
-                                              nk_size_t first_column, nk_size_t slab) {
+NUMKONG_DEVICE void nk_dots_load_slab_cdna3_(uint4 chunks[2][nk_dots_loads_cdna3_k],
+                                             nk_cross_tile_arguments_t const *arguments, nk_size_t first_row,
+                                             nk_size_t first_column, nk_size_t slab) {
     nk_size_t const byte = slab * nk_cross_slab_bytes_cdna3_k + (threadIdx.x & 7) * 16;
 #pragma unroll 2
     for (unsigned operand = 0; operand != 2; ++operand) {
@@ -322,8 +322,8 @@ NUMKONG_DEVICE void nk_cross_load_slab_cdna3_(uint4 chunks[2][nk_cross_loads_cdn
         nk_size_t const stride = operand ? arguments->b_stride : arguments->a_stride;
         nk_size_t const first = operand ? first_column : first_row;
         nk_size_t const end = operand ? arguments->column_count : arguments->rows_end;
-#pragma unroll nk_cross_loads_cdna3_k
-        for (unsigned step = 0; step != nk_cross_loads_cdna3_k; ++step) {
+#pragma unroll nk_dots_loads_cdna3_k
+        for (unsigned step = 0; step != nk_dots_loads_cdna3_k; ++step) {
             nk_size_t const row = first + (threadIdx.x >> 3) + step * (nk_cross_threads_cdna3_k / 8);
             chunks[operand][step] = row < end && byte < arguments->depth_bytes
                                         ? nk_cross_load_chunk_cdna3_(rows + row * stride, byte, arguments->depth_bytes)
@@ -333,12 +333,12 @@ NUMKONG_DEVICE void nk_cross_load_slab_cdna3_(uint4 chunks[2][nk_cross_loads_cdn
 }
 
 /** Stores this thread's chunks into @p stage, one swizzled slab per operand. */
-NUMKONG_DEVICE void nk_cross_store_slab_cdna3_(unsigned char stage[2][nk_cross_stage_bytes_cdna3_k],
-                                               uint4 const chunks[2][nk_cross_loads_cdna3_k]) {
+NUMKONG_DEVICE void nk_dots_store_slab_cdna3_(unsigned char stage[2][nk_dots_stage_bytes_cdna3_k],
+                                              uint4 const chunks[2][nk_dots_loads_cdna3_k]) {
 #pragma unroll 2
     for (unsigned operand = 0; operand != 2; ++operand)
-#pragma unroll nk_cross_loads_cdna3_k
-        for (unsigned step = 0; step != nk_cross_loads_cdna3_k; ++step)
+#pragma unroll nk_dots_loads_cdna3_k
+        for (unsigned step = 0; step != nk_dots_loads_cdna3_k; ++step)
             *(uint4 *)(stage[operand] + nk_swizzled_offset_xor_folded_row_simt_(
                                             (threadIdx.x >> 3) + step * (nk_cross_threads_cdna3_k / 8),
                                             (threadIdx.x & 7) << 4,
@@ -346,12 +346,12 @@ NUMKONG_DEVICE void nk_cross_store_slab_cdna3_(unsigned char stage[2][nk_cross_s
 }
 
 /** Adds both operands' byte sums of this thread's staged chunks into @p sums. */
-NUMKONG_DEVICE void nk_cross_stage_byte_sums_cdna3_(uint4 const chunks[2][nk_cross_loads_cdna3_k],
-                                                    nk_u32_t sums[2][nk_cross_loads_cdna3_k]) {
+NUMKONG_DEVICE void nk_dots_stage_byte_sums_cdna3_(uint4 const chunks[2][nk_dots_loads_cdna3_k],
+                                                   nk_u32_t sums[2][nk_dots_loads_cdna3_k]) {
 #pragma unroll 2
     for (unsigned operand = 0; operand != 2; ++operand)
-#pragma unroll nk_cross_loads_cdna3_k
-        for (unsigned step = 0; step != nk_cross_loads_cdna3_k; ++step) {
+#pragma unroll nk_dots_loads_cdna3_k
+        for (unsigned step = 0; step != nk_dots_loads_cdna3_k; ++step) {
             uint4 const chunk = chunks[operand][step];
             nk_u32_t const words[4] = {chunk.x, chunk.y, chunk.z, chunk.w};
 #pragma unroll 4
@@ -363,16 +363,16 @@ NUMKONG_DEVICE void nk_cross_stage_byte_sums_cdna3_(uint4 const chunks[2][nk_cro
 /** Merges the running sums of the 8 threads staging each row, then writes them from its first
  *  thread into @p statistics, a tile's worth each: row norms, column norms, row byte sums and
  *  column byte sums. Without @p column_squares, a metric reads its column norms from @c b_norms. */
-NUMKONG_DEVICE void nk_cross_write_statistics_cdna3_(nk_cross_norm_t norm, nk_f32_t norm_scale, int row_squares,
-                                                     int column_squares, int offsets,
-                                                     nk_cross_tile_arguments_t const *arguments, nk_size_t first_column,
-                                                     nk_u32_t integer_norms[2][nk_cross_loads_cdna3_k],
-                                                     nk_f32_t real_norms[2][nk_cross_loads_cdna3_k],
-                                                     nk_u32_t sums[2][nk_cross_loads_cdna3_k], nk_fui32_t *statistics) {
+NUMKONG_DEVICE void nk_dots_write_statistics_cdna3_(nk_cross_norm_t norm, nk_f32_t norm_scale, int row_squares,
+                                                    int column_squares, int offsets,
+                                                    nk_cross_tile_arguments_t const *arguments, nk_size_t first_column,
+                                                    nk_u32_t integer_norms[2][nk_dots_loads_cdna3_k],
+                                                    nk_f32_t real_norms[2][nk_dots_loads_cdna3_k],
+                                                    nk_u32_t sums[2][nk_dots_loads_cdna3_k], nk_fui32_t *statistics) {
 #pragma unroll 2
     for (unsigned operand = 0; operand != 2; ++operand)
-#pragma unroll nk_cross_loads_cdna3_k
-        for (unsigned step = 0; step != nk_cross_loads_cdna3_k; ++step) {
+#pragma unroll nk_dots_loads_cdna3_k
+        for (unsigned step = 0; step != nk_dots_loads_cdna3_k; ++step) {
             int const squares = operand ? column_squares : row_squares;
 #pragma unroll 3
             for (unsigned level = 0; level != 3; ++level) {
@@ -385,7 +385,7 @@ NUMKONG_DEVICE void nk_cross_write_statistics_cdna3_(nk_cross_norm_t norm, nk_f3
             if ((threadIdx.x & 7) != 0) continue;
             unsigned const tile_row = (threadIdx.x >> 3) + step * (nk_cross_threads_cdna3_k / 8);
             if (squares)
-                statistics[operand * nk_cross_tile_cdna3_k + tile_row] = nk_cross_norm_finalize_simt_(
+                statistics[operand * nk_cross_tile_cdna3_k + tile_row] = nk_dots_norm_finalize_simt_(
                     norm, integer_norms[operand][step], real_norms[operand][step], norm_scale);
             if (offsets) statistics[(2 + operand) * nk_cross_tile_cdna3_k + tile_row].u = sums[operand][step];
         }
@@ -403,7 +403,7 @@ NUMKONG_DEVICE nk_fui32_t nk_cross_tile_value_cdna3_(nk_cross_epilogue_t epilogu
                                                      nk_u32_t offset_correction, unsigned tile_row,
                                                      unsigned tile_column) {
     nk_fui32_t value = sum;
-    if (epilogue == nk_cross_epilogue_offset_u32_k)
+    if (epilogue == nk_dots_epilogue_offset_u32_k)
         value.u += 128u * (statistics[2 * nk_cross_tile_cdna3_k + tile_row].u +
                            statistics[3 * nk_cross_tile_cdna3_k + tile_column].u) -
                    offset_correction;
@@ -454,7 +454,7 @@ NUMKONG_DEVICE void nk_cross_load_fragment_cdna3_(unsigned char const *stage, un
     fragment[4] = second.x, fragment[5] = second.y, fragment[6] = second.z, fragment[7] = second.w;
 }
 
-NUMKONG_DEVICE void nk_cross_accumulators_clear_cdna3_(nk_fui32_t accumulators[4][4][4]) {
+NUMKONG_DEVICE void nk_dots_accumulators_clear_cdna3_(nk_fui32_t accumulators[4][4][4]) {
 #pragma unroll 4
     for (unsigned row_tile = 0; row_tile != 4; ++row_tile)
 #pragma unroll 4
@@ -466,15 +466,15 @@ NUMKONG_DEVICE void nk_cross_accumulators_clear_cdna3_(nk_fui32_t accumulators[4
 /** Loads the next slab's chunks while this one multiplies, then waits for every store of
  *  this one and every read of the stage the next refills, and loads this wavefront's
  *  fragments of @p stage. */
-NUMKONG_DEVICE void nk_cross_advance_slab_cdna3_(nk_cross_tile_arguments_t const *arguments, nk_size_t first_row,
-                                                 nk_size_t first_column, nk_size_t slab, nk_size_t slabs,
-                                                 unsigned char (*stage)[nk_cross_stage_bytes_cdna3_k],
-                                                 uint4 chunks[2][nk_cross_loads_cdna3_k], nk_u32_t a_fragments[4][8],
-                                                 nk_u32_t b_fragments[4][8]) {
+NUMKONG_DEVICE void nk_dots_advance_slab_cdna3_(nk_cross_tile_arguments_t const *arguments, nk_size_t first_row,
+                                                nk_size_t first_column, nk_size_t slab, nk_size_t slabs,
+                                                unsigned char (*stage)[nk_dots_stage_bytes_cdna3_k],
+                                                uint4 chunks[2][nk_dots_loads_cdna3_k], nk_u32_t a_fragments[4][8],
+                                                nk_u32_t b_fragments[4][8]) {
     unsigned const lane = threadIdx.x & 63, wave = threadIdx.x >> 6;
     unsigned const wave_row = (wave >> 1) * 64, wave_column = (wave & 1) * 64;
     unsigned const lane_row = lane & 15, quarter = lane >> 4;
-    if (slab + 1 < slabs) nk_cross_load_slab_cdna3_(chunks, arguments, first_row, first_column, slab + 1);
+    if (slab + 1 < slabs) nk_dots_load_slab_cdna3_(chunks, arguments, first_row, first_column, slab + 1);
     __syncthreads();
 #pragma unroll 4
     for (unsigned row_tile = 0; row_tile != 4; ++row_tile)
@@ -486,19 +486,19 @@ NUMKONG_DEVICE void nk_cross_advance_slab_cdna3_(nk_cross_tile_arguments_t const
 }
 
 /** Zeros the running squared norms and byte sums of this thread's staged lines. */
-NUMKONG_DEVICE void nk_cross_line_sums_clear_cdna3_(nk_u32_t integer_norms[2][nk_cross_loads_cdna3_k],
-                                                    nk_f32_t real_norms[2][nk_cross_loads_cdna3_k],
-                                                    nk_u32_t sums[2][nk_cross_loads_cdna3_k]) {
+NUMKONG_DEVICE void nk_dots_line_sums_clear_cdna3_(nk_u32_t integer_norms[2][nk_dots_loads_cdna3_k],
+                                                   nk_f32_t real_norms[2][nk_dots_loads_cdna3_k],
+                                                   nk_u32_t sums[2][nk_dots_loads_cdna3_k]) {
 #pragma unroll 2
     for (unsigned operand = 0; operand != 2; ++operand)
-#pragma unroll nk_cross_loads_cdna3_k
-        for (unsigned step = 0; step != nk_cross_loads_cdna3_k; ++step)
+#pragma unroll nk_dots_loads_cdna3_k
+        for (unsigned step = 0; step != nk_dots_loads_cdna3_k; ++step)
             integer_norms[operand][step] = 0, real_norms[operand][step] = 0, sums[operand][step] = 0;
 }
 
 /** Transposes the 4 × 4 block whose columns the 4 lanes of an aligned quad hold, 4 rows each, so
  *  that each lane holds the row of its place in the quad. Every lane of the quad must reach it. */
-NUMKONG_DEVICE void nk_cross_transpose_quad_cdna3_(nk_fui32_t values[4]) {
+NUMKONG_DEVICE void nk_dots_transpose_quad_cdna3_(nk_fui32_t values[4]) {
     unsigned const place = threadIdx.x & 3;
 #pragma unroll 2
     for (unsigned level = 0; level != 2; ++level)
@@ -515,9 +515,9 @@ NUMKONG_DEVICE void nk_cross_transpose_quad_cdna3_(nk_fui32_t values[4]) {
 /** Writes the sums of a cut piece into its @p slot , in rows of the tile, as
  *  @c nk_cross_tile_value_cdna3_ restores a dot product's, each quad of lanes transposing its 4 × 4
  *  blocks to store 4 columns at once. */
-NUMKONG_DEVICE void nk_cross_tile_store_slot_cdna3_(nk_byte_t *slot, nk_fui32_t accumulators[4][4][4],
-                                                    nk_cross_epilogue_t epilogue, nk_f32_t output_scale,
-                                                    nk_fui32_t const *statistics, nk_u32_t offset_correction) {
+NUMKONG_DEVICE void nk_dots_tile_store_slot_cdna3_(nk_byte_t *slot, nk_fui32_t accumulators[4][4][4],
+                                                   nk_cross_epilogue_t epilogue, nk_f32_t output_scale,
+                                                   nk_fui32_t const *statistics, nk_u32_t offset_correction) {
     unsigned const lane = threadIdx.x & 63, wave = threadIdx.x >> 6;
     unsigned const wave_row = (wave >> 1) * 64, wave_column = (wave & 1) * 64;
     unsigned const lane_row = lane & 15, quarter = lane >> 4;
@@ -534,7 +534,7 @@ NUMKONG_DEVICE void nk_cross_tile_store_slot_cdna3_(nk_byte_t *slot, nk_fui32_t 
                 values[element] = nk_cross_tile_value_cdna3_(epilogue, output_scale,
                                                              accumulators[row_tile][column_tile][element], statistics,
                                                              offset_correction, tile_row + element, tile_column);
-            nk_cross_transpose_quad_cdna3_(values);
+            nk_dots_transpose_quad_cdna3_(values);
             *(uint4 *)&sums[(tile_row + (lane_row & 3)) * nk_cross_tile_cdna3_k + tile_column - (lane_row & 3)] =
                 make_uint4(values[0].u, values[1].u, values[2].u, values[3].u);
         }
@@ -550,32 +550,32 @@ NUMKONG_DEVICE void nk_cross_tile_store_slot_cdna3_(nk_byte_t *slot, nk_fui32_t 
  *  Row norms, and for a Gram matrix the column norms, accumulate from the staged chunks, 8 threads
  *  per row; a packed product reads its column norms from @c b_norms. Lane l of each 16 × 16 MFMA
  *  output holds its column l % 16 in rows 4 × (l / 16) + e. A cut piece of @p slabs leaves its sums
- *  and statistics in its @p slot , as @c nk_cross_tile_store_slot_cdna3_ writes them, instead.
+ *  and statistics in its @p slot , as @c nk_dots_tile_store_slot_cdna3_ writes them, instead.
  */
-NUMKONG_DEVICE void nk_cross_finish_tile_cdna3_(
+NUMKONG_DEVICE void nk_dots_finalize_tile_cdna3_(
     nk_cross_epilogue_t epilogue, nk_f32_t output_scale, nk_cross_norm_t norm, nk_f32_t norm_scale,
     nk_cross_metric_t metric, nk_diagonal_band_t band, nk_cross_tile_arguments_t const *arguments,
-    nk_cross_shared_cdna3_t *shared, nk_size_t first_row, nk_size_t first_column, nk_size_t slabs, nk_byte_t *slot,
-    nk_fui32_t accumulators[4][4][4], nk_u32_t integer_norms[2][nk_cross_loads_cdna3_k],
-    nk_f32_t real_norms[2][nk_cross_loads_cdna3_k], nk_u32_t sums[2][nk_cross_loads_cdna3_k]) {
+    nk_dots_shared_cdna3_t *shared, nk_size_t first_row, nk_size_t first_column, nk_size_t slabs, nk_byte_t *slot,
+    nk_fui32_t accumulators[4][4][4], nk_u32_t integer_norms[2][nk_dots_loads_cdna3_k],
+    nk_f32_t real_norms[2][nk_dots_loads_cdna3_k], nk_u32_t sums[2][nk_dots_loads_cdna3_k]) {
     unsigned const lane = threadIdx.x & 63, wave = threadIdx.x >> 6;
     unsigned const wave_row = (wave >> 1) * 64, wave_column = (wave & 1) * 64;
     unsigned const lane_row = lane & 15, quarter = lane >> 4;
-    int const offsets = epilogue == nk_cross_epilogue_offset_u32_k, row_squares = metric != nk_cross_metric_dot_k;
+    int const offsets = epilogue == nk_dots_epilogue_offset_u32_k, row_squares = metric != nk_cross_metric_dot_k;
     int const column_squares = row_squares && nk_cross_symmetric_simt_(band);
 
     // Row, then column, norms and byte sums go to the first stage once fragment reads retire.
     nk_fui32_t *statistics = shared->statistics;
     if (row_squares || offsets) {
         __syncthreads();
-        nk_cross_write_statistics_cdna3_(norm, norm_scale, row_squares, column_squares, offsets, arguments,
-                                         first_column, integer_norms, real_norms, sums, statistics);
+        nk_dots_write_statistics_cdna3_(norm, norm_scale, row_squares, column_squares, offsets, arguments, first_column,
+                                        integer_norms, real_norms, sums, statistics);
         __syncthreads();
     }
     // Every multiplied position of a U8 offset product adds 128² beyond the codes' own product.
     nk_u32_t const offset_correction = (nk_u32_t)(slabs * nk_cross_slab_bytes_cdna3_k * 16384u);
     if (slot) {
-        nk_cross_tile_store_slot_cdna3_(slot, accumulators, epilogue, output_scale, statistics, offset_correction);
+        nk_dots_tile_store_slot_cdna3_(slot, accumulators, epilogue, output_scale, statistics, offset_correction);
         if (row_squares) {
             nk_fui32_t *norms = (nk_fui32_t *)slot + nk_cross_tile_cdna3_k * nk_cross_tile_cdna3_k;
             norms[threadIdx.x] = statistics[threadIdx.x];
@@ -610,13 +610,13 @@ NUMKONG_DEVICE void nk_cross_finish_tile_cdna3_(
  *  norm, so all reach one verdict before the barrier. Every thread must reach it. */
 NUMKONG_DEVICE void nk_cross_rescan_cells_bf16_cdna3_(nk_diagonal_band_t band, nk_cross_metric_t metric,
                                                       nk_cross_tile_arguments_t const *arguments,
-                                                      nk_cross_shared_cdna3_t const *shared, nk_size_t first_row,
+                                                      nk_dots_shared_cdna3_t const *shared, nk_size_t first_row,
                                                       nk_size_t first_column) {
     nk_fui32_t const *row_norms = shared->statistics, *column_norms = shared->statistics + nk_cross_tile_cdna3_k;
     int outside = 0;
     for (unsigned line = threadIdx.x % nk_warp_lanes_rocm_(); line < nk_cross_tile_cdna3_k;
          line += nk_warp_lanes_rocm_())
-        outside |= !nk_cross_norms_in_range_bf16_serial_(row_norms[line].f, column_norms[line].f, arguments->depth);
+        outside |= !nk_dots_norms_in_range_bf16_serial_(row_norms[line].f, column_norms[line].f, arguments->depth);
     if (!__any(outside)) return;
     // The barrier orders the store's writes before any recount overwrites them
     __syncthreads();
@@ -678,11 +678,11 @@ enum {
 
 /** Adds the squares of the staged F16 pairs into the running norms of this thread's rows of A, and
  *  for a Gram matrix of B, through CDNA3's @c v_dot2_f32_f16 . */
-NUMKONG_DEVICE void nk_cross_stage_norms_f16x2_cdna3_(nk_diagonal_band_t band,
-                                                      nk_u32_t const a_words[nk_cross_loads_simt_k],
-                                                      nk_u32_t const b_words[nk_cross_loads_simt_k],
-                                                      nk_fui32_t a_norms[nk_cross_loads_simt_k],
-                                                      nk_fui32_t b_norms[nk_cross_loads_simt_k]) {
+NUMKONG_DEVICE void nk_dots_stage_norms_f16x2_cdna3_(nk_diagonal_band_t band,
+                                                     nk_u32_t const a_words[nk_cross_loads_simt_k],
+                                                     nk_u32_t const b_words[nk_cross_loads_simt_k],
+                                                     nk_fui32_t a_norms[nk_cross_loads_simt_k],
+                                                     nk_fui32_t b_norms[nk_cross_loads_simt_k]) {
 #pragma unroll nk_cross_loads_simt_k
     for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step) {
         a_norms[step].f = nk_dot_f16x2_cdna3_(a_words[step], a_words[step], a_norms[step].f);
@@ -692,7 +692,7 @@ NUMKONG_DEVICE void nk_cross_stage_norms_f16x2_cdna3_(nk_diagonal_band_t band,
 }
 
 /** Folds one staged slab of F16 pairs into this thread's grid of F32 sums. */
-NUMKONG_DEVICE void nk_cross_fold_slab_f16x2_cdna3_(
+NUMKONG_DEVICE void nk_dots_update_slab_f16x2_cdna3_(
     nk_u32_t a_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
     nk_u32_t b_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
     nk_fui32_t sums[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k]) {
@@ -712,12 +712,11 @@ NUMKONG_DEVICE void nk_cross_fold_slab_f16x2_cdna3_(
 /** Walks @p piece of a E5M2 tile into the sums of @p accumulators and the running norms of the rows
  *  and columns this thread stages, clearing both when the piece opens its tile, and the first row
  *  and column into @p position . @return Whether the piece lies inside @p band . */
-NUMKONG_DEVICE int nk_cross_tile_mainloop_e5m2_cdna3_(nk_cross_shared_rocm_t *shared, nk_cross_metric_t metric,
-                                                      nk_diagonal_band_t band,
-                                                      nk_cross_tile_arguments_t const *arguments,
-                                                      nk_cross_piece_t piece,
-                                                      nk_cross_accumulators_rocm_t *accumulators,
-                                                      nk_cross_tile_position_t *position) {
+NUMKONG_DEVICE int nk_dots_tile_mainloop_e5m2_cdna3_(nk_cross_shared_rocm_t *shared, nk_cross_metric_t metric,
+                                                     nk_diagonal_band_t band,
+                                                     nk_cross_tile_arguments_t const *arguments, nk_cross_piece_t piece,
+                                                     nk_cross_accumulators_rocm_t *accumulators,
+                                                     nk_cross_tile_position_t *position) {
     nk_size_t const words = nk_size_divide_round_up_(arguments->depth, nk_cross_dimensions_f16x2_simt_k);
     // Pieces count 64-byte units of depth, each this many words.
     nk_size_t const unit_words = 64 / (2 * sizeof(nk_e5m2_t));
@@ -728,12 +727,12 @@ NUMKONG_DEVICE int nk_cross_tile_mainloop_e5m2_cdna3_(nk_cross_shared_rocm_t *sh
     nk_size_t const end_word = piece.walk_end * unit_words < words ? piece.walk_end * unit_words : words;
     for (nk_size_t slab = piece.walk_first * unit_words; slab < end_word; slab += nk_cross_slab_simt_k) {
         nk_u32_t a_words[nk_cross_loads_simt_k], b_words[nk_cross_loads_simt_k];
-        nk_cross_stage_slab_e5m2_f16x2_simt_(arguments, first_row, first_column, slab, words, shared->a_slab,
-                                             shared->b_slab, a_words, b_words);
+        nk_dots_stage_slab_e5m2_f16x2_simt_(arguments, first_row, first_column, slab, words, shared->a_slab,
+                                            shared->b_slab, a_words, b_words);
         if (metric != nk_cross_metric_dot_k)
-            nk_cross_stage_norms_f16x2_cdna3_(band, a_words, b_words, accumulators->a_norms, accumulators->b_norms);
+            nk_dots_stage_norms_f16x2_cdna3_(band, a_words, b_words, accumulators->a_norms, accumulators->b_norms);
         __syncthreads();
-        nk_cross_fold_slab_f16x2_cdna3_(shared->a_slab, shared->b_slab, accumulators->sums);
+        nk_dots_update_slab_f16x2_cdna3_(shared->a_slab, shared->b_slab, accumulators->sums);
         __syncthreads();
     }
     return 1;
@@ -748,7 +747,7 @@ NUMKONG_DEVICE void nk_cross_tile_e5m2_cdna3_(nk_cross_metric_t metric, nk_diago
 
     nk_cross_piece_t piece;
     for (nk_size_t step = 0; nk_cross_piece_simt_(band, arguments, blockIdx.x, gridDim.x, step, &piece); ++step) {
-        if (!nk_cross_tile_mainloop_e5m2_cdna3_(&shared, metric, band, arguments, piece, &accumulators, &position) ||
+        if (!nk_dots_tile_mainloop_e5m2_cdna3_(&shared, metric, band, arguments, piece, &accumulators, &position) ||
             !piece.closes)
             continue;
         nk_size_t const first_row = position.first_row, first_column = position.first_column;
@@ -762,23 +761,21 @@ NUMKONG_DEVICE void nk_cross_tile_e5m2_cdna3_(nk_cross_metric_t metric, nk_diago
             continue;
         }
         if (metric != nk_cross_metric_dot_k) {
-            nk_cross_publish_norms_b32_simt_(band, arguments, first_column, accumulators.a_norms, accumulators.b_norms,
-                                             shared.norms);
+            nk_dots_publish_norms_b32_simt_(band, arguments, first_column, accumulators.a_norms, accumulators.b_norms,
+                                            shared.norms);
         }
-        nk_cross_store_tile_f32_simt_(band, metric, arguments, first_row, first_column, accumulators.sums,
-                                      shared.norms);
+        nk_dots_store_tile_f32_simt_(band, metric, arguments, first_row, first_column, accumulators.sums, shared.norms);
     }
 }
 
 /** Walks @p piece of a E4M3 tile into the sums of @p accumulators and the running norms of the rows
  *  and columns this thread stages, clearing both when the piece opens its tile, and the first row
  *  and column into @p position . @return Whether the piece lies inside @p band . */
-NUMKONG_DEVICE int nk_cross_tile_mainloop_e4m3_cdna3_(nk_cross_shared_rocm_t *shared, nk_cross_metric_t metric,
-                                                      nk_diagonal_band_t band,
-                                                      nk_cross_tile_arguments_t const *arguments,
-                                                      nk_cross_piece_t piece,
-                                                      nk_cross_accumulators_rocm_t *accumulators,
-                                                      nk_cross_tile_position_t *position) {
+NUMKONG_DEVICE int nk_dots_tile_mainloop_e4m3_cdna3_(nk_cross_shared_rocm_t *shared, nk_cross_metric_t metric,
+                                                     nk_diagonal_band_t band,
+                                                     nk_cross_tile_arguments_t const *arguments, nk_cross_piece_t piece,
+                                                     nk_cross_accumulators_rocm_t *accumulators,
+                                                     nk_cross_tile_position_t *position) {
     nk_size_t const words = nk_size_divide_round_up_(arguments->depth, nk_cross_dimensions_f16x2_simt_k);
     // Pieces count 64-byte units of depth, each this many words.
     nk_size_t const unit_words = 64 / (2 * sizeof(nk_e4m3_t));
@@ -792,9 +789,9 @@ NUMKONG_DEVICE int nk_cross_tile_mainloop_e4m3_cdna3_(nk_cross_shared_rocm_t *sh
         nk_cross_stage_slab_e4m3_f16x2_simt_(arguments, first_row, first_column, slab, words, shared->a_slab,
                                              shared->b_slab, a_words, b_words);
         if (metric != nk_cross_metric_dot_k)
-            nk_cross_stage_norms_f16x2_cdna3_(band, a_words, b_words, accumulators->a_norms, accumulators->b_norms);
+            nk_dots_stage_norms_f16x2_cdna3_(band, a_words, b_words, accumulators->a_norms, accumulators->b_norms);
         __syncthreads();
-        nk_cross_fold_slab_f16x2_cdna3_(shared->a_slab, shared->b_slab, accumulators->sums);
+        nk_dots_update_slab_f16x2_cdna3_(shared->a_slab, shared->b_slab, accumulators->sums);
         __syncthreads();
     }
     return 1;
@@ -809,7 +806,7 @@ NUMKONG_DEVICE void nk_cross_tile_e4m3_cdna3_(nk_cross_metric_t metric, nk_diago
 
     nk_cross_piece_t piece;
     for (nk_size_t step = 0; nk_cross_piece_simt_(band, arguments, blockIdx.x, gridDim.x, step, &piece); ++step) {
-        if (!nk_cross_tile_mainloop_e4m3_cdna3_(&shared, metric, band, arguments, piece, &accumulators, &position) ||
+        if (!nk_dots_tile_mainloop_e4m3_cdna3_(&shared, metric, band, arguments, piece, &accumulators, &position) ||
             !piece.closes)
             continue;
         nk_size_t const first_row = position.first_row, first_column = position.first_column;
@@ -823,23 +820,21 @@ NUMKONG_DEVICE void nk_cross_tile_e4m3_cdna3_(nk_cross_metric_t metric, nk_diago
             continue;
         }
         if (metric != nk_cross_metric_dot_k) {
-            nk_cross_publish_norms_b32_simt_(band, arguments, first_column, accumulators.a_norms, accumulators.b_norms,
-                                             shared.norms);
+            nk_dots_publish_norms_b32_simt_(band, arguments, first_column, accumulators.a_norms, accumulators.b_norms,
+                                            shared.norms);
         }
-        nk_cross_store_tile_f32_simt_(band, metric, arguments, first_row, first_column, accumulators.sums,
-                                      shared.norms);
+        nk_dots_store_tile_f32_simt_(band, metric, arguments, first_row, first_column, accumulators.sums, shared.norms);
     }
 }
 
 /** Walks @p piece of a E3M2 tile into the sums of @p accumulators and the running norms of the rows
  *  and columns this thread stages, clearing both when the piece opens its tile, and the first row
  *  and column into @p position . @return Whether the piece lies inside @p band . */
-NUMKONG_DEVICE int nk_cross_tile_mainloop_e3m2_cdna3_(nk_cross_shared_rocm_t *shared, nk_cross_metric_t metric,
-                                                      nk_diagonal_band_t band,
-                                                      nk_cross_tile_arguments_t const *arguments,
-                                                      nk_cross_piece_t piece,
-                                                      nk_cross_accumulators_rocm_t *accumulators,
-                                                      nk_cross_tile_position_t *position) {
+NUMKONG_DEVICE int nk_dots_tile_mainloop_e3m2_cdna3_(nk_cross_shared_rocm_t *shared, nk_cross_metric_t metric,
+                                                     nk_diagonal_band_t band,
+                                                     nk_cross_tile_arguments_t const *arguments, nk_cross_piece_t piece,
+                                                     nk_cross_accumulators_rocm_t *accumulators,
+                                                     nk_cross_tile_position_t *position) {
     nk_size_t const words = nk_size_divide_round_up_(arguments->depth, nk_cross_dimensions_f16x2_simt_k);
     // Pieces count 64-byte units of depth, each this many words.
     nk_size_t const unit_words = 64 / (2 * sizeof(nk_e3m2_t));
@@ -853,9 +848,9 @@ NUMKONG_DEVICE int nk_cross_tile_mainloop_e3m2_cdna3_(nk_cross_shared_rocm_t *sh
         nk_cross_stage_slab_e3m2_f16x2_simt_(arguments, first_row, first_column, slab, words, shared->a_slab,
                                              shared->b_slab, a_words, b_words);
         if (metric != nk_cross_metric_dot_k)
-            nk_cross_stage_norms_f16x2_cdna3_(band, a_words, b_words, accumulators->a_norms, accumulators->b_norms);
+            nk_dots_stage_norms_f16x2_cdna3_(band, a_words, b_words, accumulators->a_norms, accumulators->b_norms);
         __syncthreads();
-        nk_cross_fold_slab_f16x2_cdna3_(shared->a_slab, shared->b_slab, accumulators->sums);
+        nk_dots_update_slab_f16x2_cdna3_(shared->a_slab, shared->b_slab, accumulators->sums);
         __syncthreads();
     }
     return 1;
@@ -870,7 +865,7 @@ NUMKONG_DEVICE void nk_cross_tile_e3m2_cdna3_(nk_cross_metric_t metric, nk_diago
 
     nk_cross_piece_t piece;
     for (nk_size_t step = 0; nk_cross_piece_simt_(band, arguments, blockIdx.x, gridDim.x, step, &piece); ++step) {
-        if (!nk_cross_tile_mainloop_e3m2_cdna3_(&shared, metric, band, arguments, piece, &accumulators, &position) ||
+        if (!nk_dots_tile_mainloop_e3m2_cdna3_(&shared, metric, band, arguments, piece, &accumulators, &position) ||
             !piece.closes)
             continue;
         nk_size_t const first_row = position.first_row, first_column = position.first_column;
@@ -884,23 +879,21 @@ NUMKONG_DEVICE void nk_cross_tile_e3m2_cdna3_(nk_cross_metric_t metric, nk_diago
             continue;
         }
         if (metric != nk_cross_metric_dot_k) {
-            nk_cross_publish_norms_b32_simt_(band, arguments, first_column, accumulators.a_norms, accumulators.b_norms,
-                                             shared.norms);
+            nk_dots_publish_norms_b32_simt_(band, arguments, first_column, accumulators.a_norms, accumulators.b_norms,
+                                            shared.norms);
         }
-        nk_cross_store_tile_f32_simt_(band, metric, arguments, first_row, first_column, accumulators.sums,
-                                      shared.norms);
+        nk_dots_store_tile_f32_simt_(band, metric, arguments, first_row, first_column, accumulators.sums, shared.norms);
     }
 }
 
 /** Walks @p piece of a E2M3 tile into the sums of @p accumulators and the running norms of the rows
  *  and columns this thread stages, clearing both when the piece opens its tile, and the first row
  *  and column into @p position . @return Whether the piece lies inside @p band . */
-NUMKONG_DEVICE int nk_cross_tile_mainloop_e2m3_cdna3_(nk_cross_shared_rocm_t *shared, nk_cross_metric_t metric,
-                                                      nk_diagonal_band_t band,
-                                                      nk_cross_tile_arguments_t const *arguments,
-                                                      nk_cross_piece_t piece,
-                                                      nk_cross_accumulators_rocm_t *accumulators,
-                                                      nk_cross_tile_position_t *position) {
+NUMKONG_DEVICE int nk_dots_tile_mainloop_e2m3_cdna3_(nk_cross_shared_rocm_t *shared, nk_cross_metric_t metric,
+                                                     nk_diagonal_band_t band,
+                                                     nk_cross_tile_arguments_t const *arguments, nk_cross_piece_t piece,
+                                                     nk_cross_accumulators_rocm_t *accumulators,
+                                                     nk_cross_tile_position_t *position) {
     nk_size_t const words = nk_size_divide_round_up_(arguments->depth, nk_cross_dimensions_f16x2_simt_k);
     // Pieces count 64-byte units of depth, each this many words.
     nk_size_t const unit_words = 64 / (2 * sizeof(nk_e2m3_t));
@@ -911,12 +904,12 @@ NUMKONG_DEVICE int nk_cross_tile_mainloop_e2m3_cdna3_(nk_cross_shared_rocm_t *sh
     nk_size_t const end_word = piece.walk_end * unit_words < words ? piece.walk_end * unit_words : words;
     for (nk_size_t slab = piece.walk_first * unit_words; slab < end_word; slab += nk_cross_slab_simt_k) {
         nk_u32_t a_words[nk_cross_loads_simt_k], b_words[nk_cross_loads_simt_k];
-        nk_cross_stage_slab_e2m3_f16x2_simt_(arguments, first_row, first_column, slab, words, shared->a_slab,
-                                             shared->b_slab, a_words, b_words);
+        nk_dots_stage_slab_e2m3_f16x2_simt_(arguments, first_row, first_column, slab, words, shared->a_slab,
+                                            shared->b_slab, a_words, b_words);
         if (metric != nk_cross_metric_dot_k)
-            nk_cross_stage_norms_f16x2_cdna3_(band, a_words, b_words, accumulators->a_norms, accumulators->b_norms);
+            nk_dots_stage_norms_f16x2_cdna3_(band, a_words, b_words, accumulators->a_norms, accumulators->b_norms);
         __syncthreads();
-        nk_cross_fold_slab_f16x2_cdna3_(shared->a_slab, shared->b_slab, accumulators->sums);
+        nk_dots_update_slab_f16x2_cdna3_(shared->a_slab, shared->b_slab, accumulators->sums);
         __syncthreads();
     }
     return 1;
@@ -931,7 +924,7 @@ NUMKONG_DEVICE void nk_cross_tile_e2m3_cdna3_(nk_cross_metric_t metric, nk_diago
 
     nk_cross_piece_t piece;
     for (nk_size_t step = 0; nk_cross_piece_simt_(band, arguments, blockIdx.x, gridDim.x, step, &piece); ++step) {
-        if (!nk_cross_tile_mainloop_e2m3_cdna3_(&shared, metric, band, arguments, piece, &accumulators, &position) ||
+        if (!nk_dots_tile_mainloop_e2m3_cdna3_(&shared, metric, band, arguments, piece, &accumulators, &position) ||
             !piece.closes)
             continue;
         nk_size_t const first_row = position.first_row, first_column = position.first_column;
@@ -945,23 +938,21 @@ NUMKONG_DEVICE void nk_cross_tile_e2m3_cdna3_(nk_cross_metric_t metric, nk_diago
             continue;
         }
         if (metric != nk_cross_metric_dot_k) {
-            nk_cross_publish_norms_b32_simt_(band, arguments, first_column, accumulators.a_norms, accumulators.b_norms,
-                                             shared.norms);
+            nk_dots_publish_norms_b32_simt_(band, arguments, first_column, accumulators.a_norms, accumulators.b_norms,
+                                            shared.norms);
         }
-        nk_cross_store_tile_f32_simt_(band, metric, arguments, first_row, first_column, accumulators.sums,
-                                      shared.norms);
+        nk_dots_store_tile_f32_simt_(band, metric, arguments, first_row, first_column, accumulators.sums, shared.norms);
     }
 }
 
 /** Walks @p piece of a E2M1 tile into the sums of @p accumulators and the running norms of the rows
  *  and columns this thread stages, clearing both when the piece opens its tile, and the first row
  *  and column into @p position . @return Whether the piece lies inside @p band . */
-NUMKONG_DEVICE int nk_cross_tile_mainloop_e2m1_cdna3_(nk_cross_shared_rocm_t *shared, nk_cross_metric_t metric,
-                                                      nk_diagonal_band_t band,
-                                                      nk_cross_tile_arguments_t const *arguments,
-                                                      nk_cross_piece_t piece,
-                                                      nk_cross_accumulators_rocm_t *accumulators,
-                                                      nk_cross_tile_position_t *position) {
+NUMKONG_DEVICE int nk_dots_tile_mainloop_e2m1_cdna3_(nk_cross_shared_rocm_t *shared, nk_cross_metric_t metric,
+                                                     nk_diagonal_band_t band,
+                                                     nk_cross_tile_arguments_t const *arguments, nk_cross_piece_t piece,
+                                                     nk_cross_accumulators_rocm_t *accumulators,
+                                                     nk_cross_tile_position_t *position) {
     nk_size_t const words = nk_size_divide_round_up_(arguments->depth, nk_cross_dimensions_f16x2_simt_k);
     // Pieces count 64-byte units of depth, each this many words.
     nk_size_t const unit_words = 64 / sizeof(nk_e2m1x2_t);
@@ -975,9 +966,9 @@ NUMKONG_DEVICE int nk_cross_tile_mainloop_e2m1_cdna3_(nk_cross_shared_rocm_t *sh
         nk_cross_stage_slab_e2m1_f16x2_simt_(arguments, first_row, first_column, slab, words, shared->a_slab,
                                              shared->b_slab, a_words, b_words);
         if (metric != nk_cross_metric_dot_k)
-            nk_cross_stage_norms_f16x2_cdna3_(band, a_words, b_words, accumulators->a_norms, accumulators->b_norms);
+            nk_dots_stage_norms_f16x2_cdna3_(band, a_words, b_words, accumulators->a_norms, accumulators->b_norms);
         __syncthreads();
-        nk_cross_fold_slab_f16x2_cdna3_(shared->a_slab, shared->b_slab, accumulators->sums);
+        nk_dots_update_slab_f16x2_cdna3_(shared->a_slab, shared->b_slab, accumulators->sums);
         __syncthreads();
     }
     return 1;
@@ -992,7 +983,7 @@ NUMKONG_DEVICE void nk_cross_tile_e2m1_cdna3_(nk_cross_metric_t metric, nk_diago
 
     nk_cross_piece_t piece;
     for (nk_size_t step = 0; nk_cross_piece_simt_(band, arguments, blockIdx.x, gridDim.x, step, &piece); ++step) {
-        if (!nk_cross_tile_mainloop_e2m1_cdna3_(&shared, metric, band, arguments, piece, &accumulators, &position) ||
+        if (!nk_dots_tile_mainloop_e2m1_cdna3_(&shared, metric, band, arguments, piece, &accumulators, &position) ||
             !piece.closes)
             continue;
         nk_size_t const first_row = position.first_row, first_column = position.first_column;
@@ -1006,16 +997,15 @@ NUMKONG_DEVICE void nk_cross_tile_e2m1_cdna3_(nk_cross_metric_t metric, nk_diago
             continue;
         }
         if (metric != nk_cross_metric_dot_k) {
-            nk_cross_publish_norms_b32_simt_(band, arguments, first_column, accumulators.a_norms, accumulators.b_norms,
-                                             shared.norms);
+            nk_dots_publish_norms_b32_simt_(band, arguments, first_column, accumulators.a_norms, accumulators.b_norms,
+                                            shared.norms);
         }
-        nk_cross_store_tile_f32_simt_(band, metric, arguments, first_row, first_column, accumulators.sums,
-                                      shared.norms);
+        nk_dots_store_tile_f32_simt_(band, metric, arguments, first_row, first_column, accumulators.sums, shared.norms);
     }
 }
 
 /** @c nk_cross_fold_block_f16x2_rocm_ through CDNA3's @c v_dot2_f32_f16 . */
-NUMKONG_DEVICE void nk_cross_fold_block_f16x2_cdna3_(
+NUMKONG_DEVICE void nk_dots_update_block_f16x2_cdna3_(
     nk_u32_t a_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
     nk_u32_t b_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1], unsigned block,
     nk_f32_t const a_scales[nk_cross_tile_simt_k], nk_f32_t const b_scales[nk_cross_tile_simt_k],
@@ -1047,12 +1037,12 @@ NUMKONG_DEVICE void nk_cross_fold_block_f16x2_cdna3_(
 /** Walks @p piece of a NVFP4 tile into the totals of @p accumulators and the first row and column
  *  of @p position , clearing the totals and rebasing the tile's rows and columns in @p shared when
  *  the piece opens its tile. @return Whether the piece lies inside @p band . */
-NUMKONG_DEVICE int nk_cross_tile_mainloop_nvfp4_cdna3_(nk_cross_scaled_shared_rocm_t *shared, nk_cross_metric_t metric,
-                                                       nk_diagonal_band_t band,
-                                                       nk_cross_tile_arguments_t const *arguments,
-                                                       nk_cross_piece_t piece,
-                                                       nk_cross_scaled_accumulators_rocm_t *accumulators,
-                                                       nk_cross_tile_position_t *position) {
+NUMKONG_DEVICE int nk_dots_tile_mainloop_nvfp4_cdna3_(nk_cross_scaled_shared_rocm_t *shared, nk_cross_metric_t metric,
+                                                      nk_diagonal_band_t band,
+                                                      nk_cross_tile_arguments_t const *arguments,
+                                                      nk_cross_piece_t piece,
+                                                      nk_cross_scaled_accumulators_rocm_t *accumulators,
+                                                      nk_cross_tile_position_t *position) {
     nk_size_t const words = arguments->depth / nk_cross_dimensions_f16x2_simt_k;
     nk_size_t const blocks = arguments->depth / 16;
     // Pieces count 64-byte units of depth, each this many words.
@@ -1061,21 +1051,21 @@ NUMKONG_DEVICE int nk_cross_tile_mainloop_nvfp4_cdna3_(nk_cross_scaled_shared_ro
     position->first_row = first_row, position->first_column = first_column, position->output_scale = 1.0f,
     position->norm_scale = 1.0f;
     if (piece.opens) {
-        nk_cross_rebase_tile_nvfp4_rocm_(metric, arguments, first_row, first_column, shared->bases, shared->spreads,
-                                         shared->norms);
-        nk_cross_tile_clear_totals_rocm_(accumulators->totals);
+        nk_dots_rebase_tile_nvfp4_rocm_(metric, arguments, first_row, first_column, shared->bases, shared->spreads,
+                                        shared->norms);
+        nk_dots_tile_clear_totals_rocm_(accumulators->totals);
     }
     nk_size_t const end_word = piece.walk_end * unit_words < words ? piece.walk_end * unit_words : words;
     for (nk_size_t slab = piece.walk_first * unit_words; slab < end_word; slab += nk_cross_slab_simt_k) {
         nk_u32_t a_words[nk_cross_loads_simt_k], b_words[nk_cross_loads_simt_k];
         nk_cross_stage_slab_e2m1_f16x2_simt_(arguments, first_row, first_column, slab, words, shared->a_slab,
                                              shared->b_slab, a_words, b_words);
-        unsigned const slab_blocks = nk_cross_stage_scales_nvfp4_rocm_(
+        unsigned const slab_blocks = nk_dots_stage_scales_nvfp4_rocm_(
             arguments, first_row, first_column, slab / 8, blocks, shared->bases, shared->a_scales, shared->b_scales);
         __syncthreads();
         for (unsigned block = 0; block != slab_blocks; ++block)
-            nk_cross_fold_block_f16x2_cdna3_(shared->a_slab, shared->b_slab, block, shared->a_scales[block],
-                                             shared->b_scales[block], accumulators->totals);
+            nk_dots_update_block_f16x2_cdna3_(shared->a_slab, shared->b_slab, block, shared->a_scales[block],
+                                              shared->b_scales[block], accumulators->totals);
         __syncthreads();
     }
     return 1;
@@ -1091,7 +1081,7 @@ NUMKONG_DEVICE void nk_cross_tile_nvfp4_cdna3_(nk_cross_metric_t metric, nk_diag
 
     nk_cross_piece_t piece;
     for (nk_size_t step = 0; nk_cross_piece_simt_(band, arguments, blockIdx.x, gridDim.x, step, &piece); ++step) {
-        if (!nk_cross_tile_mainloop_nvfp4_cdna3_(&shared, metric, band, arguments, piece, &accumulators, &position) ||
+        if (!nk_dots_tile_mainloop_nvfp4_cdna3_(&shared, metric, band, arguments, piece, &accumulators, &position) ||
             !piece.closes)
             continue;
         nk_size_t const first_row = position.first_row, first_column = position.first_column;
@@ -1099,24 +1089,24 @@ NUMKONG_DEVICE void nk_cross_tile_nvfp4_cdna3_(nk_cross_metric_t metric, nk_diag
             arguments, &piece, blockIdx.x,
             nk_cross_slot_bytes_simt_(nk_cross_tile_simt_k, nk_cross_tile_simt_k, sizeof(nk_cross_wide_sum_t)));
         if (slot) {
-            nk_cross_store_slot_rebased_simt_(slot, !piece.first_slab, arguments, first_row, first_column,
-                                              accumulators.totals, shared.bases, shared.spreads);
+            nk_dots_store_slot_rebased_simt_(slot, !piece.first_slab, arguments, first_row, first_column,
+                                             accumulators.totals, shared.bases, shared.spreads);
             continue;
         }
-        nk_cross_store_tile_rebased_rocm_(metric, band, arguments, first_row, first_column, &factors,
-                                          accumulators.totals, shared.bases, shared.spreads, shared.norms);
+        nk_dots_store_tile_rebased_rocm_(metric, band, arguments, first_row, first_column, &factors,
+                                         accumulators.totals, shared.bases, shared.spreads, shared.norms);
     }
 }
 
 /** Walks @p piece of a MXFP4 tile into the totals of @p accumulators and the first row and column
  *  of @p position , clearing the totals and rebasing the tile's rows and columns in @p shared when
  *  the piece opens its tile. @return Whether the piece lies inside @p band . */
-NUMKONG_DEVICE int nk_cross_tile_mainloop_mxfp4_cdna3_(nk_cross_scaled_shared_rocm_t *shared, nk_cross_metric_t metric,
-                                                       nk_diagonal_band_t band,
-                                                       nk_cross_tile_arguments_t const *arguments,
-                                                       nk_cross_piece_t piece,
-                                                       nk_cross_scaled_accumulators_rocm_t *accumulators,
-                                                       nk_cross_tile_position_t *position) {
+NUMKONG_DEVICE int nk_dots_tile_mainloop_mxfp4_cdna3_(nk_cross_scaled_shared_rocm_t *shared, nk_cross_metric_t metric,
+                                                      nk_diagonal_band_t band,
+                                                      nk_cross_tile_arguments_t const *arguments,
+                                                      nk_cross_piece_t piece,
+                                                      nk_cross_scaled_accumulators_rocm_t *accumulators,
+                                                      nk_cross_tile_position_t *position) {
     nk_size_t const words = arguments->depth / nk_cross_dimensions_f16x2_simt_k;
     // Pieces count 64-byte units of depth, each this many words.
     nk_size_t const unit_words = 64 / sizeof(nk_e2m1x2_t);
@@ -1124,9 +1114,9 @@ NUMKONG_DEVICE int nk_cross_tile_mainloop_mxfp4_cdna3_(nk_cross_scaled_shared_ro
     position->first_row = first_row, position->first_column = first_column, position->output_scale = 1.0f,
     position->norm_scale = 1.0f;
     if (piece.opens) {
-        nk_cross_rebase_tile_mxfp4_rocm_(metric, arguments, first_row, first_column, &piece, 4, shared->bases,
-                                         shared->spreads, shared->norms);
-        nk_cross_tile_clear_totals_rocm_(accumulators->totals);
+        nk_dots_rebase_tile_mxfp4_rocm_(metric, arguments, first_row, first_column, &piece, 4, shared->bases,
+                                        shared->spreads, shared->norms);
+        nk_dots_tile_clear_totals_rocm_(accumulators->totals);
     }
     nk_size_t const end_word = piece.walk_end * unit_words < words ? piece.walk_end * unit_words : words;
     for (nk_size_t slab = piece.walk_first * unit_words; slab < end_word; slab += nk_cross_slab_simt_k) {
@@ -1137,10 +1127,10 @@ NUMKONG_DEVICE int nk_cross_tile_mainloop_mxfp4_cdna3_(nk_cross_scaled_shared_ro
                                           shared->bases, shared->a_scales[0], shared->b_scales[0]);
         __syncthreads();
         // Both halves of the slab are one block, so they share its scales
-        nk_cross_fold_block_f16x2_cdna3_(shared->a_slab, shared->b_slab, 0, shared->a_scales[0], shared->b_scales[0],
-                                         accumulators->totals);
-        nk_cross_fold_block_f16x2_cdna3_(shared->a_slab, shared->b_slab, 1, shared->a_scales[0], shared->b_scales[0],
-                                         accumulators->totals);
+        nk_dots_update_block_f16x2_cdna3_(shared->a_slab, shared->b_slab, 0, shared->a_scales[0], shared->b_scales[0],
+                                          accumulators->totals);
+        nk_dots_update_block_f16x2_cdna3_(shared->a_slab, shared->b_slab, 1, shared->a_scales[0], shared->b_scales[0],
+                                          accumulators->totals);
         __syncthreads();
     }
     return 1;
@@ -1157,7 +1147,7 @@ NUMKONG_DEVICE void nk_cross_tile_mxfp4_cdna3_(nk_cross_metric_t metric, nk_diag
 
     nk_cross_piece_t piece;
     for (nk_size_t step = 0; nk_cross_piece_simt_(band, arguments, blockIdx.x, gridDim.x, step, &piece); ++step) {
-        if (!nk_cross_tile_mainloop_mxfp4_cdna3_(&shared, metric, band, arguments, piece, &accumulators, &position) ||
+        if (!nk_dots_tile_mainloop_mxfp4_cdna3_(&shared, metric, band, arguments, piece, &accumulators, &position) ||
             !piece.closes)
             continue;
         nk_size_t const first_row = position.first_row, first_column = position.first_column;
@@ -1167,8 +1157,8 @@ NUMKONG_DEVICE void nk_cross_tile_mxfp4_cdna3_(nk_cross_metric_t metric, nk_diag
         nk_size_t const depth_blocks = arguments->depth / 32, first_block = piece.first_slab * 4;
         nk_size_t const end_block = piece.end_slab * 4 < depth_blocks ? piece.end_slab * 4 : depth_blocks;
         if (slot) {
-            nk_cross_store_slot_mxfp4_rocm_(slot, first_block, end_block, arguments, first_row, first_column, &factors,
-                                            accumulators.totals, shared.bases, shared.spreads);
+            nk_dots_store_slot_mxfp4_rocm_(slot, first_block, end_block, arguments, first_row, first_column, &factors,
+                                           accumulators.totals, shared.bases, shared.spreads);
             continue;
         }
         nk_cross_store_tile_mxfp4_rocm_(metric, band, arguments, first_row, first_column, &factors, accumulators.totals,
@@ -1179,12 +1169,12 @@ NUMKONG_DEVICE void nk_cross_tile_mxfp4_cdna3_(nk_cross_metric_t metric, nk_diag
 /** Walks @p piece of a MXFP6E2M3 tile into the totals of @p accumulators and the first row and
  *  column of @p position , clearing the totals and rebasing the tile's rows and columns in
  *  @p shared when the piece opens its tile. @return Whether the piece lies inside @p band . */
-NUMKONG_DEVICE int nk_cross_tile_mainloop_mxfp6e2m3_cdna3_(nk_cross_scaled_shared_rocm_t *shared,
-                                                           nk_cross_metric_t metric, nk_diagonal_band_t band,
-                                                           nk_cross_tile_arguments_t const *arguments,
-                                                           nk_cross_piece_t piece,
-                                                           nk_cross_scaled_accumulators_rocm_t *accumulators,
-                                                           nk_cross_tile_position_t *position) {
+NUMKONG_DEVICE int nk_dots_tile_mainloop_mxfp6e2m3_cdna3_(nk_cross_scaled_shared_rocm_t *shared,
+                                                          nk_cross_metric_t metric, nk_diagonal_band_t band,
+                                                          nk_cross_tile_arguments_t const *arguments,
+                                                          nk_cross_piece_t piece,
+                                                          nk_cross_scaled_accumulators_rocm_t *accumulators,
+                                                          nk_cross_tile_position_t *position) {
     nk_size_t const words = arguments->depth / nk_cross_dimensions_f16x2_simt_k;
     // Pieces count 64-byte units of depth, each this many words.
     nk_size_t const unit_words = 64 / (2 * sizeof(nk_e2m3_t));
@@ -1192,23 +1182,23 @@ NUMKONG_DEVICE int nk_cross_tile_mainloop_mxfp6e2m3_cdna3_(nk_cross_scaled_share
     position->first_row = first_row, position->first_column = first_column, position->output_scale = 1.0f,
     position->norm_scale = 1.0f;
     if (piece.opens) {
-        nk_cross_rebase_tile_mxfp6e2m3_rocm_(metric, arguments, first_row, first_column, &piece, 2, shared->bases,
-                                             shared->spreads, shared->norms);
-        nk_cross_tile_clear_totals_rocm_(accumulators->totals);
+        nk_dots_rebase_tile_mxfp6e2m3_rocm_(metric, arguments, first_row, first_column, &piece, 2, shared->bases,
+                                            shared->spreads, shared->norms);
+        nk_dots_tile_clear_totals_rocm_(accumulators->totals);
     }
     nk_size_t const end_word = piece.walk_end * unit_words < words ? piece.walk_end * unit_words : words;
     for (nk_size_t slab = piece.walk_first * unit_words; slab < end_word; slab += nk_cross_slab_simt_k) {
         nk_u32_t a_words[nk_cross_loads_simt_k], b_words[nk_cross_loads_simt_k];
-        nk_cross_stage_slab_e2m3_f16x2_simt_(arguments, first_row, first_column, slab, words, shared->a_slab,
-                                             shared->b_slab, a_words, b_words);
+        nk_dots_stage_slab_e2m3_f16x2_simt_(arguments, first_row, first_column, slab, words, shared->a_slab,
+                                            shared->b_slab, a_words, b_words);
         nk_cross_stage_scales_ue8m0_rocm_(arguments, first_row, first_column, slab / nk_cross_slab_simt_k,
                                           shared->bases, shared->a_scales[0], shared->b_scales[0]);
         __syncthreads();
         // Both halves of the slab are one block, so they share its scales
-        nk_cross_fold_block_f16x2_cdna3_(shared->a_slab, shared->b_slab, 0, shared->a_scales[0], shared->b_scales[0],
-                                         accumulators->totals);
-        nk_cross_fold_block_f16x2_cdna3_(shared->a_slab, shared->b_slab, 1, shared->a_scales[0], shared->b_scales[0],
-                                         accumulators->totals);
+        nk_dots_update_block_f16x2_cdna3_(shared->a_slab, shared->b_slab, 0, shared->a_scales[0], shared->b_scales[0],
+                                          accumulators->totals);
+        nk_dots_update_block_f16x2_cdna3_(shared->a_slab, shared->b_slab, 1, shared->a_scales[0], shared->b_scales[0],
+                                          accumulators->totals);
         __syncthreads();
     }
     return 1;
@@ -1225,8 +1215,8 @@ NUMKONG_DEVICE void nk_cross_tile_mxfp6e2m3_cdna3_(nk_cross_metric_t metric, nk_
 
     nk_cross_piece_t piece;
     for (nk_size_t step = 0; nk_cross_piece_simt_(band, arguments, blockIdx.x, gridDim.x, step, &piece); ++step) {
-        if (!nk_cross_tile_mainloop_mxfp6e2m3_cdna3_(&shared, metric, band, arguments, piece, &accumulators,
-                                                     &position) ||
+        if (!nk_dots_tile_mainloop_mxfp6e2m3_cdna3_(&shared, metric, band, arguments, piece, &accumulators,
+                                                    &position) ||
             !piece.closes)
             continue;
         nk_size_t const first_row = position.first_row, first_column = position.first_column;
@@ -1236,24 +1226,24 @@ NUMKONG_DEVICE void nk_cross_tile_mxfp6e2m3_cdna3_(nk_cross_metric_t metric, nk_
         nk_size_t const depth_blocks = arguments->depth / 32, first_block = piece.first_slab * 2;
         nk_size_t const end_block = piece.end_slab * 2 < depth_blocks ? piece.end_slab * 2 : depth_blocks;
         if (slot) {
-            nk_cross_store_slot_mxfp6e2m3_rocm_(slot, first_block, end_block, arguments, first_row, first_column,
-                                                &factors, accumulators.totals, shared.bases, shared.spreads);
+            nk_dots_store_slot_mxfp6e2m3_rocm_(slot, first_block, end_block, arguments, first_row, first_column,
+                                               &factors, accumulators.totals, shared.bases, shared.spreads);
             continue;
         }
-        nk_cross_store_tile_mxfp6e2m3_rocm_(metric, band, arguments, first_row, first_column, &factors,
-                                            accumulators.totals, shared.bases, shared.spreads, shared.norms);
+        nk_dots_store_tile_mxfp6e2m3_rocm_(metric, band, arguments, first_row, first_column, &factors,
+                                           accumulators.totals, shared.bases, shared.spreads, shared.norms);
     }
 }
 
 /** Walks @p piece of a MXFP6E3M2 tile into the totals of @p accumulators and the first row and
  *  column of @p position , clearing the totals and rebasing the tile's rows and columns in
  *  @p shared when the piece opens its tile. @return Whether the piece lies inside @p band . */
-NUMKONG_DEVICE int nk_cross_tile_mainloop_mxfp6e3m2_cdna3_(nk_cross_scaled_shared_rocm_t *shared,
-                                                           nk_cross_metric_t metric, nk_diagonal_band_t band,
-                                                           nk_cross_tile_arguments_t const *arguments,
-                                                           nk_cross_piece_t piece,
-                                                           nk_cross_scaled_accumulators_rocm_t *accumulators,
-                                                           nk_cross_tile_position_t *position) {
+NUMKONG_DEVICE int nk_dots_tile_mainloop_mxfp6e3m2_cdna3_(nk_cross_scaled_shared_rocm_t *shared,
+                                                          nk_cross_metric_t metric, nk_diagonal_band_t band,
+                                                          nk_cross_tile_arguments_t const *arguments,
+                                                          nk_cross_piece_t piece,
+                                                          nk_cross_scaled_accumulators_rocm_t *accumulators,
+                                                          nk_cross_tile_position_t *position) {
     nk_size_t const words = arguments->depth / nk_cross_dimensions_f16x2_simt_k;
     // Pieces count 64-byte units of depth, each this many words.
     nk_size_t const unit_words = 64 / (2 * sizeof(nk_e3m2_t));
@@ -1261,9 +1251,9 @@ NUMKONG_DEVICE int nk_cross_tile_mainloop_mxfp6e3m2_cdna3_(nk_cross_scaled_share
     position->first_row = first_row, position->first_column = first_column, position->output_scale = 1.0f,
     position->norm_scale = 1.0f;
     if (piece.opens) {
-        nk_cross_rebase_tile_mxfp6e3m2_rocm_(metric, arguments, first_row, first_column, &piece, 2, shared->bases,
-                                             shared->spreads, shared->norms);
-        nk_cross_tile_clear_totals_rocm_(accumulators->totals);
+        nk_dots_rebase_tile_mxfp6e3m2_rocm_(metric, arguments, first_row, first_column, &piece, 2, shared->bases,
+                                            shared->spreads, shared->norms);
+        nk_dots_tile_clear_totals_rocm_(accumulators->totals);
     }
     nk_size_t const end_word = piece.walk_end * unit_words < words ? piece.walk_end * unit_words : words;
     for (nk_size_t slab = piece.walk_first * unit_words; slab < end_word; slab += nk_cross_slab_simt_k) {
@@ -1274,10 +1264,10 @@ NUMKONG_DEVICE int nk_cross_tile_mainloop_mxfp6e3m2_cdna3_(nk_cross_scaled_share
                                           shared->bases, shared->a_scales[0], shared->b_scales[0]);
         __syncthreads();
         // Both halves of the slab are one block, so they share its scales
-        nk_cross_fold_block_f16x2_cdna3_(shared->a_slab, shared->b_slab, 0, shared->a_scales[0], shared->b_scales[0],
-                                         accumulators->totals);
-        nk_cross_fold_block_f16x2_cdna3_(shared->a_slab, shared->b_slab, 1, shared->a_scales[0], shared->b_scales[0],
-                                         accumulators->totals);
+        nk_dots_update_block_f16x2_cdna3_(shared->a_slab, shared->b_slab, 0, shared->a_scales[0], shared->b_scales[0],
+                                          accumulators->totals);
+        nk_dots_update_block_f16x2_cdna3_(shared->a_slab, shared->b_slab, 1, shared->a_scales[0], shared->b_scales[0],
+                                          accumulators->totals);
         __syncthreads();
     }
     return 1;
@@ -1294,8 +1284,8 @@ NUMKONG_DEVICE void nk_cross_tile_mxfp6e3m2_cdna3_(nk_cross_metric_t metric, nk_
 
     nk_cross_piece_t piece;
     for (nk_size_t step = 0; nk_cross_piece_simt_(band, arguments, blockIdx.x, gridDim.x, step, &piece); ++step) {
-        if (!nk_cross_tile_mainloop_mxfp6e3m2_cdna3_(&shared, metric, band, arguments, piece, &accumulators,
-                                                     &position) ||
+        if (!nk_dots_tile_mainloop_mxfp6e3m2_cdna3_(&shared, metric, band, arguments, piece, &accumulators,
+                                                    &position) ||
             !piece.closes)
             continue;
         nk_size_t const first_row = position.first_row, first_column = position.first_column;
@@ -1305,24 +1295,24 @@ NUMKONG_DEVICE void nk_cross_tile_mxfp6e3m2_cdna3_(nk_cross_metric_t metric, nk_
         nk_size_t const depth_blocks = arguments->depth / 32, first_block = piece.first_slab * 2;
         nk_size_t const end_block = piece.end_slab * 2 < depth_blocks ? piece.end_slab * 2 : depth_blocks;
         if (slot) {
-            nk_cross_store_slot_mxfp6e3m2_rocm_(slot, first_block, end_block, arguments, first_row, first_column,
-                                                &factors, accumulators.totals, shared.bases, shared.spreads);
+            nk_dots_store_slot_mxfp6e3m2_rocm_(slot, first_block, end_block, arguments, first_row, first_column,
+                                               &factors, accumulators.totals, shared.bases, shared.spreads);
             continue;
         }
-        nk_cross_store_tile_mxfp6e3m2_rocm_(metric, band, arguments, first_row, first_column, &factors,
-                                            accumulators.totals, shared.bases, shared.spreads, shared.norms);
+        nk_dots_store_tile_mxfp6e3m2_rocm_(metric, band, arguments, first_row, first_column, &factors,
+                                           accumulators.totals, shared.bases, shared.spreads, shared.norms);
     }
 }
 
 /** Walks @p piece of a MXFP8E4M3 tile into the totals of @p accumulators and the first row and
  *  column of @p position , clearing the totals and rebasing the tile's rows and columns in
  *  @p shared when the piece opens its tile. @return Whether the piece lies inside @p band . */
-NUMKONG_DEVICE int nk_cross_tile_mainloop_mxfp8e4m3_cdna3_(nk_cross_scaled_shared_rocm_t *shared,
-                                                           nk_cross_metric_t metric, nk_diagonal_band_t band,
-                                                           nk_cross_tile_arguments_t const *arguments,
-                                                           nk_cross_piece_t piece,
-                                                           nk_cross_scaled_accumulators_rocm_t *accumulators,
-                                                           nk_cross_tile_position_t *position) {
+NUMKONG_DEVICE int nk_dots_tile_mainloop_mxfp8e4m3_cdna3_(nk_cross_scaled_shared_rocm_t *shared,
+                                                          nk_cross_metric_t metric, nk_diagonal_band_t band,
+                                                          nk_cross_tile_arguments_t const *arguments,
+                                                          nk_cross_piece_t piece,
+                                                          nk_cross_scaled_accumulators_rocm_t *accumulators,
+                                                          nk_cross_tile_position_t *position) {
     nk_size_t const words = arguments->depth / nk_cross_dimensions_f16x2_simt_k;
     // Pieces count 64-byte units of depth, each this many words.
     nk_size_t const unit_words = 64 / (2 * sizeof(nk_e4m3_t));
@@ -1330,9 +1320,9 @@ NUMKONG_DEVICE int nk_cross_tile_mainloop_mxfp8e4m3_cdna3_(nk_cross_scaled_share
     position->first_row = first_row, position->first_column = first_column, position->output_scale = 1.0f,
     position->norm_scale = 1.0f;
     if (piece.opens) {
-        nk_cross_rebase_tile_mxfp8e4m3_rocm_(metric, arguments, first_row, first_column, &piece, 2, shared->bases,
-                                             shared->spreads, shared->norms);
-        nk_cross_tile_clear_totals_rocm_(accumulators->totals);
+        nk_dots_rebase_tile_mxfp8e4m3_rocm_(metric, arguments, first_row, first_column, &piece, 2, shared->bases,
+                                            shared->spreads, shared->norms);
+        nk_dots_tile_clear_totals_rocm_(accumulators->totals);
     }
     nk_size_t const end_word = piece.walk_end * unit_words < words ? piece.walk_end * unit_words : words;
     for (nk_size_t slab = piece.walk_first * unit_words; slab < end_word; slab += nk_cross_slab_simt_k) {
@@ -1343,10 +1333,10 @@ NUMKONG_DEVICE int nk_cross_tile_mainloop_mxfp8e4m3_cdna3_(nk_cross_scaled_share
                                           shared->bases, shared->a_scales[0], shared->b_scales[0]);
         __syncthreads();
         // Both halves of the slab are one block, so they share its scales
-        nk_cross_fold_block_f16x2_cdna3_(shared->a_slab, shared->b_slab, 0, shared->a_scales[0], shared->b_scales[0],
-                                         accumulators->totals);
-        nk_cross_fold_block_f16x2_cdna3_(shared->a_slab, shared->b_slab, 1, shared->a_scales[0], shared->b_scales[0],
-                                         accumulators->totals);
+        nk_dots_update_block_f16x2_cdna3_(shared->a_slab, shared->b_slab, 0, shared->a_scales[0], shared->b_scales[0],
+                                          accumulators->totals);
+        nk_dots_update_block_f16x2_cdna3_(shared->a_slab, shared->b_slab, 1, shared->a_scales[0], shared->b_scales[0],
+                                          accumulators->totals);
         __syncthreads();
     }
     return 1;
@@ -1363,8 +1353,8 @@ NUMKONG_DEVICE void nk_cross_tile_mxfp8e4m3_cdna3_(nk_cross_metric_t metric, nk_
 
     nk_cross_piece_t piece;
     for (nk_size_t step = 0; nk_cross_piece_simt_(band, arguments, blockIdx.x, gridDim.x, step, &piece); ++step) {
-        if (!nk_cross_tile_mainloop_mxfp8e4m3_cdna3_(&shared, metric, band, arguments, piece, &accumulators,
-                                                     &position) ||
+        if (!nk_dots_tile_mainloop_mxfp8e4m3_cdna3_(&shared, metric, band, arguments, piece, &accumulators,
+                                                    &position) ||
             !piece.closes)
             continue;
         nk_size_t const first_row = position.first_row, first_column = position.first_column;
@@ -1374,24 +1364,24 @@ NUMKONG_DEVICE void nk_cross_tile_mxfp8e4m3_cdna3_(nk_cross_metric_t metric, nk_
         nk_size_t const depth_blocks = arguments->depth / 32, first_block = piece.first_slab * 2;
         nk_size_t const end_block = piece.end_slab * 2 < depth_blocks ? piece.end_slab * 2 : depth_blocks;
         if (slot) {
-            nk_cross_store_slot_mxfp8e4m3_rocm_(slot, first_block, end_block, arguments, first_row, first_column,
-                                                &factors, accumulators.totals, shared.bases, shared.spreads);
+            nk_dots_store_slot_mxfp8e4m3_rocm_(slot, first_block, end_block, arguments, first_row, first_column,
+                                               &factors, accumulators.totals, shared.bases, shared.spreads);
             continue;
         }
-        nk_cross_store_tile_mxfp8e4m3_rocm_(metric, band, arguments, first_row, first_column, &factors,
-                                            accumulators.totals, shared.bases, shared.spreads, shared.norms);
+        nk_dots_store_tile_mxfp8e4m3_rocm_(metric, band, arguments, first_row, first_column, &factors,
+                                           accumulators.totals, shared.bases, shared.spreads, shared.norms);
     }
 }
 
 /** Walks @p piece of a MXFP8E5M2 tile into the totals of @p accumulators and the first row and
  *  column of @p position , clearing the totals and rebasing the tile's rows and columns in
  *  @p shared when the piece opens its tile. @return Whether the piece lies inside @p band . */
-NUMKONG_DEVICE int nk_cross_tile_mainloop_mxfp8e5m2_cdna3_(nk_cross_scaled_shared_rocm_t *shared,
-                                                           nk_cross_metric_t metric, nk_diagonal_band_t band,
-                                                           nk_cross_tile_arguments_t const *arguments,
-                                                           nk_cross_piece_t piece,
-                                                           nk_cross_scaled_accumulators_rocm_t *accumulators,
-                                                           nk_cross_tile_position_t *position) {
+NUMKONG_DEVICE int nk_dots_tile_mainloop_mxfp8e5m2_cdna3_(nk_cross_scaled_shared_rocm_t *shared,
+                                                          nk_cross_metric_t metric, nk_diagonal_band_t band,
+                                                          nk_cross_tile_arguments_t const *arguments,
+                                                          nk_cross_piece_t piece,
+                                                          nk_cross_scaled_accumulators_rocm_t *accumulators,
+                                                          nk_cross_tile_position_t *position) {
     nk_size_t const words = arguments->depth / nk_cross_dimensions_f16x2_simt_k;
     // Pieces count 64-byte units of depth, each this many words.
     nk_size_t const unit_words = 64 / (2 * sizeof(nk_e5m2_t));
@@ -1399,23 +1389,23 @@ NUMKONG_DEVICE int nk_cross_tile_mainloop_mxfp8e5m2_cdna3_(nk_cross_scaled_share
     position->first_row = first_row, position->first_column = first_column, position->output_scale = 1.0f,
     position->norm_scale = 1.0f;
     if (piece.opens) {
-        nk_cross_rebase_tile_mxfp8e5m2_rocm_(metric, arguments, first_row, first_column, &piece, 2, shared->bases,
-                                             shared->spreads, shared->norms);
-        nk_cross_tile_clear_totals_rocm_(accumulators->totals);
+        nk_dots_rebase_tile_mxfp8e5m2_rocm_(metric, arguments, first_row, first_column, &piece, 2, shared->bases,
+                                            shared->spreads, shared->norms);
+        nk_dots_tile_clear_totals_rocm_(accumulators->totals);
     }
     nk_size_t const end_word = piece.walk_end * unit_words < words ? piece.walk_end * unit_words : words;
     for (nk_size_t slab = piece.walk_first * unit_words; slab < end_word; slab += nk_cross_slab_simt_k) {
         nk_u32_t a_words[nk_cross_loads_simt_k], b_words[nk_cross_loads_simt_k];
-        nk_cross_stage_slab_e5m2_f16x2_simt_(arguments, first_row, first_column, slab, words, shared->a_slab,
-                                             shared->b_slab, a_words, b_words);
+        nk_dots_stage_slab_e5m2_f16x2_simt_(arguments, first_row, first_column, slab, words, shared->a_slab,
+                                            shared->b_slab, a_words, b_words);
         nk_cross_stage_scales_ue8m0_rocm_(arguments, first_row, first_column, slab / nk_cross_slab_simt_k,
                                           shared->bases, shared->a_scales[0], shared->b_scales[0]);
         __syncthreads();
         // Both halves of the slab are one block, so they share its scales
-        nk_cross_fold_block_f16x2_cdna3_(shared->a_slab, shared->b_slab, 0, shared->a_scales[0], shared->b_scales[0],
-                                         accumulators->totals);
-        nk_cross_fold_block_f16x2_cdna3_(shared->a_slab, shared->b_slab, 1, shared->a_scales[0], shared->b_scales[0],
-                                         accumulators->totals);
+        nk_dots_update_block_f16x2_cdna3_(shared->a_slab, shared->b_slab, 0, shared->a_scales[0], shared->b_scales[0],
+                                          accumulators->totals);
+        nk_dots_update_block_f16x2_cdna3_(shared->a_slab, shared->b_slab, 1, shared->a_scales[0], shared->b_scales[0],
+                                          accumulators->totals);
         __syncthreads();
     }
     return 1;
@@ -1432,8 +1422,8 @@ NUMKONG_DEVICE void nk_cross_tile_mxfp8e5m2_cdna3_(nk_cross_metric_t metric, nk_
 
     nk_cross_piece_t piece;
     for (nk_size_t step = 0; nk_cross_piece_simt_(band, arguments, blockIdx.x, gridDim.x, step, &piece); ++step) {
-        if (!nk_cross_tile_mainloop_mxfp8e5m2_cdna3_(&shared, metric, band, arguments, piece, &accumulators,
-                                                     &position) ||
+        if (!nk_dots_tile_mainloop_mxfp8e5m2_cdna3_(&shared, metric, band, arguments, piece, &accumulators,
+                                                    &position) ||
             !piece.closes)
             continue;
         nk_size_t const first_row = position.first_row, first_column = position.first_column;
@@ -1443,12 +1433,12 @@ NUMKONG_DEVICE void nk_cross_tile_mxfp8e5m2_cdna3_(nk_cross_metric_t metric, nk_
         nk_size_t const depth_blocks = arguments->depth / 32, first_block = piece.first_slab * 2;
         nk_size_t const end_block = piece.end_slab * 2 < depth_blocks ? piece.end_slab * 2 : depth_blocks;
         if (slot) {
-            nk_cross_store_slot_mxfp8e5m2_rocm_(slot, first_block, end_block, arguments, first_row, first_column,
-                                                &factors, accumulators.totals, shared.bases, shared.spreads);
+            nk_dots_store_slot_mxfp8e5m2_rocm_(slot, first_block, end_block, arguments, first_row, first_column,
+                                               &factors, accumulators.totals, shared.bases, shared.spreads);
             continue;
         }
-        nk_cross_store_tile_mxfp8e5m2_rocm_(metric, band, arguments, first_row, first_column, &factors,
-                                            accumulators.totals, shared.bases, shared.spreads, shared.norms);
+        nk_dots_store_tile_mxfp8e5m2_rocm_(metric, band, arguments, first_row, first_column, &factors,
+                                           accumulators.totals, shared.bases, shared.spreads, shared.norms);
     }
 }
 
@@ -1459,7 +1449,7 @@ NUMKONG_DEVICE void nk_cross_tile_mxfp8e5m2_cdna3_(nk_cross_metric_t metric, nk_
  *  those steps keeps dependent MFMAs 16 apart. */
 #pragma region Multiplies
 
-NUMKONG_DEVICE void nk_dots_bf16_multiply_cdna3_(nk_fui32_t accumulators[4][4][4], nk_u32_t const a[4][8],
+NUMKONG_DEVICE void nk_dots_multiply_bf16_cdna3_(nk_fui32_t accumulators[4][4][4], nk_u32_t const a[4][8],
                                                  nk_u32_t const b[4][8]) {
 #pragma unroll 4
     for (unsigned step = 0; step != 4; ++step)
@@ -1471,7 +1461,7 @@ NUMKONG_DEVICE void nk_dots_bf16_multiply_cdna3_(nk_fui32_t accumulators[4][4][4
                                     b[column_tile] + step * 2);
 }
 
-NUMKONG_DEVICE void nk_dots_f16_multiply_cdna3_(nk_fui32_t accumulators[4][4][4], nk_u32_t const a[4][8],
+NUMKONG_DEVICE void nk_dots_multiply_f16_cdna3_(nk_fui32_t accumulators[4][4][4], nk_u32_t const a[4][8],
                                                 nk_u32_t const b[4][8]) {
 #pragma unroll 4
     for (unsigned step = 0; step != 4; ++step)
@@ -1483,7 +1473,7 @@ NUMKONG_DEVICE void nk_dots_f16_multiply_cdna3_(nk_fui32_t accumulators[4][4][4]
                                    b[column_tile] + step * 2);
 }
 
-NUMKONG_DEVICE void nk_dots_i8_multiply_cdna3_(nk_fui32_t accumulators[4][4][4], nk_u32_t const a[4][8],
+NUMKONG_DEVICE void nk_dots_multiply_i8_cdna3_(nk_fui32_t accumulators[4][4][4], nk_u32_t const a[4][8],
                                                nk_u32_t const b[4][8]) {
 #pragma unroll 4
     for (unsigned step = 0; step != 4; ++step)
@@ -1496,7 +1486,7 @@ NUMKONG_DEVICE void nk_dots_i8_multiply_cdna3_(nk_fui32_t accumulators[4][4][4],
 }
 
 /** U8 codes offset by −128 into I8 by flipping each byte's top bit, which the epilogue undoes. */
-NUMKONG_DEVICE void nk_dots_u8_multiply_cdna3_(nk_fui32_t accumulators[4][4][4], nk_u32_t const a[4][8],
+NUMKONG_DEVICE void nk_dots_multiply_u8_cdna3_(nk_fui32_t accumulators[4][4][4], nk_u32_t const a[4][8],
                                                nk_u32_t const b[4][8]) {
 #pragma unroll 4
     for (unsigned step = 0; step != 4; ++step) {
@@ -1516,7 +1506,7 @@ NUMKONG_DEVICE void nk_dots_u8_multiply_cdna3_(nk_fui32_t accumulators[4][4][4],
 }
 
 /** Widens nibble fragments into I8, each word of nibbles becoming the 2 words of one MFMA. */
-NUMKONG_DEVICE void nk_dots_i4_multiply_cdna3_(nk_fui32_t accumulators[4][4][4], nk_u32_t const a[4][8],
+NUMKONG_DEVICE void nk_dots_multiply_i4_cdna3_(nk_fui32_t accumulators[4][4][4], nk_u32_t const a[4][8],
                                                nk_u32_t const b[4][8]) {
 #pragma unroll 8
     for (unsigned step = 0; step != 8; ++step) {
@@ -1534,7 +1524,7 @@ NUMKONG_DEVICE void nk_dots_i4_multiply_cdna3_(nk_fui32_t accumulators[4][4][4],
 }
 
 /** Widens nibble fragments into I8, each word of nibbles becoming the 2 words of one MFMA. */
-NUMKONG_DEVICE void nk_dots_u4_multiply_cdna3_(nk_fui32_t accumulators[4][4][4], nk_u32_t const a[4][8],
+NUMKONG_DEVICE void nk_dots_multiply_u4_cdna3_(nk_fui32_t accumulators[4][4][4], nk_u32_t const a[4][8],
                                                nk_u32_t const b[4][8]) {
 #pragma unroll 8
     for (unsigned step = 0; step != 8; ++step) {
@@ -1558,33 +1548,32 @@ NUMKONG_DEVICE void nk_dots_u4_multiply_cdna3_(nk_fui32_t accumulators[4][4][4],
 /** Walks @p piece of a BF16 tile into @p accumulators and the running squared norms and byte
  *  sums of its staged lines, clearing them when the piece opens its tile. @return Whether the
  *  piece lies inside @p band . */
-NUMKONG_DEVICE int nk_cross_tile_mainloop_bf16_cdna3_(nk_cross_shared_cdna3_t *shared, nk_cross_metric_t metric,
-                                                      nk_diagonal_band_t band,
-                                                      nk_cross_tile_arguments_t const *arguments,
-                                                      nk_cross_piece_t piece,
-                                                      nk_cross_accumulators_cdna3_t *accumulators,
-                                                      nk_cross_tile_position_t *position) {
+NUMKONG_DEVICE int nk_dots_tile_mainloop_bf16_cdna3_(nk_dots_shared_cdna3_t *shared, nk_cross_metric_t metric,
+                                                     nk_diagonal_band_t band,
+                                                     nk_cross_tile_arguments_t const *arguments, nk_cross_piece_t piece,
+                                                     nk_dots_accumulators_cdna3_t *accumulators,
+                                                     nk_cross_tile_position_t *position) {
     int const row_squares = metric != nk_cross_metric_dot_k;
     int const column_squares = row_squares && nk_cross_symmetric_simt_(band);
     nk_size_t const first_row = piece.first_row, first_column = piece.first_column;
     position->first_row = first_row, position->first_column = first_column, position->output_scale = 1.0f,
     position->norm_scale = 1.0f;
     if (piece.opens) {
-        nk_cross_accumulators_clear_cdna3_(accumulators->sums);
-        nk_cross_line_sums_clear_cdna3_(accumulators->integer_norms, accumulators->real_norms, accumulators->byte_sums);
+        nk_dots_accumulators_clear_cdna3_(accumulators->sums);
+        nk_dots_line_sums_clear_cdna3_(accumulators->integer_norms, accumulators->real_norms, accumulators->byte_sums);
     }
     nk_size_t const first_slab = piece.walk_first, end_slab = piece.walk_end;
-    uint4 chunks[2][nk_cross_loads_cdna3_k];
-    nk_cross_load_slab_cdna3_(chunks, arguments, first_row, first_column, first_slab);
+    uint4 chunks[2][nk_dots_loads_cdna3_k];
+    nk_dots_load_slab_cdna3_(chunks, arguments, first_row, first_column, first_slab);
     for (nk_size_t slab = first_slab; slab < end_slab; ++slab) {
-        unsigned char (*stage)[nk_cross_stage_bytes_cdna3_k] = shared->stages[slab & 1];
-        nk_cross_store_slab_cdna3_(stage, chunks);
-        nk_cross_stage_norms_bf16_cdna3_(row_squares, column_squares, chunks, accumulators->integer_norms,
-                                         accumulators->real_norms);
+        unsigned char (*stage)[nk_dots_stage_bytes_cdna3_k] = shared->stages[slab & 1];
+        nk_dots_store_slab_cdna3_(stage, chunks);
+        nk_dots_stage_norms_bf16_cdna3_(row_squares, column_squares, chunks, accumulators->integer_norms,
+                                        accumulators->real_norms);
         nk_u32_t a_fragments[4][8], b_fragments[4][8];
-        nk_cross_advance_slab_cdna3_(arguments, first_row, first_column, slab, end_slab, stage, chunks, a_fragments,
-                                     b_fragments);
-        nk_dots_bf16_multiply_cdna3_(accumulators->sums, a_fragments, b_fragments);
+        nk_dots_advance_slab_cdna3_(arguments, first_row, first_column, slab, end_slab, stage, chunks, a_fragments,
+                                    b_fragments);
+        nk_dots_multiply_bf16_cdna3_(accumulators->sums, a_fragments, b_fragments);
     }
     return 1;
 }
@@ -1595,17 +1584,17 @@ NUMKONG_DEVICE int nk_cross_tile_mainloop_bf16_cdna3_(nk_cross_shared_cdna3_t *s
  *  barrier a slab suffices. */
 NUMKONG_DEVICE void nk_cross_tile_bf16_cdna3_(nk_cross_metric_t metric, nk_diagonal_band_t band,
                                               nk_cross_tile_arguments_t const *arguments) {
-    __shared__ __attribute__((aligned(16))) nk_cross_shared_cdna3_t shared;
+    __shared__ __attribute__((aligned(16))) nk_dots_shared_cdna3_t shared;
     int const row_squares = metric != nk_cross_metric_dot_k;
     int const column_squares = row_squares && nk_cross_symmetric_simt_(band);
 
-    nk_cross_accumulators_cdna3_t accumulators;
+    nk_dots_accumulators_cdna3_t accumulators;
     nk_cross_tile_position_t position = {0, 0, {0}, {0}, 0, 0};
     nk_cross_piece_t piece;
     for (nk_size_t step = 0; nk_cross_piece_simt_(band, arguments, blockIdx.x, gridDim.x, step, &piece); ++step) {
         // The last run's epilogue or slab still reads the stages this run's first slab refills.
         __syncthreads();
-        if (!nk_cross_tile_mainloop_bf16_cdna3_(&shared, metric, band, arguments, piece, &accumulators, &position) ||
+        if (!nk_dots_tile_mainloop_bf16_cdna3_(&shared, metric, band, arguments, piece, &accumulators, &position) ||
             !piece.closes)
             continue;
         nk_size_t const first_row = position.first_row, first_column = position.first_column;
@@ -1613,12 +1602,12 @@ NUMKONG_DEVICE void nk_cross_tile_bf16_cdna3_(nk_cross_metric_t metric, nk_diago
             arguments, &piece, blockIdx.x,
             nk_cross_slot_bytes_simt_(nk_cross_tile_cdna3_k, nk_cross_tile_cdna3_k, sizeof(nk_u32_t)));
         if (!slot)
-            nk_cross_rescan_norms_bf16_cdna3_(row_squares, column_squares, arguments, first_row, first_column,
-                                              accumulators.real_norms);
-        nk_cross_finish_tile_cdna3_(nk_cross_epilogue_f32_k, position.output_scale, nk_cross_norm_f32_k, 1.0f, metric,
-                                    band, arguments, &shared, first_row, first_column,
-                                    piece.end_slab - piece.first_slab, slot, accumulators.sums,
-                                    accumulators.integer_norms, accumulators.real_norms, accumulators.byte_sums);
+            nk_dots_recompute_norms_bf16_cdna3_(row_squares, column_squares, arguments, first_row, first_column,
+                                                accumulators.real_norms);
+        nk_dots_finalize_tile_cdna3_(nk_cross_epilogue_f32_k, position.output_scale, nk_cross_norm_f32_k, 1.0f, metric,
+                                     band, arguments, &shared, first_row, first_column,
+                                     piece.end_slab - piece.first_slab, slot, accumulators.sums,
+                                     accumulators.integer_norms, accumulators.real_norms, accumulators.byte_sums);
         if (!slot && metric != nk_cross_metric_dot_k)
             nk_cross_rescan_cells_bf16_cdna3_(band, metric, arguments, &shared, first_row, first_column);
     }
@@ -1627,32 +1616,31 @@ NUMKONG_DEVICE void nk_cross_tile_bf16_cdna3_(nk_cross_metric_t metric, nk_diago
 /** Walks @p piece of a F16 tile into @p accumulators and the running squared norms and byte
  *  sums of its staged lines, clearing them when the piece opens its tile. @return Whether the
  *  piece lies inside @p band . */
-NUMKONG_DEVICE int nk_cross_tile_mainloop_f16_cdna3_(nk_cross_shared_cdna3_t *shared, nk_cross_metric_t metric,
-                                                     nk_diagonal_band_t band,
-                                                     nk_cross_tile_arguments_t const *arguments, nk_cross_piece_t piece,
-                                                     nk_cross_accumulators_cdna3_t *accumulators,
-                                                     nk_cross_tile_position_t *position) {
+NUMKONG_DEVICE int nk_dots_tile_mainloop_f16_cdna3_(nk_dots_shared_cdna3_t *shared, nk_cross_metric_t metric,
+                                                    nk_diagonal_band_t band, nk_cross_tile_arguments_t const *arguments,
+                                                    nk_cross_piece_t piece, nk_dots_accumulators_cdna3_t *accumulators,
+                                                    nk_cross_tile_position_t *position) {
     int const row_squares = metric != nk_cross_metric_dot_k;
     int const column_squares = row_squares && nk_cross_symmetric_simt_(band);
     nk_size_t const first_row = piece.first_row, first_column = piece.first_column;
     position->first_row = first_row, position->first_column = first_column, position->output_scale = 1.0f,
     position->norm_scale = 1.0f;
     if (piece.opens) {
-        nk_cross_accumulators_clear_cdna3_(accumulators->sums);
-        nk_cross_line_sums_clear_cdna3_(accumulators->integer_norms, accumulators->real_norms, accumulators->byte_sums);
+        nk_dots_accumulators_clear_cdna3_(accumulators->sums);
+        nk_dots_line_sums_clear_cdna3_(accumulators->integer_norms, accumulators->real_norms, accumulators->byte_sums);
     }
     nk_size_t const first_slab = piece.walk_first, end_slab = piece.walk_end;
-    uint4 chunks[2][nk_cross_loads_cdna3_k];
-    nk_cross_load_slab_cdna3_(chunks, arguments, first_row, first_column, first_slab);
+    uint4 chunks[2][nk_dots_loads_cdna3_k];
+    nk_dots_load_slab_cdna3_(chunks, arguments, first_row, first_column, first_slab);
     for (nk_size_t slab = first_slab; slab < end_slab; ++slab) {
-        unsigned char (*stage)[nk_cross_stage_bytes_cdna3_k] = shared->stages[slab & 1];
-        nk_cross_store_slab_cdna3_(stage, chunks);
-        nk_cross_stage_norms_f16_cdna3_(row_squares, column_squares, chunks, accumulators->integer_norms,
-                                        accumulators->real_norms);
+        unsigned char (*stage)[nk_dots_stage_bytes_cdna3_k] = shared->stages[slab & 1];
+        nk_dots_store_slab_cdna3_(stage, chunks);
+        nk_dots_stage_norms_f16_cdna3_(row_squares, column_squares, chunks, accumulators->integer_norms,
+                                       accumulators->real_norms);
         nk_u32_t a_fragments[4][8], b_fragments[4][8];
-        nk_cross_advance_slab_cdna3_(arguments, first_row, first_column, slab, end_slab, stage, chunks, a_fragments,
-                                     b_fragments);
-        nk_dots_f16_multiply_cdna3_(accumulators->sums, a_fragments, b_fragments);
+        nk_dots_advance_slab_cdna3_(arguments, first_row, first_column, slab, end_slab, stage, chunks, a_fragments,
+                                    b_fragments);
+        nk_dots_multiply_f16_cdna3_(accumulators->sums, a_fragments, b_fragments);
     }
     return 1;
 }
@@ -1663,56 +1651,56 @@ NUMKONG_DEVICE int nk_cross_tile_mainloop_f16_cdna3_(nk_cross_shared_cdna3_t *sh
  *  barrier a slab suffices. */
 NUMKONG_DEVICE void nk_cross_tile_f16_cdna3_(nk_cross_metric_t metric, nk_diagonal_band_t band,
                                              nk_cross_tile_arguments_t const *arguments) {
-    __shared__ __attribute__((aligned(16))) nk_cross_shared_cdna3_t shared;
+    __shared__ __attribute__((aligned(16))) nk_dots_shared_cdna3_t shared;
 
-    nk_cross_accumulators_cdna3_t accumulators;
+    nk_dots_accumulators_cdna3_t accumulators;
     nk_cross_tile_position_t position = {0, 0, {0}, {0}, 0, 0};
     nk_cross_piece_t piece;
     for (nk_size_t step = 0; nk_cross_piece_simt_(band, arguments, blockIdx.x, gridDim.x, step, &piece); ++step) {
         // The last run's epilogue or slab still reads the stages this run's first slab refills.
         __syncthreads();
-        if (!nk_cross_tile_mainloop_f16_cdna3_(&shared, metric, band, arguments, piece, &accumulators, &position) ||
+        if (!nk_dots_tile_mainloop_f16_cdna3_(&shared, metric, band, arguments, piece, &accumulators, &position) ||
             !piece.closes)
             continue;
         nk_size_t const first_row = position.first_row, first_column = position.first_column;
         nk_byte_t *slot = nk_cross_piece_slot_simt_(
             arguments, &piece, blockIdx.x,
             nk_cross_slot_bytes_simt_(nk_cross_tile_cdna3_k, nk_cross_tile_cdna3_k, sizeof(nk_u32_t)));
-        nk_cross_finish_tile_cdna3_(nk_cross_epilogue_f32_k, position.output_scale, nk_cross_norm_f32_k, 1.0f, metric,
-                                    band, arguments, &shared, first_row, first_column,
-                                    piece.end_slab - piece.first_slab, slot, accumulators.sums,
-                                    accumulators.integer_norms, accumulators.real_norms, accumulators.byte_sums);
+        nk_dots_finalize_tile_cdna3_(nk_cross_epilogue_f32_k, position.output_scale, nk_cross_norm_f32_k, 1.0f, metric,
+                                     band, arguments, &shared, first_row, first_column,
+                                     piece.end_slab - piece.first_slab, slot, accumulators.sums,
+                                     accumulators.integer_norms, accumulators.real_norms, accumulators.byte_sums);
     }
 }
 
 /** Walks @p piece of a I8 tile into @p accumulators and the running squared norms and byte
  *  sums of its staged lines, clearing them when the piece opens its tile. @return Whether the
  *  piece lies inside @p band . */
-NUMKONG_DEVICE int nk_cross_tile_mainloop_i8_cdna3_(nk_cross_shared_cdna3_t *shared, nk_cross_metric_t metric,
-                                                    nk_diagonal_band_t band, nk_cross_tile_arguments_t const *arguments,
-                                                    nk_cross_piece_t piece, nk_cross_accumulators_cdna3_t *accumulators,
-                                                    nk_cross_tile_position_t *position) {
+NUMKONG_DEVICE int nk_dots_tile_mainloop_i8_cdna3_(nk_dots_shared_cdna3_t *shared, nk_cross_metric_t metric,
+                                                   nk_diagonal_band_t band, nk_cross_tile_arguments_t const *arguments,
+                                                   nk_cross_piece_t piece, nk_dots_accumulators_cdna3_t *accumulators,
+                                                   nk_cross_tile_position_t *position) {
     int const row_squares = metric != nk_cross_metric_dot_k;
     int const column_squares = row_squares && nk_cross_symmetric_simt_(band);
     nk_size_t const first_row = piece.first_row, first_column = piece.first_column;
     position->first_row = first_row, position->first_column = first_column, position->output_scale = 1.0f,
     position->norm_scale = 1.0f;
     if (piece.opens) {
-        nk_cross_accumulators_clear_cdna3_(accumulators->sums);
-        nk_cross_line_sums_clear_cdna3_(accumulators->integer_norms, accumulators->real_norms, accumulators->byte_sums);
+        nk_dots_accumulators_clear_cdna3_(accumulators->sums);
+        nk_dots_line_sums_clear_cdna3_(accumulators->integer_norms, accumulators->real_norms, accumulators->byte_sums);
     }
     nk_size_t const first_slab = piece.walk_first, end_slab = piece.walk_end;
-    uint4 chunks[2][nk_cross_loads_cdna3_k];
-    nk_cross_load_slab_cdna3_(chunks, arguments, first_row, first_column, first_slab);
+    uint4 chunks[2][nk_dots_loads_cdna3_k];
+    nk_dots_load_slab_cdna3_(chunks, arguments, first_row, first_column, first_slab);
     for (nk_size_t slab = first_slab; slab < end_slab; ++slab) {
-        unsigned char (*stage)[nk_cross_stage_bytes_cdna3_k] = shared->stages[slab & 1];
-        nk_cross_store_slab_cdna3_(stage, chunks);
-        nk_cross_stage_norms_i8_cdna3_(row_squares, column_squares, chunks, accumulators->integer_norms,
-                                       accumulators->real_norms);
+        unsigned char (*stage)[nk_dots_stage_bytes_cdna3_k] = shared->stages[slab & 1];
+        nk_dots_store_slab_cdna3_(stage, chunks);
+        nk_dots_stage_norms_i8_cdna3_(row_squares, column_squares, chunks, accumulators->integer_norms,
+                                      accumulators->real_norms);
         nk_u32_t a_fragments[4][8], b_fragments[4][8];
-        nk_cross_advance_slab_cdna3_(arguments, first_row, first_column, slab, end_slab, stage, chunks, a_fragments,
-                                     b_fragments);
-        nk_dots_i8_multiply_cdna3_(accumulators->sums, a_fragments, b_fragments);
+        nk_dots_advance_slab_cdna3_(arguments, first_row, first_column, slab, end_slab, stage, chunks, a_fragments,
+                                    b_fragments);
+        nk_dots_multiply_i8_cdna3_(accumulators->sums, a_fragments, b_fragments);
     }
     return 1;
 }
@@ -1723,57 +1711,57 @@ NUMKONG_DEVICE int nk_cross_tile_mainloop_i8_cdna3_(nk_cross_shared_cdna3_t *sha
  *  barrier a slab suffices. */
 NUMKONG_DEVICE void nk_cross_tile_i8_cdna3_(nk_cross_metric_t metric, nk_diagonal_band_t band,
                                             nk_cross_tile_arguments_t const *arguments) {
-    __shared__ __attribute__((aligned(16))) nk_cross_shared_cdna3_t shared;
+    __shared__ __attribute__((aligned(16))) nk_dots_shared_cdna3_t shared;
 
-    nk_cross_accumulators_cdna3_t accumulators;
+    nk_dots_accumulators_cdna3_t accumulators;
     nk_cross_tile_position_t position = {0, 0, {0}, {0}, 0, 0};
     nk_cross_piece_t piece;
     for (nk_size_t step = 0; nk_cross_piece_simt_(band, arguments, blockIdx.x, gridDim.x, step, &piece); ++step) {
         // The last run's epilogue or slab still reads the stages this run's first slab refills.
         __syncthreads();
-        if (!nk_cross_tile_mainloop_i8_cdna3_(&shared, metric, band, arguments, piece, &accumulators, &position) ||
+        if (!nk_dots_tile_mainloop_i8_cdna3_(&shared, metric, band, arguments, piece, &accumulators, &position) ||
             !piece.closes)
             continue;
         nk_size_t const first_row = position.first_row, first_column = position.first_column;
         nk_byte_t *slot = nk_cross_piece_slot_simt_(
             arguments, &piece, blockIdx.x,
             nk_cross_slot_bytes_simt_(nk_cross_tile_cdna3_k, nk_cross_tile_cdna3_k, sizeof(nk_u32_t)));
-        nk_cross_finish_tile_cdna3_(nk_cross_epilogue_i32_k, position.output_scale, nk_cross_norm_i32_k, 1.0f, metric,
-                                    band, arguments, &shared, first_row, first_column,
-                                    piece.end_slab - piece.first_slab, slot, accumulators.sums,
-                                    accumulators.integer_norms, accumulators.real_norms, accumulators.byte_sums);
+        nk_dots_finalize_tile_cdna3_(nk_cross_epilogue_i32_k, position.output_scale, nk_dots_norm_i32_k, 1.0f, metric,
+                                     band, arguments, &shared, first_row, first_column,
+                                     piece.end_slab - piece.first_slab, slot, accumulators.sums,
+                                     accumulators.integer_norms, accumulators.real_norms, accumulators.byte_sums);
     }
 }
 
 /** Walks @p piece of a U8 tile into @p accumulators and the running squared norms and byte
  *  sums of its staged lines, clearing them when the piece opens its tile. @return Whether the
  *  piece lies inside @p band . */
-NUMKONG_DEVICE int nk_cross_tile_mainloop_u8_cdna3_(nk_cross_shared_cdna3_t *shared, nk_cross_metric_t metric,
-                                                    nk_diagonal_band_t band, nk_cross_tile_arguments_t const *arguments,
-                                                    nk_cross_piece_t piece, nk_cross_accumulators_cdna3_t *accumulators,
-                                                    nk_cross_tile_position_t *position) {
+NUMKONG_DEVICE int nk_dots_tile_mainloop_u8_cdna3_(nk_dots_shared_cdna3_t *shared, nk_cross_metric_t metric,
+                                                   nk_diagonal_band_t band, nk_cross_tile_arguments_t const *arguments,
+                                                   nk_cross_piece_t piece, nk_dots_accumulators_cdna3_t *accumulators,
+                                                   nk_cross_tile_position_t *position) {
     int const row_squares = metric != nk_cross_metric_dot_k;
     int const column_squares = row_squares && nk_cross_symmetric_simt_(band);
     nk_size_t const first_row = piece.first_row, first_column = piece.first_column;
     position->first_row = first_row, position->first_column = first_column, position->output_scale = 1.0f,
     position->norm_scale = 1.0f;
     if (piece.opens) {
-        nk_cross_accumulators_clear_cdna3_(accumulators->sums);
-        nk_cross_line_sums_clear_cdna3_(accumulators->integer_norms, accumulators->real_norms, accumulators->byte_sums);
+        nk_dots_accumulators_clear_cdna3_(accumulators->sums);
+        nk_dots_line_sums_clear_cdna3_(accumulators->integer_norms, accumulators->real_norms, accumulators->byte_sums);
     }
     nk_size_t const first_slab = piece.walk_first, end_slab = piece.walk_end;
-    uint4 chunks[2][nk_cross_loads_cdna3_k];
-    nk_cross_load_slab_cdna3_(chunks, arguments, first_row, first_column, first_slab);
+    uint4 chunks[2][nk_dots_loads_cdna3_k];
+    nk_dots_load_slab_cdna3_(chunks, arguments, first_row, first_column, first_slab);
     for (nk_size_t slab = first_slab; slab < end_slab; ++slab) {
-        unsigned char (*stage)[nk_cross_stage_bytes_cdna3_k] = shared->stages[slab & 1];
-        nk_cross_store_slab_cdna3_(stage, chunks);
-        nk_cross_stage_norms_u8_cdna3_(row_squares, column_squares, chunks, accumulators->integer_norms,
-                                       accumulators->real_norms);
-        nk_cross_stage_byte_sums_cdna3_(chunks, accumulators->byte_sums);
+        unsigned char (*stage)[nk_dots_stage_bytes_cdna3_k] = shared->stages[slab & 1];
+        nk_dots_store_slab_cdna3_(stage, chunks);
+        nk_dots_stage_norms_u8_cdna3_(row_squares, column_squares, chunks, accumulators->integer_norms,
+                                      accumulators->real_norms);
+        nk_dots_stage_byte_sums_cdna3_(chunks, accumulators->byte_sums);
         nk_u32_t a_fragments[4][8], b_fragments[4][8];
-        nk_cross_advance_slab_cdna3_(arguments, first_row, first_column, slab, end_slab, stage, chunks, a_fragments,
-                                     b_fragments);
-        nk_dots_u8_multiply_cdna3_(accumulators->sums, a_fragments, b_fragments);
+        nk_dots_advance_slab_cdna3_(arguments, first_row, first_column, slab, end_slab, stage, chunks, a_fragments,
+                                    b_fragments);
+        nk_dots_multiply_u8_cdna3_(accumulators->sums, a_fragments, b_fragments);
     }
     return 1;
 }
@@ -1784,56 +1772,56 @@ NUMKONG_DEVICE int nk_cross_tile_mainloop_u8_cdna3_(nk_cross_shared_cdna3_t *sha
  *  barrier a slab suffices. */
 NUMKONG_DEVICE void nk_cross_tile_u8_cdna3_(nk_cross_metric_t metric, nk_diagonal_band_t band,
                                             nk_cross_tile_arguments_t const *arguments) {
-    __shared__ __attribute__((aligned(16))) nk_cross_shared_cdna3_t shared;
+    __shared__ __attribute__((aligned(16))) nk_dots_shared_cdna3_t shared;
 
-    nk_cross_accumulators_cdna3_t accumulators;
+    nk_dots_accumulators_cdna3_t accumulators;
     nk_cross_tile_position_t position = {0, 0, {0}, {0}, 0, 0};
     nk_cross_piece_t piece;
     for (nk_size_t step = 0; nk_cross_piece_simt_(band, arguments, blockIdx.x, gridDim.x, step, &piece); ++step) {
         // The last run's epilogue or slab still reads the stages this run's first slab refills.
         __syncthreads();
-        if (!nk_cross_tile_mainloop_u8_cdna3_(&shared, metric, band, arguments, piece, &accumulators, &position) ||
+        if (!nk_dots_tile_mainloop_u8_cdna3_(&shared, metric, band, arguments, piece, &accumulators, &position) ||
             !piece.closes)
             continue;
         nk_size_t const first_row = position.first_row, first_column = position.first_column;
         nk_byte_t *slot = nk_cross_piece_slot_simt_(
             arguments, &piece, blockIdx.x,
             nk_cross_slot_bytes_simt_(nk_cross_tile_cdna3_k, nk_cross_tile_cdna3_k, sizeof(nk_u32_t)));
-        nk_cross_finish_tile_cdna3_(nk_cross_epilogue_offset_u32_k, position.output_scale, nk_cross_norm_u32_k, 1.0f,
-                                    metric, band, arguments, &shared, first_row, first_column,
-                                    piece.end_slab - piece.first_slab, slot, accumulators.sums,
-                                    accumulators.integer_norms, accumulators.real_norms, accumulators.byte_sums);
+        nk_dots_finalize_tile_cdna3_(nk_dots_epilogue_offset_u32_k, position.output_scale, nk_dots_norm_u32_k, 1.0f,
+                                     metric, band, arguments, &shared, first_row, first_column,
+                                     piece.end_slab - piece.first_slab, slot, accumulators.sums,
+                                     accumulators.integer_norms, accumulators.real_norms, accumulators.byte_sums);
     }
 }
 
 /** Walks @p piece of a I4 tile into @p accumulators and the running squared norms and byte
  *  sums of its staged lines, clearing them when the piece opens its tile. @return Whether the
  *  piece lies inside @p band . */
-NUMKONG_DEVICE int nk_cross_tile_mainloop_i4_cdna3_(nk_cross_shared_cdna3_t *shared, nk_cross_metric_t metric,
-                                                    nk_diagonal_band_t band, nk_cross_tile_arguments_t const *arguments,
-                                                    nk_cross_piece_t piece, nk_cross_accumulators_cdna3_t *accumulators,
-                                                    nk_cross_tile_position_t *position) {
+NUMKONG_DEVICE int nk_dots_tile_mainloop_i4_cdna3_(nk_dots_shared_cdna3_t *shared, nk_cross_metric_t metric,
+                                                   nk_diagonal_band_t band, nk_cross_tile_arguments_t const *arguments,
+                                                   nk_cross_piece_t piece, nk_dots_accumulators_cdna3_t *accumulators,
+                                                   nk_cross_tile_position_t *position) {
     int const row_squares = metric != nk_cross_metric_dot_k;
     int const column_squares = row_squares && nk_cross_symmetric_simt_(band);
     nk_size_t const first_row = piece.first_row, first_column = piece.first_column;
     position->first_row = first_row, position->first_column = first_column, position->output_scale = 1.0f,
     position->norm_scale = 1.0f;
     if (piece.opens) {
-        nk_cross_accumulators_clear_cdna3_(accumulators->sums);
-        nk_cross_line_sums_clear_cdna3_(accumulators->integer_norms, accumulators->real_norms, accumulators->byte_sums);
+        nk_dots_accumulators_clear_cdna3_(accumulators->sums);
+        nk_dots_line_sums_clear_cdna3_(accumulators->integer_norms, accumulators->real_norms, accumulators->byte_sums);
     }
     nk_size_t const first_slab = piece.walk_first, end_slab = piece.walk_end;
-    uint4 chunks[2][nk_cross_loads_cdna3_k];
-    nk_cross_load_slab_cdna3_(chunks, arguments, first_row, first_column, first_slab);
+    uint4 chunks[2][nk_dots_loads_cdna3_k];
+    nk_dots_load_slab_cdna3_(chunks, arguments, first_row, first_column, first_slab);
     for (nk_size_t slab = first_slab; slab < end_slab; ++slab) {
-        unsigned char (*stage)[nk_cross_stage_bytes_cdna3_k] = shared->stages[slab & 1];
-        nk_cross_store_slab_cdna3_(stage, chunks);
-        nk_cross_stage_norms_i4_cdna3_(row_squares, column_squares, chunks, accumulators->integer_norms,
-                                       accumulators->real_norms);
+        unsigned char (*stage)[nk_dots_stage_bytes_cdna3_k] = shared->stages[slab & 1];
+        nk_dots_store_slab_cdna3_(stage, chunks);
+        nk_dots_stage_norms_i4_cdna3_(row_squares, column_squares, chunks, accumulators->integer_norms,
+                                      accumulators->real_norms);
         nk_u32_t a_fragments[4][8], b_fragments[4][8];
-        nk_cross_advance_slab_cdna3_(arguments, first_row, first_column, slab, end_slab, stage, chunks, a_fragments,
-                                     b_fragments);
-        nk_dots_i4_multiply_cdna3_(accumulators->sums, a_fragments, b_fragments);
+        nk_dots_advance_slab_cdna3_(arguments, first_row, first_column, slab, end_slab, stage, chunks, a_fragments,
+                                    b_fragments);
+        nk_dots_multiply_i4_cdna3_(accumulators->sums, a_fragments, b_fragments);
     }
     return 1;
 }
@@ -1844,56 +1832,56 @@ NUMKONG_DEVICE int nk_cross_tile_mainloop_i4_cdna3_(nk_cross_shared_cdna3_t *sha
  *  barrier a slab suffices. */
 NUMKONG_DEVICE void nk_cross_tile_i4_cdna3_(nk_cross_metric_t metric, nk_diagonal_band_t band,
                                             nk_cross_tile_arguments_t const *arguments) {
-    __shared__ __attribute__((aligned(16))) nk_cross_shared_cdna3_t shared;
+    __shared__ __attribute__((aligned(16))) nk_dots_shared_cdna3_t shared;
 
-    nk_cross_accumulators_cdna3_t accumulators;
+    nk_dots_accumulators_cdna3_t accumulators;
     nk_cross_tile_position_t position = {0, 0, {0}, {0}, 0, 0};
     nk_cross_piece_t piece;
     for (nk_size_t step = 0; nk_cross_piece_simt_(band, arguments, blockIdx.x, gridDim.x, step, &piece); ++step) {
         // The last run's epilogue or slab still reads the stages this run's first slab refills.
         __syncthreads();
-        if (!nk_cross_tile_mainloop_i4_cdna3_(&shared, metric, band, arguments, piece, &accumulators, &position) ||
+        if (!nk_dots_tile_mainloop_i4_cdna3_(&shared, metric, band, arguments, piece, &accumulators, &position) ||
             !piece.closes)
             continue;
         nk_size_t const first_row = position.first_row, first_column = position.first_column;
         nk_byte_t *slot = nk_cross_piece_slot_simt_(
             arguments, &piece, blockIdx.x,
             nk_cross_slot_bytes_simt_(nk_cross_tile_cdna3_k, nk_cross_tile_cdna3_k, sizeof(nk_u32_t)));
-        nk_cross_finish_tile_cdna3_(nk_cross_epilogue_i32_k, position.output_scale, nk_cross_norm_i32_k, 1.0f, metric,
-                                    band, arguments, &shared, first_row, first_column,
-                                    piece.end_slab - piece.first_slab, slot, accumulators.sums,
-                                    accumulators.integer_norms, accumulators.real_norms, accumulators.byte_sums);
+        nk_dots_finalize_tile_cdna3_(nk_cross_epilogue_i32_k, position.output_scale, nk_dots_norm_i32_k, 1.0f, metric,
+                                     band, arguments, &shared, first_row, first_column,
+                                     piece.end_slab - piece.first_slab, slot, accumulators.sums,
+                                     accumulators.integer_norms, accumulators.real_norms, accumulators.byte_sums);
     }
 }
 
 /** Walks @p piece of a U4 tile into @p accumulators and the running squared norms and byte
  *  sums of its staged lines, clearing them when the piece opens its tile. @return Whether the
  *  piece lies inside @p band . */
-NUMKONG_DEVICE int nk_cross_tile_mainloop_u4_cdna3_(nk_cross_shared_cdna3_t *shared, nk_cross_metric_t metric,
-                                                    nk_diagonal_band_t band, nk_cross_tile_arguments_t const *arguments,
-                                                    nk_cross_piece_t piece, nk_cross_accumulators_cdna3_t *accumulators,
-                                                    nk_cross_tile_position_t *position) {
+NUMKONG_DEVICE int nk_dots_tile_mainloop_u4_cdna3_(nk_dots_shared_cdna3_t *shared, nk_cross_metric_t metric,
+                                                   nk_diagonal_band_t band, nk_cross_tile_arguments_t const *arguments,
+                                                   nk_cross_piece_t piece, nk_dots_accumulators_cdna3_t *accumulators,
+                                                   nk_cross_tile_position_t *position) {
     int const row_squares = metric != nk_cross_metric_dot_k;
     int const column_squares = row_squares && nk_cross_symmetric_simt_(band);
     nk_size_t const first_row = piece.first_row, first_column = piece.first_column;
     position->first_row = first_row, position->first_column = first_column, position->output_scale = 1.0f,
     position->norm_scale = 1.0f;
     if (piece.opens) {
-        nk_cross_accumulators_clear_cdna3_(accumulators->sums);
-        nk_cross_line_sums_clear_cdna3_(accumulators->integer_norms, accumulators->real_norms, accumulators->byte_sums);
+        nk_dots_accumulators_clear_cdna3_(accumulators->sums);
+        nk_dots_line_sums_clear_cdna3_(accumulators->integer_norms, accumulators->real_norms, accumulators->byte_sums);
     }
     nk_size_t const first_slab = piece.walk_first, end_slab = piece.walk_end;
-    uint4 chunks[2][nk_cross_loads_cdna3_k];
-    nk_cross_load_slab_cdna3_(chunks, arguments, first_row, first_column, first_slab);
+    uint4 chunks[2][nk_dots_loads_cdna3_k];
+    nk_dots_load_slab_cdna3_(chunks, arguments, first_row, first_column, first_slab);
     for (nk_size_t slab = first_slab; slab < end_slab; ++slab) {
-        unsigned char (*stage)[nk_cross_stage_bytes_cdna3_k] = shared->stages[slab & 1];
-        nk_cross_store_slab_cdna3_(stage, chunks);
-        nk_cross_stage_norms_u4_cdna3_(row_squares, column_squares, chunks, accumulators->integer_norms,
-                                       accumulators->real_norms);
+        unsigned char (*stage)[nk_dots_stage_bytes_cdna3_k] = shared->stages[slab & 1];
+        nk_dots_store_slab_cdna3_(stage, chunks);
+        nk_dots_stage_norms_u4_cdna3_(row_squares, column_squares, chunks, accumulators->integer_norms,
+                                      accumulators->real_norms);
         nk_u32_t a_fragments[4][8], b_fragments[4][8];
-        nk_cross_advance_slab_cdna3_(arguments, first_row, first_column, slab, end_slab, stage, chunks, a_fragments,
-                                     b_fragments);
-        nk_dots_u4_multiply_cdna3_(accumulators->sums, a_fragments, b_fragments);
+        nk_dots_advance_slab_cdna3_(arguments, first_row, first_column, slab, end_slab, stage, chunks, a_fragments,
+                                    b_fragments);
+        nk_dots_multiply_u4_cdna3_(accumulators->sums, a_fragments, b_fragments);
     }
     return 1;
 }
@@ -1904,25 +1892,25 @@ NUMKONG_DEVICE int nk_cross_tile_mainloop_u4_cdna3_(nk_cross_shared_cdna3_t *sha
  *  barrier a slab suffices. */
 NUMKONG_DEVICE void nk_cross_tile_u4_cdna3_(nk_cross_metric_t metric, nk_diagonal_band_t band,
                                             nk_cross_tile_arguments_t const *arguments) {
-    __shared__ __attribute__((aligned(16))) nk_cross_shared_cdna3_t shared;
+    __shared__ __attribute__((aligned(16))) nk_dots_shared_cdna3_t shared;
 
-    nk_cross_accumulators_cdna3_t accumulators;
+    nk_dots_accumulators_cdna3_t accumulators;
     nk_cross_tile_position_t position = {0, 0, {0}, {0}, 0, 0};
     nk_cross_piece_t piece;
     for (nk_size_t step = 0; nk_cross_piece_simt_(band, arguments, blockIdx.x, gridDim.x, step, &piece); ++step) {
         // The last run's epilogue or slab still reads the stages this run's first slab refills.
         __syncthreads();
-        if (!nk_cross_tile_mainloop_u4_cdna3_(&shared, metric, band, arguments, piece, &accumulators, &position) ||
+        if (!nk_dots_tile_mainloop_u4_cdna3_(&shared, metric, band, arguments, piece, &accumulators, &position) ||
             !piece.closes)
             continue;
         nk_size_t const first_row = position.first_row, first_column = position.first_column;
         nk_byte_t *slot = nk_cross_piece_slot_simt_(
             arguments, &piece, blockIdx.x,
             nk_cross_slot_bytes_simt_(nk_cross_tile_cdna3_k, nk_cross_tile_cdna3_k, sizeof(nk_u32_t)));
-        nk_cross_finish_tile_cdna3_(nk_cross_epilogue_i32_k, position.output_scale, nk_cross_norm_u32_k, 1.0f, metric,
-                                    band, arguments, &shared, first_row, first_column,
-                                    piece.end_slab - piece.first_slab, slot, accumulators.sums,
-                                    accumulators.integer_norms, accumulators.real_norms, accumulators.byte_sums);
+        nk_dots_finalize_tile_cdna3_(nk_cross_epilogue_i32_k, position.output_scale, nk_dots_norm_u32_k, 1.0f, metric,
+                                     band, arguments, &shared, first_row, first_column,
+                                     piece.end_slab - piece.first_slab, slot, accumulators.sums,
+                                     accumulators.integer_norms, accumulators.real_norms, accumulators.byte_sums);
     }
 }
 

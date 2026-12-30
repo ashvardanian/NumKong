@@ -1150,7 +1150,7 @@ NUMKONG_API nk_status_t nk_maxsim_pack_f16_sme( //
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     //
     if (stream) return nk_device_memory_mismatch_k;
-    nk_dots_pack_f16_tiles_sme_(vectors, vector_count, depth, stride, packed, 0, vector_count);
+    nk_dots_pack_tiles_f16_sme_(vectors, vector_count, depth, stride, packed, 0, vector_count);
     nk_maxsim_sme_packed_header_t *header = (nk_maxsim_sme_packed_header_t *)packed;
     header->originals_offset = 0;
     nk_f32_t *norms = nk_maxsim_norms_b16_sme_(header);

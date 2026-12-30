@@ -168,7 +168,7 @@ NUMKONG_INLINE void nk_attention_nvfp4_row_to_f16_neonfhm_(nk_u8_t const *codes,
  *  F16, its output zeroed, its softmax state reset and its band of keys found, each token's @p band
  *  position @p position_offset past its index. Returns the first key any of them sees; their last
  *  is @p key_ends at the last row, as the band only moves forward. */
-NUMKONG_INLINE nk_size_t nk_attention_nvfp4_group_rows_neonfhm_(
+NUMKONG_INLINE nk_size_t nk_attention_group_rows_nvfp4_neonfhm_(
     nk_nvfp4_cref_t const *queries, nk_size_t query_stride, nk_size_t query_scales_stride, nk_size_t depth,
     nk_size_t const *row_tokens, nk_size_t const *row_heads, nk_size_t group_rows, nk_diagonal_band_t band,
     nk_i64_t position_offset, nk_size_t position_count, nk_u16_t (*query_rows)[nk_attention_max_depth_neonfhm_k],
@@ -379,9 +379,8 @@ NUMKONG_INLINE void nk_attention_backward_nvfp4_neonfhm_(
     nk_size_t const row_bytes = depth / 2 + depth / 16;
     nk_size_t const head_group_size = head_count / key_value_head_count, block_rows = nk_attention_backward_rows_neon_k;
     nk_size_t const gradient_stride_floats = key_value_gradient_stride / sizeof(nk_f32_t);
-    nk_f32_t const query_tensor_scale = nk_cross_tensor_scale_serial_(queries->tensor_scale);
-    nk_cross_tensor_factor_t const factor = nk_cross_tensor_factor_serial_(query_tensor_scale,
-                                                                           header->key_tensor_scale);
+    nk_f32_t const query_tensor_scale = nk_dots_tensor_scale_serial_(queries->tensor_scale);
+    nk_dots_tensor_factor_t const factor = nk_dots_tensor_factor_serial_(query_tensor_scale, header->key_tensor_scale);
     nk_f32_t *keys = rows, *values = rows + nk_attention_panel_neon_k * depth;
     nk_f32_t *scratch = values + nk_attention_panel_neon_k * depth;
     nk_f32_t *query_rows = nk_attention_backward_query_rows_neon_(scratch, depth);
@@ -450,16 +449,16 @@ NUMKONG_INLINE void nk_attention_group_nvfp4_neonfhm_(
     nk_u8_t const *keys_plane, nk_u8_t const *values_plane, nk_size_t row_bytes, nk_f32_t scale2,
     nk_f32_t value_tensor_scale, nk_diagonal_band_t band, nk_i64_t position_offset, nk_size_t position_count,
     nk_f32_t *output, nk_size_t output_stride_floats, nk_f32_t *log_sum_exp) {
-    nk_size_t const tile_capacity = nk_attention_nvfp4_tile_neon_k;
+    nk_size_t const tile_capacity = nk_attention_tile_nvfp4_neon_k;
     nk_size_t const widened_row_bytes = depth * sizeof(nk_f16_t);
-    nk_align_(64) nk_u16_t query_rows[nk_attention_nvfp4_rows_neon_k][nk_attention_max_depth_neonfhm_k];
-    nk_align_(64) nk_f32_t output_rows[nk_attention_nvfp4_rows_neon_k][nk_attention_max_depth_neonfhm_k];
-    nk_align_(64) nk_u16_t keys_tile[nk_attention_nvfp4_tile_neon_k * nk_attention_max_depth_neonfhm_k];
-    nk_align_(64) nk_u16_t values_tile[nk_attention_nvfp4_tile_neon_k * nk_attention_max_depth_neonfhm_k];
-    nk_align_(64) nk_f32_t scores[nk_attention_nvfp4_tile_neon_k];
-    nk_f32_t running_max2[nk_attention_nvfp4_rows_neon_k], running_sum[nk_attention_nvfp4_rows_neon_k];
-    nk_size_t key_begins[nk_attention_nvfp4_rows_neon_k], key_ends[nk_attention_nvfp4_rows_neon_k];
-    nk_size_t const group_key_begin = nk_attention_nvfp4_group_rows_neonfhm_(
+    nk_align_(64) nk_u16_t query_rows[nk_attention_rows_nvfp4_neon_k][nk_attention_max_depth_neonfhm_k];
+    nk_align_(64) nk_f32_t output_rows[nk_attention_rows_nvfp4_neon_k][nk_attention_max_depth_neonfhm_k];
+    nk_align_(64) nk_u16_t keys_tile[nk_attention_tile_nvfp4_neon_k * nk_attention_max_depth_neonfhm_k];
+    nk_align_(64) nk_u16_t values_tile[nk_attention_tile_nvfp4_neon_k * nk_attention_max_depth_neonfhm_k];
+    nk_align_(64) nk_f32_t scores[nk_attention_tile_nvfp4_neon_k];
+    nk_f32_t running_max2[nk_attention_rows_nvfp4_neon_k], running_sum[nk_attention_rows_nvfp4_neon_k];
+    nk_size_t key_begins[nk_attention_rows_nvfp4_neon_k], key_ends[nk_attention_rows_nvfp4_neon_k];
+    nk_size_t const group_key_begin = nk_attention_group_rows_nvfp4_neonfhm_(
         queries, query_stride, query_scales_stride, depth, row_tokens, row_heads, group_rows, band, position_offset,
         position_count, query_rows, output_rows, running_max2, running_sum, key_begins, key_ends);
     nk_size_t const group_key_end = key_ends[group_rows - 1];
@@ -1020,8 +1019,8 @@ NUMKONG_API nk_status_t nk_attention_packed_nvfp4_neonfhm(
     nk_size_t const output_stride_floats = output_stride / sizeof(nk_f32_t);
     nk_size_t const head_group_size = head_count / key_value_head_count;
     nk_size_t const row_bytes = depth / 2 + depth / 16;
-    nk_cross_tensor_factor_t const factor = nk_cross_tensor_factor_serial_(
-        nk_cross_tensor_scale_serial_(queries->tensor_scale), header->key_tensor_scale);
+    nk_dots_tensor_factor_t const factor = nk_dots_tensor_factor_serial_(
+        nk_dots_tensor_scale_serial_(queries->tensor_scale), header->key_tensor_scale);
     // The power of two folds in exactly, so scores round as serial ones do unless subnormal
     nk_f32_t const scale2 = nk_scale_f32_serial_(scale * NUMKONG_F32_LOG2E_ * factor.mantissa, factor.exponent);
     nk_size_t const grid_begin = query_offsets[0] * head_count, grid_end = query_offsets[segment_count] * head_count;
@@ -1046,11 +1045,11 @@ NUMKONG_API nk_status_t nk_attention_packed_nvfp4_neonfhm(
             nk_u8_t const *keys_plane = (nk_u8_t const *)payload_base + payload_offsets[segment_idx] +
                                         key_value_head_idx * plane_bytes;
             nk_u8_t const *values_plane = keys_plane + key_value_head_count * plane_bytes;
-            nk_size_t row_tokens[nk_attention_nvfp4_rows_neon_k], row_heads[nk_attention_nvfp4_rows_neon_k], group_rows;
+            nk_size_t row_tokens[nk_attention_rows_nvfp4_neon_k], row_heads[nk_attention_rows_nvfp4_neon_k], group_rows;
             for (nk_size_t cursor = row_begin * head_group_size;
                  (group_rows = nk_attention_group_tasks_neon_(
                       query_first, head_first, head_group_size, head_count, tasks_begin, tasks_end,
-                      row_end * head_group_size, nk_attention_nvfp4_rows_neon_k, &cursor, row_tokens, row_heads)) != 0;)
+                      row_end * head_group_size, nk_attention_rows_nvfp4_neon_k, &cursor, row_tokens, row_heads)) != 0;)
                 nk_attention_group_nvfp4_neonfhm_(
                     queries, query_stride, query_scales_stride, head_count, depth, row_tokens, row_heads, group_rows,
                     keys_plane, values_plane, row_bytes, scale2, header->value_tensor_scale, band,

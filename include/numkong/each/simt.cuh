@@ -301,7 +301,7 @@ typedef struct {
 
 /** Generates the saturating element-wise sum of 64-bit @p input_type for @p isa_suffix, launched
  *  through the host side of @p vendor, as no wider accumulator holds the sums. */
-#define nk_define_each_sum_saturating_simt_(input_type, isa_suffix, vendor)                                            \
+#define nk_define_each_add_saturating_entries_simt_(input_type, isa_suffix, vendor)                                    \
     static __global__ void __launch_bounds__(nk_each_threads_simt_k, 1)                                                \
         nk_each_sum_##input_type##_##isa_suffix##_kernel_(nk_each_elementwise_arguments_t arguments) {                 \
         nk_##input_type##_t const *a = (nk_##input_type##_t const *)arguments.a,                                       \

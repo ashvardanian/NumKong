@@ -307,8 +307,8 @@ NUMKONG_API nk_status_t nk_maxsim_pack_bf16_neonsdot( //
     nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    nk_size_t const depth_i8_padded = nk_maxsim_packed_header_setup_serial_(packed, vector_count, depth, 16,
-                                                                            sizeof(nk_bf16_t));
+    nk_size_t const depth_i8_padded = nk_maxsim_packed_header_init_serial_(packed, vector_count, depth, 16,
+                                                                           sizeof(nk_bf16_t));
     nk_maxsim_packed_header_t const *header = (nk_maxsim_packed_header_t const *)packed;
     nk_i8_t *quantized = (nk_i8_t *)nk_advance_bytes_(packed, header->offset_i8_data);
     nk_maxsim_vector_metadata_f32_t *metadata = (nk_maxsim_vector_metadata_f32_t *)nk_advance_bytes_(
@@ -379,8 +379,8 @@ NUMKONG_API nk_status_t nk_maxsim_pack_f32_neonsdot( //
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
 
-    nk_size_t const depth_i8_padded = nk_maxsim_packed_header_setup_serial_(packed, vector_count, depth, 16,
-                                                                            sizeof(nk_f32_t));
+    nk_size_t const depth_i8_padded = nk_maxsim_packed_header_init_serial_(packed, vector_count, depth, 16,
+                                                                           sizeof(nk_f32_t));
     nk_maxsim_packed_header_t const *header = (nk_maxsim_packed_header_t const *)packed;
     nk_i8_t *quantized = (nk_i8_t *)nk_advance_bytes_(packed, header->offset_i8_data);
     nk_maxsim_vector_metadata_f64_t *metadata = (nk_maxsim_vector_metadata_f64_t *)nk_advance_bytes_(
@@ -431,8 +431,8 @@ NUMKONG_API nk_status_t nk_maxsim_pack_f16_neonsdot( //
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
 
-    nk_size_t const depth_i8_padded = nk_maxsim_packed_header_setup_serial_(packed, vector_count, depth, 16,
-                                                                            sizeof(nk_f16_t));
+    nk_size_t const depth_i8_padded = nk_maxsim_packed_header_init_serial_(packed, vector_count, depth, 16,
+                                                                           sizeof(nk_f16_t));
     nk_maxsim_packed_header_t const *header = (nk_maxsim_packed_header_t const *)packed;
     nk_i8_t *quantized = (nk_i8_t *)nk_advance_bytes_(packed, header->offset_i8_data);
     nk_maxsim_vector_metadata_f32_t *metadata = (nk_maxsim_vector_metadata_f32_t *)nk_advance_bytes_(
@@ -506,8 +506,8 @@ NUMKONG_API nk_status_t nk_maxsim_packed_bf16_neonsdot( //
         nk_maxsim_screen_error_t errors[32];
         nk_f32_t lower_bounds[32];
         nk_f32_t best_cosines[32];
-        nk_maxsim_query_tile_begin_f32_serial_(&regions, query_start, query_tile, residue, depth, errors, lower_bounds,
-                                               best_cosines);
+        nk_maxsim_query_tile_init_f32_serial_(&regions, query_start, query_tile, residue, depth, errors, lower_bounds,
+                                              best_cosines);
 
         for (nk_size_t document_start = 0; document_start < document_count; document_start += 128) {
             nk_size_t const document_tile = document_count - document_start < 128 ? document_count - document_start
@@ -530,7 +530,7 @@ NUMKONG_API nk_status_t nk_maxsim_packed_bf16_neonsdot( //
             }
         }
 
-        nk_maxsim_angular_accumulate_f32_serial_(best_cosines, query_tile, &total_angular_distance);
+        nk_maxsim_angular_update_f32_serial_(best_cosines, query_tile, &total_angular_distance);
     }
     *result = total_angular_distance;
 
@@ -565,8 +565,8 @@ NUMKONG_API nk_status_t nk_maxsim_packed_f32_neonsdot( //
         nk_maxsim_screen_error_t errors[32];
         nk_f32_t lower_bounds[32];
         nk_f64_t best_cosines[32];
-        nk_maxsim_query_tile_begin_f64_serial_(&regions, query_start, query_tile, residue, depth, errors, lower_bounds,
-                                               best_cosines);
+        nk_maxsim_query_tile_init_f64_serial_(&regions, query_start, query_tile, residue, depth, errors, lower_bounds,
+                                              best_cosines);
 
         for (nk_size_t document_start = 0; document_start < document_count; document_start += 128) {
             nk_size_t const document_tile = document_count - document_start < 128 ? document_count - document_start
@@ -589,8 +589,7 @@ NUMKONG_API nk_status_t nk_maxsim_packed_f32_neonsdot( //
             }
         }
 
-        nk_maxsim_angular_accumulate_f64_serial_(best_cosines, query_tile, &total_angular_distance,
-                                                 &total_compensation);
+        nk_maxsim_angular_update_f64_serial_(best_cosines, query_tile, &total_angular_distance, &total_compensation);
     }
     *result = (total_angular_distance + total_compensation);
 
@@ -625,8 +624,8 @@ NUMKONG_API nk_status_t nk_maxsim_packed_f16_neonsdot( //
         nk_maxsim_screen_error_t errors[32];
         nk_f32_t lower_bounds[32];
         nk_f32_t best_cosines[32];
-        nk_maxsim_query_tile_begin_f32_serial_(&regions, query_start, query_tile, residue, depth, errors, lower_bounds,
-                                               best_cosines);
+        nk_maxsim_query_tile_init_f32_serial_(&regions, query_start, query_tile, residue, depth, errors, lower_bounds,
+                                              best_cosines);
 
         for (nk_size_t document_start = 0; document_start < document_count; document_start += 128) {
             nk_size_t const document_tile = document_count - document_start < 128 ? document_count - document_start
@@ -649,7 +648,7 @@ NUMKONG_API nk_status_t nk_maxsim_packed_f16_neonsdot( //
             }
         }
 
-        nk_maxsim_angular_accumulate_f32_serial_(best_cosines, query_tile, &total_angular_distance);
+        nk_maxsim_angular_update_f32_serial_(best_cosines, query_tile, &total_angular_distance);
     }
     *result = total_angular_distance;
     return nk_success_k;

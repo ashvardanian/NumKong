@@ -39,7 +39,7 @@
 
 #include "numkong/types.h"          // `nk_vu32x4_t`
 #include "numkong/dot/powervsx.h"   // `nk_hsum_*_powervsx_`, includes cast/powervsx.h
-#include "numkong/spatial/serial.h" // `nk_euclidean_rescan_f64_serial_`, `nk_euclidean_rescan_bf16_serial_`
+#include "numkong/spatial/serial.h" // `nk_euclidean_recompute_f64_serial_`, `nk_euclidean_recompute_bf16_serial_`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -529,7 +529,7 @@ nk_sqeuclidean_u8_powervsx_cycle:
 
 /** One pass over two NVFP4 rows: their dot in every lane of @p dots_vec, the first's squared norm
  *  in @p a_norm and the second's in every lane of @p b_norms_vec, each times its tensor scales. */
-NUMKONG_INLINE void nk_dot_nvfp4_with_norms_powervsx_(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b, nk_size_t n,
+NUMKONG_INLINE void nk_dot_with_norms_nvfp4_powervsx_(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b, nk_size_t n,
                                                       nk_b128_vec_t *dots_vec, nk_f32_t *a_norm,
                                                       nk_b128_vec_t *b_norms_vec) {
     nk_dot_state_nvfp4x128_powervsx_t dot_state, a_state, b_state;
@@ -822,7 +822,7 @@ NUMKONG_API nk_status_t nk_euclidean_f64_powervsx(nk_f64_t const *a, nk_f64_t co
     if (stream) return nk_device_memory_mismatch_k;
     nk_f64_t distance_sq;
     nk_squared_distance_f64_powervsx_(a, b, n, &distance_sq);
-    *result = nk_euclidean_rescan_f64_serial_(a, b, n, vec_extract(vec_sqrt(vec_splats(distance_sq)), 0));
+    *result = nk_euclidean_recompute_f64_serial_(a, b, n, vec_extract(vec_sqrt(vec_splats(distance_sq)), 0));
     return nk_success_k;
 }
 
@@ -878,7 +878,7 @@ NUMKONG_API nk_status_t nk_euclidean_bf16_powervsx(nk_bf16_t const *a, nk_bf16_t
     if (stream) return nk_device_memory_mismatch_k;
     nk_f32_t distance_sq;
     nk_squared_distance_bf16_powervsx_(a, b, n, &distance_sq);
-    *result = nk_euclidean_rescan_bf16_serial_(a, b, n, vec_extract(vec_sqrt(vec_splats(distance_sq)), 0));
+    *result = nk_euclidean_recompute_bf16_serial_(a, b, n, vec_extract(vec_sqrt(vec_splats(distance_sq)), 0));
     return nk_success_k;
 }
 
@@ -921,8 +921,8 @@ nk_angular_bf16_powervsx_cycle:
     nk_f32_t ab = nk_hsum_f32x4_powervsx_(ab_f32x4);
     nk_f32_t a2 = nk_hsum_f32x4_powervsx_(a2_f32x4);
     nk_f32_t b2 = nk_hsum_f32x4_powervsx_(b2_f32x4);
-    *result = nk_angular_rescan_bf16_serial_(a_row, b_row, depth, a2, b2,
-                                             nk_angular_normalize_f32_powervsx_(ab, a2, b2));
+    *result = nk_angular_recompute_bf16_serial_(a_row, b_row, depth, a2, b2,
+                                                nk_angular_normalize_f32_powervsx_(ab, a2, b2));
     return nk_success_k;
 }
 
@@ -1153,7 +1153,7 @@ NUMKONG_API nk_status_t nk_angular_nvfp4_powervsx(nk_nvfp4_cref_t const *a, nk_n
     nk_assert_dims_(n, nk_nvfp4_k);
     nk_b128_vec_t dots_vec, b_norms_vec, results_vec;
     nk_f32_t a_norm;
-    nk_dot_nvfp4_with_norms_powervsx_(a, b, n, &dots_vec, &a_norm, &b_norms_vec);
+    nk_dot_with_norms_nvfp4_powervsx_(a, b, n, &dots_vec, &a_norm, &b_norms_vec);
     nk_angular_through_f32_from_dot_powervsx_(&dots_vec, a_norm, &b_norms_vec, &results_vec);
     *result = results_vec.f32s[0];
     return nk_success_k;
@@ -1167,7 +1167,7 @@ NUMKONG_API nk_status_t nk_euclidean_nvfp4_powervsx(nk_nvfp4_cref_t const *a, nk
     // Three exact-block dots answer when certified; near-equal rows subtract first instead
     nk_b128_vec_t dots_vec, b_norms_vec;
     nk_f32_t a_norm;
-    nk_dot_nvfp4_with_norms_powervsx_(a, b, n, &dots_vec, &a_norm, &b_norms_vec);
+    nk_dot_with_norms_nvfp4_powervsx_(a, b, n, &dots_vec, &a_norm, &b_norms_vec);
     nk_f32_t const norms = a_norm + b_norms_vec.f32s[0];
     nk_f32_t squares = norms - 2 * dots_vec.f32s[0];
     if (!nk_nvfp4_three_dot_certified_(squares, norms, n)) nk_nvfp4_squared_differences_powervsx_(a, b, n, &squares);
@@ -1184,7 +1184,7 @@ NUMKONG_API nk_status_t nk_sqeuclidean_nvfp4_powervsx(nk_nvfp4_cref_t const *a, 
     // Three exact-block dots answer when certified; near-equal rows subtract first instead
     nk_b128_vec_t dots_vec, b_norms_vec;
     nk_f32_t a_norm;
-    nk_dot_nvfp4_with_norms_powervsx_(a, b, n, &dots_vec, &a_norm, &b_norms_vec);
+    nk_dot_with_norms_nvfp4_powervsx_(a, b, n, &dots_vec, &a_norm, &b_norms_vec);
     nk_f32_t const norms = a_norm + b_norms_vec.f32s[0];
     nk_f32_t squares = norms - 2 * dots_vec.f32s[0];
     if (!nk_nvfp4_three_dot_certified_(squares, norms, n)) nk_nvfp4_squared_differences_powervsx_(a, b, n, &squares);

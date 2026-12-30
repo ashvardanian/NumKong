@@ -429,7 +429,7 @@ NUMKONG_INLINE void nk_dot_update_differences_nvfp4x128_neonsdot(float32x4_t *sq
     code_squares_i32x4[2] = vdotq_s32(vdotq_s32(vdupq_n_s32(0), low_i8x16, low_i8x16), high_i8x16, high_i8x16);
     low_i8x16 = vsubq_s8(a.low_i8x16[3], b.low_i8x16[3]), high_i8x16 = vsubq_s8(a.high_i8x16[3], b.high_i8x16[3]);
     code_squares_i32x4[3] = vdotq_s32(vdotq_s32(vdupq_n_s32(0), low_i8x16, low_i8x16), high_i8x16, high_i8x16);
-    nk_dot_nvfp4x128_differences_join_neon_(squares_f32x4, a, b, a_factor, b_factor, code_squares_i32x4);
+    nk_dot_join_differences_nvfp4x128_neon_(squares_f32x4, a, b, a_factor, b_factor, code_squares_i32x4);
 }
 
 /** Eight SDOTs leave lanes [2r, 2r, 2r + 1, 2r + 1] per code register; pairwise adds put blocks 0-3
@@ -470,7 +470,7 @@ NUMKONG_INLINE void nk_dot_update_ue8m0_i8x128_neonsdot(nk_dot_state_ue8m0_neon_
     blocks_i32x4 = vdotq_s32(blocks_i32x4, a.values_i8x16[5], b.values_i8x16[5]);
     blocks_i32x4 = vdotq_s32(blocks_i32x4, a.values_i8x16[6], b.values_i8x16[6]);
     blocks_i32x4 = vdotq_s32(blocks_i32x4, a.values_i8x16[7], b.values_i8x16[7]);
-    nk_dot_ue8m0_flush_neon_(state, vcvtq_f32_s32(blocks_i32x4), a.scales_i32x4, b.scales_i32x4);
+    nk_dot_flush_ue8m0_neon_(state, vcvtq_f32_s32(blocks_i32x4), a.scales_i32x4, b.scales_i32x4);
 }
 
 #if NUMKONG_TARGET_NEONSDOT

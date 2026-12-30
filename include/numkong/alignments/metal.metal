@@ -246,7 +246,7 @@ inline void nk_alignments_sync_metal_() { simdgroup_barrier(mem_flags::mem_devic
 
 /** The bits of the @c f64 equal to @p value , which Apple GPUs cannot form in hardware: exact for
  *  every finite value, the infinities and NaN. */
-inline ulong nk_alignments_f64_bits_metal_(float value) {
+inline ulong nk_alignments_bits_f64_metal_(float value) {
     uint const bits = as_type<uint>(value);
     ulong const sign = ulong(bits >> 31) << 63;
     uint const exponent = (bits >> 23) & 0xFFu, mantissa = bits & 0x7FFFFFu;
@@ -271,8 +271,8 @@ inline float nk_alignments_rebase_metal_(float largest) {
 
 /** The bits of the @c f64 equal to @p value over the power of two @p rebase , restored in the
  *  @c f64 exponent, where a finite result past the @c f32 range stays finite. */
-inline ulong nk_alignments_restore_f64_bits_metal_(float value, float rebase) {
-    ulong const bits = nk_alignments_f64_bits_metal_(value);
+inline ulong nk_alignments_restore_bits_f64_metal_(float value, float rebase) {
+    ulong const bits = nk_alignments_bits_f64_metal_(value);
     long const exponent = long((bits >> 52) & 0x7FFull);
     if (!exponent || exponent == 0x7FF) return bits;
     long const shift = long((as_type<uint>(rebase) >> 23) & 0xFFu) - 127;
@@ -395,11 +395,11 @@ inline ulong nk_alignments_simdgroup_f32_metal_(device float const *matrix,
     largest = simd_max(largest), refused = simd_max(refused);
     if (refused) {
         if (lane == 0) *path_count = 0;
-        return nk_alignments_f64_bits_metal_(NAN);
+        return nk_alignments_bits_f64_metal_(NAN);
     }
     if (!rows || !columns) {
         if (lane == 0) *path_count = 0;
-        return nk_alignments_f64_bits_metal_(warping ? INFINITY : 0);
+        return nk_alignments_bits_f64_metal_(warping ? INFINITY : 0);
     }
     float const rebase = nk_alignments_rebase_metal_(largest);
     float const gap_open = arguments.gap_open * rebase, gap_extend = arguments.gap_extend * rebase;
@@ -465,7 +465,7 @@ inline ulong nk_alignments_simdgroup_f32_metal_(device float const *matrix,
                               ? 0
                               : nk_warping_trace_metal_(steps, columns, rows - 1, columns - 1, path_rows, path_columns);
         nk_alignments_sync_metal_();
-        return nk_alignments_restore_f64_bits_metal_(total, rebase);
+        return nk_alignments_restore_bits_f64_metal_(total, rebase);
     }
     float best = 0;
     ulong best_row = rows, best_column = columns;
@@ -478,7 +478,7 @@ inline ulong nk_alignments_simdgroup_f32_metal_(device float const *matrix,
                           ? 0
                           : nk_alignment_trace_metal_(steps, columns, best_row, best_column, path_rows, path_columns);
     nk_alignments_sync_metal_();
-    return nk_alignments_restore_f64_bits_metal_(best, rebase);
+    return nk_alignments_restore_bits_f64_metal_(best, rebase);
 }
 
 kernel void nk_alignments_f32_metal_kernel_(
@@ -588,9 +588,9 @@ kernel void nk_superposition_f32_metal_kernel_(
     nk_superposition_simdgroup_f32_metal_(a_points, b_points, pairs_a, pairs_b, arguments.a_count, arguments.b_count,
                                           arguments.pairs, lane, rotation, translation, rmsd);
     if (lane != 0) return;
-    for (uint cell = 0; cell != 9; ++cell) rotation_bits[cell] = nk_alignments_f64_bits_metal_(rotation[cell]);
-    for (uint axis = 0; axis != 3; ++axis) translation_bits[axis] = nk_alignments_f64_bits_metal_(translation[axis]);
-    *rmsd_bits = nk_alignments_f64_bits_metal_(rmsd);
+    for (uint cell = 0; cell != 9; ++cell) rotation_bits[cell] = nk_alignments_bits_f64_metal_(rotation[cell]);
+    for (uint axis = 0; axis != 3; ++axis) translation_bits[axis] = nk_alignments_bits_f64_metal_(translation[axis]);
+    *rmsd_bits = nk_alignments_bits_f64_metal_(rmsd);
 }
 
 #pragma endregion Superposition

@@ -49,13 +49,13 @@ struct nk_each_block_format_metal_t {
     uint element, scale, block;
 };
 
-constant nk_each_block_format_metal_t nk_each_nvfp4_format_metal_k = {nk_e2m1_k, nk_ue4m3_k, 16};
-constant nk_each_block_format_metal_t nk_each_mxfp4_format_metal_k = {nk_e2m1_k, nk_ue8m0_k, 32};
-constant nk_each_block_format_metal_t nk_each_mxfp6e2m3_format_metal_k = {nk_e2m3_k, nk_ue8m0_k, 32};
-constant nk_each_block_format_metal_t nk_each_mxfp6e3m2_format_metal_k = {nk_e3m2_k, nk_ue8m0_k, 32};
-constant nk_each_block_format_metal_t nk_each_mxfp8e4m3_format_metal_k = {nk_e4m3_k, nk_ue8m0_k, 32};
-constant nk_each_block_format_metal_t nk_each_mxfp8e5m2_format_metal_k = {nk_e5m2_k, nk_ue8m0_k, 32};
-constant nk_each_block_format_metal_t nk_each_mxint8_format_metal_k = {nk_i8_k, nk_ue8m0_k, 32};
+constant nk_each_block_format_metal_t nk_each_format_nvfp4_metal_k = {nk_e2m1_k, nk_ue4m3_k, 16};
+constant nk_each_block_format_metal_t nk_each_format_mxfp4_metal_k = {nk_e2m1_k, nk_ue8m0_k, 32};
+constant nk_each_block_format_metal_t nk_each_format_mxfp6e2m3_metal_k = {nk_e2m3_k, nk_ue8m0_k, 32};
+constant nk_each_block_format_metal_t nk_each_format_mxfp6e3m2_metal_k = {nk_e3m2_k, nk_ue8m0_k, 32};
+constant nk_each_block_format_metal_t nk_each_format_mxfp8e4m3_metal_k = {nk_e4m3_k, nk_ue8m0_k, 32};
+constant nk_each_block_format_metal_t nk_each_format_mxfp8e5m2_metal_k = {nk_e5m2_k, nk_ue8m0_k, 32};
+constant nk_each_block_format_metal_t nk_each_format_mxint8_metal_k = {nk_i8_k, nk_ue8m0_k, 32};
 
 /** The launch record of a sum, laid out as the C launcher's record of the same name, opening with
  *  the GPU addresses of the operands. */
@@ -102,10 +102,10 @@ __attribute__((noinline)) float nk_swiglu_scaled_wide_metal_(float gate, float g
 #pragma clang fp contract(off) reassociate(off)
     float const log2e_low = 1.925963033500011e-8f; // log₂e − M_LOG2E_F
     int gate_exponent, scale_exponent, up_exponent, output_exponent;
-    float const gate_mantissa = nk_cross_float_mantissa_metal_(gate, gate_exponent),
-                scale_mantissa = nk_cross_float_mantissa_metal_(gate_scale, scale_exponent),
-                up_mantissa = nk_cross_float_mantissa_metal_(up, up_exponent),
-                output_mantissa = nk_cross_float_mantissa_metal_(output_scale, output_exponent);
+    float const gate_mantissa = nk_dots_float_mantissa_metal_(gate, gate_exponent),
+                scale_mantissa = nk_dots_float_mantissa_metal_(gate_scale, scale_exponent),
+                up_mantissa = nk_dots_float_mantissa_metal_(up, up_exponent),
+                output_mantissa = nk_dots_float_mantissa_metal_(output_scale, output_exponent);
     // z rebuilt from its split, as a GPU flushing subnormal operands may have zeroed the product;
     // low parts matter only while eᶻ does
     float const gated = gate_mantissa * scale_mantissa;
@@ -135,7 +135,7 @@ __attribute__((noinline)) float nk_swiglu_scaled_wide_metal_(float gate, float g
     if (negative) numerator *= decay, exponent += decay_exponent;
     float const quotient = precise::divide(numerator, denominator);
     int quotient_exponent;
-    float quotient_mantissa = nk_cross_float_mantissa_metal_(quotient, quotient_exponent);
+    float quotient_mantissa = nk_dots_float_mantissa_metal_(quotient, quotient_exponent);
     int total = exponent + quotient_exponent;
     // A rounded quotient can straddle FLT_MAX or the first subnormal's rounding midpoint
     bool const upper = total == 127 || total == 128, lower = total == -151 || total == -150;
@@ -163,7 +163,7 @@ __attribute__((noinline)) float nk_swiglu_scaled_wide_metal_(float gate, float g
     float const head = precise::divide(product, compensated_denominator);
     float const residual = fma(-head, compensated_denominator, product) + product_low - head * denominator_low;
     int head_exponent;
-    quotient_mantissa = nk_cross_float_mantissa_metal_(head, head_exponent);
+    quotient_mantissa = nk_dots_float_mantissa_metal_(head, head_exponent);
     float quotient_low = precise::divide(residual, compensated_denominator) *
                          as_type<float>(uint(127 - head_exponent) << 23);
     total = exponent + head_exponent;
@@ -222,8 +222,8 @@ inline float nk_each_rms_product_metal_(float value, int shift, float inverse_rm
         if (as_type<uint>(product) & 0x7f800000u) return product;
     }
     int value_exponent, gain_exponent;
-    float const x = nk_cross_float_mantissa_metal_(value, value_exponent);
-    float const g = nk_cross_float_mantissa_metal_(gain, gain_exponent);
+    float const x = nk_dots_float_mantissa_metal_(value, value_exponent);
+    float const g = nk_dots_float_mantissa_metal_(gain, gain_exponent);
     return nk_f32_scale_metal_(x * inverse_rms * g, shift + value_exponent + gain_exponent);
 }
 
@@ -278,12 +278,12 @@ inline float nk_each_add_metal_(float a, float b) {
     bool const tiny = (a_bits & 0x7f800000) < 0x0d000000 && (b_bits & 0x7f800000) < 0x0d000000;
     if (!tiny || ((a_bits | b_bits) & 0x7fffffff) == 0) return a + b;
     int a_exponent, b_exponent;
-    float const a_mantissa = nk_cross_float_mantissa_metal_(a, a_exponent);
-    float const b_mantissa = nk_cross_float_mantissa_metal_(b, b_exponent);
+    float const a_mantissa = nk_dots_float_mantissa_metal_(a, a_exponent);
+    float const b_mantissa = nk_dots_float_mantissa_metal_(b, b_exponent);
     nk_cross_wide_sum_t state = {float2(0), 0};
     nk_cross_wide_add_metal_(&state, a_mantissa, a_exponent);
     nk_cross_wide_add_metal_(&state, b_mantissa, b_exponent);
-    return as_type<float>(nk_cross_wide_bits_metal_(state.sum, state.exponent));
+    return as_type<float>(nk_dots_wide_bits_metal_(state.sum, state.exponent));
 }
 
 /** Stamps the sum of @p input_type on the Metal capability @p isa_suffix, as
@@ -310,22 +310,22 @@ inline float nk_each_add_metal_(float a, float b) {
  *  @c nk_define_each_swiglu_cuda_ stamps CUDA's: each thread takes one 16-byte chunk of one row and
  *  takes SwiGLU of the gate, @p up_value and both scales. The host picks the gated kernel or the
  *  ungated one, whose @p up_value is 1, so no thread branches on @c up. */
-#define nk_define_each_swiglu_metal_(input_type, isa_suffix, gating, up_value)                                     \
-    kernel void nk_each_swiglu_##input_type##_##gating##_##isa_suffix##_kernel_(                                   \
-        constant nk_each_swiglu_arguments_metal_t &arguments [[buffer(0)]],                                        \
-        uint2 position [[thread_position_in_grid]]) {                                                              \
-        _Pragma("clang fp contract(off) reassociate(off)")                                                         \
-            device uchar const *gate = (device uchar const *)arguments.gate + position.y * arguments.gate_stride;  \
-        device uchar const *up = (device uchar const *)arguments.up + position.y * arguments.up_stride;            \
-        device uchar *y = (device uchar *)arguments.y + position.y * arguments.y_stride;                           \
-        uint2 const span = nk_each_chunk_columns_metal_(arguments.columns, position.x,                             \
-                                                        nk::input_type##_t::chunk_values);                         \
-        for (uint column = span.x; column != span.y; ++column) {                                                   \
-            nk::input_type##_t::store(y, column,                                                                   \
-                                      nk_swiglu_scaled_metal_(nk::input_type##_t::load(gate, column),              \
-                                                              arguments.gate_scale, (up_value),                    \
-                                                              arguments.output_scale));                            \
-        }                                                                                                          \
+#define nk_define_each_swiglu_metal_(input_type, isa_suffix, gating, up_value)                                    \
+    kernel void nk_each_swiglu_##gating##_##input_type##_##isa_suffix##_kernel_(                                  \
+        constant nk_each_swiglu_arguments_metal_t &arguments [[buffer(0)]],                                       \
+        uint2 position [[thread_position_in_grid]]) {                                                             \
+        _Pragma("clang fp contract(off) reassociate(off)")                                                        \
+            device uchar const *gate = (device uchar const *)arguments.gate + position.y * arguments.gate_stride; \
+        device uchar const *up = (device uchar const *)arguments.up + position.y * arguments.up_stride;           \
+        device uchar *y = (device uchar *)arguments.y + position.y * arguments.y_stride;                          \
+        uint2 const span = nk_each_chunk_columns_metal_(arguments.columns, position.x,                            \
+                                                        nk::input_type##_t::chunk_values);                        \
+        for (uint column = span.x; column != span.y; ++column) {                                                  \
+            nk::input_type##_t::store(                                                                            \
+                y, column,                                                                                        \
+                nk_swiglu_scaled_metal_(nk::input_type##_t::load(gate, column), arguments.gate_scale, (up_value), \
+                                        arguments.output_scale));                                                 \
+        }                                                                                                         \
     }
 
 /** Stamps the RMSNorm @p verb of @p input_type vectors into @p output_type ones named @p scaling
@@ -334,7 +334,7 @@ inline float nk_each_add_metal_(float a, float b) {
  *  the input twice rather than keeping it, scaling every value by @p gain, its column's gamma or
  *  1 without gains. */
 #define nk_define_each_rmsnorm_metal_(verb, input_type, output_type, isa_suffix, scaling, gain)                       \
-    kernel void nk_each_##verb##_##output_type##_##scaling##_##isa_suffix##_kernel_(                                  \
+    kernel void nk_each_##verb##_##scaling##_##output_type##_##isa_suffix##_kernel_(                                  \
         constant nk_each_rmsnorm_arguments_metal_t &arguments [[buffer(0)]],                                          \
         uint2 vector [[threadgroup_position_in_grid]], uint lane [[thread_index_in_threadgroup]],                     \
         uint2 threads [[threads_per_threadgroup]]) {                                                                  \
@@ -365,12 +365,12 @@ inline float nk_each_add_metal_(float a, float b) {
  *  apart, scale every value by @p gain, and encode each block through
  *  @c nk_cast_block_scaled_encode_metal_. */
 #define nk_define_each_rmscast_block_scaled_metal_(output_type, isa_suffix, scaling, gain)                           \
-    kernel void nk_each_rmscast_##output_type##_##scaling##_##isa_suffix##_kernel_(                                  \
+    kernel void nk_each_rmscast_##scaling##_##output_type##_##isa_suffix##_kernel_(                                  \
         constant nk_each_rmsnorm_arguments_metal_t &arguments [[buffer(0)]],                                         \
         uint2 vector [[threadgroup_position_in_grid]], uint lane [[thread_index_in_threadgroup]],                    \
         uint2 threads [[threads_per_threadgroup]]) {                                                                 \
         _Pragma("clang fp contract(off) reassociate(off)")                                                           \
-            constant nk_each_block_format_metal_t &format = nk_each_##output_type##_format_metal_k;                  \
+            constant nk_each_block_format_metal_t &format = nk_each_format_##output_type##_metal_k;                  \
         uint const columns = arguments.columns, block = format.block;                                                \
         ulong const first = ulong(vector.x) * columns;                                                               \
         device float const *x = (device float const *)nk_each_rmsnorm_vector_metal_(arguments.x, arguments.x_stride, \

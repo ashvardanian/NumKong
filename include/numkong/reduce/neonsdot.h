@@ -215,7 +215,7 @@ NUMKONG_INLINE void nk_reduce_moments_chunked_u8_neonsdot_(     //
 }
 
 /** Adds 16 E2M3 values times eight and their squares to I64 totals, each SDOT step widened once. */
-NUMKONG_INLINE void nk_reduce_moments_e2m3x16_update_neonsdot_(uint8x16_t codes_u8x16, int64x2_t *sum_i64x2,
+NUMKONG_INLINE void nk_reduce_moments_update_e2m3x16_neonsdot_(uint8x16_t codes_u8x16, int64x2_t *sum_i64x2,
                                                                int64x2_t *sumsq_i64x2) {
     int8x16_t const values_i8x16 = nk_e2m3x16_to_i8x16_neon_(codes_u8x16);
     int32x4_t const zeros_i32x4 = vdupq_n_s32(0);
@@ -240,7 +240,7 @@ NUMKONG_INLINE void nk_reduce_moments_strided_e2m3_neonsdot_(              //
         else if (stride_elements == 2) codes_u8x16 = vld2q_u8(step).val[0];
         else if (stride_elements == 3) codes_u8x16 = vld3q_u8(step).val[0];
         else codes_u8x16 = vld4q_u8(step).val[0];
-        nk_reduce_moments_e2m3x16_update_neonsdot_(codes_u8x16, &sum_i64x2, &sumsq_i64x2);
+        nk_reduce_moments_update_e2m3x16_neonsdot_(codes_u8x16, &sum_i64x2, &sumsq_i64x2);
     }
     if (index < count) {
         // Missing codes read as zeros, which add nothing
@@ -263,7 +263,7 @@ NUMKONG_INLINE void nk_reduce_moments_strided_e2m3_neonsdot_(              //
         else if (stride_elements == 2) codes_u8x16 = vld2q_u8(tail).val[0];
         else if (stride_elements == 3) codes_u8x16 = vld3q_u8(tail).val[0];
         else codes_u8x16 = vld4q_u8(tail).val[0];
-        nk_reduce_moments_e2m3x16_update_neonsdot_(codes_u8x16, &sum_i64x2, &sumsq_i64x2);
+        nk_reduce_moments_update_e2m3x16_neonsdot_(codes_u8x16, &sum_i64x2, &sumsq_i64x2);
     }
     *sum_ptr = (nk_f32_t)vaddvq_s64(sum_i64x2) * 0.125f;
     *sumsq_ptr = (nk_f32_t)vaddvq_s64(sumsq_i64x2) * 0.015625f;

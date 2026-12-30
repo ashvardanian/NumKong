@@ -497,7 +497,7 @@ NUMKONG_INLINE void nk_squared_distance_i8_v128relaxed_(nk_i8_t const *a, nk_i8_
 
 /** One pass over two NVFP4 rows: their dot in every lane of @p dots_vec, the first's squared norm
  *  in @p a_norm and the second's in every lane of @p b_norms_vec, each times its tensor scales. */
-NUMKONG_INLINE void nk_dot_nvfp4_with_norms_v128relaxed_(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b,
+NUMKONG_INLINE void nk_dot_with_norms_nvfp4_v128relaxed_(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b,
                                                          nk_size_t n, nk_b128_vec_t *dots_vec, nk_f32_t *a_norm,
                                                          nk_b128_vec_t *b_norms_vec) {
     nk_dot_state_nvfp4x128_v128relaxed_t dot_state, a_state, b_state;
@@ -746,8 +746,8 @@ NUMKONG_API nk_status_t nk_euclidean_f64_v128relaxed(nk_f64_t const *a, nk_f64_t
     if (stream) return nk_device_memory_mismatch_k;
     nk_f64_t l2sq;
     nk_squared_distance_f64_v128relaxed_(a, b, n, &l2sq);
-    *result = nk_euclidean_rescan_f64_serial_(a, b, n,
-                                              wasm_f64x2_extract_lane(wasm_f64x2_sqrt(wasm_f64x2_splat(l2sq)), 0));
+    *result = nk_euclidean_recompute_f64_serial_(a, b, n,
+                                                 wasm_f64x2_extract_lane(wasm_f64x2_sqrt(wasm_f64x2_splat(l2sq)), 0));
     return nk_success_k;
 }
 
@@ -913,8 +913,8 @@ NUMKONG_API nk_status_t nk_euclidean_bf16_v128relaxed(nk_bf16_t const *a, nk_bf1
     if (stream) return nk_device_memory_mismatch_k;
     nk_f32_t l2sq;
     nk_squared_distance_bf16_v128relaxed_(a, b, n, &l2sq);
-    *result = nk_euclidean_rescan_bf16_serial_(a, b, n,
-                                               wasm_f32x4_extract_lane(wasm_f32x4_sqrt(wasm_f32x4_splat(l2sq)), 0));
+    *result = nk_euclidean_recompute_bf16_serial_(a, b, n,
+                                                  wasm_f32x4_extract_lane(wasm_f32x4_sqrt(wasm_f32x4_splat(l2sq)), 0));
     return nk_success_k;
 }
 
@@ -957,7 +957,7 @@ nk_angular_bf16_v128relaxed_cycle:
     nk_f32_t a2 = nk_reduce_add_f32x4_v128_(a2_f32x4);
     nk_f32_t b2 = nk_reduce_add_f32x4_v128_(b2_f32x4);
 
-    *result = nk_angular_rescan_bf16_serial_(a, b, n, a2, b2, nk_angular_normalize_f32_v128_(ab, a2, b2));
+    *result = nk_angular_recompute_bf16_serial_(a, b, n, a2, b2, nk_angular_normalize_f32_v128_(ab, a2, b2));
     return nk_success_k;
 }
 
@@ -1290,7 +1290,7 @@ NUMKONG_API nk_status_t nk_angular_nvfp4_v128relaxed(nk_nvfp4_cref_t const *a, n
     nk_assert_dims_(n, nk_nvfp4_k);
     nk_b128_vec_t dots_vec, b_norms_vec, results_vec;
     nk_f32_t a_norm;
-    nk_dot_nvfp4_with_norms_v128relaxed_(a, b, n, &dots_vec, &a_norm, &b_norms_vec);
+    nk_dot_with_norms_nvfp4_v128relaxed_(a, b, n, &dots_vec, &a_norm, &b_norms_vec);
     nk_angular_through_f32_from_dot_v128_(&dots_vec, a_norm, &b_norms_vec, &results_vec);
     *result = results_vec.f32s[0];
     return nk_success_k;
@@ -1304,7 +1304,7 @@ NUMKONG_API nk_status_t nk_euclidean_nvfp4_v128relaxed(nk_nvfp4_cref_t const *a,
     // Three exact-block dots answer when certified; near-equal rows subtract first instead
     nk_b128_vec_t dots_vec, b_norms_vec;
     nk_f32_t a_norm;
-    nk_dot_nvfp4_with_norms_v128relaxed_(a, b, n, &dots_vec, &a_norm, &b_norms_vec);
+    nk_dot_with_norms_nvfp4_v128relaxed_(a, b, n, &dots_vec, &a_norm, &b_norms_vec);
     nk_f32_t const norms = a_norm + b_norms_vec.f32s[0];
     nk_f32_t squares = norms - 2 * dots_vec.f32s[0];
     if (!nk_nvfp4_three_dot_certified_(squares, norms, n)) nk_nvfp4_squared_differences_v128relaxed_(a, b, n, &squares);
@@ -1321,7 +1321,7 @@ NUMKONG_API nk_status_t nk_sqeuclidean_nvfp4_v128relaxed(nk_nvfp4_cref_t const *
     // Three exact-block dots answer when certified; near-equal rows subtract first instead
     nk_b128_vec_t dots_vec, b_norms_vec;
     nk_f32_t a_norm;
-    nk_dot_nvfp4_with_norms_v128relaxed_(a, b, n, &dots_vec, &a_norm, &b_norms_vec);
+    nk_dot_with_norms_nvfp4_v128relaxed_(a, b, n, &dots_vec, &a_norm, &b_norms_vec);
     nk_f32_t const norms = a_norm + b_norms_vec.f32s[0];
     nk_f32_t squares = norms - 2 * dots_vec.f32s[0];
     if (!nk_nvfp4_three_dot_certified_(squares, norms, n)) nk_nvfp4_squared_differences_v128relaxed_(a, b, n, &squares);

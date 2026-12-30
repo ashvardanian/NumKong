@@ -240,10 +240,10 @@ NUMKONG_DEVICE void nk_terrain_pack_maxima_f32_simt_(nk_terrain_pack_arguments_s
 /** Generates the terrain walks, clearances and the terrain matrix bodies over the rounded
  *  arithmetic and roots of @p vendor , @c cuda or @c rocm . */
 #define nk_define_geospatial_terrain_simt_(vendor)                                                                     \
-    /* @c nk_terrain_fold_sample_f32_serial_ , rounded one operation at a time. */                                     \
-    NUMKONG_DEVICE void nk_terrain_fold_sample_f32_##vendor##_(nk_terrain_ray_simt_t const *ray, nk_f64_t u,           \
-                                                               nk_f64_t first, nk_f64_t second, nk_f64_t fraction,     \
-                                                               nk_f64_t *clearance) {                                  \
+    /* @c nk_terrain_update_sample_f32_serial_ , rounded one operation at a time. */                                   \
+    NUMKONG_DEVICE void nk_terrain_update_sample_f32_##vendor##_(nk_terrain_ray_simt_t const *ray, nk_f64_t u,         \
+                                                                 nk_f64_t first, nk_f64_t second, nk_f64_t fraction,   \
+                                                                 nk_f64_t *clearance) {                                \
         nk_f64_t const ground = fraction == 0 ? first                                                                  \
                                               : nk_f64_add_rn_##vendor##_(                                             \
                                                     first, nk_f64_mul_rn_##vendor##_(fraction, second - first));       \
@@ -256,11 +256,11 @@ NUMKONG_DEVICE void nk_terrain_pack_maxima_f32_simt_(nk_terrain_pack_arguments_s
         if (gap < *clearance) *clearance = gap;                                                                        \
     }                                                                                                                  \
                                                                                                                        \
-    /* @c nk_terrain_fold_samples_f32_serial_ : every sample between @p u_begin and @p u_end, the                      \
+    /* @c nk_terrain_update_samples_f32_serial_ : every sample between @p u_begin and @p u_end, the                    \
      *  column lines, then the row lines. */                                                                           \
-    NUMKONG_DEVICE void nk_terrain_fold_samples_f32_##vendor##_(nk_terrain_grid_simt_t const *grid,                    \
-                                                                nk_terrain_ray_simt_t const *ray, nk_f64_t u_begin,    \
-                                                                nk_f64_t u_end, nk_f64_t *clearance) {                 \
+    NUMKONG_DEVICE void nk_terrain_update_samples_f32_##vendor##_(nk_terrain_grid_simt_t const *grid,                  \
+                                                                  nk_terrain_ray_simt_t const *ray, nk_f64_t u_begin,  \
+                                                                  nk_f64_t u_end, nk_f64_t *clearance) {               \
         if (ray->column_delta != 0) {                                                                                  \
             nk_f64_t low = nk_terrain_clamp_f64_simt_(                                                                 \
                 nk_f64_add_rn_##vendor##_(ray->column_start, nk_f64_mul_rn_##vendor##_(u_begin, ray->column_delta)),   \
@@ -281,9 +281,9 @@ NUMKONG_DEVICE void nk_terrain_pack_maxima_f32_simt_(nk_terrain_pack_arguments_s
                     grid->last_row);                                                                                   \
                 nk_size_t const row_first = (nk_size_t)row;                                                            \
                 nk_size_t const row_second = row_first + 1 < grid->rows ? row_first + 1 : row_first;                   \
-                nk_terrain_fold_sample_f32_##vendor##_(ray, u, nk_terrain_height_f32_simt_(grid, row_first, column),   \
-                                                       nk_terrain_height_f32_simt_(grid, row_second, column),          \
-                                                       row - (nk_f64_t)row_first, clearance);                          \
+                nk_terrain_update_sample_f32_##vendor##_(ray, u, nk_terrain_height_f32_simt_(grid, row_first, column), \
+                                                         nk_terrain_height_f32_simt_(grid, row_second, column),        \
+                                                         row - (nk_f64_t)row_first, clearance);                        \
             }                                                                                                          \
         }                                                                                                              \
         if (ray->row_delta != 0) {                                                                                     \
@@ -306,9 +306,9 @@ NUMKONG_DEVICE void nk_terrain_pack_maxima_f32_simt_(nk_terrain_pack_arguments_s
                     grid->last_column);                                                                                \
                 nk_size_t const column_first = (nk_size_t)column;                                                      \
                 nk_size_t const column_second = column_first + 1 < grid->columns ? column_first + 1 : column_first;    \
-                nk_terrain_fold_sample_f32_##vendor##_(ray, u, nk_terrain_height_f32_simt_(grid, row, column_first),   \
-                                                       nk_terrain_height_f32_simt_(grid, row, column_second),          \
-                                                       column - (nk_f64_t)column_first, clearance);                    \
+                nk_terrain_update_sample_f32_##vendor##_(ray, u, nk_terrain_height_f32_simt_(grid, row, column_first), \
+                                                         nk_terrain_height_f32_simt_(grid, row, column_second),        \
+                                                         column - (nk_f64_t)column_first, clearance);                  \
             }                                                                                                          \
         }                                                                                                              \
     }                                                                                                                  \
@@ -341,7 +341,7 @@ NUMKONG_DEVICE void nk_terrain_pack_maxima_f32_simt_(nk_terrain_pack_arguments_s
                                                                  nk_terrain_ray_simt_t const *ray) {                   \
         nk_f64_t clearance = NUMKONG_F64_INF;                                                                          \
         if (grid->levels == 0) {                                                                                       \
-            nk_terrain_fold_samples_f32_##vendor##_(grid, ray, 0, 1, &clearance);                                      \
+            nk_terrain_update_samples_f32_##vendor##_(grid, ray, 0, 1, &clearance);                                    \
             return clearance;                                                                                          \
         }                                                                                                              \
         nk_terrain_frame_simt_t frames[nk_terrain_levels_simt_k + 1];                                                  \
@@ -387,7 +387,7 @@ NUMKONG_DEVICE void nk_terrain_pack_maxima_f32_simt_(nk_terrain_pack_arguments_s
                                    nk_f64_sub_rn_##vendor##_(maximum, drop);                                           \
             int crosses_row = u_row <= u_column, crosses_column = u_column <= u_row;                                   \
             if (bound < clearance) {                                                                                   \
-                if (level == 1) nk_terrain_fold_samples_f32_##vendor##_(grid, ray, u, u_next, &clearance);             \
+                if (level == 1) nk_terrain_update_samples_f32_##vendor##_(grid, ray, u, u_next, &clearance);           \
                 else {                                                                                                 \
                     frames[level].u_end = u_end, frames[level].block_row = block_row;                                  \
                     frames[level].block_column = block_column;                                                         \

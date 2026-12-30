@@ -25,41 +25,41 @@
 extern "C" {
 #endif
 
-#define nk_define_kullbackleibler_(input_type, unpacked_type, accumulator_type, output_type, load_and_convert,  \
-                                   epsilon, compute_log)                                                        \
-    NUMKONG_API nk_status_t nk_kullbackleibler_##input_type##_serial(nk_##input_type##_t const *a,              \
-                                                                     nk_##input_type##_t const *b, nk_size_t n, \
-                                                                     output_type *result, nk_stream_t stream) { \
-        if (stream) return nk_device_memory_mismatch_k;                                                         \
-        nk_##accumulator_type##_t sum = 0;                                                                      \
-        nk_##unpacked_type##_t a_value, b_value;                                                                \
-        for (nk_size_t i = 0; i != n; ++i) {                                                                    \
-            load_and_convert(a + i, &a_value);                                                                  \
-            load_and_convert(b + i, &b_value);                                                                  \
-            sum += a_value * compute_log(nk_max_of_two(a_value, epsilon) / nk_max_of_two(b_value, epsilon));    \
-        }                                                                                                       \
-        *result = (output_type)sum;                                                                             \
-        return nk_success_k;                                                                                    \
+#define nk_define_probability_kullbackleibler_entries_(input_type, unpacked_type, accumulator_type, output_type, \
+                                                       load_and_convert, epsilon, compute_log)                   \
+    NUMKONG_API nk_status_t nk_kullbackleibler_##input_type##_serial(nk_##input_type##_t const *a,               \
+                                                                     nk_##input_type##_t const *b, nk_size_t n,  \
+                                                                     output_type *result, nk_stream_t stream) {  \
+        if (stream) return nk_device_memory_mismatch_k;                                                          \
+        nk_##accumulator_type##_t sum = 0;                                                                       \
+        nk_##unpacked_type##_t a_value, b_value;                                                                 \
+        for (nk_size_t i = 0; i != n; ++i) {                                                                     \
+            load_and_convert(a + i, &a_value);                                                                   \
+            load_and_convert(b + i, &b_value);                                                                   \
+            sum += a_value * compute_log(nk_max_of_two(a_value, epsilon) / nk_max_of_two(b_value, epsilon));     \
+        }                                                                                                        \
+        *result = (output_type)sum;                                                                              \
+        return nk_success_k;                                                                                     \
     }
 
-#define nk_define_jensenshannon_(input_type, unpacked_type, accumulator_type, output_type, load_and_convert, epsilon, \
-                                 compute_log, compute_sqrt)                                                           \
-    NUMKONG_API nk_status_t nk_jensenshannon_##input_type##_serial(nk_##input_type##_t const *a,                      \
-                                                                   nk_##input_type##_t const *b, nk_size_t n,         \
-                                                                   output_type *result, nk_stream_t stream) {         \
-        if (stream) return nk_device_memory_mismatch_k;                                                               \
-        nk_##accumulator_type##_t sum = 0;                                                                            \
-        nk_##unpacked_type##_t a_value, b_value;                                                                      \
-        for (nk_size_t i = 0; i != n; ++i) {                                                                          \
-            load_and_convert(a + i, &a_value);                                                                        \
-            load_and_convert(b + i, &b_value);                                                                        \
-            nk_##unpacked_type##_t midpoint_value = nk_max_of_two((a_value + b_value) / 2, epsilon);                  \
-            sum += a_value * compute_log(nk_max_of_two(a_value, epsilon) / midpoint_value);                           \
-            sum += b_value * compute_log(nk_max_of_two(b_value, epsilon) / midpoint_value);                           \
-        }                                                                                                             \
-        output_type sum_half = ((output_type)sum / 2);                                                                \
-        *result = compute_sqrt(sum_half);                                                                             \
-        return nk_success_k;                                                                                          \
+#define nk_define_probability_jensenshannon_entries_(input_type, unpacked_type, accumulator_type, output_type, \
+                                                     load_and_convert, epsilon, compute_log, compute_sqrt)     \
+    NUMKONG_API nk_status_t nk_jensenshannon_##input_type##_serial(nk_##input_type##_t const *a,               \
+                                                                   nk_##input_type##_t const *b, nk_size_t n,  \
+                                                                   output_type *result, nk_stream_t stream) {  \
+        if (stream) return nk_device_memory_mismatch_k;                                                        \
+        nk_##accumulator_type##_t sum = 0;                                                                     \
+        nk_##unpacked_type##_t a_value, b_value;                                                               \
+        for (nk_size_t i = 0; i != n; ++i) {                                                                   \
+            load_and_convert(a + i, &a_value);                                                                 \
+            load_and_convert(b + i, &b_value);                                                                 \
+            nk_##unpacked_type##_t midpoint_value = nk_max_of_two((a_value + b_value) / 2, epsilon);           \
+            sum += a_value * compute_log(nk_max_of_two(a_value, epsilon) / midpoint_value);                    \
+            sum += b_value * compute_log(nk_max_of_two(b_value, epsilon) / midpoint_value);                    \
+        }                                                                                                      \
+        output_type sum_half = ((output_type)sum / 2);                                                         \
+        *result = compute_sqrt(sum_half);                                                                      \
+        return nk_success_k;                                                                                   \
     }
 
 /**
@@ -138,24 +138,24 @@ NUMKONG_INLINE nk_f64_t nk_f64_log_serial_(nk_f64_t x) {
 #if NUMKONG_TARGET_SERIAL
 #if NUMKONG_FAMILY_PROBABILITY
 #if NUMKONG_DTYPE_F32
-nk_define_kullbackleibler_(f32, f32, f64, nk_f64_t, nk_assign_from_to_, NUMKONG_F32_DIVISION_EPSILON,
-                           nk_f32_log_serial_)
-nk_define_jensenshannon_(f32, f32, f64, nk_f64_t, nk_assign_from_to_, NUMKONG_F32_DIVISION_EPSILON, nk_f32_log_serial_,
-                         nk_sqrt_f64_serial_)
+nk_define_probability_kullbackleibler_entries_(f32, f32, f64, nk_f64_t, nk_assign_from_to_,
+                                               NUMKONG_F32_DIVISION_EPSILON, nk_f32_log_serial_)
+nk_define_probability_jensenshannon_entries_(f32, f32, f64, nk_f64_t, nk_assign_from_to_, NUMKONG_F32_DIVISION_EPSILON,
+                                             nk_f32_log_serial_, nk_sqrt_f64_serial_)
 #endif
 
 #if NUMKONG_DTYPE_F16
-nk_define_kullbackleibler_(f16, f32, f32, nk_f32_t, nk_f16_to_f32_serial_, NUMKONG_F32_DIVISION_EPSILON,
-                           nk_f32_log_serial_)
-nk_define_jensenshannon_(f16, f32, f32, nk_f32_t, nk_f16_to_f32_serial_, NUMKONG_F32_DIVISION_EPSILON,
-                         nk_f32_log_serial_, nk_sqrt_f32_serial_)
+nk_define_probability_kullbackleibler_entries_(f16, f32, f32, nk_f32_t, nk_f16_to_f32_serial_,
+                                               NUMKONG_F32_DIVISION_EPSILON, nk_f32_log_serial_)
+nk_define_probability_jensenshannon_entries_(f16, f32, f32, nk_f32_t, nk_f16_to_f32_serial_,
+                                             NUMKONG_F32_DIVISION_EPSILON, nk_f32_log_serial_, nk_sqrt_f32_serial_)
 #endif
 
 #if NUMKONG_DTYPE_BF16
-nk_define_kullbackleibler_(bf16, f32, f32, nk_f32_t, nk_bf16_to_f32_serial_, NUMKONG_F32_DIVISION_EPSILON,
-                           nk_f32_log_serial_)
-nk_define_jensenshannon_(bf16, f32, f32, nk_f32_t, nk_bf16_to_f32_serial_, NUMKONG_F32_DIVISION_EPSILON,
-                         nk_f32_log_serial_, nk_sqrt_f32_serial_)
+nk_define_probability_kullbackleibler_entries_(bf16, f32, f32, nk_f32_t, nk_bf16_to_f32_serial_,
+                                               NUMKONG_F32_DIVISION_EPSILON, nk_f32_log_serial_)
+nk_define_probability_jensenshannon_entries_(bf16, f32, f32, nk_f32_t, nk_bf16_to_f32_serial_,
+                                             NUMKONG_F32_DIVISION_EPSILON, nk_f32_log_serial_, nk_sqrt_f32_serial_)
 #endif
 
 NUMKONG_API nk_status_t nk_kullbackleibler_f64_serial(nk_f64_t const *a, nk_f64_t const *b, nk_size_t n,

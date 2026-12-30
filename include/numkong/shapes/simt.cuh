@@ -43,7 +43,7 @@
 #if NUMKONG_ARCH_CUDA_ || NUMKONG_ARCH_ROCM_
 
 #include "numkong/shapes/serial.h"     // `nk_shapes_packed_header_f64_t`, `nk_shapes_alignment_k`
-#include "numkong/alignments/simt.cuh" // `nk_define_alignments_svd_simt_`, `nk_cond_swap_f64_simt_`
+#include "numkong/alignments/simt.cuh" // `nk_define_alignments_svd_simt_`, `nk_conditional_swap_f64_simt_`
 #include "numkong/cast/simt.cuh"       // `nk_f16_to_f32_simt_`
 
 #if defined(__cplusplus)
@@ -1039,16 +1039,16 @@ NUMKONG_DEVICE int nk_shapes_finite_f32_simt_(nk_f32_t x) { return (__float_as_u
         nk_##math_type##_t eigenvalue_0 = spreads[0], eigenvalue_1 = spreads[2], eigenvalue_2 = spreads[5];        \
         int should_swap = eigenvalue_0 < eigenvalue_1;                                                             \
         for (int row = 0; row != 3; ++row)                                                                         \
-            nk_negating_swap_##math_type##_simt_(should_swap, &axes[row * 3 + 0], &axes[row * 3 + 1]);             \
-        nk_cond_swap_##math_type##_simt_(should_swap, &eigenvalue_0, &eigenvalue_1);                               \
+            nk_conditional_negating_swap_##math_type##_simt_(should_swap, &axes[row * 3 + 0], &axes[row * 3 + 1]); \
+        nk_conditional_swap_##math_type##_simt_(should_swap, &eigenvalue_0, &eigenvalue_1);                        \
         should_swap = eigenvalue_0 < eigenvalue_2;                                                                 \
         for (int row = 0; row != 3; ++row)                                                                         \
-            nk_negating_swap_##math_type##_simt_(should_swap, &axes[row * 3 + 0], &axes[row * 3 + 2]);             \
-        nk_cond_swap_##math_type##_simt_(should_swap, &eigenvalue_0, &eigenvalue_2);                               \
+            nk_conditional_negating_swap_##math_type##_simt_(should_swap, &axes[row * 3 + 0], &axes[row * 3 + 2]); \
+        nk_conditional_swap_##math_type##_simt_(should_swap, &eigenvalue_0, &eigenvalue_2);                        \
         should_swap = eigenvalue_1 < eigenvalue_2;                                                                 \
         for (int row = 0; row != 3; ++row)                                                                         \
-            nk_negating_swap_##math_type##_simt_(should_swap, &axes[row * 3 + 1], &axes[row * 3 + 2]);             \
-        nk_cond_swap_##math_type##_simt_(should_swap, &eigenvalue_1, &eigenvalue_2);                               \
+            nk_conditional_negating_swap_##math_type##_simt_(should_swap, &axes[row * 3 + 1], &axes[row * 3 + 2]); \
+        nk_conditional_swap_##math_type##_simt_(should_swap, &eigenvalue_1, &eigenvalue_2);                        \
         nk_##math_type##_t const tie = tie_tolerance * eigenvalue_0;                                               \
         *upper_tied = eigenvalue_0 - eigenvalue_1 <= tie, *lower_tied = eigenvalue_1 - eigenvalue_2 <= tie;        \
         int const first = *upper_tied ? 0 : 1;                                                                     \
@@ -1060,9 +1060,9 @@ NUMKONG_DEVICE int nk_shapes_finite_f32_simt_(nk_f32_t x) { return (__float_as_u
     NUMKONG_DEVICE void nk_shapes_close_pack_##math_type##_##vendor##_(                                            \
         nk_shapes_packed_header_##math_type##_t *header, nk_size_t count, nk_##math_type##_t const *centroid,      \
         nk_##math_type##_t *moments, nk_##math_type##_t max_radius) {                                              \
-        nk_cond_swap_##math_type##_simt_(moments[0] < moments[2], &moments[0], &moments[2]);                       \
-        nk_cond_swap_##math_type##_simt_(moments[0] < moments[5], &moments[0], &moments[5]);                       \
-        nk_cond_swap_##math_type##_simt_(moments[2] < moments[5], &moments[2], &moments[5]);                       \
+        nk_conditional_swap_##math_type##_simt_(moments[0] < moments[2], &moments[0], &moments[2]);                \
+        nk_conditional_swap_##math_type##_simt_(moments[0] < moments[5], &moments[0], &moments[5]);                \
+        nk_conditional_swap_##math_type##_simt_(moments[2] < moments[5], &moments[2], &moments[5]);                \
         header->points = (points_type)count;                                                                       \
         header->centroid[0] = centroid[0], header->centroid[1] = centroid[1], header->centroid[2] = centroid[2];   \
         header->spreads[0] = moments[0], header->spreads[1] = moments[2], header->spreads[2] = moments[5];         \
@@ -1971,8 +1971,8 @@ NUMKONG_DEVICE nk_size_t nk_shapes_item_slot_simt_(nk_shapes_transport_schedule_
 /** Generates the finish of an @p input_type pair over @p math_type records and the root
  *  @p compute_sqrt for @p vendor : it picks the pair's best flip in the serial order from its
  *  8 records, and writes its distance and rotation, on one thread of the pair's last block. */
-#define nk_define_shapes_wassersteinprocrustes_finish_simt_(input_type, math_type, compute_sqrt, vendor)               \
-    NUMKONG_DEVICE void nk_wassersteinprocrustes_finish_##input_type##_##vendor##_(                                    \
+#define nk_define_shapes_wassersteinprocrustes_finalize_simt_(input_type, math_type, compute_sqrt, vendor)             \
+    NUMKONG_DEVICE void nk_wassersteinprocrustes_finalize_##input_type##_##vendor##_(                                  \
         nk_shapes_transport_schedule_simt_t const *schedule, nk_size_t pair,                                           \
         nk_##math_type##_t const volatile *records) {                                                                  \
         nk_size_t const row = pair / schedule->columns, column = pair % schedule->columns;                             \
@@ -2517,12 +2517,12 @@ enum {
  *  @p vendor , @c cuda or @c rocm : the team syncs, argmins and sums, the Wasserstein-Procrustes
  *  and Gromov-Wasserstein flips, starts and walks, and the warp entry points, each named for it. */
 #define nk_define_shapes_transport_simt_(vendor)                                                                       \
-    nk_define_shapes_wassersteinprocrustes_finish_simt_(f32, f64, nk_sqrt_f64_##vendor##_, vendor)                     \
-    nk_define_shapes_wassersteinprocrustes_finish_simt_(f16, f32, nk_sqrt_f32_simt_, vendor)                           \
+    nk_define_shapes_wassersteinprocrustes_finalize_simt_(f32, f64, nk_sqrt_f64_##vendor##_, vendor)                   \
+    nk_define_shapes_wassersteinprocrustes_finalize_simt_(f16, f32, nk_sqrt_f32_simt_, vendor)                         \
                                                                                                                        \
     /* Picks a pair's best start in the serial order from its 3 records, and writes its distance and                   \
      *  rotation. Runs on one thread of the last block of the pair. */                                                 \
-    NUMKONG_DEVICE void nk_gromovwassersteins_finish_f32_##vendor##_(                                                  \
+    NUMKONG_DEVICE void nk_gromovwassersteins_finalize_f32_##vendor##_(                                                \
         nk_shapes_transport_schedule_simt_t const *schedule, nk_size_t pair, nk_f64_t const volatile *records) {       \
         nk_size_t const row = pair / schedule->columns, column = pair % schedule->columns;                             \
         void const *a = nk_shapes_pack_simt_(schedule->a_packed, row),                                                 \
@@ -2555,7 +2555,7 @@ enum {
     }                                                                                                                  \
                                                                                                                        \
     /* The same for an f16 pair, over F32 records. */                                                                  \
-    NUMKONG_DEVICE void nk_gromovwassersteins_finish_f16_##vendor##_(                                                  \
+    NUMKONG_DEVICE void nk_gromovwassersteins_finalize_f16_##vendor##_(                                                \
         nk_shapes_transport_schedule_simt_t const *schedule, nk_size_t pair, nk_f32_t const volatile *records) {       \
         nk_size_t const row = pair / schedule->columns, column = pair % schedule->columns;                             \
         void const *a = nk_shapes_pack_simt_(schedule->a_packed, row),                                                 \
@@ -4050,8 +4050,8 @@ enum {
             nk_shapes_record_f32_simt_(slot, nk_shapes_slot_records_simt_k, (nk_u32_t *)slot, flip, 8, cost, rotation, \
                                        last);                                                                          \
             if (*last && !schedule->gromov && threadIdx.x == 0)                                                        \
-                nk_wassersteinprocrustes_finish_f32_##vendor##_(schedule, pair,                                        \
-                                                                (nk_f64_t *)(slot + nk_shapes_slot_records_simt_k));   \
+                nk_wassersteinprocrustes_finalize_f32_##vendor##_(schedule, pair,                                      \
+                                                                  (nk_f64_t *)(slot + nk_shapes_slot_records_simt_k)); \
             __syncthreads();                                                                                           \
         }                                                                                                              \
     }                                                                                                                  \
@@ -4108,8 +4108,8 @@ enum {
             nk_shapes_record_f16_simt_(slot, nk_shapes_slot_records_simt_k, (nk_u32_t *)slot, flip, 8, cost, rotation, \
                                        last);                                                                          \
             if (*last && !schedule->gromov && threadIdx.x == 0)                                                        \
-                nk_wassersteinprocrustes_finish_f16_##vendor##_(schedule, pair,                                        \
-                                                                (nk_f32_t *)(slot + nk_shapes_slot_records_simt_k));   \
+                nk_wassersteinprocrustes_finalize_f16_##vendor##_(schedule, pair,                                      \
+                                                                  (nk_f32_t *)(slot + nk_shapes_slot_records_simt_k)); \
             __syncthreads();                                                                                           \
         }                                                                                                              \
     }                                                                                                                  \
@@ -4191,8 +4191,8 @@ enum {
             nk_shapes_record_f32_simt_(slot, nk_shapes_slot_starts_simt_k, (nk_u32_t *)slot + 1, start, 3, loss, fit,  \
                                        last);                                                                          \
             if (*last && threadIdx.x == 0)                                                                             \
-                nk_gromovwassersteins_finish_f32_##vendor##_(schedule, pair,                                           \
-                                                             (nk_f64_t *)(slot + nk_shapes_slot_starts_simt_k));       \
+                nk_gromovwassersteins_finalize_f32_##vendor##_(schedule, pair,                                         \
+                                                               (nk_f64_t *)(slot + nk_shapes_slot_starts_simt_k));     \
             __syncthreads();                                                                                           \
         }                                                                                                              \
     }                                                                                                                  \
@@ -4267,8 +4267,8 @@ enum {
             nk_shapes_record_f16_simt_(slot, nk_shapes_slot_starts_simt_k, (nk_u32_t *)slot + 1, start, 3, loss, fit,  \
                                        last);                                                                          \
             if (*last && threadIdx.x == 0)                                                                             \
-                nk_gromovwassersteins_finish_f16_##vendor##_(schedule, pair,                                           \
-                                                             (nk_f32_t *)(slot + nk_shapes_slot_starts_simt_k));       \
+                nk_gromovwassersteins_finalize_f16_##vendor##_(schedule, pair,                                         \
+                                                               (nk_f32_t *)(slot + nk_shapes_slot_starts_simt_k));     \
             __syncthreads();                                                                                           \
         }                                                                                                              \
     }                                                                                                                  \

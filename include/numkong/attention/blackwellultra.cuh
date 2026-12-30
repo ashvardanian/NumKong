@@ -108,7 +108,7 @@ nk_define_attention_pack_size_simt_(bf16, blackwellultra)
 nk_define_attention_packed_shape_cuda_(bf16, blackwellultra)
 nk_define_attention_pack_blackwell_(bf16, blackwellultra, bf16)
 nk_define_attention_append_blackwell_(bf16, blackwellultra, bf16)
-nk_define_attention_tma_blackwell_(bf16, blackwellultra, bf16, 2, 0, nk_mma_f16_blackwell_, nk_mma_f16_tmem_blackwell_,
+nk_define_attention_tma_blackwell_(bf16, blackwellultra, bf16, 2, 0, nk_mma_f16_blackwell_, nk_mma_tmem_f16_blackwell_,
                                    nk_attention_weights_bf16_blackwell_, /*format=*/1)
 
 /** Both BF16 backward kernels, on the Blackwell tensor-core passes when the launch gives them
@@ -139,7 +139,7 @@ nk_define_attention_pack_size_simt_(f16, blackwellultra)
 nk_define_attention_packed_shape_cuda_(f16, blackwellultra)
 nk_define_attention_pack_blackwell_(f16, blackwellultra, f16)
 nk_define_attention_append_blackwell_(f16, blackwellultra, f16)
-nk_define_attention_tma_blackwell_(f16, blackwellultra, f16, 2, 0, nk_mma_f16_blackwell_, nk_mma_f16_tmem_blackwell_,
+nk_define_attention_tma_blackwell_(f16, blackwellultra, f16, 2, 0, nk_mma_f16_blackwell_, nk_mma_tmem_f16_blackwell_,
                                    nk_attention_weights_f16_blackwell_, /*format=*/0)
 #endif
 
@@ -203,7 +203,7 @@ NUMKONG_API nk_status_t nk_attention_pack_i8_blackwellultra(
 }
 
 nk_define_attention_append_blackwell_(i8, blackwellultra, i8)
-nk_define_attention_tma_blackwell_(i8, blackwellultra, i8, 1, 1, nk_mma_f16_blackwell_, nk_mma_f16_tmem_blackwell_,
+nk_define_attention_tma_blackwell_(i8, blackwellultra, i8, 1, 1, nk_mma_f16_blackwell_, nk_mma_tmem_f16_blackwell_,
                                    nk_attention_weights_u8_blackwell_, /*format=*/0)
 #endif
 

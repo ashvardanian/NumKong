@@ -347,10 +347,10 @@ nk_define_each_sum_simt_(i32, i64, rocm, rocm, nk_assign_from_to_, nk_i64_to_i32
 nk_define_each_sum_simt_(u32, i64, rocm, rocm, nk_assign_from_to_, nk_i64_to_u32_serial_)
 #endif
 #if NUMKONG_DTYPE_I64
-nk_define_each_sum_saturating_simt_(i64, rocm, rocm)
+nk_define_each_add_saturating_entries_simt_(i64, rocm, rocm)
 #endif
 #if NUMKONG_DTYPE_U64
-nk_define_each_sum_saturating_simt_(u64, rocm, rocm)
+nk_define_each_add_saturating_entries_simt_(u64, rocm, rocm)
 #endif
 #if NUMKONG_DTYPE_F64
 nk_define_each_scale_simt_(f64, f64, rocm, rocm, nk_assign_from_to_, nk_assign_from_to_)

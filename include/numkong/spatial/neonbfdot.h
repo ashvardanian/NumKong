@@ -154,7 +154,7 @@ nk_angular_bf16_neonbfdot_cycle:
     nk_f32_t a_norm_sq_f32 = vaddvq_f32(a_norm_sq_f32x4);
     nk_f32_t b_norm_sq_f32 = vaddvq_f32(b_norm_sq_f32x4);
 
-    *result = nk_angular_rescan_bf16_serial_(
+    *result = nk_angular_recompute_bf16_serial_(
         a_row, b_row, depth, a_norm_sq_f32, b_norm_sq_f32,
         nk_angular_normalize_f32_neon_(dot_product_f32, a_norm_sq_f32, b_norm_sq_f32));
 
@@ -175,7 +175,7 @@ NUMKONG_API nk_status_t nk_euclidean_bf16_neonbfdot(nk_bf16_t const *a, nk_bf16_
     if (stream) return nk_device_memory_mismatch_k;
     nk_f32_t distance_sq;
     nk_squared_distance_bf16_neonbfdot_(a, b, n, &distance_sq);
-    *result = nk_euclidean_rescan_bf16_serial_(a, b, n, vget_lane_f32(vsqrt_f32(vdup_n_f32(distance_sq)), 0));
+    *result = nk_euclidean_recompute_bf16_serial_(a, b, n, vget_lane_f32(vsqrt_f32(vdup_n_f32(distance_sq)), 0));
     return nk_success_k;
 }
 

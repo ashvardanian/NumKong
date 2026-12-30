@@ -26,7 +26,7 @@
 #if NUMKONG_ARCH_CUDA_AMPERE_
 
 #include "numkong/attention/cuda.cuh" // `nk_attention_schedule_next_cuda_`, `nk_attention_fallback_bf16_cuda_`
-#include "numkong/dots/ampere.cuh" // `nk_mma_bf16_ampere_`, `nk_load_matrices_x4_ampere_`, `nk_copy_b128_async_ampere_`
+#include "numkong/dots/ampere.cuh" // `nk_mma_bf16_ampere_`, `nk_load_matrices_x4_ampere_`, `nk_copy_async_b128_ampere_`
 #include "numkong/cast/ampere.cuh" // `nk_f32x2_to_bf16x2_ampere_`, `nk_f32x2_to_f16x2_ampere_`
 
 #if defined(__cplusplus)
@@ -201,7 +201,7 @@ NUMKONG_DEVICE void nk_attention_stage_rows_ampere_(unsigned char *shared, unsig
     unsigned const row_stride = row_bytes + nk_attention_row_padding_ampere_k;
     for (unsigned chunk = threadIdx.x; chunk < chunks; chunk += nk_attention_threads_k) {
         unsigned const row = chunk / chunks_per_row, column = chunk - row * chunks_per_row;
-        nk_copy_b128_async_ampere_(nk_shared_address_ampere_(shared + row * row_stride + (column << 4)),
+        nk_copy_async_b128_ampere_(nk_shared_address_ampere_(shared + row * row_stride + (column << 4)),
                                    plane + (first_position + row) * row_bytes + (column << 4), 16);
     }
 }
@@ -214,7 +214,7 @@ NUMKONG_DEVICE void nk_attention_stage_columns_ampere_(unsigned char *shared, un
     unsigned const chunks_per_row = panel >> 4, chunks = depth_rows * chunks_per_row;
     for (unsigned chunk = threadIdx.x; chunk < chunks; chunk += nk_attention_threads_k) {
         unsigned const row = chunk / chunks_per_row, column = chunk - row * chunks_per_row;
-        nk_copy_b128_async_ampere_(
+        nk_copy_async_b128_ampere_(
             nk_shared_address_ampere_(shared + nk_swizzled_offset_xor_line_simt_(row, column << 4, panel)),
             plane + row * positions_padded + first_position + (column << 4), 16);
     }
@@ -306,7 +306,7 @@ NUMKONG_DEVICE void nk_attention_softmax_ampere_(nk_cross_epilogue_t epilogue,
         if (tile >= 2 * groups) continue;
 #pragma unroll 4
         for (unsigned element = 0; element != 4; ++element)
-            tile_scores[tile][element].f = (epilogue == nk_cross_epilogue_i32_to_f32_k
+            tile_scores[tile][element].f = (epilogue == nk_dots_epilogue_i32_to_f32_k
                                                 ? (nk_f32_t)tile_scores[tile][element].i
                                                 : tile_scores[tile][element].f) *
                                            scale2;
@@ -492,11 +492,11 @@ NUMKONG_DEVICE int nk_attention_merge_warps_ampere_(nk_byte_t *shared, unsigned 
  *  @param[in] unit What the dtype's weights add for a probability of one, the log-sum-exp's unit.
  *  @param[in] output_scale What multiplies every output after the partition divides it.
  */
-NUMKONG_DEVICE void nk_attention_finish_ampere_(nk_attention_split_t split, nk_attention_frame_ampere_t const *frame,
-                                                unsigned max_tiles, nk_fui32_t output[][4], nk_f32_t row_max[2],
-                                                nk_f32_t row_sum[2], nk_f32_t unit, nk_f32_t output_scale,
-                                                nk_byte_t *shared, nk_attention_arguments_t const *arguments,
-                                                nk_attention_work_t const *work) {
+NUMKONG_DEVICE void nk_attention_finalize_ampere_(nk_attention_split_t split, nk_attention_frame_ampere_t const *frame,
+                                                  unsigned max_tiles, nk_fui32_t output[][4], nk_f32_t row_max[2],
+                                                  nk_f32_t row_sum[2], nk_f32_t unit, nk_f32_t output_scale,
+                                                  nk_byte_t *shared, nk_attention_arguments_t const *arguments,
+                                                  nk_attention_work_t const *work) {
     unsigned const lane = threadIdx.x & 31, group = lane >> 2, quad = lane & 3;
     unsigned const depth_tiles = frame->depth_tiles;
     nk_size_t const depth = arguments->depth;
@@ -710,9 +710,9 @@ NUMKONG_DEVICE void nk_attention_block_bf16_ampere_(nk_attention_width_t width, 
         }
     }
 
-    nk_attention_finish_ampere_(split, &frame, max_tiles, output, row_max, row_sum,
-                                nk_attention_weight_unit_bf16_ampere_(), arguments->output_scale, shared, arguments,
-                                work);
+    nk_attention_finalize_ampere_(split, &frame, max_tiles, output, row_max, row_sum,
+                                  nk_attention_weight_unit_bf16_ampere_(), arguments->output_scale, shared, arguments,
+                                  work);
 }
 
 /** Scores this warp's rows against the chunk's position groups into @p tile_scores, taking Q from
@@ -900,9 +900,9 @@ NUMKONG_DEVICE void nk_attention_block_f16_ampere_(nk_attention_width_t width, n
         }
     }
 
-    nk_attention_finish_ampere_(split, &frame, max_tiles, output, row_max, row_sum,
-                                nk_attention_weight_unit_f16_ampere_(), arguments->output_scale, shared, arguments,
-                                work);
+    nk_attention_finalize_ampere_(split, &frame, max_tiles, output, row_max, row_sum,
+                                  nk_attention_weight_unit_f16_ampere_(), arguments->output_scale, shared, arguments,
+                                  work);
 }
 
 /** Scores this warp's rows against the chunk's position groups into @p tile_scores, converting
@@ -1055,9 +1055,9 @@ NUMKONG_DEVICE void nk_attention_block_e4m3_ampere_(nk_attention_width_t width, 
         }
     }
 
-    nk_attention_finish_ampere_(split, &frame, max_tiles, output, row_max, row_sum,
-                                nk_attention_weight_unit_f16_ampere_(), arguments->output_scale, shared, arguments,
-                                work);
+    nk_attention_finalize_ampere_(split, &frame, max_tiles, output, row_max, row_sum,
+                                  nk_attention_weight_unit_f16_ampere_(), arguments->output_scale, shared, arguments,
+                                  work);
 }
 
 /** Scores this warp's rows against the chunk's position groups into @p tile_scores, taking Q from
@@ -1250,7 +1250,7 @@ NUMKONG_DEVICE void nk_attention_block_i8_ampere_(nk_attention_width_t width, nk
             nk_attention_chunk_scores_i8_ampere_(&frame, groups, queries_in_registers, query_registers, query_row,
                                                  tile_scores);
 
-            nk_attention_softmax_ampere_(nk_cross_epilogue_i32_to_f32_k, tile_scores, &frame, groups, work, scale2,
+            nk_attention_softmax_ampere_(nk_dots_epilogue_i32_to_f32_k, tile_scores, &frame, groups, work, scale2,
                                          coverage, chunk_begin, row_max, row_sum, correction);
 #pragma unroll nk_attention_position_groups_ampere_k
             for (unsigned position_group = 0; position_group != nk_attention_position_groups_ampere_k;
@@ -1296,9 +1296,9 @@ NUMKONG_DEVICE void nk_attention_block_i8_ampere_(nk_attention_width_t width, nk
         }
     }
 
-    nk_attention_finish_ampere_(split, &frame, max_tiles, output, row_max, row_sum,
-                                nk_attention_weight_unit_u8_ampere_(), arguments->output_scale, shared, arguments,
-                                work);
+    nk_attention_finalize_ampere_(split, &frame, max_tiles, output, row_max, row_sum,
+                                  nk_attention_weight_unit_u8_ampere_(), arguments->output_scale, shared, arguments,
+                                  work);
 }
 
 /** Bytes of dynamic shared memory the launch gave this block, which tells the backward kernels
@@ -1852,9 +1852,9 @@ NUMKONG_DEVICE void nk_attention_block_nvfp4_ampere_(nk_attention_width_t width,
                 depth, max_tiles, output);
     }
 
-    nk_attention_finish_ampere_(split, &frame, max_tiles, output, row_max, row_sum,
-                                nk_attention_weight_unit_f16_ampere_(), header->value_tensor_scale, shared, arguments,
-                                work);
+    nk_attention_finalize_ampere_(split, &frame, max_tiles, output, row_max, row_sum,
+                                  nk_attention_weight_unit_f16_ampere_(), header->value_tensor_scale, shared, arguments,
+                                  work);
 }
 
 /** Dynamic shared memory of a launch, the panel buffers of every work item a block walks. */
@@ -1873,7 +1873,7 @@ NUMKONG_DEVICE void nk_attention_tile_bf16_ampere_(nk_attention_width_t width, n
     __shared__ nk_u64_t prefix[nk_attention_threads_k + 1];
     __shared__ nk_u64_t warp_totals[nk_attention_threads_k / 32];
     nk_attention_schedule_t schedule;
-    if (!nk_attention_schedule_start_cuda_(arguments, &schedule, prefix, warp_totals)) return;
+    if (!nk_attention_schedule_init_cuda_(arguments, &schedule, prefix, warp_totals)) return;
     nk_attention_work_t work;
     for (nk_size_t item = blockIdx.x; nk_attention_schedule_next_cuda_(&schedule, prefix, warp_totals, item, &work);
          item += gridDim.x) {
@@ -1898,7 +1898,7 @@ NUMKONG_DEVICE void nk_attention_tile_f16_ampere_(nk_attention_width_t width, nk
     __shared__ nk_u64_t prefix[nk_attention_threads_k + 1];
     __shared__ nk_u64_t warp_totals[nk_attention_threads_k / 32];
     nk_attention_schedule_t schedule;
-    if (!nk_attention_schedule_start_cuda_(arguments, &schedule, prefix, warp_totals)) return;
+    if (!nk_attention_schedule_init_cuda_(arguments, &schedule, prefix, warp_totals)) return;
     nk_attention_work_t work;
     for (nk_size_t item = blockIdx.x; nk_attention_schedule_next_cuda_(&schedule, prefix, warp_totals, item, &work);
          item += gridDim.x) {
@@ -1923,7 +1923,7 @@ NUMKONG_DEVICE void nk_attention_tile_e4m3_ampere_(nk_attention_width_t width, n
     __shared__ nk_u64_t prefix[nk_attention_threads_k + 1];
     __shared__ nk_u64_t warp_totals[nk_attention_threads_k / 32];
     nk_attention_schedule_t schedule;
-    if (!nk_attention_schedule_start_cuda_(arguments, &schedule, prefix, warp_totals)) return;
+    if (!nk_attention_schedule_init_cuda_(arguments, &schedule, prefix, warp_totals)) return;
     nk_attention_work_t work;
     for (nk_size_t item = blockIdx.x; nk_attention_schedule_next_cuda_(&schedule, prefix, warp_totals, item, &work);
          item += gridDim.x) {
@@ -1948,7 +1948,7 @@ NUMKONG_DEVICE void nk_attention_tile_i8_ampere_(nk_attention_width_t width, nk_
     __shared__ nk_u64_t prefix[nk_attention_threads_k + 1];
     __shared__ nk_u64_t warp_totals[nk_attention_threads_k / 32];
     nk_attention_schedule_t schedule;
-    if (!nk_attention_schedule_start_cuda_(arguments, &schedule, prefix, warp_totals)) return;
+    if (!nk_attention_schedule_init_cuda_(arguments, &schedule, prefix, warp_totals)) return;
     nk_attention_work_t work;
     for (nk_size_t item = blockIdx.x; nk_attention_schedule_next_cuda_(&schedule, prefix, warp_totals, item, &work);
          item += gridDim.x) {
@@ -1973,7 +1973,7 @@ NUMKONG_DEVICE void nk_attention_tile_nvfp4_ampere_(nk_attention_width_t width, 
     __shared__ nk_u64_t prefix[nk_attention_threads_k + 1];
     __shared__ nk_u64_t warp_totals[nk_attention_threads_k / 32];
     nk_attention_schedule_t schedule;
-    if (!nk_attention_schedule_start_cuda_(arguments, &schedule, prefix, warp_totals)) return;
+    if (!nk_attention_schedule_init_cuda_(arguments, &schedule, prefix, warp_totals)) return;
     nk_attention_work_t work;
     for (nk_size_t item = blockIdx.x; nk_attention_schedule_next_cuda_(&schedule, prefix, warp_totals, item, &work);
          item += gridDim.x) {
@@ -2211,9 +2211,9 @@ NUMKONG_DEVICE void nk_attention_backward_copy_rows_ampere_(nk_attention_backwar
         unsigned const destination = block_bytes
                                          ? nk_swizzled_offset_xor_line_panels_simt_(local, chunk * 16, 128, block_bytes)
                                          : local * row_stride + chunk * 16;
-        nk_copy_b128_async_ampere_(nk_shared_address_ampere_(queries_shared + destination),
+        nk_copy_async_b128_ampere_(nk_shared_address_ampere_(queries_shared + destination),
                                    inside ? query_row + chunk * 16 : arguments->queries, inside ? 16 : 0);
-        nk_copy_b128_async_ampere_(nk_shared_address_ampere_(gradients_shared + destination),
+        nk_copy_async_b128_ampere_(nk_shared_address_ampere_(gradients_shared + destination),
                                    inside ? gradient_row + chunk * 16 : arguments->queries, inside ? 16 : 0);
     }
     for (unsigned local = thread; local < rows; local += threads) {

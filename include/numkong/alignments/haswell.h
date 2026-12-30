@@ -254,7 +254,7 @@ NUMKONG_INLINE void nk_superposition_chains_haswell_(nk_alignments_chain_serial_
                                                      nk_f64_t *rotation, nk_f64_t *translation, nk_f64_t *rmsd) {
     nk_superposition_pass_t pass;
     nk_f64_t sums[9];
-    if (!nk_superposition_open_serial_(&pass, a, b, pairs_a, pairs_b, pairs, compensated, rotation, translation, rmsd))
+    if (!nk_superposition_init_serial_(&pass, a, b, pairs_a, pairs_b, pairs, compensated, rotation, translation, rmsd))
         return;
     nk_superposition_coordinates_haswell_(&pass, sums);
     nk_superposition_centroids_serial_(&pass, sums);
@@ -343,12 +343,12 @@ NUMKONG_API nk_status_t nk_alignment_f64_haswell(nk_f64_t const *similarities, n
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_size_t const begin = band_begins ? band_begins[row] : 0, end = band_ends ? band_ends[row] : columns;
         nk_alignments_load_f64_serial_(&grid, similarities, row, similarities_stride, begin, end, rebase);
-        nk_alignment_row_open_f64_serial_(&grid, row, begin, end);
+        nk_alignment_row_init_f64_serial_(&grid, row, begin, end);
         nk_alignment_stage_f64_haswell_(&grid, row, begin, end, open, extend);
         nk_alignment_sweep_f64_serial_(&grid, row, begin, end, open, extend);
         nk_alignment_best_f64_serial_(&grid, row, begin, end, rows, &best);
     }
-    *result = nk_alignment_finish_f64_serial_(&grid, &best, rows, rebase, path_rows, path_columns, path_count);
+    *result = nk_alignment_finalize_f64_serial_(&grid, &best, rows, rebase, path_rows, path_columns, path_count);
     return nk_success_k;
 }
 
@@ -372,12 +372,12 @@ NUMKONG_API nk_status_t nk_alignment_f32_haswell(nk_f32_t const *similarities, n
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_size_t const begin = band_begins ? band_begins[row] : 0, end = band_ends ? band_ends[row] : columns;
         nk_alignments_load_f32_serial_(&grid, similarities, row, similarities_stride, begin, end, rebase);
-        nk_alignment_row_open_f64_serial_(&grid, row, begin, end);
+        nk_alignment_row_init_f64_serial_(&grid, row, begin, end);
         nk_alignment_stage_f64_haswell_(&grid, row, begin, end, open, extend);
         nk_alignment_sweep_f64_serial_(&grid, row, begin, end, open, extend);
         nk_alignment_best_f64_serial_(&grid, row, begin, end, rows, &best);
     }
-    *result = nk_alignment_finish_f64_serial_(&grid, &best, rows, rebase, path_rows, path_columns, path_count);
+    *result = nk_alignment_finalize_f64_serial_(&grid, &best, rows, rebase, path_rows, path_columns, path_count);
     return nk_success_k;
 }
 
@@ -397,11 +397,11 @@ NUMKONG_API nk_status_t nk_warping_f64_haswell(nk_f64_t const *costs, nk_size_t 
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_size_t const begin = band_begins ? band_begins[row] : 0, end = band_ends ? band_ends[row] : columns;
         nk_alignments_load_f64_serial_(&grid, costs, row, costs_stride, begin, end, rebase);
-        nk_warping_row_open_f64_serial_(&grid, row, begin, end);
+        nk_warping_row_init_f64_serial_(&grid, row, begin, end);
         nk_warping_stage_f64_haswell_(&grid, row, begin, end);
         nk_warping_sweep_f64_serial_(&grid, row, begin, end);
     }
-    *result = nk_warping_finish_f64_serial_(&grid, rows, columns, path_rows, path_columns, path_count) / rebase;
+    *result = nk_warping_finalize_f64_serial_(&grid, rows, columns, path_rows, path_columns, path_count) / rebase;
     return nk_success_k;
 }
 
@@ -421,11 +421,11 @@ NUMKONG_API nk_status_t nk_warping_f32_haswell(nk_f32_t const *costs, nk_size_t 
     for (nk_size_t row = 0; row != rows; ++row) {
         nk_size_t const begin = band_begins ? band_begins[row] : 0, end = band_ends ? band_ends[row] : columns;
         nk_alignments_load_f32_serial_(&grid, costs, row, costs_stride, begin, end, rebase);
-        nk_warping_row_open_f64_serial_(&grid, row, begin, end);
+        nk_warping_row_init_f64_serial_(&grid, row, begin, end);
         nk_warping_stage_f64_haswell_(&grid, row, begin, end);
         nk_warping_sweep_f64_serial_(&grid, row, begin, end);
     }
-    *result = nk_warping_finish_f64_serial_(&grid, rows, columns, path_rows, path_columns, path_count) / rebase;
+    *result = nk_warping_finalize_f64_serial_(&grid, rows, columns, path_rows, path_columns, path_count) / rebase;
     return nk_success_k;
 }
 

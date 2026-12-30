@@ -854,7 +854,7 @@ def _helpers_end_in_capability(c):
     capability = _capability(c)
     ending = "_(" + capability + "|##isa_suffix##|##vendor##)_((kernel|streaming)_)?$"
     shared = "nk_(" + "|".join([
-        "(cross|maxsim|attention)_packed_(shape|validate)",
+        "(dots|maxsim|attention)_packed_(shape|validate)",
         "(maxsim|attention)_packed_by",
         "attention_(pack_validate|append_validate|pack_bound|pack_directory|pack_directory_size)",
         "attention_packed_(payload_offsets|key_offsets|key_lengths)",
@@ -897,16 +897,103 @@ NUMKONG_INLINE int nk_alignments_validate_serial_(void) { return 1; }
 """))
 example(rejects = "helpers_end_in_capability", path = "include/numkong/probe/serial.h", text = _kernel_header("include/numkong/probe/serial.h", r"""NUMKONG_INLINE int nk_attention_pack_validate_serial_(void) { return 1; }
 """))
-example(accepts = "helpers_end_in_capability", path = "include/numkong/probe/serial.h", text = _kernel_header("include/numkong/probe/serial.h", r"""#define nk_define_cross_packed_(api_name, input_type_name, isa_suffix) \
-    NUMKONG_INLINE int nk_##api_name##_packed_tile_##input_type_name##_##isa_suffix##_(void) { return 1; }
-"""))
 example(accepts = "helpers_end_in_capability", path = "include/numkong/probe/simt.cuh", text = _kernel_header("include/numkong/probe/simt.cuh", r"""#define nk_define_shapes_pack_simt_(input_type, vendor) \
     NUMKONG_DEVICE int nk_shapes_warp_sum_##input_type##_##vendor##_(void) { return 1; }
 """))
 example(rejects = "helpers_end_in_capability", path = "include/numkong/probe/serial.h", text = _kernel_header("include/numkong/probe/serial.h", r"""#define nk_define_shapes_sizes_(input_type, math_type, state_type, count_type) \
     NUMKONG_INLINE int nk_chamfers_workspace_validate_##input_type##_serial_(void) { return 1; }
 """))
-example(rejects = "helpers_end_in_capability", path = "include/numkong/probe/sme.h", text = _kernel_header("include/numkong/probe/sme.h", r"""NUMKONG_INLINE int nk_cross_packed_validate_(void) { return 1; }
+example(rejects = "helpers_end_in_capability", path = "include/numkong/probe/sme.h", text = _kernel_header("include/numkong/probe/sme.h", r"""NUMKONG_INLINE int nk_dots_packed_validate_(void) { return 1; }
+"""))
+
+def _names_in_head(t):
+    """Every `nk_*` name of HEAD's C sources, so a check judges only the names a change introduces."""
+    names = {}
+    for path in t.files("head", within(["c", "include", "src"], C_SOURCES)):
+        for name in re.findall(r"\bnk_[a-z0-9_]+", t.read("head", path) or ""):
+            names[name] = True
+    return names
+
+fact("names_in_head", _names_in_head)
+
+def _names_introduced(c, names):
+    """Each name of the `[line, name]` pairs that HEAD never spells, as evidence at its first line."""
+    first = {}
+    for line, name in names:
+        if not name in first and not name in c.fact("names_in_head"):
+            first[name] = "line %d: %s" % (line, name)
+    return list(first.values())
+
+HELPER_DTYPE_WORD = "(b?fp?[0-9]+|[iub][0-9]+|u?e[0-9]m[0-9]|nvfp4|mxint8|mxfp[0-9](e[0-9]m[0-9])?)(c|x|m[1248]|(x[0-9]+)+)?"
+
+def _role_follows_dtype(name, suffixes):
+    """Whether a helper names its role after its dtype; one that opens with a dtype has no family, and a conversion no role."""
+    words = name[:-1].split("_")[1:]
+    dtypes = [index for index, word in enumerate(words) if re.fullmatch(HELPER_DTYPE_WORD, word)]
+    if not dtypes or dtypes[0] == 0:
+        return False
+    following = [word for word in words[dtypes[0] + 1:] if not re.fullmatch(HELPER_DTYPE_WORD, word)]
+    if any([word in ["to", "as", "from", "through"] for word in following]):
+        return False
+    return any([not word in suffixes for word in following])
+
+def _helpers_name_role_before_dtype(c):
+    suffixes = c.setting("generation_suffixes") + ["simt", "kernel", "streaming", "t"]
+    names = [[hit.line, hit.text[hit.start:hit.end]] for hit in c.hits("helper")]
+    reversed_names = _names_introduced(c, [pair for pair in names if _role_follows_dtype(pair[1], suffixes)])
+    if not reversed_names:
+        return []
+    return [c.deny(reversed_names, "%s names a helper's dtype before its role;\n" % c.path() +
+                                   "            name it nk_<family>_<role>_<dtype>_<capability>_, like nk_dots_tile_bf16_haswell_:")]
+
+check("helpers_name_role_before_dtype", _helpers_name_role_before_dtype, paths = within(["c", "include", "src"], C_SOURCES),
+      patterns = {"helper": r"\bnk_[a-z0-9_]+_\b"})
+example(rejects = "helpers_name_role_before_dtype", path = "include/numkong/probe/haswell.h", text = _kernel_header("include/numkong/probe/haswell.h", r"""NUMKONG_INLINE int nk_probe_bf16x16_update_haswell_(void) { return 1; }
+"""))
+example(rejects = "helpers_name_role_before_dtype", path = "include/numkong/probe/haswell.h", text = _kernel_header("include/numkong/probe/haswell.h", r"""nk_define_probe_(nk_probe_mxfp4_tile_haswell_, nk_u16_t)
+"""))
+example(accepts = "helpers_name_role_before_dtype", path = "include/numkong/probe/haswell.h", text = _kernel_header("include/numkong/probe/haswell.h", r"""NUMKONG_INLINE int nk_probe_update_bf16x16_haswell_(void) { return 1; }
+NUMKONG_INLINE int nk_probe_measure_f32x8x2_haswell_(void) { return 1; }
+NUMKONG_INLINE int nk_probe_f32x4_from_relative_haswell_(void) { return 1; }
+NUMKONG_INLINE int nk_partial_load_b16x16_haswell_(void) { return 1; }
+NUMKONG_INLINE int nk_fp8x32_to_u8x32_comparable_haswell_(void) { return 1; }
+NUMKONG_INLINE int nk_f16_as_u16_haswell_(void) { return 1; }
+NUMKONG_INLINE int nk_u32_ctz_haswell_(void) { return 1; }
+"""))
+example(accepts = "helpers_name_role_before_dtype", path = "include/numkong/probe/haswell.h",
+        head = {"include/numkong/probe/skylake.h": "NUMKONG_INLINE int nk_probe_f32_row_haswell_(void) { return 1; }\n"},
+        text = _kernel_header("include/numkong/probe/haswell.h", r"""NUMKONG_INLINE int nk_probe_f32_row_haswell_(void) { return 1; }
+"""))
+
+def _helpers_use_listed_roles(c):
+    names = [[hit.line, hit.text[hit.start:hit.end]] for hit in c.hits("role")]
+    names = [pair for pair in names if not re.search("^nk_cross_|alloc|_shared_aligned_", pair[1])]
+    family = [[hit.line, hit.text[hit.start:hit.end]] for hit in c.hits("family", scope = "file")]
+    # A file still holding HEAD's `nk_cross_` names waits for its own rename, so a change may add one beside them.
+    if not any([name in c.fact("names_in_head") for line, name in family]):
+        names.extend([pair for pair in family if c.is_added(pair[0])])
+    retired = _names_introduced(c, names)
+    if not retired:
+        return []
+    return [c.deny(retired, "%s introduces a name with a retired word;\n" % c.path() +
+                            "            a matrix kernel's roles are pack, tile, packed, symmetric, sumsq and recompute, and its family is its folder:")]
+
+check("helpers_use_listed_roles", _helpers_use_listed_roles, paths = within(["c", "include", "src"], C_SOURCES), exclude = ["*.hpp"],
+      patterns = {"family": r"\bnk_(define_)?cross_[a-z0-9_]*",
+                  "role": r"\bnk_[a-z0-9_]*_(aligned|offdiagonal|scaled_exact|redo|recount|rescan)_([a-z0-9_]*_)?\b"})
+example(rejects = "helpers_use_listed_roles", path = "include/numkong/probe/haswell.h", text = _kernel_header("include/numkong/probe/haswell.h", r"""NUMKONG_INLINE int nk_dots_packed_aligned_bf16_haswell_(void) { return 1; }
+"""))
+example(rejects = "helpers_use_listed_roles", path = "include/numkong/probe/haswell.h", text = _kernel_header("include/numkong/probe/haswell.h", r"""NUMKONG_INLINE int nk_cross_tile_bf16_haswell_(void) { return 1; }
+"""))
+CROSS_TILE = "NUMKONG_INLINE int nk_cross_tile_bf16_haswell_(void) { return 1; }\n"
+example(accepts = "helpers_use_listed_roles", path = "include/numkong/probe/haswell.h",
+        head = _kernel_header("include/numkong/probe/haswell.h", CROSS_TILE),
+        text = _kernel_header("include/numkong/probe/haswell.h", CROSS_TILE + "NUMKONG_INLINE int nk_cross_norm_bf16_haswell_(void) { return 1; }\n"))
+example(rejects = "helpers_use_listed_roles", path = "include/numkong/probe/haswell.h",
+        head = _kernel_header("include/numkong/probe/haswell.h", CROSS_TILE),
+        text = _kernel_header("include/numkong/probe/haswell.h", CROSS_TILE.replace("nk_cross_tile_", "nk_cross_norm_")))
+example(accepts = "helpers_use_listed_roles", path = "include/numkong/probe/haswell.h", text = _kernel_header("include/numkong/probe/haswell.h", r"""NUMKONG_INLINE nk_status_t nk_aligned_allocate_haswell_(void) { return nk_misaligned_k; }
+NUMKONG_INLINE int nk_dots_recompute_mxfp4_haswell_(nk_u32_unaligned_t const *values) { return values != 0; }
 """))
 
 SDK_SOURCES = ["c/*", "cpp/*", "python/*", "rust/*", "golang/*", "swift/*", "javascript/*", "mojo/*",

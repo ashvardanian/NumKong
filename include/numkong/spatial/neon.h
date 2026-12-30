@@ -35,7 +35,7 @@
 
 #include "numkong/types.h"          // `nk_f32_t`
 #include "numkong/dot/neon.h"       // `nk_dot_stable_sum_f64x2_neon_`
-#include "numkong/spatial/serial.h" // `nk_euclidean_rescan_f64_serial_`, `nk_euclidean_rescan_bf16_serial_`
+#include "numkong/spatial/serial.h" // `nk_euclidean_recompute_f64_serial_`, `nk_euclidean_recompute_bf16_serial_`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -668,7 +668,7 @@ NUMKONG_INLINE void nk_mxfp6e2m3_squared_differences_neon_(nk_mxfp6e2m3_cref_t c
 
 /** One pass over two NVFP4 rows: their dot in every lane of @p dots_vec, the first's squared norm
  *  in @p a_norm and the second's in every lane of @p b_norms_vec, each times its tensor scales. */
-NUMKONG_INLINE void nk_dot_nvfp4_with_norms_neon_(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b, nk_size_t n,
+NUMKONG_INLINE void nk_dot_with_norms_nvfp4_neon_(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b, nk_size_t n,
                                                   nk_b128_vec_t *dots_vec, nk_f32_t *a_norm,
                                                   nk_b128_vec_t *b_norms_vec) {
     nk_dot_state_nvfp4x128_neon_t dot_state, a_state, b_state;
@@ -727,7 +727,7 @@ NUMKONG_INLINE int nk_nvfp4_squared_differences_neon_(nk_nvfp4_cref_t const *a, 
 }
 
 /** Accumulates the dot of two rows and their squared norms in the three states. */
-NUMKONG_INLINE void nk_dot_mxfp4_with_norms_neon_(nk_mxfp4_cref_t const *a, nk_mxfp4_cref_t const *b, nk_size_t n,
+NUMKONG_INLINE void nk_dot_with_norms_mxfp4_neon_(nk_mxfp4_cref_t const *a, nk_mxfp4_cref_t const *b, nk_size_t n,
                                                   nk_dot_state_ue8m0_neon_t *dot_state,
                                                   nk_dot_state_ue8m0_neon_t *a_state,
                                                   nk_dot_state_ue8m0_neon_t *b_state) {
@@ -749,8 +749,8 @@ NUMKONG_INLINE void nk_dot_mxfp4_with_norms_neon_(nk_mxfp4_cref_t const *a, nk_m
     }
 }
 
-/** @copydoc nk_dot_mxfp4_with_norms_neon_ */
-NUMKONG_INLINE void nk_dot_mxfp6e2m3_with_norms_neon_(nk_mxfp6e2m3_cref_t const *a, nk_mxfp6e2m3_cref_t const *b,
+/** @copydoc nk_dot_with_norms_mxfp4_neon_ */
+NUMKONG_INLINE void nk_dot_with_norms_mxfp6e2m3_neon_(nk_mxfp6e2m3_cref_t const *a, nk_mxfp6e2m3_cref_t const *b,
                                                       nk_size_t n, nk_dot_state_ue8m0_neon_t *dot_state,
                                                       nk_dot_state_ue8m0_neon_t *a_state,
                                                       nk_dot_state_ue8m0_neon_t *b_state) {
@@ -905,7 +905,7 @@ NUMKONG_API nk_status_t nk_euclidean_f64_neon(nk_f64_t const *a, nk_f64_t const 
     if (stream) return nk_device_memory_mismatch_k;
     nk_f64_t distance_sq;
     nk_squared_distance_f64_neon_(a, b, n, &distance_sq);
-    *result = nk_euclidean_rescan_f64_serial_(a, b, n, vget_lane_f64(vsqrt_f64(vdup_n_f64(distance_sq)), 0));
+    *result = nk_euclidean_recompute_f64_serial_(a, b, n, vget_lane_f64(vsqrt_f64(vdup_n_f64(distance_sq)), 0));
     return nk_success_k;
 }
 
@@ -962,7 +962,7 @@ NUMKONG_API nk_status_t nk_euclidean_bf16_neon(nk_bf16_t const *a, nk_bf16_t con
     if (stream) return nk_device_memory_mismatch_k;
     nk_f32_t distance_sq;
     nk_squared_distance_bf16_neon_(a, b, n, &distance_sq);
-    *result = nk_euclidean_rescan_bf16_serial_(a, b, n, vget_lane_f32(vsqrt_f32(vdup_n_f32(distance_sq)), 0));
+    *result = nk_euclidean_recompute_bf16_serial_(a, b, n, vget_lane_f32(vsqrt_f32(vdup_n_f32(distance_sq)), 0));
     return nk_success_k;
 }
 
@@ -1004,7 +1004,8 @@ nk_angular_bf16_neon_cycle:
     nk_f32_t ab = vaddvq_f32(vaddq_f32(ab_low_f32x4, ab_high_f32x4));
     nk_f32_t a2 = vaddvq_f32(vaddq_f32(a2_low_f32x4, a2_high_f32x4));
     nk_f32_t b2 = vaddvq_f32(vaddq_f32(b2_low_f32x4, b2_high_f32x4));
-    *result = nk_angular_rescan_bf16_serial_(a_row, b_row, depth, a2, b2, nk_angular_normalize_f32_neon_(ab, a2, b2));
+    *result = nk_angular_recompute_bf16_serial_(a_row, b_row, depth, a2, b2,
+                                                nk_angular_normalize_f32_neon_(ab, a2, b2));
     return nk_success_k;
 }
 
@@ -1328,7 +1329,7 @@ NUMKONG_API nk_status_t nk_angular_nvfp4_neon(nk_nvfp4_cref_t const *a, nk_nvfp4
     nk_assert_dims_(n, nk_nvfp4_k);
     nk_b128_vec_t dots_vec, b_norms_vec, results_vec;
     nk_f32_t a_norm;
-    nk_dot_nvfp4_with_norms_neon_(a, b, n, &dots_vec, &a_norm, &b_norms_vec);
+    nk_dot_with_norms_nvfp4_neon_(a, b, n, &dots_vec, &a_norm, &b_norms_vec);
     nk_angular_through_f32_from_dot_neon_(&dots_vec, a_norm, &b_norms_vec, &results_vec);
     *result = results_vec.f32s[0];
     return nk_success_k;
@@ -1342,7 +1343,7 @@ NUMKONG_API nk_status_t nk_euclidean_nvfp4_neon(nk_nvfp4_cref_t const *a, nk_nvf
     // Three exact-block dots answer when certified; near-equal rows subtract first instead
     nk_b128_vec_t dots_vec, b_norms_vec;
     nk_f32_t a_norm;
-    nk_dot_nvfp4_with_norms_neon_(a, b, n, &dots_vec, &a_norm, &b_norms_vec);
+    nk_dot_with_norms_nvfp4_neon_(a, b, n, &dots_vec, &a_norm, &b_norms_vec);
     nk_f32_t const norms = a_norm + b_norms_vec.f32s[0];
     nk_f32_t squares = norms - 2 * dots_vec.f32s[0];
     if (!nk_nvfp4_three_dot_certified_(squares, norms, n)) nk_nvfp4_squared_differences_neon_(a, b, n, &squares);
@@ -1359,7 +1360,7 @@ NUMKONG_API nk_status_t nk_sqeuclidean_nvfp4_neon(nk_nvfp4_cref_t const *a, nk_n
     // Three exact-block dots answer when certified; near-equal rows subtract first instead
     nk_b128_vec_t dots_vec, b_norms_vec;
     nk_f32_t a_norm;
-    nk_dot_nvfp4_with_norms_neon_(a, b, n, &dots_vec, &a_norm, &b_norms_vec);
+    nk_dot_with_norms_nvfp4_neon_(a, b, n, &dots_vec, &a_norm, &b_norms_vec);
     nk_f32_t const norms = a_norm + b_norms_vec.f32s[0];
     nk_f32_t squares = norms - 2 * dots_vec.f32s[0];
     if (!nk_nvfp4_three_dot_certified_(squares, norms, n)) nk_nvfp4_squared_differences_neon_(a, b, n, &squares);
@@ -1374,7 +1375,7 @@ NUMKONG_API nk_status_t nk_angular_mxfp4_neon(nk_mxfp4_cref_t const *a, nk_mxfp4
     if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp4_k);
     nk_dot_state_ue8m0_neon_t dot_state, a_state, b_state;
-    nk_dot_mxfp4_with_norms_neon_(a, b, n, &dot_state, &a_state, &b_state);
+    nk_dot_with_norms_mxfp4_neon_(a, b, n, &dot_state, &a_state, &b_state);
     *result = nk_angular_from_wide_f32_neon_(&dot_state, &a_state, &b_state, n, -2);
     return nk_success_k;
 }
@@ -1407,7 +1408,7 @@ NUMKONG_API nk_status_t nk_angular_mxfp6e2m3_neon(nk_mxfp6e2m3_cref_t const *a, 
     if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp6e2m3_k);
     nk_dot_state_ue8m0_neon_t dot_state, a_state, b_state;
-    nk_dot_mxfp6e2m3_with_norms_neon_(a, b, n, &dot_state, &a_state, &b_state);
+    nk_dot_with_norms_mxfp6e2m3_neon_(a, b, n, &dot_state, &a_state, &b_state);
     *result = nk_angular_from_wide_f32_neon_(&dot_state, &a_state, &b_state, n, -6);
     return nk_success_k;
 }

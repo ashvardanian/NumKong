@@ -208,7 +208,7 @@ NUMKONG_INLINE void nk_shapes_chamfer_flips_f16_neonfhm_(nk_shapes_mutual_f16_t 
                                             views->unit, chamfers))
             return;
     }
-    nk_shapes_chamfer_finish_f16_neon_(sums_f32x4, views, chamfers);
+    nk_shapes_chamfer_finalize_f16_neon_(sums_f32x4, views, chamfers);
 }
 
 /** Hausdorff flips of @c f16 packs, eight inner points per load, stopping once every flip's
@@ -356,9 +356,9 @@ NUMKONG_API nk_status_t nk_chamfers_packed_f16_neonfhm(void const *a_host, void 
         for (nk_size_t column = 0; column != columns; ++column) {
             nk_f32_t *rotation = rotations ? rotations + (row * columns + column) * 9 : NUMKONG_NULL;
             nk_shapes_mutual_f16_t views;
-            nk_status_t const status = nk_shapes_mutual_begin_f16_serial_(nk_shapes_pack_serial_(a_packed, row),
-                                                                          nk_shapes_pack_serial_(b_packed, column),
-                                                                          workspace, workspace_bytes, chamfers, &views);
+            nk_status_t const status = nk_shapes_mutual_init_f16_serial_(nk_shapes_pack_serial_(a_packed, row),
+                                                                         nk_shapes_pack_serial_(b_packed, column),
+                                                                         workspace, workspace_bytes, chamfers, &views);
             if (status != nk_success_k) return status;
             if (!nk_shapes_packs_finite_f32_serial_(nk_shapes_pack_serial_(a_packed, row),
                                                     nk_shapes_pack_serial_(b_packed, column), results_row + column,

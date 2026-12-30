@@ -41,7 +41,7 @@ extern "C" {
  *  Suitable for upcasted types where the wider accumulator provides sufficient precision headroom
  *  (f32 → f64, f16 → f32, bf16 → f32).
  */
-#define nk_define_bilinear_(input_type, accumulator_type, output_type, load_and_convert)                       \
+#define nk_define_curved_bilinear_entries_(input_type, accumulator_type, output_type, load_and_convert)        \
     NUMKONG_API nk_status_t nk_bilinear_##input_type##_serial(                                                 \
         nk_##input_type##_t const *a, nk_##input_type##_t const *b, nk_##input_type##_t const *c, nk_size_t n, \
         nk_##output_type##_t *result, nk_stream_t stream) {                                                    \
@@ -68,7 +68,7 @@ extern "C" {
  *  Suitable for upcasted complex types where the wider accumulator provides sufficient precision
  *  headroom. The outer sum is a complex multiply of @c a_i by each row's inner complex sum.
  */
-#define nk_define_bilinear_complex_(input_type, accumulator_type, output_type, load_and_convert)                    \
+#define nk_define_curved_bilinear_complex_entries_(input_type, accumulator_type, output_type, load_and_convert)     \
     NUMKONG_API nk_status_t nk_bilinear_##input_type##_serial(                                                      \
         nk_##input_type##_t const *a_pairs, nk_##input_type##_t const *b_pairs, nk_##input_type##_t const *c_pairs, \
         nk_size_t n, nk_##output_type##c_t *results, nk_stream_t stream) {                                          \
@@ -102,7 +102,7 @@ extern "C" {
  *  Suitable for upcasted types where the wider accumulator provides sufficient precision headroom.
  *  Differences are computed in the accumulator precision.
  */
-#define nk_define_mahalanobis_(input_type, accumulator_type, output_type, load_and_convert)                    \
+#define nk_define_curved_mahalanobis_entries_(input_type, accumulator_type, output_type, load_and_convert)     \
     NUMKONG_API nk_status_t nk_mahalanobis_##input_type##_serial(                                              \
         nk_##input_type##_t const *a, nk_##input_type##_t const *b, nk_##input_type##_t const *c, nk_size_t n, \
         nk_##output_type##_t *result, nk_stream_t stream) {                                                    \
@@ -132,35 +132,35 @@ extern "C" {
 #if NUMKONG_FAMILY_CURVED
 #if NUMKONG_DTYPE_F32
 /* f32 → f64 accumulator → f64 output */
-nk_define_bilinear_(f32, f64, f64, nk_assign_from_to_)          // nk_bilinear_f32_serial
+nk_define_curved_bilinear_entries_(f32, f64, f64, nk_assign_from_to_) // nk_bilinear_f32_serial
 #endif
 #if NUMKONG_DTYPE_F32C
-nk_define_bilinear_complex_(f32c, f64, f64, nk_assign_from_to_) // nk_bilinear_f32c_serial
+nk_define_curved_bilinear_complex_entries_(f32c, f64, f64, nk_assign_from_to_) // nk_bilinear_f32c_serial
 #endif
 #if NUMKONG_DTYPE_F32
-nk_define_mahalanobis_(f32, f64, f64, nk_assign_from_to_)       // nk_mahalanobis_f32_serial
+nk_define_curved_mahalanobis_entries_(f32, f64, f64, nk_assign_from_to_) // nk_mahalanobis_f32_serial
 #endif
 
 #if NUMKONG_DTYPE_F16
 /* f16 → f32 accumulator → f32 output: f16 has ~3 decimal digits, f32 gives ample headroom. */
-nk_define_bilinear_(f16, f32, f32, nk_f16_to_f32_serial_)          // nk_bilinear_f16_serial
+nk_define_curved_bilinear_entries_(f16, f32, f32, nk_f16_to_f32_serial_) // nk_bilinear_f16_serial
 #endif
 #if NUMKONG_DTYPE_F16C
-nk_define_bilinear_complex_(f16c, f32, f32, nk_f16_to_f32_serial_) // nk_bilinear_f16c_serial
+nk_define_curved_bilinear_complex_entries_(f16c, f32, f32, nk_f16_to_f32_serial_) // nk_bilinear_f16c_serial
 #endif
 #if NUMKONG_DTYPE_F16
-nk_define_mahalanobis_(f16, f32, f32, nk_f16_to_f32_serial_)       // nk_mahalanobis_f16_serial
+nk_define_curved_mahalanobis_entries_(f16, f32, f32, nk_f16_to_f32_serial_) // nk_mahalanobis_f16_serial
 #endif
 
 #if NUMKONG_DTYPE_BF16
 /* bf16 → f32 accumulator → f32 output: bf16 has ~2 decimal digits, f32 gives ample headroom. */
-nk_define_bilinear_(bf16, f32, f32, nk_bf16_to_f32_serial_)          // nk_bilinear_bf16_serial
+nk_define_curved_bilinear_entries_(bf16, f32, f32, nk_bf16_to_f32_serial_) // nk_bilinear_bf16_serial
 #endif
 #if NUMKONG_DTYPE_BF16C
-nk_define_bilinear_complex_(bf16c, f32, f32, nk_bf16_to_f32_serial_) // nk_bilinear_bf16c_serial
+nk_define_curved_bilinear_complex_entries_(bf16c, f32, f32, nk_bf16_to_f32_serial_) // nk_bilinear_bf16c_serial
 #endif
 #if NUMKONG_DTYPE_BF16
-nk_define_mahalanobis_(bf16, f32, f32, nk_bf16_to_f32_serial_)       // nk_mahalanobis_bf16_serial
+nk_define_curved_mahalanobis_entries_(bf16, f32, f32, nk_bf16_to_f32_serial_) // nk_mahalanobis_bf16_serial
 #endif
 
 /*  The F64 kernels compensate both levels of accumulation. */
@@ -242,9 +242,9 @@ NUMKONG_API nk_status_t nk_mahalanobis_f64_serial(nk_f64_t const *a, nk_f64_t co
 #endif // NUMKONG_FAMILY_CURVED
 #endif // NUMKONG_TARGET_SERIAL
 
-#undef nk_define_bilinear_
-#undef nk_define_bilinear_complex_
-#undef nk_define_mahalanobis_
+#undef nk_define_curved_bilinear_entries_
+#undef nk_define_curved_bilinear_complex_entries_
+#undef nk_define_curved_mahalanobis_entries_
 
 #if defined(__cplusplus)
 } // extern "C"

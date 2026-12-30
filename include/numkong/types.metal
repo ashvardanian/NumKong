@@ -491,7 +491,7 @@ struct nk_cross_wide_sum_t {
 
 /** Splits @p value into a mantissa and its power of two, subnormals included; zeros, infinities and
  *  NaNs return themselves at exponent zero. */
-float nk_cross_float_mantissa_metal_(float value, thread int &exponent) {
+float nk_dots_float_mantissa_metal_(float value, thread int &exponent) {
     uint const bits = as_type<uint>(value), fraction = bits & 0x7fffff, biased = (bits >> 23) & 255;
     if (biased == 255 || (biased == 0 && fraction == 0)) {
         exponent = 0;
@@ -538,7 +538,7 @@ void nk_cross_wide_add_metal_(thread nk_cross_wide_sum_t *state, float value, in
 
 /** The bits of the F32 nearest @p sum times 2 to the power of @p exponent, rounded once, subnormals
  *  included. */
-uint nk_cross_wide_bits_metal_(float2 sum, int exponent) {
+uint nk_dots_wide_bits_metal_(float2 sum, int exponent) {
 #pragma clang fp contract(off) reassociate(off)
     if (!isfinite(sum.x) || all(sum == float2(0))) return as_type<uint>(sum.x);
     uint const sign = as_type<uint>(sum.x) & 0x80000000;
@@ -556,37 +556,37 @@ uint nk_cross_wide_bits_metal_(float2 sum, int exponent) {
 }
 
 /** @p state rounded to F32, times the F32 whose bits are @p tensor_product, rounded again. */
-float nk_cross_wide_dot_metal_(nk_cross_wide_sum_t state, uint tensor_product) {
+float nk_dots_wide_dot_metal_(nk_cross_wide_sum_t state, uint tensor_product) {
 #pragma clang fp contract(off) reassociate(off)
-    uint const dot_bits = nk_cross_wide_bits_metal_(state.sum, state.exponent);
+    uint const dot_bits = nk_dots_wide_bits_metal_(state.sum, state.exponent);
     if (tensor_product == 0x3f800000) return as_type<float>(dot_bits);
     int dot_exponent, tensor_exponent;
-    float const dot = nk_cross_float_mantissa_metal_(as_type<float>(dot_bits), dot_exponent);
-    float const tensor = nk_cross_float_mantissa_metal_(as_type<float>(tensor_product), tensor_exponent);
+    float const dot = nk_dots_float_mantissa_metal_(as_type<float>(dot_bits), dot_exponent);
+    float const tensor = nk_dots_float_mantissa_metal_(as_type<float>(tensor_product), tensor_exponent);
     float const product = dot * tensor;
-    return as_type<float>(nk_cross_wide_bits_metal_(float2(product, isfinite(product) ? fma(dot, tensor, -product) : 0),
-                                                    dot_exponent + tensor_exponent));
+    return as_type<float>(nk_dots_wide_bits_metal_(float2(product, isfinite(product) ? fma(dot, tensor, -product) : 0),
+                                                   dot_exponent + tensor_exponent));
 }
 
 /** The product of the UE4M3 block scale codes @p a and @p b, the NVFP4 block scales, which
  *  multiply. UE4M3 is unsigned, so the top bit is ignored as the serial decoders do. */
-float nk_cross_block_scale_ue4m3_metal_(uchar a, uchar b) {
+float nk_dots_block_scale_ue4m3_metal_(uchar a, uchar b) {
 #pragma clang fp contract(off) reassociate(off)
     return as_type<float>(nk_ue4m3_to_f32_metal_(a)) * as_type<float>(nk_ue4m3_to_f32_metal_(b));
 }
 
 /** The product of the UE8M0 block scale codes @p a and @p b, the MX block scales, as a mantissa
  *  and a power of two in @p exponent: exponents add, 0xFF giving a NaN and 0x00 a zero. */
-float nk_cross_block_scale_ue8m0_metal_(uchar a, uchar b, thread int &exponent) {
+float nk_dots_block_scale_ue8m0_metal_(uchar a, uchar b, thread int &exponent) {
     exponent = int(a) + int(b) - 254;
     return a == 255 || b == 255 ? NAN : a == 0 || b == 0 ? 0.0f : 1.0f;
 }
 
 /** Adds an NVFP4 block's F32 @p dot times its two UE4M3 scales into @p state. Block products fit
  *  in 20 significant bits and cannot overflow F32, so a plain compensated sum carries them. */
-void nk_cross_wide_block_ue4m3_metal_(thread nk_cross_wide_sum_t *state, float dot, uchar a_scale, uchar b_scale) {
+void nk_dots_wide_block_ue4m3_metal_(thread nk_cross_wide_sum_t *state, float dot, uchar a_scale, uchar b_scale) {
 #pragma clang fp contract(off) reassociate(off)
-    float const product = dot * nk_cross_block_scale_ue4m3_metal_(a_scale, b_scale);
+    float const product = dot * nk_dots_block_scale_ue4m3_metal_(a_scale, b_scale);
     float const sum = state->sum.x + product, split = sum - state->sum.x;
     float const error = (state->sum.x - (sum - split)) + (product - split) + state->sum.y;
     float const rounded = sum + error;
@@ -595,9 +595,9 @@ void nk_cross_wide_block_ue4m3_metal_(thread nk_cross_wide_sum_t *state, float d
 }
 
 /** Adds an MX block's F32 @p dot times its two UE8M0 scales into @p state. */
-void nk_cross_wide_block_ue8m0_metal_(thread nk_cross_wide_sum_t *state, float dot, uchar a_scale, uchar b_scale) {
+void nk_dots_wide_block_ue8m0_metal_(thread nk_cross_wide_sum_t *state, float dot, uchar a_scale, uchar b_scale) {
 #pragma clang fp contract(off) reassociate(off)
     int exponent;
-    float const scale = nk_cross_block_scale_ue8m0_metal_(a_scale, b_scale, exponent);
+    float const scale = nk_dots_block_scale_ue8m0_metal_(a_scale, b_scale, exponent);
     nk_cross_wide_add_metal_(state, dot * scale, exponent);
 }

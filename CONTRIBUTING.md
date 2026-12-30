@@ -1013,7 +1013,7 @@ x86 AVX-512 uses `_mm512_mask_*` K-mask intrinsics — never manual bitwise ops 
 When hardware has no intrinsic, wrap raw assembly in a `NUMKONG_INLINE` helper and document the instruction mnemonic:
 
 ```c
-NUMKONG_INLINE void nk_sme_start_streaming_(void) {
+NUMKONG_INLINE void nk_start_sme_streaming_(void) {
     __asm__ __volatile__("smstart sm" ::: "memory");
 }
 ```
@@ -1022,8 +1022,11 @@ NUMKONG_INLINE void nk_sme_start_streaming_(void) {
 
 Kernels: `nk_<operation>_<dtype>_<capability>` — e.g. `nk_dot_f32_sve`, `nk_dots_packed_bf16_ampere`.
 Dispatch points replace the capability with `best` — e.g. `nk_dot_f32_best` — and the static lists of their kernels in every capability group add `capabilities` — e.g. `nk_dot_f32_capabilities`.
-Internal helpers use a trailing underscore: `nk_reduce_add_f32x16_skylake_`.
+Internal helpers use a trailing underscore and put their role before their dtype: `nk_<family>_<role>_<dtype>_<capability>_` — e.g. `nk_dots_sumsq_bf16_haswell_`, `nk_reduce_add_f32x16_skylake_`.
+The family is the folder the helper lives in.
 Conversions: `nk_<src>x<count>_to_<dst>x<count>_<isa>_` — e.g. `nk_e4m3x8_to_f32x8_haswell_`.
+Only conversions, reinterpretations like `nk_u16_as_f16_`, and helpers of no family open with a dtype.
+Checked by `check_helpers_name_role_before_dtype`.
 Helpers, types and constants put the capability last as well, and only a role suffix may follow it: `_t` for a type, `_k` for a constant, `_kernel_` for a GPU entry point, `_streaming_` for SME streaming-mode code, or the trailing `_` of an internal name, like `nk_attention_pack_directory_cuda_kernel_`.
 Descriptors precede the dtype, as in `nk_reduce_minmax_strided_u16_neon_`, so every name reads operation, dtype, then capability.
 Index through a typed pointer bound to a named local, never through a cast: `nk_f32_t const *norms = (nk_f32_t const *)arguments->b_norms;` then `norms[column]`.
@@ -1036,6 +1039,13 @@ Code that several capabilities share belongs to one of three layers, named in th
 - `metal`, what every Metal tier shares, in a family's `metal.h` and the `metal.metal` shaders it embeds, like `nk_cross_encode_metal_`.
 
 A constant identical across the GPU layers is defined once in `serial.h` with the adjective `gpu`, and one whose value differs per layer takes its layer instead.
+
+### Helper Roles
+
+Steps over registers are named `init`, `update`, `finalize`, `load` and `store`, in every family.
+Each word has one meaning, so no helper that prepares a state is named `start`, `open`, `begin` or `setup`, none that ends one `finish` or `close`, and none that adds to one `accumulate`.
+A word that means something else stays, such as opening a file.
+Checked by `check_helpers_use_listed_roles`.
 
 ### GPU Naming
 

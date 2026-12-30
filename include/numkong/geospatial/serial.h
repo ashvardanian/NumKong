@@ -99,8 +99,8 @@ typedef struct nk_terrain_ray_t_ {
 
 /** Folds one terrain sample at @p u, interpolated between @p first and @p second at
  *  @p fraction, into the running @p clearance; missing heights never block. */
-NUMKONG_INLINE void nk_terrain_fold_sample_f32_serial_(nk_terrain_ray_t_ const *ray, nk_f64_t u, nk_f64_t first,
-                                                       nk_f64_t second, nk_f64_t fraction, nk_f64_t *clearance) {
+NUMKONG_INLINE void nk_terrain_update_sample_f32_serial_(nk_terrain_ray_t_ const *ray, nk_f64_t u, nk_f64_t first,
+                                                         nk_f64_t second, nk_f64_t fraction, nk_f64_t *clearance) {
     nk_f64_t const ground = fraction == 0 ? first : first + fraction * (second - first);
     if (ground != ground) return;
     nk_f64_t const along = u * ray->distance;
@@ -116,10 +116,10 @@ NUMKONG_INLINE nk_f64_t nk_terrain_clamp_f64_serial_(nk_f64_t coordinate, nk_f64
 
 /** Folds every sample whose crossing falls between @p u_begin and @p u_end into @p clearance:
  *  the column lines, then the row lines, each interpolated along its own line. */
-NUMKONG_INLINE void nk_terrain_fold_samples_f32_serial_(nk_f32_t const *heights,
-                                                        nk_terrain_packed_header_t const *header,
-                                                        nk_terrain_ray_t_ const *ray, nk_f64_t u_begin, nk_f64_t u_end,
-                                                        nk_f64_t *clearance) {
+NUMKONG_INLINE void nk_terrain_update_samples_f32_serial_(nk_f32_t const *heights,
+                                                          nk_terrain_packed_header_t const *header,
+                                                          nk_terrain_ray_t_ const *ray, nk_f64_t u_begin,
+                                                          nk_f64_t u_end, nk_f64_t *clearance) {
     nk_size_t const rows = (nk_size_t)header->rows, columns = (nk_size_t)header->columns;
     nk_size_t const stride = (nk_size_t)header->heights_stride;
     nk_f64_t const last_row = (nk_f64_t)(rows - 1), last_column = (nk_f64_t)(columns - 1);
@@ -138,7 +138,7 @@ NUMKONG_INLINE void nk_terrain_fold_samples_f32_serial_(nk_f32_t const *heights,
             nk_size_t const row_first = (nk_size_t)row;
             nk_f64_t const fraction = row - (nk_f64_t)row_first;
             nk_size_t const row_second = row_first + 1 < rows ? row_first + 1 : row_first;
-            nk_terrain_fold_sample_f32_serial_(
+            nk_terrain_update_sample_f32_serial_(
                 ray, u, nk_terrain_height_f32_serial_(heights, stride, row_first, column),
                 nk_terrain_height_f32_serial_(heights, stride, row_second, column), fraction, clearance);
         }
@@ -159,7 +159,7 @@ NUMKONG_INLINE void nk_terrain_fold_samples_f32_serial_(nk_f32_t const *heights,
             nk_size_t const column_first = (nk_size_t)column;
             nk_f64_t const fraction = column - (nk_f64_t)column_first;
             nk_size_t const column_second = column_first + 1 < columns ? column_first + 1 : column_first;
-            nk_terrain_fold_sample_f32_serial_(
+            nk_terrain_update_sample_f32_serial_(
                 ray, u, nk_terrain_height_f32_serial_(heights, stride, row, column_first),
                 nk_terrain_height_f32_serial_(heights, stride, row, column_second), fraction, clearance);
         }
@@ -559,7 +559,7 @@ static void nk_terrain_visit_serial_(nk_f32_t const *heights, void const *packed
                                      nk_size_t level, nk_f64_t u_begin, nk_f64_t u_end, nk_f64_t *clearance) {
     nk_terrain_packed_header_t const *header = (nk_terrain_packed_header_t const *)packed;
     if (level == 0) {
-        nk_terrain_fold_samples_f32_serial_(heights, header, ray, u_begin, u_end, clearance);
+        nk_terrain_update_samples_f32_serial_(heights, header, ray, u_begin, u_end, clearance);
         return;
     }
     nk_f32_t const *maxima = nk_terrain_packed_level_f32_serial_(packed, level);

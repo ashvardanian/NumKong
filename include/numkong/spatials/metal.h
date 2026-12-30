@@ -10,7 +10,7 @@
 #define NUMKONG_SPATIALS_METAL_H
 
 #if NUMKONG_ARCH_METAL_
-#include "numkong/dots/metal.h" // `nk_cross_launch_pieces_metal_`
+#include "numkong/dots/metal.h" // `nk_dots_launch_pieces_metal_`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -43,7 +43,7 @@ extern "C" {
             stream, workspace);                                                                                        \
     }                                                                                                                  \
     NUMKONG_API nk_status_t nk_##metric##s_packed_##dtype##_##isa(                                                     \
-        nk_cross_##dtype##_operand_t const *a, void const *packed, nk_f32_t *c, nk_size_t rows, nk_size_t columns,     \
+        nk_dots_operand_##dtype##_t const *a, void const *packed, nk_f32_t *c, nk_size_t rows, nk_size_t columns,      \
         nk_size_t depth, nk_size_t a_stride, nk_size_t c_stride, void *workspace, nk_size_t workspace_bytes,           \
         nk_stream_t stream) {                                                                                          \
         nk_workspace_t pack_workspace;                                                                                 \
@@ -52,8 +52,8 @@ extern "C" {
         nk_size_t const bytes = pack_workspace.device.fastest_bytes;                                                   \
         if ((nk_size_t)packed & 15) return nk_misaligned_k;                                                            \
         if (bytes > NUMKONG_SIZE_MAX - (nk_size_t)packed) return nk_unexpected_dimensions_k;                           \
-        nk_size_t const row_bytes = nk_cross_padded_values_serial_(depth, depth_width, per_value,                      \
-                                                                   sizeof(nk_##raw_type##_t)) *                        \
+        nk_size_t const row_bytes = nk_dots_padded_values_serial_(depth, depth_width, per_value,                       \
+                                                                  sizeof(nk_##raw_type##_t)) *                         \
                                     sizeof(nk_##raw_type##_t);                                                         \
         if ((((nk_size_t)packed + sizeof(nk_cross_packed_buffer_header_t)) | row_bytes) & (alignment - 1))             \
             return nk_misaligned_k;                                                                                    \
@@ -65,7 +65,7 @@ extern "C" {
                 packed, offsetof(nk_cross_packed_buffer_header_t, tensor_scale));                                      \
         }                                                                                                              \
         nk_size_t const side = nk_cross_tile_side_metal_(nk_##dtype##_k, nk_cap_##isa##_k, rows, columns);             \
-        return nk_cross_launch_pieces_metal_(                                                                          \
+        return nk_dots_launch_pieces_metal_(                                                                           \
             nk_dots_source_##isa##_, nk_cross_threads_##isa##_k, side,                                                 \
             nk_cross_small_int4_metal_(nk_##dtype##_k, nk_cap_##isa##_k, rows, columns)                                \
                 ? "nk_" #metric "s_small_" #dtype "_" #isa "_kernel_"                                                  \
@@ -78,7 +78,7 @@ extern "C" {
             nk_cross_scale_blocks_serial_(nk_##dtype##_k, depth), workspace, workspace_bytes, stream);                 \
     }                                                                                                                  \
     NUMKONG_API nk_status_t nk_##metric##s_symmetric_##dtype##_##isa(                                                  \
-        nk_cross_##dtype##_operand_t const *vectors, nk_size_t vector_count, nk_size_t depth, nk_size_t stride,        \
+        nk_dots_operand_##dtype##_t const *vectors, nk_size_t vector_count, nk_size_t depth, nk_size_t stride,         \
         nk_f32_t *result, nk_size_t result_stride, nk_size_t rows_begin, nk_size_t rows_end, void *workspace,          \
         nk_size_t workspace_bytes, nk_stream_t stream) {                                                               \
         if (!nk_cross_whole_blocks_serial_(nk_##dtype##_k, depth)) return nk_unexpected_dimensions_k;                  \
@@ -87,7 +87,7 @@ extern "C" {
         nk_cross_operand_t const a = nk_cross_operand_serial_(nk_##dtype##_k, vectors, stride);                        \
         if (depth && (((nk_size_t)a.elements | stride) & (alignment - 1))) return nk_misaligned_k;                     \
         nk_size_t const side = nk_cross_tile_side_metal_(nk_##dtype##_k, nk_cap_##isa##_k, window_rows, vector_count); \
-        return nk_cross_launch_pieces_metal_(                                                                          \
+        return nk_dots_launch_pieces_metal_(                                                                           \
             nk_dots_source_##isa##_, nk_cross_threads_##isa##_k, side,                                                 \
             nk_cross_small_int4_metal_(nk_##dtype##_k, nk_cap_##isa##_k, window_rows, vector_count)                    \
                 ? "nk_" #metric "s_small_" #dtype "_" #isa "_kernel_"                                                  \

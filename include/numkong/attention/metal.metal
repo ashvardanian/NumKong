@@ -296,9 +296,9 @@ inline ulong nk_attention_append_task_metal_(device uint const *append_counts, d
 /** Ends an append: the window's last threadgroup to take the header's ticket advances the stored
  *  lengths of its whole segments by the rows written, sets the @c overflowed word when a slot
  *  clipped @p append_counts, and resets the ticket for the next append into the pack. */
-inline void nk_attention_append_finish_metal_(device uint const *append_counts, device uchar *packed,
-                                              constant nk_attention_pack_arguments_metal_t &a, uint groups,
-                                              uint thread_index, threadgroup uint *ticket) {
+inline void nk_attention_append_finalize_metal_(device uint const *append_counts, device uchar *packed,
+                                                constant nk_attention_pack_arguments_metal_t &a, uint groups,
+                                                uint thread_index, threadgroup uint *ticket) {
     device nk_attention_packed_header_metal_t *header = (device nk_attention_packed_header_metal_t *)packed;
     device atomic_uint *append_ticket = (device atomic_uint *)&header->append_ticket;
     threadgroup_barrier(mem_flags::mem_device);
@@ -358,7 +358,7 @@ kernel void nk_attention_append_metal_kernel_(constant nk_attention_pack_argumen
             arguments.head_bytes, length, keys_plane,
             keys_plane + arguments.key_value_head_count * slot * arguments.head_bytes, thread_index);
     }
-    nk_attention_append_finish_metal_(append_counts, packed, arguments, groups, thread_index, partials);
+    nk_attention_append_finalize_metal_(append_counts, packed, arguments, groups, thread_index, partials);
 }
 
 /** The plane-exponent entry of UE8M0 codes whose finite ones span @p low to @p high: their largest
@@ -441,14 +441,14 @@ constant uchar nk_attention_unit_ue4m3_metal_k = 0x38, nk_attention_unit_ue8m0_m
 
 /** @p value times the UE4M3 block scale @p scale over 2 to the power of @p base. */
 inline float nk_attention_scaled_ue4m3_metal_(float value, uchar scale, int base) {
-    float const multiplier = nk_cross_block_scale_ue4m3_metal_(scale, nk_attention_unit_ue4m3_metal_k);
+    float const multiplier = nk_dots_block_scale_ue4m3_metal_(scale, nk_attention_unit_ue4m3_metal_k);
     return ldexp(value * multiplier, -base);
 }
 
 /** @p value times the UE8M0 block scale @p scale over 2 to the power of @p base. */
 inline float nk_attention_scaled_ue8m0_metal_(float value, uchar scale, int base) {
     int exponent;
-    float const multiplier = nk_cross_block_scale_ue8m0_metal_(scale, nk_attention_unit_ue8m0_metal_k, exponent);
+    float const multiplier = nk_dots_block_scale_ue8m0_metal_(scale, nk_attention_unit_ue8m0_metal_k, exponent);
     return ldexp(value * multiplier, exponent - base);
 }
 
@@ -816,9 +816,9 @@ inline nk_attention_scaled_query_metal_t nk_attention_queries_ue4m3_metal_(
     if (!nk_attention_segments_metal_(packed, a)) return queries;
     device nk_attention_packed_header_metal_t const *header = (device nk_attention_packed_header_metal_t const *)packed;
     int query_exponent, key_exponent;
-    float const query_mantissa = nk_cross_float_mantissa_metal_(a.query_tensor_present ? *tensor_scale : 1,
-                                                                query_exponent);
-    float const key_mantissa = nk_cross_float_mantissa_metal_(header->key_tensor_scale, key_exponent);
+    float const query_mantissa = nk_dots_float_mantissa_metal_(a.query_tensor_present ? *tensor_scale : 1,
+                                                               query_exponent);
+    float const key_mantissa = nk_dots_float_mantissa_metal_(header->key_tensor_scale, key_exponent);
     queries.multiplier = ldexp(a.scale2 * (query_mantissa * key_mantissa), query_exponent + key_exponent);
     queries.factor = header->value_tensor_scale;
     return queries;
@@ -945,10 +945,10 @@ inline float nk_attention_scaled_output_metal_(thread nk_attention_scaled_query_
                                                int exponent) {
 #pragma clang fp contract(off) reassociate(off)
     int value_exponent, factor_exponent;
-    float const value_mantissa = nk_cross_float_mantissa_metal_(value, value_exponent);
-    float const factor_mantissa = nk_cross_float_mantissa_metal_(query.factor, factor_exponent);
+    float const value_mantissa = nk_dots_float_mantissa_metal_(value, value_exponent);
+    float const factor_mantissa = nk_dots_float_mantissa_metal_(query.factor, factor_exponent);
     float const product = value_mantissa * factor_mantissa;
-    return as_type<float>(nk_cross_wide_bits_metal_(
+    return as_type<float>(nk_dots_wide_bits_metal_(
         float2(product, isfinite(product) ? fma(value_mantissa, factor_mantissa, -product) : 0),
         value_exponent + factor_exponent + exponent));
 }
@@ -1152,12 +1152,12 @@ inline void nk_attention_plane_blocks_metal_(nk_attention_scaled_rows_metal_t ro
             if (lane < block_dimensions)                                                                               \
                 product = nk_##code_type##_load_f32_metal_(query.codes, channel) *                                     \
                           (raw ? nk_##code_type##_load_f32_metal_(key_block, lane) : plane_load(key, channel));        \
-            nk_cross_wide_block_##scale_type##_metal_(                                                                 \
+            nk_dots_wide_block_##scale_type##_metal_(                                                                  \
                 &state, simd_sum(product), query.scales[block],                                                        \
                 raw ? key_block[block_bytes - 1] : nk_attention_unit_##scale_type##_metal_k);                          \
         }                                                                                                              \
         if (!raw) state.exponent += query.key_exponent - nk_attention_headroom_metal_k;                                \
-        return nk_cross_wide_dot_metal_(state, as_type<uint>(a.scale2));                                               \
+        return nk_dots_wide_dot_metal_(state, as_type<uint>(a.scale2));                                                \
     }                                                                                                                  \
     inline void nk_attention_exact_row_##input_type##_metal_(                                                          \
         thread nk_attention_scaled_query_metal_t const &query, thread nk_attention_work_metal_t const &work,           \
@@ -1291,7 +1291,7 @@ inline void nk_attention_plane_blocks_metal_(nk_attention_scaled_rows_metal_t ro
                                                                      plane_exponents + 2 * segment * heads + head,     \
                                                                      exponents[0], exponents[1], thread_index);        \
         }                                                                                                              \
-        nk_attention_append_finish_metal_(append_counts, packed, arguments, groups, thread_index, partials);           \
+        nk_attention_append_finalize_metal_(append_counts, packed, arguments, groups, thread_index, partials);         \
     }
 
 nk_define_attention_pack_metal_(nvfp4, metal, e2m1, 2, 16, ue4m3, nk_nvfp4_load_f32_metal_, f16)
@@ -1950,7 +1950,7 @@ inline void nk_attention_weights_i8_metal_(threadgroup float const *scores, thre
 }
 
 /** The row and channel of output slot @p slot of thread @p thread_index, as
- *  @c nk_attention_accumulate_metal_ lays them out. */
+ *  @c nk_attention_update_metal_ lays them out. */
 inline bool nk_attention_cell_metal_(uint slot, uint thread_index, thread uint &row, thread uint &channel) {
     uint const cell = thread_index + slot % 8 * 128;
     row = cell / 32, channel = slot / 8 * 32 + cell % 32;
@@ -1976,13 +1976,12 @@ enum nk_attention_accumulation_metal_t {
 
 /** Finds the panels a tile from @p row_first spans and the keys the band shows the thread's row,
  *  and resets each tile row's maximum, sum, correction, multiplier and base. */
-inline void nk_attention_tile_begin_metal_(constant nk_attention_arguments_metal_t &a,
-                                           thread nk_attention_work_metal_t const &work, uint row_first,
-                                           uint thread_index, threadgroup float *maximum,
-                                           threadgroup float *corrections, threadgroup float *sums,
-                                           threadgroup float *multipliers, threadgroup int *bases,
-                                           thread uint &panel_begin, thread uint &panel_end, thread uint &keys_begin,
-                                           thread uint &keys_end) {
+inline void nk_attention_tile_init_metal_(constant nk_attention_arguments_metal_t &a,
+                                          thread nk_attention_work_metal_t const &work, uint row_first,
+                                          uint thread_index, threadgroup float *maximum, threadgroup float *corrections,
+                                          threadgroup float *sums, threadgroup float *multipliers,
+                                          threadgroup int *bases, thread uint &panel_begin, thread uint &panel_end,
+                                          thread uint &keys_begin, thread uint &keys_end) {
     ulong key_begin, key_end, row_keys_begin = 0, row_keys_end = 0;
     nk_attention_tile_keys_metal_(a, work.first_position + long(row_first),
                                   work.first_position + long(min(ulong(row_first) + 32, work.queries) - 1), work.length,
@@ -2090,7 +2089,7 @@ inline void nk_attention_value_nans_ue4m3_metal_(thread nk_attention_work_metal_
         threadgroup nk_attention_stage_##stage_kind##_metal_t *left,                                                   \
         threadgroup nk_attention_stage_##stage_kind##_metal_t *right, threadgroup float *scores,                       \
         threadgroup int const *bases, uint thread_index, uint warp) {                                                  \
-        nk_attention_qk_##stage_kind##_##isa##_t sums = nk_attention_qk_begin_##stage_kind##_##isa##_();               \
+        nk_attention_qk_##stage_kind##_##isa##_t sums = nk_attention_qk_init_##stage_kind##_##isa##_();                \
         for (uint depth_first = 0; depth_first < a.depth;                                                              \
              depth_first += 64 / sizeof(nk_attention_stage_##stage_kind##_metal_t)) {                                  \
             nk_attention_stage_queries_and_keys_##input_type##_metal_(queries, work, a, head, row_first, key_first,    \
@@ -2099,9 +2098,9 @@ inline void nk_attention_value_nans_ue4m3_metal_(thread nk_attention_work_metal_
             nk_attention_qk_step_##stage_kind##_##isa##_(sums, left, right, warp);                                     \
             threadgroup_barrier(mem_flags::mem_threadgroup);                                                           \
         }                                                                                                              \
-        nk_attention_qk_end_##stage_kind##_##isa##_(sums, scores, warp);                                               \
+        nk_attention_qk_finalize_##stage_kind##_##isa##_(sums, scores, warp);                                          \
     }                                                                                                                  \
-    inline void nk_attention_accumulate_##input_type##_##isa##_(                                                       \
+    inline void nk_attention_update_##input_type##_##isa##_(                                                           \
         thread float *output, thread nk_attention_work_metal_t const &work,                                            \
         constant nk_attention_arguments_metal_t &a, uint row_first, uint key_first,                                    \
         threadgroup nk_attention_stage_##stage_kind##_metal_t *left,                                                   \
@@ -2122,7 +2121,7 @@ inline void nk_attention_value_nans_ue4m3_metal_(thread nk_attention_work_metal_
             threadgroup_barrier(mem_flags::mem_threadgroup);                                                           \
         }                                                                                                              \
     }                                                                                                                  \
-    inline void nk_attention_accumulate_rows_##input_type##_##isa##_(                                                  \
+    inline void nk_attention_update_rows_##input_type##_##isa##_(                                                      \
         device float *outputs, uint output_stride, thread nk_attention_work_metal_t const &work,                       \
         constant nk_attention_arguments_metal_t &a, uint row_first, uint key_first,                                    \
         threadgroup nk_attention_stage_##stage_kind##_metal_t *left,                                                   \
@@ -2154,8 +2153,8 @@ inline void nk_attention_value_nans_ue4m3_metal_(thread nk_attention_work_metal_
         bool const resident = accumulation == nk_attention_accumulate_registers_metal_k;                               \
         uint const depth = uint(a.depth);                                                                              \
         uint panel_begin, panel_end, keys_begin, keys_end;                                                             \
-        nk_attention_tile_begin_metal_(a, work, row_first, thread_index, maximum, corrections, sums, multipliers,      \
-                                       bases, panel_begin, panel_end, keys_begin, keys_end);                           \
+        nk_attention_tile_init_metal_(a, work, row_first, thread_index, maximum, corrections, sums, multipliers,       \
+                                      bases, panel_begin, panel_end, keys_begin, keys_end);                            \
         if (thread_index < 32 && row_first + thread_index < work.queries) {                                            \
             nk_attention_query_##query_kind##_metal_t const query = nk_attention_query_row_##input_type##_metal_(      \
                 queries, a, work, work.query_first + row_first + thread_index, head);                                  \
@@ -2185,12 +2184,12 @@ inline void nk_attention_value_nans_ue4m3_metal_(thread nk_attention_work_metal_
                                                        key_first, keys_begin, keys_end, thread_index);                 \
             threadgroup_barrier(mem_flags::mem_threadgroup);                                                           \
             if (resident)                                                                                              \
-                nk_attention_accumulate_##input_type##_##isa##_(accumulators, work, a, row_first, key_first, left,     \
-                                                                right, scores, corrections, thread_index, warp);       \
+                nk_attention_update_##input_type##_##isa##_(accumulators, work, a, row_first, key_first, left, right,  \
+                                                            scores, corrections, thread_index, warp);                  \
             else                                                                                                       \
-                nk_attention_accumulate_rows_##input_type##_##isa##_(outputs, output_stride, work, a, row_first,       \
-                                                                     key_first, left, right, scores, corrections,      \
-                                                                     thread_index, warp);                              \
+                nk_attention_update_rows_##input_type##_##isa##_(outputs, output_stride, work, a, row_first,           \
+                                                                 key_first, left, right, scores, corrections,          \
+                                                                 thread_index, warp);                                  \
         }                                                                                                              \
         if (resident) {                                                                                                \
             _Pragma("unroll 32") for (uint slot = 0; slot != 32; ++slot) {                                             \
@@ -2314,8 +2313,8 @@ inline void nk_attention_value_nans_ue4m3_metal_(thread nk_attention_work_metal_
             nk_attention_backward_stage_rows_metal_(queries, output_gradient, work, a, key_value_head, first, slice,   \
                                                     128, stage, stage + 4096, thread_index);                           \
             threadgroup_barrier(mem_flags::mem_threadgroup);                                                           \
-            nk_attention_backward_accumulate_##isa##_(value_sums, weights, stage + 4096, warp);                        \
-            nk_attention_backward_accumulate_##isa##_(key_sums, score_gradients, stage, warp);                         \
+            nk_attention_backward_update_##isa##_(value_sums, weights, stage + 4096, warp);                            \
+            nk_attention_backward_update_##isa##_(key_sums, score_gradients, stage, warp);                             \
             threadgroup_barrier(mem_flags::mem_threadgroup);                                                           \
         }                                                                                                              \
         nk_attention_backward_store_##isa##_(value_sums, gradient_tile, warp);                                         \
@@ -2397,7 +2396,7 @@ inline void nk_attention_value_nans_ue4m3_metal_(thread nk_attention_work_metal_
                                                                       nk_attention_backward_queries_metal_k);          \
             nk_attention_backward_stage_plane_metal_(work.keys, work, a, first, slice, 128, stage, thread_index);      \
             threadgroup_barrier(mem_flags::mem_threadgroup);                                                           \
-            nk_attention_backward_accumulate_##isa##_(query_sums, score_gradients, stage, warp);                       \
+            nk_attention_backward_update_##isa##_(query_sums, score_gradients, stage, warp);                           \
             threadgroup_barrier(mem_flags::mem_threadgroup);                                                           \
         }                                                                                                              \
         nk_attention_backward_store_##isa##_(query_sums, gradient_tile, warp);                                         \

@@ -44,13 +44,13 @@ extern "C" {
 #endif
 
 /** Dot product of @p n F32 pairs, each widened to F64 before the fused multiply-add. */
-NUMKONG_INLINE nk_f64_t nk_dot_f32_widened_v128relaxed_(nk_f32_t const *a, nk_f32_t const *b, nk_size_t n) {
+NUMKONG_INLINE nk_f64_t nk_dot_widened_f32_v128relaxed_(nk_f32_t const *a, nk_f32_t const *b, nk_size_t n) {
     v128_t sum_f64x2 = wasm_f64x2_splat(0.0);
     nk_f32_t const *a_scalars = a, *b_scalars = b;
     nk_size_t count_scalars = n;
     nk_b64_vec_t a_f32_vec, b_f32_vec;
 
-nk_dot_f32_widened_v128relaxed_cycle:
+nk_dot_widened_f32_v128relaxed_cycle:
     if (count_scalars < 2) {
         nk_partial_load_b32x2_serial_(a_scalars, &a_f32_vec, count_scalars);
         nk_partial_load_b32x2_serial_(b_scalars, &b_f32_vec, count_scalars);
@@ -66,7 +66,7 @@ nk_dot_f32_widened_v128relaxed_cycle:
     v128_t a_f64x2 = wasm_f64x2_promote_low_f32x4(a_f32x2);
     v128_t b_f64x2 = wasm_f64x2_promote_low_f32x4(b_f32x2);
     sum_f64x2 = wasm_f64x2_relaxed_madd(a_f64x2, b_f64x2, sum_f64x2);
-    if (count_scalars) goto nk_dot_f32_widened_v128relaxed_cycle;
+    if (count_scalars) goto nk_dot_widened_f32_v128relaxed_cycle;
     return nk_reduce_add_f64x2_v128_(sum_f64x2);
 }
 
@@ -1040,7 +1040,7 @@ NUMKONG_INLINE void nk_dot_init_ue8m0_v128relaxed(nk_dot_state_ue8m0_v128relaxed
 /** Adds block j's partial in lane j of @p partials_f32x4 at the sum of its scale codes, rescaling
  *  the lane to the larger exponent by powers of two clamped at 2⁻¹²⁶, so each add rounds once:
  *  0x00 codes zero their block, 0xFF codes make it NaN, and zero partials keep the exponent. */
-NUMKONG_INLINE void nk_dot_ue8m0_flush_v128relaxed_(nk_dot_state_ue8m0_v128relaxed_t *state, v128_t partials_f32x4,
+NUMKONG_INLINE void nk_dot_flush_ue8m0_v128relaxed_(nk_dot_state_ue8m0_v128relaxed_t *state, v128_t partials_f32x4,
                                                     v128_t a_scales_i32x4, v128_t b_scales_i32x4) {
     v128_t const zero_i32x4 = wasm_i32x4_splat(0), lowest_i32x4 = wasm_i32x4_splat(-126);
     v128_t const nan_code_i32x4 = wasm_i32x4_splat(0xFF), zero_f32x4 = wasm_f32x4_splat(0);
@@ -1119,7 +1119,7 @@ NUMKONG_INLINE void nk_dot_update_ue8m0_f32x128_v128relaxed(nk_dot_state_ue8m0_v
     second_f32x4 = wasm_f32x4_relaxed_madd(a.values_f32x4[15], b.values_f32x4[15], second_f32x4);
     third_f32x4 = wasm_f32x4_relaxed_madd(a.values_f32x4[23], b.values_f32x4[23], third_f32x4);
     fourth_f32x4 = wasm_f32x4_relaxed_madd(a.values_f32x4[31], b.values_f32x4[31], fourth_f32x4);
-    nk_dot_ue8m0_flush_v128relaxed_(
+    nk_dot_flush_ue8m0_v128relaxed_(
         state, nk_f32x4x4_transpose_add_v128relaxed_(first_f32x4, second_f32x4, third_f32x4, fourth_f32x4),
         a.scales_i32x4, b.scales_i32x4);
 }
@@ -1292,7 +1292,7 @@ NUMKONG_INLINE void nk_dot_update_differences_ue8m0_f32x128_v128relaxed(nk_dot_s
     fourth_difference_f32x4 = wasm_f32x4_relaxed_nmadd(b.values_f32x4[31], b_fourth_factor_f32x4,
                                                        wasm_f32x4_mul(a.values_f32x4[31], a_fourth_factor_f32x4));
     fourth_f32x4 = wasm_f32x4_relaxed_madd(fourth_difference_f32x4, fourth_difference_f32x4, fourth_f32x4);
-    nk_dot_ue8m0_flush_v128relaxed_(
+    nk_dot_flush_ue8m0_v128relaxed_(
         state, nk_f32x4x4_transpose_add_v128relaxed_(first_f32x4, second_f32x4, third_f32x4, fourth_f32x4),
         larger_i32x4, larger_i32x4);
 }
@@ -1302,15 +1302,15 @@ NUMKONG_INLINE void nk_dot_update_differences_ue8m0_f32x128_v128relaxed(nk_dot_s
 /*  Stateful GEMM kernels for batched dot products (4-way parallel accumulation).
  *  Used by nk_define_cross_packed_ / nk_define_cross_compensated_packed_ macros. */
 
-typedef struct nk_dot_through_f32x4_state_v128relaxed_t_ {
+typedef struct nk_dot_state_through_f32x4_v128relaxed_t_ {
     v128_t sum_f32x4;
-} nk_dot_through_f32x4_state_v128relaxed_t_;
+} nk_dot_state_through_f32x4_v128relaxed_t_;
 
-NUMKONG_INLINE void nk_dot_through_f32x4_init_v128relaxed_(nk_dot_through_f32x4_state_v128relaxed_t_ *state) {
+NUMKONG_INLINE void nk_dot_init_through_f32x4_v128relaxed_(nk_dot_state_through_f32x4_v128relaxed_t_ *state) {
     state->sum_f32x4 = wasm_f32x4_splat(0.0f);
 }
 
-NUMKONG_INLINE void nk_dot_through_f32x4_update_v128relaxed_(nk_dot_through_f32x4_state_v128relaxed_t_ *state,
+NUMKONG_INLINE void nk_dot_update_through_f32x4_v128relaxed_(nk_dot_state_through_f32x4_v128relaxed_t_ *state,
                                                              nk_b128_vec_t a, nk_b128_vec_t b, nk_size_t depth_offset,
                                                              nk_size_t active_dimensions) {
     nk_unused_(depth_offset);
@@ -1319,7 +1319,7 @@ NUMKONG_INLINE void nk_dot_through_f32x4_update_v128relaxed_(nk_dot_through_f32x
 }
 
 /** Two F32 FMA chains folded into one sum, for 8-value steps such as FP8 against BF16 packs. */
-NUMKONG_INLINE void nk_dot_through_f32x8_update_v128relaxed_(nk_dot_through_f32x4_state_v128relaxed_t_ *state,
+NUMKONG_INLINE void nk_dot_update_through_f32x8_v128relaxed_(nk_dot_state_through_f32x4_v128relaxed_t_ *state,
                                                              nk_b256_vec_t a, nk_b256_vec_t b, nk_size_t depth_offset,
                                                              nk_size_t active_dimensions) {
     nk_unused_(depth_offset), nk_unused_(active_dimensions);
@@ -1327,9 +1327,9 @@ NUMKONG_INLINE void nk_dot_through_f32x8_update_v128relaxed_(nk_dot_through_f32x
     state->sum_f32x4 = wasm_f32x4_relaxed_madd(a.v128s[1], b.v128s[1], sum_f32x4);
 }
 
-NUMKONG_INLINE void nk_dot_through_f32x4_finalize_v128relaxed_( //
-    nk_dot_through_f32x4_state_v128relaxed_t_ const *state_a, nk_dot_through_f32x4_state_v128relaxed_t_ const *state_b,
-    nk_dot_through_f32x4_state_v128relaxed_t_ const *state_c, nk_dot_through_f32x4_state_v128relaxed_t_ const *state_d,
+NUMKONG_INLINE void nk_dot_finalize_through_f32x4_v128relaxed_( //
+    nk_dot_state_through_f32x4_v128relaxed_t_ const *state_a, nk_dot_state_through_f32x4_v128relaxed_t_ const *state_b,
+    nk_dot_state_through_f32x4_v128relaxed_t_ const *state_c, nk_dot_state_through_f32x4_v128relaxed_t_ const *state_d,
     nk_size_t total_dimensions, nk_b128_vec_t *result) {
     nk_unused_(total_dimensions);
     result->f32s[0] = nk_reduce_add_f32x4_v128_(state_a->sum_f32x4);
@@ -1338,10 +1338,10 @@ NUMKONG_INLINE void nk_dot_through_f32x4_finalize_v128relaxed_( //
     result->f32s[3] = nk_reduce_add_f32x4_v128_(state_d->sum_f32x4);
 }
 
-typedef struct nk_dot_through_f32x4_state_v128relaxed_t_ nk_dot_state_bf16x8_v128relaxed_t;
+typedef struct nk_dot_state_through_f32x4_v128relaxed_t_ nk_dot_state_bf16x8_v128relaxed_t;
 
 NUMKONG_INLINE void nk_dot_init_bf16x8_v128relaxed(nk_dot_state_bf16x8_v128relaxed_t *state) {
-    nk_dot_through_f32x4_init_v128relaxed_(state);
+    nk_dot_init_through_f32x4_v128relaxed_(state);
 }
 
 NUMKONG_INLINE void nk_dot_update_bf16x8_v128relaxed(nk_dot_state_bf16x8_v128relaxed_t *state, nk_b128_vec_t a,
@@ -1362,7 +1362,7 @@ NUMKONG_INLINE void nk_dot_finalize_bf16x8_v128relaxed(                         
     nk_dot_state_bf16x8_v128relaxed_t const *state_a, nk_dot_state_bf16x8_v128relaxed_t const *state_b, //
     nk_dot_state_bf16x8_v128relaxed_t const *state_c, nk_dot_state_bf16x8_v128relaxed_t const *state_d, //
     nk_size_t total_dimensions, nk_b128_vec_t *result) {
-    nk_dot_through_f32x4_finalize_v128relaxed_(state_a, state_b, state_c, state_d, total_dimensions, result);
+    nk_dot_finalize_through_f32x4_v128relaxed_(state_a, state_b, state_c, state_d, total_dimensions, result);
 }
 
 typedef struct nk_dot_state_f32x2_v128relaxed_t {
@@ -1697,9 +1697,9 @@ NUMKONG_INLINE void nk_dot_finalize_e3m2x16_v128relaxed(                        
     result->f32s[3] = (nk_f32_t)nk_reduce_add_i32x4_v128_(state_d->sum_i32x4) * scale;
 }
 
-typedef struct nk_dot_through_f32x4_state_v128relaxed_t_ nk_dot_state_e4m3x4_v128relaxed_t;
+typedef struct nk_dot_state_through_f32x4_v128relaxed_t_ nk_dot_state_e4m3x4_v128relaxed_t;
 
-typedef struct nk_dot_through_f32x4_state_v128relaxed_t_ nk_dot_state_e5m2x4_v128relaxed_t;
+typedef struct nk_dot_state_through_f32x4_v128relaxed_t_ nk_dot_state_e5m2x4_v128relaxed_t;
 
 /** Loads 8 E4M3 or E5M2 codes as BF16 for the FP8 packs, 2 bytes per value. */
 NUMKONG_INLINE void nk_load_e4m3x8_to_bf16x8_v128relaxed_(void const *src, nk_b128_vec_t *dst) {
@@ -1869,13 +1869,13 @@ NUMKONG_INLINE void nk_dot_finalize_i4x32_v128relaxed(                          
 }
 
 /** Dot product of @p n F16 pairs, each widened to F32 before the fused multiply-add. */
-NUMKONG_INLINE nk_f32_t nk_dot_f16_widened_v128relaxed_(nk_f16_t const *a, nk_f16_t const *b, nk_size_t n) {
+NUMKONG_INLINE nk_f32_t nk_dot_widened_f16_v128relaxed_(nk_f16_t const *a, nk_f16_t const *b, nk_size_t n) {
     v128_t sum_f32x4 = wasm_f32x4_splat(0.0f);
     nk_f16_t const *a_scalars = a, *b_scalars = b;
     nk_size_t count_scalars = n;
     nk_b64_vec_t a_f16_vec, b_f16_vec;
 
-nk_dot_f16_widened_v128relaxed_cycle:
+nk_dot_widened_f16_v128relaxed_cycle:
     if (count_scalars < 4) {
         nk_partial_load_b16x4_serial_(a_scalars, &a_f16_vec, count_scalars);
         nk_partial_load_b16x4_serial_(b_scalars, &b_f16_vec, count_scalars);
@@ -1889,19 +1889,19 @@ nk_dot_f16_widened_v128relaxed_cycle:
     nk_b128_vec_t a_f32_vec = nk_f16x4_to_f32x4_v128relaxed_(a_f16_vec);
     nk_b128_vec_t b_f32_vec = nk_f16x4_to_f32x4_v128relaxed_(b_f16_vec);
     sum_f32x4 = wasm_f32x4_relaxed_madd(a_f32_vec.v128, b_f32_vec.v128, sum_f32x4);
-    if (count_scalars) goto nk_dot_f16_widened_v128relaxed_cycle;
+    if (count_scalars) goto nk_dot_widened_f16_v128relaxed_cycle;
     return nk_reduce_add_f32x4_v128_(sum_f32x4);
 }
 
 /** Dot product of @p n BF16 pairs, each widened to F32 before the fused multiply-add. */
-NUMKONG_INLINE nk_f32_t nk_dot_bf16_widened_v128relaxed_(nk_bf16_t const *a, nk_bf16_t const *b, nk_size_t n) {
+NUMKONG_INLINE nk_f32_t nk_dot_widened_bf16_v128relaxed_(nk_bf16_t const *a, nk_bf16_t const *b, nk_size_t n) {
     v128_t sum_f32x4 = wasm_f32x4_splat(0.0f);
     v128_t mask_high_u32x4 = wasm_i32x4_splat((int)0xFFFF0000);
     nk_bf16_t const *a_scalars = a, *b_scalars = b;
     nk_size_t count_scalars = n;
     nk_b128_vec_t a_bf16_vec, b_bf16_vec;
 
-nk_dot_bf16_widened_v128relaxed_cycle:
+nk_dot_widened_bf16_v128relaxed_cycle:
     if (count_scalars < 8) {
         nk_partial_load_b16x8_serial_(a_scalars, &a_bf16_vec, count_scalars);
         nk_partial_load_b16x8_serial_(b_scalars, &b_bf16_vec, count_scalars);
@@ -1918,7 +1918,7 @@ nk_dot_bf16_widened_v128relaxed_cycle:
     v128_t a_odd_f32x4 = wasm_v128_and(a_bf16_vec.v128, mask_high_u32x4);
     v128_t b_odd_f32x4 = wasm_v128_and(b_bf16_vec.v128, mask_high_u32x4);
     sum_f32x4 = wasm_f32x4_relaxed_madd(a_odd_f32x4, b_odd_f32x4, sum_f32x4);
-    if (count_scalars) goto nk_dot_bf16_widened_v128relaxed_cycle;
+    if (count_scalars) goto nk_dot_widened_bf16_v128relaxed_cycle;
     return nk_reduce_add_f32x4_v128_(sum_f32x4);
 }
 
@@ -1943,7 +1943,7 @@ NUMKONG_API nk_status_t nk_dot_f32_v128relaxed(nk_f32_t const *a, nk_f32_t const
                                                nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    *result = nk_dot_f32_widened_v128relaxed_(a, b, n);
+    *result = nk_dot_widened_f32_v128relaxed_(a, b, n);
     return nk_success_k;
 }
 
@@ -1951,7 +1951,7 @@ NUMKONG_API nk_status_t nk_dot_f16_v128relaxed(nk_f16_t const *a, nk_f16_t const
                                                nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    *result = nk_dot_f16_widened_v128relaxed_(a, b, n);
+    *result = nk_dot_widened_f16_v128relaxed_(a, b, n);
     return nk_success_k;
 }
 
@@ -1959,7 +1959,7 @@ NUMKONG_API nk_status_t nk_dot_bf16_v128relaxed(nk_bf16_t const *a, nk_bf16_t co
                                                 nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    *result = nk_dot_bf16_widened_v128relaxed_(a, b, n);
+    *result = nk_dot_widened_bf16_v128relaxed_(a, b, n);
     return nk_success_k;
 }
 

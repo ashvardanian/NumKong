@@ -78,7 +78,7 @@ NUMKONG_API nk_status_t nk_euclidean_bf16_genoa(nk_bf16_t const *a, nk_bf16_t co
     if (stream) return nk_device_memory_mismatch_k;
     nk_f32_t distance_sq;
     nk_squared_distance_bf16_genoa_(a, b, n, &distance_sq);
-    *result = nk_euclidean_rescan_bf16_serial_(a, b, n, _mm_cvtss_f32(_mm_sqrt_ps(_mm_set_ss(distance_sq))));
+    *result = nk_euclidean_recompute_bf16_serial_(a, b, n, _mm_cvtss_f32(_mm_sqrt_ps(_mm_set_ss(distance_sq))));
     return nk_success_k;
 }
 
@@ -116,7 +116,7 @@ nk_angular_bf16_genoa_cycle:
     nk_f32_t dot_product_f32 = nk_reduce_add_f32x16_skylake_(dot_product_f32x16);
     nk_f32_t a_norm_sq_f32 = nk_reduce_add_f32x16_skylake_(a_norm_sq_f32x16);
     nk_f32_t b_norm_sq_f32 = nk_reduce_add_f32x16_skylake_(b_norm_sq_f32x16);
-    *result = nk_angular_rescan_bf16_serial_(
+    *result = nk_angular_recompute_bf16_serial_(
         a_row, b_row, depth, a_norm_sq_f32, b_norm_sq_f32,
         nk_angular_normalize_f32_haswell_(dot_product_f32, a_norm_sq_f32, b_norm_sq_f32));
     return nk_success_k;

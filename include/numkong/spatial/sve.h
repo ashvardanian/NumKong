@@ -184,7 +184,7 @@ NUMKONG_API nk_status_t nk_euclidean_f64_sve(nk_f64_t const *a, nk_f64_t const *
     if (stream) return nk_device_memory_mismatch_k;
     nk_f64_t distance_sq;
     nk_squared_distance_f64_sve_(a, b, n, &distance_sq);
-    *result = nk_euclidean_rescan_f64_serial_(a, b, n, vget_lane_f64(vsqrt_f64(vdup_n_f64(distance_sq)), 0));
+    *result = nk_euclidean_recompute_f64_serial_(a, b, n, vget_lane_f64(vsqrt_f64(vdup_n_f64(distance_sq)), 0));
     return nk_success_k;
 }
 

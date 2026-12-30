@@ -503,7 +503,7 @@ NUMKONG_INLINE void nk_reduce_fixed_moments_add_chunk_bf16_serial_(             
 
 /** Rescans BF16 values @p stride apart in fixed point when their F32 moments in @p sum_ptr and
  *  @p sumsq_ptr may have left either end of F32's range. */
-NUMKONG_INLINE void nk_reduce_moments_rescan_bf16_serial_(    //
+NUMKONG_INLINE void nk_reduce_moments_recompute_bf16_serial_( //
     nk_bf16_t const *data, nk_size_t count, nk_size_t stride, //
     nk_f32_t *sum_ptr, nk_f32_t *sumsq_ptr) NUMKONG_STREAMABLE_ {
     if (nk_reduce_moments_in_range_bf16_serial_(*sumsq_ptr, count)) return;
@@ -520,7 +520,7 @@ NUMKONG_INLINE void nk_reduce_moments_finish_bf16_serial_(                      
     nk_size_t stride, nk_f32_t *sum_ptr, nk_f32_t *sumsq_ptr) {
     nk_reduce_fixed_moments_round_bf16_serial_(moments, sum_ptr, sumsq_ptr);
     // Sums of in-range chunks never fall below 2^-100, so only the upper end needs the rescan
-    if (*sumsq_ptr >= 0x1p-100f) nk_reduce_moments_rescan_bf16_serial_(data, count, stride, sum_ptr, sumsq_ptr);
+    if (*sumsq_ptr >= 0x1p-100f) nk_reduce_moments_recompute_bf16_serial_(data, count, stride, sum_ptr, sumsq_ptr);
 }
 
 /** Sums E4M3 values @p stride apart, and their squares, in F32. */

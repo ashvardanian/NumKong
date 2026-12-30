@@ -33,7 +33,7 @@
 #include "numkong/cast/haswell.h"   // `nk_partial_load_f16x8_to_f32x8_haswell_`
 #include "numkong/dot/haswell.h"    // `nk_dot_state_f32x4_haswell_t`
 #include "numkong/reduce/haswell.h" // `nk_reduce_add_f32x8_haswell_`
-#include "numkong/spatial/serial.h" // `nk_euclidean_rescan_f64_serial_`, `nk_euclidean_rescan_bf16_serial_`
+#include "numkong/spatial/serial.h" // `nk_euclidean_recompute_f64_serial_`, `nk_euclidean_recompute_bf16_serial_`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -650,7 +650,7 @@ nk_sqeuclidean_e5m2_haswell_cycle:
 
 /** One pass over two NVFP4 rows: their dot in every lane of @p dots_vec, the first's squared norm
  *  in @p a_norm and the second's in every lane of @p b_norms_vec, each times its tensor scales. */
-NUMKONG_INLINE void nk_dot_nvfp4_with_norms_haswell_(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b, nk_size_t n,
+NUMKONG_INLINE void nk_dot_with_norms_nvfp4_haswell_(nk_nvfp4_cref_t const *a, nk_nvfp4_cref_t const *b, nk_size_t n,
                                                      nk_b128_vec_t *dots_vec, nk_f32_t *a_norm,
                                                      nk_b128_vec_t *b_norms_vec) {
     nk_dot_state_nvfp4x128_haswell_t dot_state, a_state, b_state;
@@ -914,7 +914,7 @@ NUMKONG_API nk_status_t nk_euclidean_bf16_haswell(nk_bf16_t const *a, nk_bf16_t 
     if (stream) return nk_device_memory_mismatch_k;
     nk_f32_t distance_sq;
     nk_squared_distance_bf16_haswell_(a, b, n, &distance_sq);
-    *result = nk_euclidean_rescan_bf16_serial_(a, b, n, _mm_cvtss_f32(_mm_sqrt_ps(_mm_set_ss(distance_sq))));
+    *result = nk_euclidean_recompute_bf16_serial_(a, b, n, _mm_cvtss_f32(_mm_sqrt_ps(_mm_set_ss(distance_sq))));
     return nk_success_k;
 }
 
@@ -958,7 +958,7 @@ nk_angular_bf16_haswell_cycle:
     nk_f32_t dot_product_f32 = nk_reduce_add_f32x8_haswell_(dot_product_f32x8);
     nk_f32_t a_norm_sq_f32 = nk_reduce_add_f32x8_haswell_(a_norm_sq_f32x8);
     nk_f32_t b_norm_sq_f32 = nk_reduce_add_f32x8_haswell_(b_norm_sq_f32x8);
-    *result = nk_angular_rescan_bf16_serial_(
+    *result = nk_angular_recompute_bf16_serial_(
         a_row, b_row, depth, a_norm_sq_f32, b_norm_sq_f32,
         nk_angular_normalize_f32_haswell_(dot_product_f32, a_norm_sq_f32, b_norm_sq_f32));
     return nk_success_k;
@@ -1287,7 +1287,7 @@ NUMKONG_API nk_status_t nk_euclidean_f64_haswell(nk_f64_t const *a, nk_f64_t con
     if (stream) return nk_device_memory_mismatch_k;
     nk_f64_t distance_sq;
     nk_squared_distance_f64_haswell_(a, b, n, &distance_sq);
-    *result = nk_euclidean_rescan_f64_serial_(a, b, n, _mm_cvtsd_f64(_mm_sqrt_pd(_mm_set_sd(distance_sq))));
+    *result = nk_euclidean_recompute_f64_serial_(a, b, n, _mm_cvtsd_f64(_mm_sqrt_pd(_mm_set_sd(distance_sq))));
     return nk_success_k;
 }
 
@@ -1607,7 +1607,7 @@ NUMKONG_API nk_status_t nk_angular_nvfp4_haswell(nk_nvfp4_cref_t const *a, nk_nv
     nk_assert_dims_(n, nk_nvfp4_k);
     nk_b128_vec_t dots_vec, b_norms_vec, results_vec;
     nk_f32_t a_norm;
-    nk_dot_nvfp4_with_norms_haswell_(a, b, n, &dots_vec, &a_norm, &b_norms_vec);
+    nk_dot_with_norms_nvfp4_haswell_(a, b, n, &dots_vec, &a_norm, &b_norms_vec);
     nk_angular_through_f32_from_dot_haswell_(&dots_vec, a_norm, &b_norms_vec, &results_vec);
     *result = results_vec.f32s[0];
     return nk_success_k;
@@ -1621,7 +1621,7 @@ NUMKONG_API nk_status_t nk_euclidean_nvfp4_haswell(nk_nvfp4_cref_t const *a, nk_
     // Three exact-block dots answer when certified; near-equal rows subtract first instead
     nk_b128_vec_t dots_vec, b_norms_vec;
     nk_f32_t a_norm;
-    nk_dot_nvfp4_with_norms_haswell_(a, b, n, &dots_vec, &a_norm, &b_norms_vec);
+    nk_dot_with_norms_nvfp4_haswell_(a, b, n, &dots_vec, &a_norm, &b_norms_vec);
     nk_f32_t const norms = a_norm + b_norms_vec.f32s[0];
     nk_f32_t squares = norms - 2 * dots_vec.f32s[0];
     if (!nk_nvfp4_three_dot_certified_(squares, norms, n)) nk_nvfp4_squared_differences_haswell_(a, b, n, &squares);
@@ -1638,7 +1638,7 @@ NUMKONG_API nk_status_t nk_sqeuclidean_nvfp4_haswell(nk_nvfp4_cref_t const *a, n
     // Three exact-block dots answer when certified; near-equal rows subtract first instead
     nk_b128_vec_t dots_vec, b_norms_vec;
     nk_f32_t a_norm;
-    nk_dot_nvfp4_with_norms_haswell_(a, b, n, &dots_vec, &a_norm, &b_norms_vec);
+    nk_dot_with_norms_nvfp4_haswell_(a, b, n, &dots_vec, &a_norm, &b_norms_vec);
     nk_f32_t const norms = a_norm + b_norms_vec.f32s[0];
     nk_f32_t squares = norms - 2 * dots_vec.f32s[0];
     if (!nk_nvfp4_three_dot_certified_(squares, norms, n)) nk_nvfp4_squared_differences_haswell_(a, b, n, &squares);

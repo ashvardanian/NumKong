@@ -16,30 +16,30 @@
  */
 
 /** Side of a threadgroup's output tile, dimensions per staged step, and threads per group. */
-constant uint nk_cross_tile_apple9_k = 64, nk_cross_step_apple9_k = 32, nk_cross_threads_apple9_k = 128;
+constant uint nk_cross_tile_apple9_k = 64, nk_dots_step_apple9_k = 32, nk_cross_threads_apple9_k = 128;
 static_assert(nk_cross_tile_apple9_k == nk_cross_tile_metal_k, "unscaled kernels share the launch tile size");
 static_assert(nk_cross_threads_apple9_k == 2 * nk_cross_tile_apple9_k, "one thread sums each staged line's norm");
 
 /** Staged values per line: one step, then 16 bytes that stagger consecutive lines across banks. */
-constant uint nk_cross_pitch_apple9_k = nk_cross_step_apple9_k + 8;
+constant uint nk_dots_pitch_apple9_k = nk_dots_step_apple9_k + 8;
 
-/** Threadgroup memory of an @c apple9 tile, as @c nk_cross_shared_ampere_t is of an @c ampere one:
+/** Threadgroup memory of an @c apple9 tile, as @c nk_dots_shared_ampere_t is of an @c ampere one:
  *  the staged lines of A, then of B, as 16-bit values, each simdgroup's spill, and the norms. */
-struct nk_cross_shared_apple9_t {
-    alignas(16) ushort stage[2][nk_cross_tile_apple9_k][nk_cross_pitch_apple9_k];
+struct nk_dots_shared_apple9_t {
+    alignas(16) ushort stage[2][nk_cross_tile_apple9_k][nk_dots_pitch_apple9_k];
     float spills[4][8][8];
     float norms[2][nk_cross_tile_apple9_k];
 };
 
 /** Threadgroup memory of an MX @c apple9 tile: the plain tile's, and the tile's rebasing. */
-struct nk_cross_rebased_shared_apple9_t {
-    nk_cross_shared_apple9_t tile;
-    nk_cross_rebase_metal_t rebase;
+struct nk_dots_rebased_shared_apple9_t {
+    nk_dots_shared_apple9_t tile;
+    nk_dots_rebase_metal_t rebase;
 };
 
 /** The 16-byte chunks of line @p line of A, for @p operand 0, or of B, and null past the matrix. */
-inline device uint4 const *nk_cross_line_apple9_(constant nk_cross_tile_arguments_metal_t &arguments, uint first_row,
-                                                 uint first_column, uint operand, uint line) {
+inline device uint4 const *nk_dots_line_apple9_(constant nk_dots_tile_arguments_metal_t &arguments, uint first_row,
+                                                uint first_column, uint operand, uint line) {
     device uchar const *a = (device uchar const *)arguments.a;
     device uchar const *b = (device uchar const *)arguments.b;
     uint const row = first_row + line, column = first_column + line;
@@ -51,7 +51,7 @@ inline device uint4 const *nk_cross_line_apple9_(constant nk_cross_tile_argument
 /** The chunk of @p line from @p dimension, of @p chunk_dimensions values: whole inside the depth, a
  *  byte at a time across its end so no load passes a row's bytes, and zeros past it, which every
  *  format widens to +0. */
-inline uint4 nk_cross_line_chunk_apple9_(device uint4 const *line, uint dimension, uint depth, uint chunk_dimensions) {
+inline uint4 nk_dots_line_chunk_apple9_(device uint4 const *line, uint dimension, uint depth, uint chunk_dimensions) {
     if (line && dimension + chunk_dimensions <= depth) return line[dimension / chunk_dimensions];
     if (line && dimension < depth)
         return nk_tail_load_metal_((device uchar const *)(line + dimension / chunk_dimensions),
@@ -61,10 +61,10 @@ inline uint4 nk_cross_line_chunk_apple9_(device uint4 const *line, uint dimensio
 
 /** Folds one staged step of half lines into a simdgroup's quadrant of sums and, for distances,
  *  the staged line a thread owns, a row of A and then a column of B, into its norm. */
-void nk_cross_fold_step_f16_apple9_(nk_cross_metric_t metric, constant nk_cross_tile_arguments_metal_t &arguments,
-                                    threadgroup nk_cross_shared_apple9_t &shared, uint thread_index, uint simdgroup,
-                                    thread simdgroup_matrix<float, 8, 8> (&sums)[4][4], thread float &norm) {
-    constexpr uint side = nk_cross_tile_apple9_k, step = nk_cross_step_apple9_k, pitch = nk_cross_pitch_apple9_k;
+void nk_dots_update_step_f16_apple9_(nk_cross_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
+                                     threadgroup nk_dots_shared_apple9_t &shared, uint thread_index, uint simdgroup,
+                                     thread simdgroup_matrix<float, 8, 8> (&sums)[4][4], thread float &norm) {
+    constexpr uint side = nk_cross_tile_apple9_k, step = nk_dots_step_apple9_k, pitch = nk_dots_pitch_apple9_k;
     threadgroup half(*stage)[side][pitch] = (threadgroup half(*)[side][pitch])shared.stage;
     uint const norm_operand = thread_index / side, norm_line = thread_index % side;
     if (metric != nk_cross_metric_dot_k && (norm_operand == 0 || arguments.upper_triangle)) {
@@ -94,10 +94,10 @@ void nk_cross_fold_step_f16_apple9_(nk_cross_metric_t metric, constant nk_cross_
 
 /** Folds one staged step of bfloat lines into a simdgroup's quadrant of sums and, for distances,
  *  the staged line a thread owns, a row of A and then a column of B, into its norm. */
-void nk_cross_fold_step_bf16_apple9_(nk_cross_metric_t metric, constant nk_cross_tile_arguments_metal_t &arguments,
-                                     threadgroup nk_cross_shared_apple9_t &shared, uint thread_index, uint simdgroup,
-                                     thread simdgroup_matrix<float, 8, 8> (&sums)[4][4], thread float &norm) {
-    constexpr uint side = nk_cross_tile_apple9_k, step = nk_cross_step_apple9_k, pitch = nk_cross_pitch_apple9_k;
+void nk_dots_update_step_bf16_apple9_(nk_cross_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
+                                      threadgroup nk_dots_shared_apple9_t &shared, uint thread_index, uint simdgroup,
+                                      thread simdgroup_matrix<float, 8, 8> (&sums)[4][4], thread float &norm) {
+    constexpr uint side = nk_cross_tile_apple9_k, step = nk_dots_step_apple9_k, pitch = nk_dots_pitch_apple9_k;
     threadgroup bfloat(*stage)[side][pitch] = (threadgroup bfloat(*)[side][pitch])shared.stage;
     uint const norm_operand = thread_index / side, norm_line = thread_index % side;
     if (metric != nk_cross_metric_dot_k && (norm_operand == 0 || arguments.upper_triangle)) {
@@ -129,11 +129,11 @@ void nk_cross_fold_step_bf16_apple9_(nk_cross_metric_t metric, constant nk_cross
 /** Publishes a distance tile's norms, a packed B's from its pack after its rows of codes and
  *  scales, then stores a simdgroup's quadrant of sums times the tensor @p factor, or their
  *  distances, through its spill, so each cell is stored only inside the output. */
-void nk_cross_store_tile_apple9_(nk_cross_metric_t metric, constant nk_cross_tile_arguments_metal_t &arguments,
-                                 threadgroup nk_cross_shared_apple9_t &shared, uint first_row, uint first_column,
-                                 uint thread_index, uint simdgroup, uint lane,
-                                 thread simdgroup_matrix<float, 8, 8> const (&sums)[4][4], float norm,
-                                 nk_cross_tensor_factor_t factor) {
+void nk_dots_store_tile_apple9_(nk_cross_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
+                                threadgroup nk_dots_shared_apple9_t &shared, uint first_row, uint first_column,
+                                uint thread_index, uint simdgroup, uint lane,
+                                thread simdgroup_matrix<float, 8, 8> const (&sums)[4][4], float norm,
+                                nk_dots_tensor_factor_t factor) {
     constexpr uint side = nk_cross_tile_apple9_k;
     if (metric != nk_cross_metric_dot_k) {
         device uchar const *b = (device uchar const *)arguments.b;
@@ -158,11 +158,11 @@ void nk_cross_store_tile_apple9_(nk_cross_metric_t metric, constant nk_cross_til
                 uint const column = first_column + quadrant_column + 8 * column_step + cell % 8;
                 if (row >= arguments.rows_end || column >= arguments.column_count) continue;
                 if (arguments.upper_triangle && column < row) continue;
-                float const dot = nk_cross_tensor_factor_unit_metal_(factor)
+                float const dot = nk_dots_tensor_factor_unit_metal_(factor)
                                       ? spill[cell / 8][cell % 8]
-                                      : nk_cross_wide_times_metal_({float2(spill[cell / 8][cell % 8], 0), 0}, factor);
-                c[row * arguments.c_stride + column] = nk_cross_output_f32_metal_(
-                    metric, nk_cross_cell_metal_(arguments, row, column), dot, shared.norms[0][row - first_row],
+                                      : nk_dots_wide_times_metal_({float2(spill[cell / 8][cell % 8], 0), 0}, factor);
+                c[row * arguments.c_stride + column] = nk_dots_output_f32_metal_(
+                    metric, nk_dots_cell_metal_(arguments, row, column), dot, shared.norms[0][row - first_row],
                     shared.norms[1][column - first_column]);
             }
             simdgroup_barrier(mem_flags::mem_threadgroup);
@@ -172,9 +172,9 @@ void nk_cross_store_tile_apple9_(nk_cross_metric_t metric, constant nk_cross_til
 
 /** Writes a simdgroup's quadrant of sums of a cut piece into its @p slot , in rows of the tile,
  *  then the norm the thread sums, of a row and then of a column, for a fold to add up, as
- *  @c nk_cross_tile_store_slot_metal_ does. */
-void nk_cross_tile_store_slot_apple9_(device uchar *slot, uint thread_index, uint simdgroup,
-                                      thread simdgroup_matrix<float, 8, 8> const (&sums)[4][4], float norm) {
+ *  @c nk_dots_tile_store_slot_metal_ does. */
+void nk_dots_tile_store_slot_apple9_(device uchar *slot, uint thread_index, uint simdgroup,
+                                     thread simdgroup_matrix<float, 8, 8> const (&sums)[4][4], float norm) {
     constexpr uint side = nk_cross_tile_apple9_k;
     device float *words = (device float *)slot;
     device float *quadrant = words + simdgroup / 2 * 32 * side + simdgroup % 2 * 32;
@@ -185,14 +185,13 @@ void nk_cross_tile_store_slot_apple9_(device uchar *slot, uint thread_index, uin
 }
 
 /** Turns a simdgroup's quadrant of rebased sums into dots in place through its spill, as
- *  @c nk_cross_rebased_dot_ue8m0_metal_ finds each, past the matrix and below a Gram matrix's
+ *  @c nk_dots_rebased_dot_ue8m0_metal_ finds each, past the matrix and below a Gram matrix's
  *  diagonal left as they are. A template only over the element type. */
 template <typename element_type_>
-void nk_cross_rebased_dots_apple9_(constant nk_cross_tile_arguments_metal_t &arguments,
-                                   threadgroup nk_cross_rebased_shared_apple9_t &shared, uint first_row,
-                                   uint first_column, uint simdgroup, uint lane,
-                                   thread simdgroup_matrix<float, 8, 8> (&sums)[4][4],
-                                   nk_cross_tensor_factor_t factor) {
+void nk_dots_rebased_dots_apple9_(constant nk_dots_tile_arguments_metal_t &arguments,
+                                  threadgroup nk_dots_rebased_shared_apple9_t &shared, uint first_row,
+                                  uint first_column, uint simdgroup, uint lane,
+                                  thread simdgroup_matrix<float, 8, 8> (&sums)[4][4], nk_dots_tensor_factor_t factor) {
     uint const quadrant_row = simdgroup / 2 * 32, quadrant_column = simdgroup % 2 * 32;
     threadgroup float (*spill)[8] = shared.tile.spills[simdgroup];
     for (uint fragment_index = 0; fragment_index != 16; ++fragment_index) {
@@ -205,7 +204,7 @@ void nk_cross_rebased_dots_apple9_(constant nk_cross_tile_arguments_metal_t &arg
             if (row >= arguments.rows_end || column >= arguments.column_count ||
                 (arguments.upper_triangle && column < row))
                 continue;
-            spill[cell / 8][cell % 8] = nk_cross_rebased_dot_ue8m0_metal_<element_type_>(
+            spill[cell / 8][cell % 8] = nk_dots_rebased_dot_ue8m0_metal_<element_type_>(
                 arguments, shared.rebase, first_row, first_column, row, column, spill[cell / 8][cell % 8], factor);
         }
         simdgroup_barrier(mem_flags::mem_threadgroup);
@@ -215,17 +214,17 @@ void nk_cross_rebased_dots_apple9_(constant nk_cross_tile_arguments_metal_t &arg
 }
 
 /** Writes a simdgroup's quadrant of sums of cut @p piece into its @p slot as wide partials through
- *  its spill, in rows of the tile, as @c nk_cross_wide_partial_metal_ finds each. */
+ *  its spill, in rows of the tile, as @c nk_dots_wide_partial_metal_ finds each. */
 template <typename element_type_>
-void nk_cross_tile_store_slot_wide_apple9_(device uchar *slot, constant nk_cross_tile_arguments_metal_t &arguments,
-                                           threadgroup nk_cross_shared_apple9_t &shared,
-                                           threadgroup nk_cross_rebase_metal_t const *rebase,
-                                           thread nk_cross_piece_metal_t const &piece, uint first_row,
-                                           uint first_column, uint simdgroup, uint lane,
-                                           thread simdgroup_matrix<float, 8, 8> const (&sums)[4][4]) {
+void nk_dots_tile_store_slot_wide_apple9_(device uchar *slot, constant nk_dots_tile_arguments_metal_t &arguments,
+                                          threadgroup nk_dots_shared_apple9_t &shared,
+                                          threadgroup nk_dots_rebase_metal_t const *rebase,
+                                          thread nk_dots_piece_metal_t const &piece, uint first_row, uint first_column,
+                                          uint simdgroup, uint lane,
+                                          thread simdgroup_matrix<float, 8, 8> const (&sums)[4][4]) {
     constexpr uint side = nk_cross_tile_apple9_k;
     uint first_dimension, end_dimension;
-    nk_cross_piece_dimensions_metal_(arguments, piece, nk_cross_step_apple9_k, first_dimension, end_dimension);
+    nk_dots_piece_dimensions_metal_(arguments, piece, nk_dots_step_apple9_k, first_dimension, end_dimension);
     device uint2 *partials = (device uint2 *)slot;
     uint const quadrant_row = simdgroup / 2 * 32, quadrant_column = simdgroup % 2 * 32;
     threadgroup float (*spill)[8] = shared.spills[simdgroup];
@@ -236,7 +235,7 @@ void nk_cross_tile_store_slot_wide_apple9_(device uchar *slot, constant nk_cross
         for (uint cell = lane; cell < 64; cell += 32) {
             uint const tile_row = quadrant_row + 8 * row_step + cell / 8;
             uint const tile_column = quadrant_column + 8 * column_step + cell % 8;
-            partials[tile_row * side + tile_column] = nk_cross_wide_partial_metal_<element_type_>(
+            partials[tile_row * side + tile_column] = nk_dots_wide_partial_metal_<element_type_>(
                 arguments, rebase, first_row, first_column, first_row + tile_row, first_column + tile_column,
                 spill[cell / 8][cell % 8], 0, first_dimension, end_dimension);
         }
@@ -249,16 +248,16 @@ void nk_cross_tile_store_slot_wide_apple9_(device uchar *slot, constant nk_cross
  *  declare. Each thread streams the same aligned 16-byte chunks of the same lines through every
  *  step, widened by its dtype's @c quad. */
 
-using nk_cross_shared_f16_apple9_t = nk_cross_shared_apple9_t;
+using nk_cross_shared_f16_apple9_t = nk_dots_shared_apple9_t;
 
 /** Walks @p piece of an F16 tile into @p accumulators and the norm of @p position . */
-void nk_cross_tile_mainloop_f16_apple9_(threadgroup nk_cross_shared_f16_apple9_t &shared, nk_cross_metric_t metric,
-                                        constant nk_cross_tile_arguments_metal_t &arguments,
-                                        thread nk_cross_piece_metal_t const &piece,
-                                        thread simdgroup_matrix<float, 8, 8> (&accumulators)[4][4],
-                                        thread nk_cross_tile_position_t &position, uint thread_index, uint simdgroup,
-                                        uint lane) {
-    constexpr uint side = nk_cross_tile_apple9_k, step = nk_cross_step_apple9_k, pitch = nk_cross_pitch_apple9_k;
+void nk_dots_tile_mainloop_f16_apple9_(threadgroup nk_cross_shared_f16_apple9_t &shared, nk_cross_metric_t metric,
+                                       constant nk_dots_tile_arguments_metal_t &arguments,
+                                       thread nk_dots_piece_metal_t const &piece,
+                                       thread simdgroup_matrix<float, 8, 8> (&accumulators)[4][4],
+                                       thread nk_cross_tile_position_t &position, uint thread_index, uint simdgroup,
+                                       uint lane) {
+    constexpr uint side = nk_cross_tile_apple9_k, step = nk_dots_step_apple9_k, pitch = nk_dots_pitch_apple9_k;
     constexpr uint chunk_dimensions = nk::f16_t::chunk_values, chunks_per_line = step / chunk_dimensions;
     constexpr uint chunks_per_thread = 2 * side * chunks_per_line / nk_cross_threads_apple9_k;
     uint const first_row = piece.first_row, first_column = piece.first_column;
@@ -271,19 +270,19 @@ void nk_cross_tile_mainloop_f16_apple9_(threadgroup nk_cross_shared_f16_apple9_t
         uint const operand = chunk_index / (side * chunks_per_line), line = chunk_index / chunks_per_line % side;
         line_dimensions[index] = chunk_index % chunks_per_line * chunk_dimensions;
         stage_quads[index] = (threadgroup vec<half, 4> *)&stage[operand][line][line_dimensions[index]];
-        lines[index] = nk_cross_line_apple9_(arguments, first_row, first_column, operand, line);
+        lines[index] = nk_dots_line_apple9_(arguments, first_row, first_column, operand, line);
     }
     float norm = 0;
     for (uint walked = piece.first_slab; walked != piece.end_slab; ++walked) {
-        uint const depth_start = nk_cross_piece_slab_metal_(piece, walked) * step;
+        uint const depth_start = nk_dots_piece_slab_metal_(piece, walked) * step;
         for (uint index = 0; index != chunks_per_thread; ++index) {
-            uint4 const chunk = nk_cross_line_chunk_apple9_(lines[index], depth_start + line_dimensions[index],
-                                                            arguments.depth, chunk_dimensions);
+            uint4 const chunk = nk_dots_line_chunk_apple9_(lines[index], depth_start + line_dimensions[index],
+                                                           arguments.depth, chunk_dimensions);
             for (uint quad = 0; quad != chunk_dimensions / 4; ++quad)
                 stage_quads[index][quad] = nk::f16_t::quad(chunk, quad);
         }
         threadgroup_barrier(mem_flags::mem_threadgroup);
-        nk_cross_fold_step_f16_apple9_(metric, arguments, shared, thread_index, simdgroup, accumulators, norm);
+        nk_dots_update_step_f16_apple9_(metric, arguments, shared, thread_index, simdgroup, accumulators, norm);
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
     position.first_row = first_row, position.first_column = first_column;
@@ -292,39 +291,39 @@ void nk_cross_tile_mainloop_f16_apple9_(threadgroup nk_cross_shared_f16_apple9_t
     position.row_norm = row_line ? as_type<uint>(norm) : 0, position.column_norm = row_line ? 0 : as_type<uint>(norm);
 }
 
-void nk_cross_tile_f16_apple9_(nk_cross_metric_t metric, constant nk_cross_tile_arguments_metal_t &arguments,
+void nk_cross_tile_f16_apple9_(nk_cross_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
                                threadgroup nk_cross_shared_f16_apple9_t &shared,
-                               thread nk_cross_piece_metal_t const &piece, uint group, uint thread_index,
-                               uint simdgroup, uint lane) {
+                               thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index, uint simdgroup,
+                               uint lane) {
     simdgroup_matrix<float, 8, 8> accumulators[4][4];
     for (uint row_step = 0; row_step != 4; ++row_step)
         for (uint column_step = 0; column_step != 4; ++column_step)
             accumulators[row_step][column_step] = make_filled_simdgroup_matrix<float, 8, 8>(0.f);
     nk_cross_tile_position_t position;
-    nk_cross_tile_mainloop_f16_apple9_(shared, metric, arguments, piece, accumulators, position, thread_index,
-                                       simdgroup, lane);
+    nk_dots_tile_mainloop_f16_apple9_(shared, metric, arguments, piece, accumulators, position, thread_index, simdgroup,
+                                      lane);
     uint const first_row = position.first_row, first_column = position.first_column;
     float norm = as_type<float>(thread_index < nk_cross_tile_apple9_k ? position.row_norm : position.column_norm) *
                  position.norm_scale;
-    if (device uchar *slot = nk_cross_piece_slot_metal_(
+    if (device uchar *slot = nk_dots_piece_slot_metal_(
             arguments, piece, group, nk_cross_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 4))) {
-        nk_cross_tile_store_slot_apple9_(slot, thread_index, simdgroup, accumulators, norm);
+        nk_dots_tile_store_slot_apple9_(slot, thread_index, simdgroup, accumulators, norm);
         return;
     }
-    nk_cross_store_tile_apple9_(metric, arguments, shared, first_row, first_column, thread_index, simdgroup, lane,
-                                accumulators, norm, nk_cross_tensor_factor_unit_metal_k);
+    nk_dots_store_tile_apple9_(metric, arguments, shared, first_row, first_column, thread_index, simdgroup, lane,
+                               accumulators, norm, nk_dots_tensor_factor_unit_metal_k);
 }
 
-using nk_cross_shared_bf16_apple9_t = nk_cross_shared_apple9_t;
+using nk_cross_shared_bf16_apple9_t = nk_dots_shared_apple9_t;
 
 /** Walks @p piece of a BF16 tile into @p accumulators and the norm of @p position . */
-void nk_cross_tile_mainloop_bf16_apple9_(threadgroup nk_cross_shared_bf16_apple9_t &shared, nk_cross_metric_t metric,
-                                         constant nk_cross_tile_arguments_metal_t &arguments,
-                                         thread nk_cross_piece_metal_t const &piece,
-                                         thread simdgroup_matrix<float, 8, 8> (&accumulators)[4][4],
-                                         thread nk_cross_tile_position_t &position, uint thread_index, uint simdgroup,
-                                         uint lane) {
-    constexpr uint side = nk_cross_tile_apple9_k, step = nk_cross_step_apple9_k, pitch = nk_cross_pitch_apple9_k;
+void nk_dots_tile_mainloop_bf16_apple9_(threadgroup nk_cross_shared_bf16_apple9_t &shared, nk_cross_metric_t metric,
+                                        constant nk_dots_tile_arguments_metal_t &arguments,
+                                        thread nk_dots_piece_metal_t const &piece,
+                                        thread simdgroup_matrix<float, 8, 8> (&accumulators)[4][4],
+                                        thread nk_cross_tile_position_t &position, uint thread_index, uint simdgroup,
+                                        uint lane) {
+    constexpr uint side = nk_cross_tile_apple9_k, step = nk_dots_step_apple9_k, pitch = nk_dots_pitch_apple9_k;
     constexpr uint chunk_dimensions = nk::bf16_t::chunk_values, chunks_per_line = step / chunk_dimensions;
     constexpr uint chunks_per_thread = 2 * side * chunks_per_line / nk_cross_threads_apple9_k;
     uint const first_row = piece.first_row, first_column = piece.first_column;
@@ -337,19 +336,19 @@ void nk_cross_tile_mainloop_bf16_apple9_(threadgroup nk_cross_shared_bf16_apple9
         uint const operand = chunk_index / (side * chunks_per_line), line = chunk_index / chunks_per_line % side;
         line_dimensions[index] = chunk_index % chunks_per_line * chunk_dimensions;
         stage_quads[index] = (threadgroup vec<bfloat, 4> *)&stage[operand][line][line_dimensions[index]];
-        lines[index] = nk_cross_line_apple9_(arguments, first_row, first_column, operand, line);
+        lines[index] = nk_dots_line_apple9_(arguments, first_row, first_column, operand, line);
     }
     float norm = 0;
     for (uint walked = piece.first_slab; walked != piece.end_slab; ++walked) {
-        uint const depth_start = nk_cross_piece_slab_metal_(piece, walked) * step;
+        uint const depth_start = nk_dots_piece_slab_metal_(piece, walked) * step;
         for (uint index = 0; index != chunks_per_thread; ++index) {
-            uint4 const chunk = nk_cross_line_chunk_apple9_(lines[index], depth_start + line_dimensions[index],
-                                                            arguments.depth, chunk_dimensions);
+            uint4 const chunk = nk_dots_line_chunk_apple9_(lines[index], depth_start + line_dimensions[index],
+                                                           arguments.depth, chunk_dimensions);
             for (uint quad = 0; quad != chunk_dimensions / 4; ++quad)
                 stage_quads[index][quad] = nk::bf16_t::quad(chunk, quad);
         }
         threadgroup_barrier(mem_flags::mem_threadgroup);
-        nk_cross_fold_step_bf16_apple9_(metric, arguments, shared, thread_index, simdgroup, accumulators, norm);
+        nk_dots_update_step_bf16_apple9_(metric, arguments, shared, thread_index, simdgroup, accumulators, norm);
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
     position.first_row = first_row, position.first_column = first_column;
@@ -358,46 +357,46 @@ void nk_cross_tile_mainloop_bf16_apple9_(threadgroup nk_cross_shared_bf16_apple9
     position.row_norm = row_line ? as_type<uint>(norm) : 0, position.column_norm = row_line ? 0 : as_type<uint>(norm);
 }
 
-void nk_cross_tile_bf16_apple9_(nk_cross_metric_t metric, constant nk_cross_tile_arguments_metal_t &arguments,
+void nk_cross_tile_bf16_apple9_(nk_cross_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
                                 threadgroup nk_cross_shared_bf16_apple9_t &shared,
-                                thread nk_cross_piece_metal_t const &piece, uint group, uint thread_index,
+                                thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index,
                                 uint simdgroup, uint lane) {
     simdgroup_matrix<float, 8, 8> accumulators[4][4];
     for (uint row_step = 0; row_step != 4; ++row_step)
         for (uint column_step = 0; column_step != 4; ++column_step)
             accumulators[row_step][column_step] = make_filled_simdgroup_matrix<float, 8, 8>(0.f);
     nk_cross_tile_position_t position;
-    nk_cross_tile_mainloop_bf16_apple9_(shared, metric, arguments, piece, accumulators, position, thread_index,
-                                        simdgroup, lane);
+    nk_dots_tile_mainloop_bf16_apple9_(shared, metric, arguments, piece, accumulators, position, thread_index,
+                                       simdgroup, lane);
     uint const first_row = position.first_row, first_column = position.first_column;
     constexpr uint side = nk_cross_tile_apple9_k;
     float norm = as_type<float>(thread_index < nk_cross_tile_apple9_k ? position.row_norm : position.column_norm) *
                  position.norm_scale;
-    if (device uchar *slot = nk_cross_piece_slot_metal_(
+    if (device uchar *slot = nk_dots_piece_slot_metal_(
             arguments, piece, group, nk_cross_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 4))) {
-        nk_cross_tile_store_slot_apple9_(slot, thread_index, simdgroup, accumulators, norm);
+        nk_dots_tile_store_slot_apple9_(slot, thread_index, simdgroup, accumulators, norm);
         return;
     }
     if (metric != nk_cross_metric_dot_k)
-        norm = nk_cross_line_norm_bf16_metal_(arguments, first_row, first_column, thread_index / side,
-                                              thread_index % side, norm);
-    nk_cross_store_tile_apple9_(metric, arguments, shared, first_row, first_column, thread_index, simdgroup, lane,
-                                accumulators, norm, nk_cross_tensor_factor_unit_metal_k);
+        norm = nk_dots_line_norm_bf16_metal_(arguments, first_row, first_column, thread_index / side,
+                                             thread_index % side, norm);
+    nk_dots_store_tile_apple9_(metric, arguments, shared, first_row, first_column, thread_index, simdgroup, lane,
+                               accumulators, norm, nk_dots_tensor_factor_unit_metal_k);
     if (metric != nk_cross_metric_dot_k)
         nk_cross_rescan_cells_bf16_metal_(metric, arguments, shared.norms[0], shared.norms[1], side, first_row,
                                           first_column, thread_index, lane, nk_cross_threads_apple9_k);
 }
 
-using nk_cross_shared_e4m3_apple9_t = nk_cross_shared_apple9_t;
+using nk_cross_shared_e4m3_apple9_t = nk_dots_shared_apple9_t;
 
 /** Walks @p piece of an E4M3 tile into @p accumulators and the norm of @p position . */
-void nk_cross_tile_mainloop_e4m3_apple9_(threadgroup nk_cross_shared_e4m3_apple9_t &shared, nk_cross_metric_t metric,
-                                         constant nk_cross_tile_arguments_metal_t &arguments,
-                                         thread nk_cross_piece_metal_t const &piece,
-                                         thread simdgroup_matrix<float, 8, 8> (&accumulators)[4][4],
-                                         thread nk_cross_tile_position_t &position, uint thread_index, uint simdgroup,
-                                         uint lane) {
-    constexpr uint side = nk_cross_tile_apple9_k, step = nk_cross_step_apple9_k, pitch = nk_cross_pitch_apple9_k;
+void nk_dots_tile_mainloop_e4m3_apple9_(threadgroup nk_cross_shared_e4m3_apple9_t &shared, nk_cross_metric_t metric,
+                                        constant nk_dots_tile_arguments_metal_t &arguments,
+                                        thread nk_dots_piece_metal_t const &piece,
+                                        thread simdgroup_matrix<float, 8, 8> (&accumulators)[4][4],
+                                        thread nk_cross_tile_position_t &position, uint thread_index, uint simdgroup,
+                                        uint lane) {
+    constexpr uint side = nk_cross_tile_apple9_k, step = nk_dots_step_apple9_k, pitch = nk_dots_pitch_apple9_k;
     constexpr uint chunk_dimensions = nk::e4m3_t::chunk_values, chunks_per_line = step / chunk_dimensions;
     constexpr uint chunks_per_thread = 2 * side * chunks_per_line / nk_cross_threads_apple9_k;
     uint const first_row = piece.first_row, first_column = piece.first_column;
@@ -410,25 +409,25 @@ void nk_cross_tile_mainloop_e4m3_apple9_(threadgroup nk_cross_shared_e4m3_apple9
         uint const operand = chunk_index / (side * chunks_per_line), line = chunk_index / chunks_per_line % side;
         line_dimensions[index] = chunk_index % chunks_per_line * chunk_dimensions;
         stage_quads[index] = (threadgroup vec<half, 4> *)&stage[operand][line][line_dimensions[index]];
-        lines[index] = nk_cross_line_apple9_(arguments, first_row, first_column, operand, line);
+        lines[index] = nk_dots_line_apple9_(arguments, first_row, first_column, operand, line);
     }
     float norm = 0;
-    uint const walk_start = nk_cross_piece_slab_metal_(piece, piece.first_slab) * step;
+    uint const walk_start = nk_dots_piece_slab_metal_(piece, piece.first_slab) * step;
     uint4 chunks[chunks_per_thread];
     for (uint index = 0; index != chunks_per_thread; ++index)
-        chunks[index] = nk_cross_line_chunk_apple9_(lines[index], (walk_start + line_dimensions[index]),
-                                                    arguments.depth, chunk_dimensions);
+        chunks[index] = nk_dots_line_chunk_apple9_(lines[index], (walk_start + line_dimensions[index]), arguments.depth,
+                                                   chunk_dimensions);
     for (uint walked = piece.first_slab; walked != piece.end_slab; ++walked) {
-        uint const next_start = nk_cross_piece_slab_metal_(piece, walked + 1) * step;
+        uint const next_start = nk_dots_piece_slab_metal_(piece, walked + 1) * step;
         for (uint index = 0; index != chunks_per_thread; ++index)
             for (uint quad = 0; quad != chunk_dimensions / 4; ++quad)
                 stage_quads[index][quad] = nk::e4m3_t::quad(chunks[index], quad);
         threadgroup_barrier(mem_flags::mem_threadgroup);
         // The next step's chunks load while the simdgroups multiply this one
         for (uint index = 0; index != chunks_per_thread; ++index)
-            chunks[index] = nk_cross_line_chunk_apple9_(lines[index], next_start + line_dimensions[index],
-                                                        arguments.depth, chunk_dimensions);
-        nk_cross_fold_step_f16_apple9_(metric, arguments, shared, thread_index, simdgroup, accumulators, norm);
+            chunks[index] = nk_dots_line_chunk_apple9_(lines[index], next_start + line_dimensions[index],
+                                                       arguments.depth, chunk_dimensions);
+        nk_dots_update_step_f16_apple9_(metric, arguments, shared, thread_index, simdgroup, accumulators, norm);
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
     position.first_row = first_row, position.first_column = first_column;
@@ -437,39 +436,39 @@ void nk_cross_tile_mainloop_e4m3_apple9_(threadgroup nk_cross_shared_e4m3_apple9
     position.row_norm = row_line ? as_type<uint>(norm) : 0, position.column_norm = row_line ? 0 : as_type<uint>(norm);
 }
 
-void nk_cross_tile_e4m3_apple9_(nk_cross_metric_t metric, constant nk_cross_tile_arguments_metal_t &arguments,
+void nk_cross_tile_e4m3_apple9_(nk_cross_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
                                 threadgroup nk_cross_shared_e4m3_apple9_t &shared,
-                                thread nk_cross_piece_metal_t const &piece, uint group, uint thread_index,
+                                thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index,
                                 uint simdgroup, uint lane) {
     simdgroup_matrix<float, 8, 8> accumulators[4][4];
     for (uint row_step = 0; row_step != 4; ++row_step)
         for (uint column_step = 0; column_step != 4; ++column_step)
             accumulators[row_step][column_step] = make_filled_simdgroup_matrix<float, 8, 8>(0.f);
     nk_cross_tile_position_t position;
-    nk_cross_tile_mainloop_e4m3_apple9_(shared, metric, arguments, piece, accumulators, position, thread_index,
-                                        simdgroup, lane);
+    nk_dots_tile_mainloop_e4m3_apple9_(shared, metric, arguments, piece, accumulators, position, thread_index,
+                                       simdgroup, lane);
     uint const first_row = position.first_row, first_column = position.first_column;
     float norm = as_type<float>(thread_index < nk_cross_tile_apple9_k ? position.row_norm : position.column_norm) *
                  position.norm_scale;
-    if (device uchar *slot = nk_cross_piece_slot_metal_(
+    if (device uchar *slot = nk_dots_piece_slot_metal_(
             arguments, piece, group, nk_cross_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 4))) {
-        nk_cross_tile_store_slot_apple9_(slot, thread_index, simdgroup, accumulators, norm);
+        nk_dots_tile_store_slot_apple9_(slot, thread_index, simdgroup, accumulators, norm);
         return;
     }
-    nk_cross_store_tile_apple9_(metric, arguments, shared, first_row, first_column, thread_index, simdgroup, lane,
-                                accumulators, norm, nk_cross_tensor_factor_unit_metal_k);
+    nk_dots_store_tile_apple9_(metric, arguments, shared, first_row, first_column, thread_index, simdgroup, lane,
+                               accumulators, norm, nk_dots_tensor_factor_unit_metal_k);
 }
 
-using nk_cross_shared_e5m2_apple9_t = nk_cross_shared_apple9_t;
+using nk_cross_shared_e5m2_apple9_t = nk_dots_shared_apple9_t;
 
 /** Walks @p piece of an E5M2 tile into @p accumulators and the norm of @p position . */
-void nk_cross_tile_mainloop_e5m2_apple9_(threadgroup nk_cross_shared_e5m2_apple9_t &shared, nk_cross_metric_t metric,
-                                         constant nk_cross_tile_arguments_metal_t &arguments,
-                                         thread nk_cross_piece_metal_t const &piece,
-                                         thread simdgroup_matrix<float, 8, 8> (&accumulators)[4][4],
-                                         thread nk_cross_tile_position_t &position, uint thread_index, uint simdgroup,
-                                         uint lane) {
-    constexpr uint side = nk_cross_tile_apple9_k, step = nk_cross_step_apple9_k, pitch = nk_cross_pitch_apple9_k;
+void nk_dots_tile_mainloop_e5m2_apple9_(threadgroup nk_cross_shared_e5m2_apple9_t &shared, nk_cross_metric_t metric,
+                                        constant nk_dots_tile_arguments_metal_t &arguments,
+                                        thread nk_dots_piece_metal_t const &piece,
+                                        thread simdgroup_matrix<float, 8, 8> (&accumulators)[4][4],
+                                        thread nk_cross_tile_position_t &position, uint thread_index, uint simdgroup,
+                                        uint lane) {
+    constexpr uint side = nk_cross_tile_apple9_k, step = nk_dots_step_apple9_k, pitch = nk_dots_pitch_apple9_k;
     constexpr uint chunk_dimensions = nk::e5m2_t::chunk_values, chunks_per_line = step / chunk_dimensions;
     constexpr uint chunks_per_thread = 2 * side * chunks_per_line / nk_cross_threads_apple9_k;
     uint const first_row = piece.first_row, first_column = piece.first_column;
@@ -482,25 +481,25 @@ void nk_cross_tile_mainloop_e5m2_apple9_(threadgroup nk_cross_shared_e5m2_apple9
         uint const operand = chunk_index / (side * chunks_per_line), line = chunk_index / chunks_per_line % side;
         line_dimensions[index] = chunk_index % chunks_per_line * chunk_dimensions;
         stage_quads[index] = (threadgroup vec<half, 4> *)&stage[operand][line][line_dimensions[index]];
-        lines[index] = nk_cross_line_apple9_(arguments, first_row, first_column, operand, line);
+        lines[index] = nk_dots_line_apple9_(arguments, first_row, first_column, operand, line);
     }
     float norm = 0;
-    uint const walk_start = nk_cross_piece_slab_metal_(piece, piece.first_slab) * step;
+    uint const walk_start = nk_dots_piece_slab_metal_(piece, piece.first_slab) * step;
     uint4 chunks[chunks_per_thread];
     for (uint index = 0; index != chunks_per_thread; ++index)
-        chunks[index] = nk_cross_line_chunk_apple9_(lines[index], (walk_start + line_dimensions[index]),
-                                                    arguments.depth, chunk_dimensions);
+        chunks[index] = nk_dots_line_chunk_apple9_(lines[index], (walk_start + line_dimensions[index]), arguments.depth,
+                                                   chunk_dimensions);
     for (uint walked = piece.first_slab; walked != piece.end_slab; ++walked) {
-        uint const next_start = nk_cross_piece_slab_metal_(piece, walked + 1) * step;
+        uint const next_start = nk_dots_piece_slab_metal_(piece, walked + 1) * step;
         for (uint index = 0; index != chunks_per_thread; ++index)
             for (uint quad = 0; quad != chunk_dimensions / 4; ++quad)
                 stage_quads[index][quad] = nk::e5m2_t::quad(chunks[index], quad);
         threadgroup_barrier(mem_flags::mem_threadgroup);
         // The next step's chunks load while the simdgroups multiply this one
         for (uint index = 0; index != chunks_per_thread; ++index)
-            chunks[index] = nk_cross_line_chunk_apple9_(lines[index], next_start + line_dimensions[index],
-                                                        arguments.depth, chunk_dimensions);
-        nk_cross_fold_step_f16_apple9_(metric, arguments, shared, thread_index, simdgroup, accumulators, norm);
+            chunks[index] = nk_dots_line_chunk_apple9_(lines[index], next_start + line_dimensions[index],
+                                                       arguments.depth, chunk_dimensions);
+        nk_dots_update_step_f16_apple9_(metric, arguments, shared, thread_index, simdgroup, accumulators, norm);
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
     position.first_row = first_row, position.first_column = first_column;
@@ -509,39 +508,39 @@ void nk_cross_tile_mainloop_e5m2_apple9_(threadgroup nk_cross_shared_e5m2_apple9
     position.row_norm = row_line ? as_type<uint>(norm) : 0, position.column_norm = row_line ? 0 : as_type<uint>(norm);
 }
 
-void nk_cross_tile_e5m2_apple9_(nk_cross_metric_t metric, constant nk_cross_tile_arguments_metal_t &arguments,
+void nk_cross_tile_e5m2_apple9_(nk_cross_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
                                 threadgroup nk_cross_shared_e5m2_apple9_t &shared,
-                                thread nk_cross_piece_metal_t const &piece, uint group, uint thread_index,
+                                thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index,
                                 uint simdgroup, uint lane) {
     simdgroup_matrix<float, 8, 8> accumulators[4][4];
     for (uint row_step = 0; row_step != 4; ++row_step)
         for (uint column_step = 0; column_step != 4; ++column_step)
             accumulators[row_step][column_step] = make_filled_simdgroup_matrix<float, 8, 8>(0.f);
     nk_cross_tile_position_t position;
-    nk_cross_tile_mainloop_e5m2_apple9_(shared, metric, arguments, piece, accumulators, position, thread_index,
-                                        simdgroup, lane);
+    nk_dots_tile_mainloop_e5m2_apple9_(shared, metric, arguments, piece, accumulators, position, thread_index,
+                                       simdgroup, lane);
     uint const first_row = position.first_row, first_column = position.first_column;
     float norm = as_type<float>(thread_index < nk_cross_tile_apple9_k ? position.row_norm : position.column_norm) *
                  position.norm_scale;
-    if (device uchar *slot = nk_cross_piece_slot_metal_(
+    if (device uchar *slot = nk_dots_piece_slot_metal_(
             arguments, piece, group, nk_cross_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 4))) {
-        nk_cross_tile_store_slot_apple9_(slot, thread_index, simdgroup, accumulators, norm);
+        nk_dots_tile_store_slot_apple9_(slot, thread_index, simdgroup, accumulators, norm);
         return;
     }
-    nk_cross_store_tile_apple9_(metric, arguments, shared, first_row, first_column, thread_index, simdgroup, lane,
-                                accumulators, norm, nk_cross_tensor_factor_unit_metal_k);
+    nk_dots_store_tile_apple9_(metric, arguments, shared, first_row, first_column, thread_index, simdgroup, lane,
+                               accumulators, norm, nk_dots_tensor_factor_unit_metal_k);
 }
 
-using nk_cross_shared_e3m2_apple9_t = nk_cross_shared_apple9_t;
+using nk_cross_shared_e3m2_apple9_t = nk_dots_shared_apple9_t;
 
 /** Walks @p piece of an E3M2 tile into @p accumulators and the norm of @p position . */
-void nk_cross_tile_mainloop_e3m2_apple9_(threadgroup nk_cross_shared_e3m2_apple9_t &shared, nk_cross_metric_t metric,
-                                         constant nk_cross_tile_arguments_metal_t &arguments,
-                                         thread nk_cross_piece_metal_t const &piece,
-                                         thread simdgroup_matrix<float, 8, 8> (&accumulators)[4][4],
-                                         thread nk_cross_tile_position_t &position, uint thread_index, uint simdgroup,
-                                         uint lane) {
-    constexpr uint side = nk_cross_tile_apple9_k, step = nk_cross_step_apple9_k, pitch = nk_cross_pitch_apple9_k;
+void nk_dots_tile_mainloop_e3m2_apple9_(threadgroup nk_cross_shared_e3m2_apple9_t &shared, nk_cross_metric_t metric,
+                                        constant nk_dots_tile_arguments_metal_t &arguments,
+                                        thread nk_dots_piece_metal_t const &piece,
+                                        thread simdgroup_matrix<float, 8, 8> (&accumulators)[4][4],
+                                        thread nk_cross_tile_position_t &position, uint thread_index, uint simdgroup,
+                                        uint lane) {
+    constexpr uint side = nk_cross_tile_apple9_k, step = nk_dots_step_apple9_k, pitch = nk_dots_pitch_apple9_k;
     constexpr uint chunk_dimensions = nk::e3m2_t::chunk_values, chunks_per_line = step / chunk_dimensions;
     constexpr uint chunks_per_thread = 2 * side * chunks_per_line / nk_cross_threads_apple9_k;
     uint const first_row = piece.first_row, first_column = piece.first_column;
@@ -554,25 +553,25 @@ void nk_cross_tile_mainloop_e3m2_apple9_(threadgroup nk_cross_shared_e3m2_apple9
         uint const operand = chunk_index / (side * chunks_per_line), line = chunk_index / chunks_per_line % side;
         line_dimensions[index] = chunk_index % chunks_per_line * chunk_dimensions;
         stage_quads[index] = (threadgroup vec<half, 4> *)&stage[operand][line][line_dimensions[index]];
-        lines[index] = nk_cross_line_apple9_(arguments, first_row, first_column, operand, line);
+        lines[index] = nk_dots_line_apple9_(arguments, first_row, first_column, operand, line);
     }
     float norm = 0;
-    uint const walk_start = nk_cross_piece_slab_metal_(piece, piece.first_slab) * step;
+    uint const walk_start = nk_dots_piece_slab_metal_(piece, piece.first_slab) * step;
     uint4 chunks[chunks_per_thread];
     for (uint index = 0; index != chunks_per_thread; ++index)
-        chunks[index] = nk_cross_line_chunk_apple9_(lines[index], (walk_start + line_dimensions[index]),
-                                                    arguments.depth, chunk_dimensions);
+        chunks[index] = nk_dots_line_chunk_apple9_(lines[index], (walk_start + line_dimensions[index]), arguments.depth,
+                                                   chunk_dimensions);
     for (uint walked = piece.first_slab; walked != piece.end_slab; ++walked) {
-        uint const next_start = nk_cross_piece_slab_metal_(piece, walked + 1) * step;
+        uint const next_start = nk_dots_piece_slab_metal_(piece, walked + 1) * step;
         for (uint index = 0; index != chunks_per_thread; ++index)
             for (uint quad = 0; quad != chunk_dimensions / 4; ++quad)
                 stage_quads[index][quad] = nk::e3m2_t::quad(chunks[index], quad);
         threadgroup_barrier(mem_flags::mem_threadgroup);
         // The next step's chunks load while the simdgroups multiply this one
         for (uint index = 0; index != chunks_per_thread; ++index)
-            chunks[index] = nk_cross_line_chunk_apple9_(lines[index], next_start + line_dimensions[index],
-                                                        arguments.depth, chunk_dimensions);
-        nk_cross_fold_step_f16_apple9_(metric, arguments, shared, thread_index, simdgroup, accumulators, norm);
+            chunks[index] = nk_dots_line_chunk_apple9_(lines[index], next_start + line_dimensions[index],
+                                                       arguments.depth, chunk_dimensions);
+        nk_dots_update_step_f16_apple9_(metric, arguments, shared, thread_index, simdgroup, accumulators, norm);
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
     position.first_row = first_row, position.first_column = first_column;
@@ -581,39 +580,39 @@ void nk_cross_tile_mainloop_e3m2_apple9_(threadgroup nk_cross_shared_e3m2_apple9
     position.row_norm = row_line ? as_type<uint>(norm) : 0, position.column_norm = row_line ? 0 : as_type<uint>(norm);
 }
 
-void nk_cross_tile_e3m2_apple9_(nk_cross_metric_t metric, constant nk_cross_tile_arguments_metal_t &arguments,
+void nk_cross_tile_e3m2_apple9_(nk_cross_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
                                 threadgroup nk_cross_shared_e3m2_apple9_t &shared,
-                                thread nk_cross_piece_metal_t const &piece, uint group, uint thread_index,
+                                thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index,
                                 uint simdgroup, uint lane) {
     simdgroup_matrix<float, 8, 8> accumulators[4][4];
     for (uint row_step = 0; row_step != 4; ++row_step)
         for (uint column_step = 0; column_step != 4; ++column_step)
             accumulators[row_step][column_step] = make_filled_simdgroup_matrix<float, 8, 8>(0.f);
     nk_cross_tile_position_t position;
-    nk_cross_tile_mainloop_e3m2_apple9_(shared, metric, arguments, piece, accumulators, position, thread_index,
-                                        simdgroup, lane);
+    nk_dots_tile_mainloop_e3m2_apple9_(shared, metric, arguments, piece, accumulators, position, thread_index,
+                                       simdgroup, lane);
     uint const first_row = position.first_row, first_column = position.first_column;
     float norm = as_type<float>(thread_index < nk_cross_tile_apple9_k ? position.row_norm : position.column_norm) *
                  position.norm_scale;
-    if (device uchar *slot = nk_cross_piece_slot_metal_(
+    if (device uchar *slot = nk_dots_piece_slot_metal_(
             arguments, piece, group, nk_cross_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 4))) {
-        nk_cross_tile_store_slot_apple9_(slot, thread_index, simdgroup, accumulators, norm);
+        nk_dots_tile_store_slot_apple9_(slot, thread_index, simdgroup, accumulators, norm);
         return;
     }
-    nk_cross_store_tile_apple9_(metric, arguments, shared, first_row, first_column, thread_index, simdgroup, lane,
-                                accumulators, norm, nk_cross_tensor_factor_unit_metal_k);
+    nk_dots_store_tile_apple9_(metric, arguments, shared, first_row, first_column, thread_index, simdgroup, lane,
+                               accumulators, norm, nk_dots_tensor_factor_unit_metal_k);
 }
 
-using nk_cross_shared_e2m3_apple9_t = nk_cross_shared_apple9_t;
+using nk_cross_shared_e2m3_apple9_t = nk_dots_shared_apple9_t;
 
 /** Walks @p piece of an E2M3 tile into @p accumulators and the norm of @p position . */
-void nk_cross_tile_mainloop_e2m3_apple9_(threadgroup nk_cross_shared_e2m3_apple9_t &shared, nk_cross_metric_t metric,
-                                         constant nk_cross_tile_arguments_metal_t &arguments,
-                                         thread nk_cross_piece_metal_t const &piece,
-                                         thread simdgroup_matrix<float, 8, 8> (&accumulators)[4][4],
-                                         thread nk_cross_tile_position_t &position, uint thread_index, uint simdgroup,
-                                         uint lane) {
-    constexpr uint side = nk_cross_tile_apple9_k, step = nk_cross_step_apple9_k, pitch = nk_cross_pitch_apple9_k;
+void nk_dots_tile_mainloop_e2m3_apple9_(threadgroup nk_cross_shared_e2m3_apple9_t &shared, nk_cross_metric_t metric,
+                                        constant nk_dots_tile_arguments_metal_t &arguments,
+                                        thread nk_dots_piece_metal_t const &piece,
+                                        thread simdgroup_matrix<float, 8, 8> (&accumulators)[4][4],
+                                        thread nk_cross_tile_position_t &position, uint thread_index, uint simdgroup,
+                                        uint lane) {
+    constexpr uint side = nk_cross_tile_apple9_k, step = nk_dots_step_apple9_k, pitch = nk_dots_pitch_apple9_k;
     constexpr uint chunk_dimensions = nk::e2m3_t::chunk_values, chunks_per_line = step / chunk_dimensions;
     constexpr uint chunks_per_thread = 2 * side * chunks_per_line / nk_cross_threads_apple9_k;
     uint const first_row = piece.first_row, first_column = piece.first_column;
@@ -626,25 +625,25 @@ void nk_cross_tile_mainloop_e2m3_apple9_(threadgroup nk_cross_shared_e2m3_apple9
         uint const operand = chunk_index / (side * chunks_per_line), line = chunk_index / chunks_per_line % side;
         line_dimensions[index] = chunk_index % chunks_per_line * chunk_dimensions;
         stage_quads[index] = (threadgroup vec<half, 4> *)&stage[operand][line][line_dimensions[index]];
-        lines[index] = nk_cross_line_apple9_(arguments, first_row, first_column, operand, line);
+        lines[index] = nk_dots_line_apple9_(arguments, first_row, first_column, operand, line);
     }
     float norm = 0;
-    uint const walk_start = nk_cross_piece_slab_metal_(piece, piece.first_slab) * step;
+    uint const walk_start = nk_dots_piece_slab_metal_(piece, piece.first_slab) * step;
     uint4 chunks[chunks_per_thread];
     for (uint index = 0; index != chunks_per_thread; ++index)
-        chunks[index] = nk_cross_line_chunk_apple9_(lines[index], (walk_start + line_dimensions[index]),
-                                                    arguments.depth, chunk_dimensions);
+        chunks[index] = nk_dots_line_chunk_apple9_(lines[index], (walk_start + line_dimensions[index]), arguments.depth,
+                                                   chunk_dimensions);
     for (uint walked = piece.first_slab; walked != piece.end_slab; ++walked) {
-        uint const next_start = nk_cross_piece_slab_metal_(piece, walked + 1) * step;
+        uint const next_start = nk_dots_piece_slab_metal_(piece, walked + 1) * step;
         for (uint index = 0; index != chunks_per_thread; ++index)
             for (uint quad = 0; quad != chunk_dimensions / 4; ++quad)
                 stage_quads[index][quad] = nk::e2m3_t::quad(chunks[index], quad);
         threadgroup_barrier(mem_flags::mem_threadgroup);
         // The next step's chunks load while the simdgroups multiply this one
         for (uint index = 0; index != chunks_per_thread; ++index)
-            chunks[index] = nk_cross_line_chunk_apple9_(lines[index], next_start + line_dimensions[index],
-                                                        arguments.depth, chunk_dimensions);
-        nk_cross_fold_step_f16_apple9_(metric, arguments, shared, thread_index, simdgroup, accumulators, norm);
+            chunks[index] = nk_dots_line_chunk_apple9_(lines[index], next_start + line_dimensions[index],
+                                                       arguments.depth, chunk_dimensions);
+        nk_dots_update_step_f16_apple9_(metric, arguments, shared, thread_index, simdgroup, accumulators, norm);
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
     position.first_row = first_row, position.first_column = first_column;
@@ -653,39 +652,39 @@ void nk_cross_tile_mainloop_e2m3_apple9_(threadgroup nk_cross_shared_e2m3_apple9
     position.row_norm = row_line ? as_type<uint>(norm) : 0, position.column_norm = row_line ? 0 : as_type<uint>(norm);
 }
 
-void nk_cross_tile_e2m3_apple9_(nk_cross_metric_t metric, constant nk_cross_tile_arguments_metal_t &arguments,
+void nk_cross_tile_e2m3_apple9_(nk_cross_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
                                 threadgroup nk_cross_shared_e2m3_apple9_t &shared,
-                                thread nk_cross_piece_metal_t const &piece, uint group, uint thread_index,
+                                thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index,
                                 uint simdgroup, uint lane) {
     simdgroup_matrix<float, 8, 8> accumulators[4][4];
     for (uint row_step = 0; row_step != 4; ++row_step)
         for (uint column_step = 0; column_step != 4; ++column_step)
             accumulators[row_step][column_step] = make_filled_simdgroup_matrix<float, 8, 8>(0.f);
     nk_cross_tile_position_t position;
-    nk_cross_tile_mainloop_e2m3_apple9_(shared, metric, arguments, piece, accumulators, position, thread_index,
-                                        simdgroup, lane);
+    nk_dots_tile_mainloop_e2m3_apple9_(shared, metric, arguments, piece, accumulators, position, thread_index,
+                                       simdgroup, lane);
     uint const first_row = position.first_row, first_column = position.first_column;
     float norm = as_type<float>(thread_index < nk_cross_tile_apple9_k ? position.row_norm : position.column_norm) *
                  position.norm_scale;
-    if (device uchar *slot = nk_cross_piece_slot_metal_(
+    if (device uchar *slot = nk_dots_piece_slot_metal_(
             arguments, piece, group, nk_cross_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 4))) {
-        nk_cross_tile_store_slot_apple9_(slot, thread_index, simdgroup, accumulators, norm);
+        nk_dots_tile_store_slot_apple9_(slot, thread_index, simdgroup, accumulators, norm);
         return;
     }
-    nk_cross_store_tile_apple9_(metric, arguments, shared, first_row, first_column, thread_index, simdgroup, lane,
-                                accumulators, norm, nk_cross_tensor_factor_unit_metal_k);
+    nk_dots_store_tile_apple9_(metric, arguments, shared, first_row, first_column, thread_index, simdgroup, lane,
+                               accumulators, norm, nk_dots_tensor_factor_unit_metal_k);
 }
 
-using nk_cross_shared_e2m1_apple9_t = nk_cross_shared_apple9_t;
+using nk_cross_shared_e2m1_apple9_t = nk_dots_shared_apple9_t;
 
 /** Walks @p piece of an E2M1 tile into @p accumulators and the norm of @p position . */
-void nk_cross_tile_mainloop_e2m1_apple9_(threadgroup nk_cross_shared_e2m1_apple9_t &shared, nk_cross_metric_t metric,
-                                         constant nk_cross_tile_arguments_metal_t &arguments,
-                                         thread nk_cross_piece_metal_t const &piece,
-                                         thread simdgroup_matrix<float, 8, 8> (&accumulators)[4][4],
-                                         thread nk_cross_tile_position_t &position, uint thread_index, uint simdgroup,
-                                         uint lane) {
-    constexpr uint side = nk_cross_tile_apple9_k, step = nk_cross_step_apple9_k, pitch = nk_cross_pitch_apple9_k;
+void nk_dots_tile_mainloop_e2m1_apple9_(threadgroup nk_cross_shared_e2m1_apple9_t &shared, nk_cross_metric_t metric,
+                                        constant nk_dots_tile_arguments_metal_t &arguments,
+                                        thread nk_dots_piece_metal_t const &piece,
+                                        thread simdgroup_matrix<float, 8, 8> (&accumulators)[4][4],
+                                        thread nk_cross_tile_position_t &position, uint thread_index, uint simdgroup,
+                                        uint lane) {
+    constexpr uint side = nk_cross_tile_apple9_k, step = nk_dots_step_apple9_k, pitch = nk_dots_pitch_apple9_k;
     constexpr uint chunk_dimensions = nk::e2m1x2_t::chunk_values, chunks_per_line = step / chunk_dimensions;
     constexpr uint chunks_per_thread = 2 * side * chunks_per_line / nk_cross_threads_apple9_k;
     uint const first_row = piece.first_row, first_column = piece.first_column;
@@ -698,25 +697,25 @@ void nk_cross_tile_mainloop_e2m1_apple9_(threadgroup nk_cross_shared_e2m1_apple9
         uint const operand = chunk_index / (side * chunks_per_line), line = chunk_index / chunks_per_line % side;
         line_dimensions[index] = chunk_index % chunks_per_line * chunk_dimensions;
         stage_quads[index] = (threadgroup vec<half, 4> *)&stage[operand][line][line_dimensions[index]];
-        lines[index] = nk_cross_line_apple9_(arguments, first_row, first_column, operand, line);
+        lines[index] = nk_dots_line_apple9_(arguments, first_row, first_column, operand, line);
     }
     float norm = 0;
-    uint const walk_start = nk_cross_piece_slab_metal_(piece, piece.first_slab) * step;
+    uint const walk_start = nk_dots_piece_slab_metal_(piece, piece.first_slab) * step;
     uint4 chunks[chunks_per_thread];
     for (uint index = 0; index != chunks_per_thread; ++index)
-        chunks[index] = nk_cross_line_chunk_apple9_(lines[index], (walk_start + line_dimensions[index]),
-                                                    arguments.depth, chunk_dimensions);
+        chunks[index] = nk_dots_line_chunk_apple9_(lines[index], (walk_start + line_dimensions[index]), arguments.depth,
+                                                   chunk_dimensions);
     for (uint walked = piece.first_slab; walked != piece.end_slab; ++walked) {
-        uint const next_start = nk_cross_piece_slab_metal_(piece, walked + 1) * step;
+        uint const next_start = nk_dots_piece_slab_metal_(piece, walked + 1) * step;
         for (uint index = 0; index != chunks_per_thread; ++index)
             for (uint quad = 0; quad != chunk_dimensions / 4; ++quad)
                 stage_quads[index][quad] = nk::e2m1x2_t::quad(chunks[index], quad);
         threadgroup_barrier(mem_flags::mem_threadgroup);
         // The next step's chunks load while the simdgroups multiply this one
         for (uint index = 0; index != chunks_per_thread; ++index)
-            chunks[index] = nk_cross_line_chunk_apple9_(lines[index], next_start + line_dimensions[index],
-                                                        arguments.depth, chunk_dimensions);
-        nk_cross_fold_step_f16_apple9_(metric, arguments, shared, thread_index, simdgroup, accumulators, norm);
+            chunks[index] = nk_dots_line_chunk_apple9_(lines[index], next_start + line_dimensions[index],
+                                                       arguments.depth, chunk_dimensions);
+        nk_dots_update_step_f16_apple9_(metric, arguments, shared, thread_index, simdgroup, accumulators, norm);
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
     position.first_row = first_row, position.first_column = first_column;
@@ -725,27 +724,27 @@ void nk_cross_tile_mainloop_e2m1_apple9_(threadgroup nk_cross_shared_e2m1_apple9
     position.row_norm = row_line ? as_type<uint>(norm) : 0, position.column_norm = row_line ? 0 : as_type<uint>(norm);
 }
 
-void nk_cross_tile_e2m1_apple9_(nk_cross_metric_t metric, constant nk_cross_tile_arguments_metal_t &arguments,
+void nk_cross_tile_e2m1_apple9_(nk_cross_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
                                 threadgroup nk_cross_shared_e2m1_apple9_t &shared,
-                                thread nk_cross_piece_metal_t const &piece, uint group, uint thread_index,
+                                thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index,
                                 uint simdgroup, uint lane) {
     simdgroup_matrix<float, 8, 8> accumulators[4][4];
     for (uint row_step = 0; row_step != 4; ++row_step)
         for (uint column_step = 0; column_step != 4; ++column_step)
             accumulators[row_step][column_step] = make_filled_simdgroup_matrix<float, 8, 8>(0.f);
     nk_cross_tile_position_t position;
-    nk_cross_tile_mainloop_e2m1_apple9_(shared, metric, arguments, piece, accumulators, position, thread_index,
-                                        simdgroup, lane);
+    nk_dots_tile_mainloop_e2m1_apple9_(shared, metric, arguments, piece, accumulators, position, thread_index,
+                                       simdgroup, lane);
     uint const first_row = position.first_row, first_column = position.first_column;
     float norm = as_type<float>(thread_index < nk_cross_tile_apple9_k ? position.row_norm : position.column_norm) *
                  position.norm_scale;
-    if (device uchar *slot = nk_cross_piece_slot_metal_(
+    if (device uchar *slot = nk_dots_piece_slot_metal_(
             arguments, piece, group, nk_cross_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 4))) {
-        nk_cross_tile_store_slot_apple9_(slot, thread_index, simdgroup, accumulators, norm);
+        nk_dots_tile_store_slot_apple9_(slot, thread_index, simdgroup, accumulators, norm);
         return;
     }
-    nk_cross_store_tile_apple9_(metric, arguments, shared, first_row, first_column, thread_index, simdgroup, lane,
-                                accumulators, norm, nk_cross_tensor_factor_unit_metal_k);
+    nk_dots_store_tile_apple9_(metric, arguments, shared, first_row, first_column, thread_index, simdgroup, lane,
+                               accumulators, norm, nk_dots_tensor_factor_unit_metal_k);
 }
 
 /*  Each MX tile is its element format's tile with every code times its UE8M0 scale relative to its
@@ -756,26 +755,26 @@ void nk_cross_tile_e2m1_apple9_(nk_cross_metric_t metric, constant nk_cross_tile
  *  simdgroups multiply the current one. The epilogue applies both bases, and cells past the window
  *  take exact block sums. */
 
-using nk_cross_shared_mxfp8e4m3_apple9_t = nk_cross_rebased_shared_apple9_t;
+using nk_cross_shared_mxfp8e4m3_apple9_t = nk_dots_rebased_shared_apple9_t;
 
 /** Walks @p piece of an MXFP8 E4M3 tile into @p accumulators and the norm of @p position . */
-void nk_cross_tile_mainloop_mxfp8e4m3_apple9_(threadgroup nk_cross_shared_mxfp8e4m3_apple9_t &shared,
-                                              nk_cross_metric_t metric,
-                                              constant nk_cross_tile_arguments_metal_t &arguments,
-                                              thread nk_cross_piece_metal_t const &piece,
-                                              thread simdgroup_matrix<float, 8, 8> (&accumulators)[4][4],
-                                              thread nk_cross_tile_position_t &position, uint thread_index,
-                                              uint simdgroup, uint lane) {
-    constexpr uint side = nk_cross_tile_apple9_k, step = nk_cross_step_apple9_k, pitch = nk_cross_pitch_apple9_k;
+void nk_dots_tile_mainloop_mxfp8e4m3_apple9_(threadgroup nk_cross_shared_mxfp8e4m3_apple9_t &shared,
+                                             nk_cross_metric_t metric,
+                                             constant nk_dots_tile_arguments_metal_t &arguments,
+                                             thread nk_dots_piece_metal_t const &piece,
+                                             thread simdgroup_matrix<float, 8, 8> (&accumulators)[4][4],
+                                             thread nk_cross_tile_position_t &position, uint thread_index,
+                                             uint simdgroup, uint lane) {
+    constexpr uint side = nk_cross_tile_apple9_k, step = nk_dots_step_apple9_k, pitch = nk_dots_pitch_apple9_k;
     constexpr uint chunk_dimensions = nk::e4m3_t::chunk_values, chunks_per_line = step / chunk_dimensions;
     constexpr uint chunks_per_thread = 2 * side * chunks_per_line / nk_cross_threads_apple9_k, block_dimensions = 32;
     uint const first_row = piece.first_row, first_column = piece.first_column;
     device uchar const *a_scales = (device uchar const *)arguments.a_scales;
     device uchar const *b_scales = (device uchar const *)arguments.b_scales;
-    float const a_tensor = nk_cross_tensor_scale_metal_(arguments.a_tensor_present, arguments.a_tensor_scale);
-    float const b_tensor = nk_cross_tensor_scale_metal_(arguments.b_tensor_present, arguments.b_tensor_scale);
+    float const a_tensor = nk_dots_tensor_scale_metal_(arguments.a_tensor_present, arguments.a_tensor_scale);
+    float const b_tensor = nk_dots_tensor_scale_metal_(arguments.b_tensor_present, arguments.b_tensor_scale);
     threadgroup bfloat(*stage)[side][pitch] = (threadgroup bfloat(*)[side][pitch])shared.tile.stage;
-    nk_cross_rebase_tile_ue8m0_metal_(arguments, first_row, first_column, piece, step, thread_index, shared.rebase);
+    nk_dots_rebase_tile_ue8m0_metal_(arguments, first_row, first_column, piece, step, thread_index, shared.rebase);
     device uint4 const *lines[chunks_per_thread];
     device uchar const *scale_lines[chunks_per_thread];
     int line_bases[chunks_per_thread];
@@ -786,7 +785,7 @@ void nk_cross_tile_mainloop_mxfp8e4m3_apple9_(threadgroup nk_cross_shared_mxfp8e
         uint const operand = chunk_index / (side * chunks_per_line), line = chunk_index / chunks_per_line % side;
         line_dimensions[index] = chunk_index % chunks_per_line * chunk_dimensions;
         stage_quads[index] = (threadgroup vec<bfloat, 4> *)&stage[operand][line][line_dimensions[index]];
-        lines[index] = nk_cross_line_apple9_(arguments, first_row, first_column, operand, line);
+        lines[index] = nk_dots_line_apple9_(arguments, first_row, first_column, operand, line);
         scale_lines[index] = operand ? b_scales + (first_column + line) * arguments.b_scales_stride
                                      : a_scales + (first_row + line) * arguments.a_scales_stride;
         line_bases[index] = shared.rebase.bases[operand][line] - 8;
@@ -803,17 +802,17 @@ void nk_cross_tile_mainloop_mxfp8e4m3_apple9_(threadgroup nk_cross_shared_mxfp8e
                                   arguments.a + norm_vector * arguments.a_stride, arguments.depth, 0,
                                   a_scales + norm_vector * arguments.a_scales_stride, a_tensor);
     float unused_norm = 0;
-    uint const walk_start = nk_cross_piece_slab_metal_(piece, piece.first_slab) * step;
+    uint const walk_start = nk_dots_piece_slab_metal_(piece, piece.first_slab) * step;
     uint4 chunks[chunks_per_thread];
     uchar codes[chunks_per_thread];
     for (uint index = 0; index != chunks_per_thread; ++index)
-        chunks[index] = nk_cross_line_chunk_apple9_(lines[index], (walk_start + line_dimensions[index]),
-                                                    arguments.depth, chunk_dimensions),
+        chunks[index] = nk_dots_line_chunk_apple9_(lines[index], (walk_start + line_dimensions[index]), arguments.depth,
+                                                   chunk_dimensions),
         codes[index] = lines[index] ? scale_lines[index][(walk_start + line_dimensions[index]) / block_dimensions] : 0;
     for (uint walked = piece.first_slab; walked != piece.end_slab; ++walked) {
-        uint const next_start = nk_cross_piece_slab_metal_(piece, walked + 1) * step;
+        uint const next_start = nk_dots_piece_slab_metal_(piece, walked + 1) * step;
         for (uint index = 0; index != chunks_per_thread; ++index) {
-            float const scale = nk_cross_relative_scale_ue8m0_metal_(codes[index], line_bases[index]);
+            float const scale = nk_dots_relative_scale_ue8m0_metal_(codes[index], line_bases[index]);
             for (uint quad = 0; quad != chunk_dimensions / 4; ++quad)
                 stage_quads[index][quad] = vec<bfloat, 4>(
                     float4(nk_e4m3x4_to_f16x4_shifted_metal_(chunks[index][quad])) * scale);
@@ -821,13 +820,13 @@ void nk_cross_tile_mainloop_mxfp8e4m3_apple9_(threadgroup nk_cross_shared_mxfp8e
         threadgroup_barrier(mem_flags::mem_threadgroup);
         // The next step's chunks and scales load while the simdgroups multiply this one
         for (uint index = 0; index != chunks_per_thread; ++index)
-            chunks[index] = nk_cross_line_chunk_apple9_(lines[index], next_start + line_dimensions[index],
-                                                        arguments.depth, chunk_dimensions),
+            chunks[index] = nk_dots_line_chunk_apple9_(lines[index], next_start + line_dimensions[index],
+                                                       arguments.depth, chunk_dimensions),
             codes[index] = lines[index] && next_start < arguments.depth
                                ? scale_lines[index][(next_start + line_dimensions[index]) / block_dimensions]
                                : 0;
-        nk_cross_fold_step_bf16_apple9_(nk_cross_metric_dot_k, arguments, shared.tile, thread_index, simdgroup,
-                                        accumulators, unused_norm);
+        nk_dots_update_step_bf16_apple9_(nk_cross_metric_dot_k, arguments, shared.tile, thread_index, simdgroup,
+                                         accumulators, unused_norm);
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
     position.first_row = first_row, position.first_column = first_column;
@@ -836,55 +835,55 @@ void nk_cross_tile_mainloop_mxfp8e4m3_apple9_(threadgroup nk_cross_shared_mxfp8e
     position.row_norm = row_line ? as_type<uint>(norm) : 0, position.column_norm = row_line ? 0 : as_type<uint>(norm);
 }
 
-void nk_cross_tile_mxfp8e4m3_apple9_(nk_cross_metric_t metric, constant nk_cross_tile_arguments_metal_t &arguments,
+void nk_cross_tile_mxfp8e4m3_apple9_(nk_cross_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
                                      threadgroup nk_cross_shared_mxfp8e4m3_apple9_t &shared,
-                                     thread nk_cross_piece_metal_t const &piece, uint group, uint thread_index,
+                                     thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index,
                                      uint simdgroup, uint lane) {
     simdgroup_matrix<float, 8, 8> accumulators[4][4];
     for (uint row_step = 0; row_step != 4; ++row_step)
         for (uint column_step = 0; column_step != 4; ++column_step)
             accumulators[row_step][column_step] = make_filled_simdgroup_matrix<float, 8, 8>(0.f);
     nk_cross_tile_position_t position;
-    nk_cross_tile_mainloop_mxfp8e4m3_apple9_(shared, metric, arguments, piece, accumulators, position, thread_index,
-                                             simdgroup, lane);
+    nk_dots_tile_mainloop_mxfp8e4m3_apple9_(shared, metric, arguments, piece, accumulators, position, thread_index,
+                                            simdgroup, lane);
     uint const first_row = position.first_row, first_column = position.first_column;
-    float const a_tensor = nk_cross_tensor_scale_metal_(arguments.a_tensor_present, arguments.a_tensor_scale);
-    float const b_tensor = nk_cross_tensor_scale_metal_(arguments.b_tensor_present, arguments.b_tensor_scale);
+    float const a_tensor = nk_dots_tensor_scale_metal_(arguments.a_tensor_present, arguments.a_tensor_scale);
+    float const b_tensor = nk_dots_tensor_scale_metal_(arguments.b_tensor_present, arguments.b_tensor_scale);
     float norm = as_type<float>(thread_index < nk_cross_tile_apple9_k ? position.row_norm : position.column_norm) *
                  position.norm_scale;
-    if (device uchar *slot = nk_cross_piece_slot_metal_(
+    if (device uchar *slot = nk_dots_piece_slot_metal_(
             arguments, piece, group, nk_cross_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 8))) {
-        nk_cross_tile_store_slot_wide_apple9_<nk::e4m3_t>(slot, arguments, shared.tile, &shared.rebase, piece,
-                                                          first_row, first_column, simdgroup, lane, accumulators);
+        nk_dots_tile_store_slot_wide_apple9_<nk::e4m3_t>(slot, arguments, shared.tile, &shared.rebase, piece, first_row,
+                                                         first_column, simdgroup, lane, accumulators);
         return;
     }
-    nk_cross_tensor_factor_t const factor = nk_cross_tensor_factor_metal_(a_tensor, b_tensor);
-    nk_cross_rebased_dots_apple9_<nk::e4m3_t>(arguments, shared, first_row, first_column, simdgroup, lane, accumulators,
-                                              factor);
-    nk_cross_store_tile_apple9_(metric, arguments, shared.tile, first_row, first_column, thread_index, simdgroup, lane,
-                                accumulators, norm, nk_cross_tensor_factor_unit_metal_k);
+    nk_dots_tensor_factor_t const factor = nk_dots_tensor_factor_metal_(a_tensor, b_tensor);
+    nk_dots_rebased_dots_apple9_<nk::e4m3_t>(arguments, shared, first_row, first_column, simdgroup, lane, accumulators,
+                                             factor);
+    nk_dots_store_tile_apple9_(metric, arguments, shared.tile, first_row, first_column, thread_index, simdgroup, lane,
+                               accumulators, norm, nk_dots_tensor_factor_unit_metal_k);
 }
 
-using nk_cross_shared_mxfp8e5m2_apple9_t = nk_cross_rebased_shared_apple9_t;
+using nk_cross_shared_mxfp8e5m2_apple9_t = nk_dots_rebased_shared_apple9_t;
 
 /** Walks @p piece of an MXFP8 E5M2 tile into @p accumulators and the norm of @p position . */
-void nk_cross_tile_mainloop_mxfp8e5m2_apple9_(threadgroup nk_cross_shared_mxfp8e5m2_apple9_t &shared,
-                                              nk_cross_metric_t metric,
-                                              constant nk_cross_tile_arguments_metal_t &arguments,
-                                              thread nk_cross_piece_metal_t const &piece,
-                                              thread simdgroup_matrix<float, 8, 8> (&accumulators)[4][4],
-                                              thread nk_cross_tile_position_t &position, uint thread_index,
-                                              uint simdgroup, uint lane) {
-    constexpr uint side = nk_cross_tile_apple9_k, step = nk_cross_step_apple9_k, pitch = nk_cross_pitch_apple9_k;
+void nk_dots_tile_mainloop_mxfp8e5m2_apple9_(threadgroup nk_cross_shared_mxfp8e5m2_apple9_t &shared,
+                                             nk_cross_metric_t metric,
+                                             constant nk_dots_tile_arguments_metal_t &arguments,
+                                             thread nk_dots_piece_metal_t const &piece,
+                                             thread simdgroup_matrix<float, 8, 8> (&accumulators)[4][4],
+                                             thread nk_cross_tile_position_t &position, uint thread_index,
+                                             uint simdgroup, uint lane) {
+    constexpr uint side = nk_cross_tile_apple9_k, step = nk_dots_step_apple9_k, pitch = nk_dots_pitch_apple9_k;
     constexpr uint chunk_dimensions = nk::e5m2_t::chunk_values, chunks_per_line = step / chunk_dimensions;
     constexpr uint chunks_per_thread = 2 * side * chunks_per_line / nk_cross_threads_apple9_k, block_dimensions = 32;
     uint const first_row = piece.first_row, first_column = piece.first_column;
     device uchar const *a_scales = (device uchar const *)arguments.a_scales;
     device uchar const *b_scales = (device uchar const *)arguments.b_scales;
-    float const a_tensor = nk_cross_tensor_scale_metal_(arguments.a_tensor_present, arguments.a_tensor_scale);
-    float const b_tensor = nk_cross_tensor_scale_metal_(arguments.b_tensor_present, arguments.b_tensor_scale);
+    float const a_tensor = nk_dots_tensor_scale_metal_(arguments.a_tensor_present, arguments.a_tensor_scale);
+    float const b_tensor = nk_dots_tensor_scale_metal_(arguments.b_tensor_present, arguments.b_tensor_scale);
     threadgroup bfloat(*stage)[side][pitch] = (threadgroup bfloat(*)[side][pitch])shared.tile.stage;
-    nk_cross_rebase_tile_ue8m0_metal_(arguments, first_row, first_column, piece, step, thread_index, shared.rebase);
+    nk_dots_rebase_tile_ue8m0_metal_(arguments, first_row, first_column, piece, step, thread_index, shared.rebase);
     device uint4 const *lines[chunks_per_thread];
     device uchar const *scale_lines[chunks_per_thread];
     int line_bases[chunks_per_thread];
@@ -895,7 +894,7 @@ void nk_cross_tile_mainloop_mxfp8e5m2_apple9_(threadgroup nk_cross_shared_mxfp8e
         uint const operand = chunk_index / (side * chunks_per_line), line = chunk_index / chunks_per_line % side;
         line_dimensions[index] = chunk_index % chunks_per_line * chunk_dimensions;
         stage_quads[index] = (threadgroup vec<bfloat, 4> *)&stage[operand][line][line_dimensions[index]];
-        lines[index] = nk_cross_line_apple9_(arguments, first_row, first_column, operand, line);
+        lines[index] = nk_dots_line_apple9_(arguments, first_row, first_column, operand, line);
         scale_lines[index] = operand ? b_scales + (first_column + line) * arguments.b_scales_stride
                                      : a_scales + (first_row + line) * arguments.a_scales_stride;
         line_bases[index] = shared.rebase.bases[operand][line] - 0;
@@ -912,30 +911,30 @@ void nk_cross_tile_mainloop_mxfp8e5m2_apple9_(threadgroup nk_cross_shared_mxfp8e
                                   arguments.a + norm_vector * arguments.a_stride, arguments.depth, 0,
                                   a_scales + norm_vector * arguments.a_scales_stride, a_tensor);
     float unused_norm = 0;
-    uint const walk_start = nk_cross_piece_slab_metal_(piece, piece.first_slab) * step;
+    uint const walk_start = nk_dots_piece_slab_metal_(piece, piece.first_slab) * step;
     uint4 chunks[chunks_per_thread];
     uchar codes[chunks_per_thread];
     for (uint index = 0; index != chunks_per_thread; ++index)
-        chunks[index] = nk_cross_line_chunk_apple9_(lines[index], (walk_start + line_dimensions[index]),
-                                                    arguments.depth, chunk_dimensions),
+        chunks[index] = nk_dots_line_chunk_apple9_(lines[index], (walk_start + line_dimensions[index]), arguments.depth,
+                                                   chunk_dimensions),
         codes[index] = lines[index] ? scale_lines[index][(walk_start + line_dimensions[index]) / block_dimensions] : 0;
     for (uint walked = piece.first_slab; walked != piece.end_slab; ++walked) {
-        uint const next_start = nk_cross_piece_slab_metal_(piece, walked + 1) * step;
+        uint const next_start = nk_dots_piece_slab_metal_(piece, walked + 1) * step;
         for (uint index = 0; index != chunks_per_thread; ++index) {
-            float const scale = nk_cross_relative_scale_ue8m0_metal_(codes[index], line_bases[index]);
+            float const scale = nk_dots_relative_scale_ue8m0_metal_(codes[index], line_bases[index]);
             for (uint quad = 0; quad != chunk_dimensions / 4; ++quad)
                 stage_quads[index][quad] = vec<bfloat, 4>(float4(nk::e5m2_t::quad(chunks[index], quad)) * scale);
         }
         threadgroup_barrier(mem_flags::mem_threadgroup);
         // The next step's chunks and scales load while the simdgroups multiply this one
         for (uint index = 0; index != chunks_per_thread; ++index)
-            chunks[index] = nk_cross_line_chunk_apple9_(lines[index], next_start + line_dimensions[index],
-                                                        arguments.depth, chunk_dimensions),
+            chunks[index] = nk_dots_line_chunk_apple9_(lines[index], next_start + line_dimensions[index],
+                                                       arguments.depth, chunk_dimensions),
             codes[index] = lines[index] && next_start < arguments.depth
                                ? scale_lines[index][(next_start + line_dimensions[index]) / block_dimensions]
                                : 0;
-        nk_cross_fold_step_bf16_apple9_(nk_cross_metric_dot_k, arguments, shared.tile, thread_index, simdgroup,
-                                        accumulators, unused_norm);
+        nk_dots_update_step_bf16_apple9_(nk_cross_metric_dot_k, arguments, shared.tile, thread_index, simdgroup,
+                                         accumulators, unused_norm);
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
     position.first_row = first_row, position.first_column = first_column;
@@ -944,55 +943,55 @@ void nk_cross_tile_mainloop_mxfp8e5m2_apple9_(threadgroup nk_cross_shared_mxfp8e
     position.row_norm = row_line ? as_type<uint>(norm) : 0, position.column_norm = row_line ? 0 : as_type<uint>(norm);
 }
 
-void nk_cross_tile_mxfp8e5m2_apple9_(nk_cross_metric_t metric, constant nk_cross_tile_arguments_metal_t &arguments,
+void nk_cross_tile_mxfp8e5m2_apple9_(nk_cross_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
                                      threadgroup nk_cross_shared_mxfp8e5m2_apple9_t &shared,
-                                     thread nk_cross_piece_metal_t const &piece, uint group, uint thread_index,
+                                     thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index,
                                      uint simdgroup, uint lane) {
     simdgroup_matrix<float, 8, 8> accumulators[4][4];
     for (uint row_step = 0; row_step != 4; ++row_step)
         for (uint column_step = 0; column_step != 4; ++column_step)
             accumulators[row_step][column_step] = make_filled_simdgroup_matrix<float, 8, 8>(0.f);
     nk_cross_tile_position_t position;
-    nk_cross_tile_mainloop_mxfp8e5m2_apple9_(shared, metric, arguments, piece, accumulators, position, thread_index,
-                                             simdgroup, lane);
+    nk_dots_tile_mainloop_mxfp8e5m2_apple9_(shared, metric, arguments, piece, accumulators, position, thread_index,
+                                            simdgroup, lane);
     uint const first_row = position.first_row, first_column = position.first_column;
-    float const a_tensor = nk_cross_tensor_scale_metal_(arguments.a_tensor_present, arguments.a_tensor_scale);
-    float const b_tensor = nk_cross_tensor_scale_metal_(arguments.b_tensor_present, arguments.b_tensor_scale);
+    float const a_tensor = nk_dots_tensor_scale_metal_(arguments.a_tensor_present, arguments.a_tensor_scale);
+    float const b_tensor = nk_dots_tensor_scale_metal_(arguments.b_tensor_present, arguments.b_tensor_scale);
     float norm = as_type<float>(thread_index < nk_cross_tile_apple9_k ? position.row_norm : position.column_norm) *
                  position.norm_scale;
-    if (device uchar *slot = nk_cross_piece_slot_metal_(
+    if (device uchar *slot = nk_dots_piece_slot_metal_(
             arguments, piece, group, nk_cross_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 8))) {
-        nk_cross_tile_store_slot_wide_apple9_<nk::e5m2_t>(slot, arguments, shared.tile, &shared.rebase, piece,
-                                                          first_row, first_column, simdgroup, lane, accumulators);
+        nk_dots_tile_store_slot_wide_apple9_<nk::e5m2_t>(slot, arguments, shared.tile, &shared.rebase, piece, first_row,
+                                                         first_column, simdgroup, lane, accumulators);
         return;
     }
-    nk_cross_tensor_factor_t const factor = nk_cross_tensor_factor_metal_(a_tensor, b_tensor);
-    nk_cross_rebased_dots_apple9_<nk::e5m2_t>(arguments, shared, first_row, first_column, simdgroup, lane, accumulators,
-                                              factor);
-    nk_cross_store_tile_apple9_(metric, arguments, shared.tile, first_row, first_column, thread_index, simdgroup, lane,
-                                accumulators, norm, nk_cross_tensor_factor_unit_metal_k);
+    nk_dots_tensor_factor_t const factor = nk_dots_tensor_factor_metal_(a_tensor, b_tensor);
+    nk_dots_rebased_dots_apple9_<nk::e5m2_t>(arguments, shared, first_row, first_column, simdgroup, lane, accumulators,
+                                             factor);
+    nk_dots_store_tile_apple9_(metric, arguments, shared.tile, first_row, first_column, thread_index, simdgroup, lane,
+                               accumulators, norm, nk_dots_tensor_factor_unit_metal_k);
 }
 
-using nk_cross_shared_mxfp6e2m3_apple9_t = nk_cross_rebased_shared_apple9_t;
+using nk_cross_shared_mxfp6e2m3_apple9_t = nk_dots_rebased_shared_apple9_t;
 
 /** Walks @p piece of an MXFP6 E2M3 tile into @p accumulators and the norm of @p position . */
-void nk_cross_tile_mainloop_mxfp6e2m3_apple9_(threadgroup nk_cross_shared_mxfp6e2m3_apple9_t &shared,
-                                              nk_cross_metric_t metric,
-                                              constant nk_cross_tile_arguments_metal_t &arguments,
-                                              thread nk_cross_piece_metal_t const &piece,
-                                              thread simdgroup_matrix<float, 8, 8> (&accumulators)[4][4],
-                                              thread nk_cross_tile_position_t &position, uint thread_index,
-                                              uint simdgroup, uint lane) {
-    constexpr uint side = nk_cross_tile_apple9_k, step = nk_cross_step_apple9_k, pitch = nk_cross_pitch_apple9_k;
+void nk_dots_tile_mainloop_mxfp6e2m3_apple9_(threadgroup nk_cross_shared_mxfp6e2m3_apple9_t &shared,
+                                             nk_cross_metric_t metric,
+                                             constant nk_dots_tile_arguments_metal_t &arguments,
+                                             thread nk_dots_piece_metal_t const &piece,
+                                             thread simdgroup_matrix<float, 8, 8> (&accumulators)[4][4],
+                                             thread nk_cross_tile_position_t &position, uint thread_index,
+                                             uint simdgroup, uint lane) {
+    constexpr uint side = nk_cross_tile_apple9_k, step = nk_dots_step_apple9_k, pitch = nk_dots_pitch_apple9_k;
     constexpr uint chunk_dimensions = nk::e2m3_t::chunk_values, chunks_per_line = step / chunk_dimensions;
     constexpr uint chunks_per_thread = 2 * side * chunks_per_line / nk_cross_threads_apple9_k, block_dimensions = 32;
     uint const first_row = piece.first_row, first_column = piece.first_column;
     device uchar const *a_scales = (device uchar const *)arguments.a_scales;
     device uchar const *b_scales = (device uchar const *)arguments.b_scales;
-    float const a_tensor = nk_cross_tensor_scale_metal_(arguments.a_tensor_present, arguments.a_tensor_scale);
-    float const b_tensor = nk_cross_tensor_scale_metal_(arguments.b_tensor_present, arguments.b_tensor_scale);
+    float const a_tensor = nk_dots_tensor_scale_metal_(arguments.a_tensor_present, arguments.a_tensor_scale);
+    float const b_tensor = nk_dots_tensor_scale_metal_(arguments.b_tensor_present, arguments.b_tensor_scale);
     threadgroup bfloat(*stage)[side][pitch] = (threadgroup bfloat(*)[side][pitch])shared.tile.stage;
-    nk_cross_rebase_tile_ue8m0_metal_(arguments, first_row, first_column, piece, step, thread_index, shared.rebase);
+    nk_dots_rebase_tile_ue8m0_metal_(arguments, first_row, first_column, piece, step, thread_index, shared.rebase);
     device uint4 const *lines[chunks_per_thread];
     device uchar const *scale_lines[chunks_per_thread];
     int line_bases[chunks_per_thread];
@@ -1003,7 +1002,7 @@ void nk_cross_tile_mainloop_mxfp6e2m3_apple9_(threadgroup nk_cross_shared_mxfp6e
         uint const operand = chunk_index / (side * chunks_per_line), line = chunk_index / chunks_per_line % side;
         line_dimensions[index] = chunk_index % chunks_per_line * chunk_dimensions;
         stage_quads[index] = (threadgroup vec<bfloat, 4> *)&stage[operand][line][line_dimensions[index]];
-        lines[index] = nk_cross_line_apple9_(arguments, first_row, first_column, operand, line);
+        lines[index] = nk_dots_line_apple9_(arguments, first_row, first_column, operand, line);
         scale_lines[index] = operand ? b_scales + (first_column + line) * arguments.b_scales_stride
                                      : a_scales + (first_row + line) * arguments.a_scales_stride;
         line_bases[index] = shared.rebase.bases[operand][line] - 14;
@@ -1020,17 +1019,17 @@ void nk_cross_tile_mainloop_mxfp6e2m3_apple9_(threadgroup nk_cross_shared_mxfp6e
                                   arguments.a + norm_vector * arguments.a_stride, arguments.depth, 0,
                                   a_scales + norm_vector * arguments.a_scales_stride, a_tensor);
     float unused_norm = 0;
-    uint const walk_start = nk_cross_piece_slab_metal_(piece, piece.first_slab) * step;
+    uint const walk_start = nk_dots_piece_slab_metal_(piece, piece.first_slab) * step;
     uint4 chunks[chunks_per_thread];
     uchar codes[chunks_per_thread];
     for (uint index = 0; index != chunks_per_thread; ++index)
-        chunks[index] = nk_cross_line_chunk_apple9_(lines[index], (walk_start + line_dimensions[index]),
-                                                    arguments.depth, chunk_dimensions),
+        chunks[index] = nk_dots_line_chunk_apple9_(lines[index], (walk_start + line_dimensions[index]), arguments.depth,
+                                                   chunk_dimensions),
         codes[index] = lines[index] ? scale_lines[index][(walk_start + line_dimensions[index]) / block_dimensions] : 0;
     for (uint walked = piece.first_slab; walked != piece.end_slab; ++walked) {
-        uint const next_start = nk_cross_piece_slab_metal_(piece, walked + 1) * step;
+        uint const next_start = nk_dots_piece_slab_metal_(piece, walked + 1) * step;
         for (uint index = 0; index != chunks_per_thread; ++index) {
-            float const scale = nk_cross_relative_scale_ue8m0_metal_(codes[index], line_bases[index]);
+            float const scale = nk_dots_relative_scale_ue8m0_metal_(codes[index], line_bases[index]);
             for (uint quad = 0; quad != chunk_dimensions / 4; ++quad)
                 stage_quads[index][quad] = vec<bfloat, 4>(
                     float4(nk_e2m3x4_to_f16x4_shifted_metal_(chunks[index][quad])) * scale);
@@ -1038,13 +1037,13 @@ void nk_cross_tile_mainloop_mxfp6e2m3_apple9_(threadgroup nk_cross_shared_mxfp6e
         threadgroup_barrier(mem_flags::mem_threadgroup);
         // The next step's chunks and scales load while the simdgroups multiply this one
         for (uint index = 0; index != chunks_per_thread; ++index)
-            chunks[index] = nk_cross_line_chunk_apple9_(lines[index], next_start + line_dimensions[index],
-                                                        arguments.depth, chunk_dimensions),
+            chunks[index] = nk_dots_line_chunk_apple9_(lines[index], next_start + line_dimensions[index],
+                                                       arguments.depth, chunk_dimensions),
             codes[index] = lines[index] && next_start < arguments.depth
                                ? scale_lines[index][(next_start + line_dimensions[index]) / block_dimensions]
                                : 0;
-        nk_cross_fold_step_bf16_apple9_(nk_cross_metric_dot_k, arguments, shared.tile, thread_index, simdgroup,
-                                        accumulators, unused_norm);
+        nk_dots_update_step_bf16_apple9_(nk_cross_metric_dot_k, arguments, shared.tile, thread_index, simdgroup,
+                                         accumulators, unused_norm);
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
     position.first_row = first_row, position.first_column = first_column;
@@ -1053,55 +1052,55 @@ void nk_cross_tile_mainloop_mxfp6e2m3_apple9_(threadgroup nk_cross_shared_mxfp6e
     position.row_norm = row_line ? as_type<uint>(norm) : 0, position.column_norm = row_line ? 0 : as_type<uint>(norm);
 }
 
-void nk_cross_tile_mxfp6e2m3_apple9_(nk_cross_metric_t metric, constant nk_cross_tile_arguments_metal_t &arguments,
+void nk_cross_tile_mxfp6e2m3_apple9_(nk_cross_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
                                      threadgroup nk_cross_shared_mxfp6e2m3_apple9_t &shared,
-                                     thread nk_cross_piece_metal_t const &piece, uint group, uint thread_index,
+                                     thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index,
                                      uint simdgroup, uint lane) {
     simdgroup_matrix<float, 8, 8> accumulators[4][4];
     for (uint row_step = 0; row_step != 4; ++row_step)
         for (uint column_step = 0; column_step != 4; ++column_step)
             accumulators[row_step][column_step] = make_filled_simdgroup_matrix<float, 8, 8>(0.f);
     nk_cross_tile_position_t position;
-    nk_cross_tile_mainloop_mxfp6e2m3_apple9_(shared, metric, arguments, piece, accumulators, position, thread_index,
-                                             simdgroup, lane);
+    nk_dots_tile_mainloop_mxfp6e2m3_apple9_(shared, metric, arguments, piece, accumulators, position, thread_index,
+                                            simdgroup, lane);
     uint const first_row = position.first_row, first_column = position.first_column;
-    float const a_tensor = nk_cross_tensor_scale_metal_(arguments.a_tensor_present, arguments.a_tensor_scale);
-    float const b_tensor = nk_cross_tensor_scale_metal_(arguments.b_tensor_present, arguments.b_tensor_scale);
+    float const a_tensor = nk_dots_tensor_scale_metal_(arguments.a_tensor_present, arguments.a_tensor_scale);
+    float const b_tensor = nk_dots_tensor_scale_metal_(arguments.b_tensor_present, arguments.b_tensor_scale);
     float norm = as_type<float>(thread_index < nk_cross_tile_apple9_k ? position.row_norm : position.column_norm) *
                  position.norm_scale;
-    if (device uchar *slot = nk_cross_piece_slot_metal_(
+    if (device uchar *slot = nk_dots_piece_slot_metal_(
             arguments, piece, group, nk_cross_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 8))) {
-        nk_cross_tile_store_slot_wide_apple9_<nk::e2m3_t>(slot, arguments, shared.tile, &shared.rebase, piece,
-                                                          first_row, first_column, simdgroup, lane, accumulators);
+        nk_dots_tile_store_slot_wide_apple9_<nk::e2m3_t>(slot, arguments, shared.tile, &shared.rebase, piece, first_row,
+                                                         first_column, simdgroup, lane, accumulators);
         return;
     }
-    nk_cross_tensor_factor_t const factor = nk_cross_tensor_factor_metal_(a_tensor, b_tensor);
-    nk_cross_rebased_dots_apple9_<nk::e2m3_t>(arguments, shared, first_row, first_column, simdgroup, lane, accumulators,
-                                              factor);
-    nk_cross_store_tile_apple9_(metric, arguments, shared.tile, first_row, first_column, thread_index, simdgroup, lane,
-                                accumulators, norm, nk_cross_tensor_factor_unit_metal_k);
+    nk_dots_tensor_factor_t const factor = nk_dots_tensor_factor_metal_(a_tensor, b_tensor);
+    nk_dots_rebased_dots_apple9_<nk::e2m3_t>(arguments, shared, first_row, first_column, simdgroup, lane, accumulators,
+                                             factor);
+    nk_dots_store_tile_apple9_(metric, arguments, shared.tile, first_row, first_column, thread_index, simdgroup, lane,
+                               accumulators, norm, nk_dots_tensor_factor_unit_metal_k);
 }
 
-using nk_cross_shared_mxfp6e3m2_apple9_t = nk_cross_rebased_shared_apple9_t;
+using nk_cross_shared_mxfp6e3m2_apple9_t = nk_dots_rebased_shared_apple9_t;
 
 /** Walks @p piece of an MXFP6 E3M2 tile into @p accumulators and the norm of @p position . */
-void nk_cross_tile_mainloop_mxfp6e3m2_apple9_(threadgroup nk_cross_shared_mxfp6e3m2_apple9_t &shared,
-                                              nk_cross_metric_t metric,
-                                              constant nk_cross_tile_arguments_metal_t &arguments,
-                                              thread nk_cross_piece_metal_t const &piece,
-                                              thread simdgroup_matrix<float, 8, 8> (&accumulators)[4][4],
-                                              thread nk_cross_tile_position_t &position, uint thread_index,
-                                              uint simdgroup, uint lane) {
-    constexpr uint side = nk_cross_tile_apple9_k, step = nk_cross_step_apple9_k, pitch = nk_cross_pitch_apple9_k;
+void nk_dots_tile_mainloop_mxfp6e3m2_apple9_(threadgroup nk_cross_shared_mxfp6e3m2_apple9_t &shared,
+                                             nk_cross_metric_t metric,
+                                             constant nk_dots_tile_arguments_metal_t &arguments,
+                                             thread nk_dots_piece_metal_t const &piece,
+                                             thread simdgroup_matrix<float, 8, 8> (&accumulators)[4][4],
+                                             thread nk_cross_tile_position_t &position, uint thread_index,
+                                             uint simdgroup, uint lane) {
+    constexpr uint side = nk_cross_tile_apple9_k, step = nk_dots_step_apple9_k, pitch = nk_dots_pitch_apple9_k;
     constexpr uint chunk_dimensions = nk::e3m2_t::chunk_values, chunks_per_line = step / chunk_dimensions;
     constexpr uint chunks_per_thread = 2 * side * chunks_per_line / nk_cross_threads_apple9_k, block_dimensions = 32;
     uint const first_row = piece.first_row, first_column = piece.first_column;
     device uchar const *a_scales = (device uchar const *)arguments.a_scales;
     device uchar const *b_scales = (device uchar const *)arguments.b_scales;
-    float const a_tensor = nk_cross_tensor_scale_metal_(arguments.a_tensor_present, arguments.a_tensor_scale);
-    float const b_tensor = nk_cross_tensor_scale_metal_(arguments.b_tensor_present, arguments.b_tensor_scale);
+    float const a_tensor = nk_dots_tensor_scale_metal_(arguments.a_tensor_present, arguments.a_tensor_scale);
+    float const b_tensor = nk_dots_tensor_scale_metal_(arguments.b_tensor_present, arguments.b_tensor_scale);
     threadgroup bfloat(*stage)[side][pitch] = (threadgroup bfloat(*)[side][pitch])shared.tile.stage;
-    nk_cross_rebase_tile_ue8m0_metal_(arguments, first_row, first_column, piece, step, thread_index, shared.rebase);
+    nk_dots_rebase_tile_ue8m0_metal_(arguments, first_row, first_column, piece, step, thread_index, shared.rebase);
     device uint4 const *lines[chunks_per_thread];
     device uchar const *scale_lines[chunks_per_thread];
     int line_bases[chunks_per_thread];
@@ -1112,7 +1111,7 @@ void nk_cross_tile_mainloop_mxfp6e3m2_apple9_(threadgroup nk_cross_shared_mxfp6e
         uint const operand = chunk_index / (side * chunks_per_line), line = chunk_index / chunks_per_line % side;
         line_dimensions[index] = chunk_index % chunks_per_line * chunk_dimensions;
         stage_quads[index] = (threadgroup vec<bfloat, 4> *)&stage[operand][line][line_dimensions[index]];
-        lines[index] = nk_cross_line_apple9_(arguments, first_row, first_column, operand, line);
+        lines[index] = nk_dots_line_apple9_(arguments, first_row, first_column, operand, line);
         scale_lines[index] = operand ? b_scales + (first_column + line) * arguments.b_scales_stride
                                      : a_scales + (first_row + line) * arguments.a_scales_stride;
         line_bases[index] = shared.rebase.bases[operand][line] - 12;
@@ -1129,17 +1128,17 @@ void nk_cross_tile_mainloop_mxfp6e3m2_apple9_(threadgroup nk_cross_shared_mxfp6e
                                   arguments.a + norm_vector * arguments.a_stride, arguments.depth, 0,
                                   a_scales + norm_vector * arguments.a_scales_stride, a_tensor);
     float unused_norm = 0;
-    uint const walk_start = nk_cross_piece_slab_metal_(piece, piece.first_slab) * step;
+    uint const walk_start = nk_dots_piece_slab_metal_(piece, piece.first_slab) * step;
     uint4 chunks[chunks_per_thread];
     uchar codes[chunks_per_thread];
     for (uint index = 0; index != chunks_per_thread; ++index)
-        chunks[index] = nk_cross_line_chunk_apple9_(lines[index], (walk_start + line_dimensions[index]),
-                                                    arguments.depth, chunk_dimensions),
+        chunks[index] = nk_dots_line_chunk_apple9_(lines[index], (walk_start + line_dimensions[index]), arguments.depth,
+                                                   chunk_dimensions),
         codes[index] = lines[index] ? scale_lines[index][(walk_start + line_dimensions[index]) / block_dimensions] : 0;
     for (uint walked = piece.first_slab; walked != piece.end_slab; ++walked) {
-        uint const next_start = nk_cross_piece_slab_metal_(piece, walked + 1) * step;
+        uint const next_start = nk_dots_piece_slab_metal_(piece, walked + 1) * step;
         for (uint index = 0; index != chunks_per_thread; ++index) {
-            float const scale = nk_cross_relative_scale_ue8m0_metal_(codes[index], line_bases[index]);
+            float const scale = nk_dots_relative_scale_ue8m0_metal_(codes[index], line_bases[index]);
             for (uint quad = 0; quad != chunk_dimensions / 4; ++quad)
                 stage_quads[index][quad] = vec<bfloat, 4>(
                     float4(nk_e3m2x4_to_f16x4_shifted_metal_(chunks[index][quad])) * scale);
@@ -1147,13 +1146,13 @@ void nk_cross_tile_mainloop_mxfp6e3m2_apple9_(threadgroup nk_cross_shared_mxfp6e
         threadgroup_barrier(mem_flags::mem_threadgroup);
         // The next step's chunks and scales load while the simdgroups multiply this one
         for (uint index = 0; index != chunks_per_thread; ++index)
-            chunks[index] = nk_cross_line_chunk_apple9_(lines[index], next_start + line_dimensions[index],
-                                                        arguments.depth, chunk_dimensions),
+            chunks[index] = nk_dots_line_chunk_apple9_(lines[index], next_start + line_dimensions[index],
+                                                       arguments.depth, chunk_dimensions),
             codes[index] = lines[index] && next_start < arguments.depth
                                ? scale_lines[index][(next_start + line_dimensions[index]) / block_dimensions]
                                : 0;
-        nk_cross_fold_step_bf16_apple9_(nk_cross_metric_dot_k, arguments, shared.tile, thread_index, simdgroup,
-                                        accumulators, unused_norm);
+        nk_dots_update_step_bf16_apple9_(nk_cross_metric_dot_k, arguments, shared.tile, thread_index, simdgroup,
+                                         accumulators, unused_norm);
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
     position.first_row = first_row, position.first_column = first_column;
@@ -1162,54 +1161,54 @@ void nk_cross_tile_mainloop_mxfp6e3m2_apple9_(threadgroup nk_cross_shared_mxfp6e
     position.row_norm = row_line ? as_type<uint>(norm) : 0, position.column_norm = row_line ? 0 : as_type<uint>(norm);
 }
 
-void nk_cross_tile_mxfp6e3m2_apple9_(nk_cross_metric_t metric, constant nk_cross_tile_arguments_metal_t &arguments,
+void nk_cross_tile_mxfp6e3m2_apple9_(nk_cross_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
                                      threadgroup nk_cross_shared_mxfp6e3m2_apple9_t &shared,
-                                     thread nk_cross_piece_metal_t const &piece, uint group, uint thread_index,
+                                     thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index,
                                      uint simdgroup, uint lane) {
     simdgroup_matrix<float, 8, 8> accumulators[4][4];
     for (uint row_step = 0; row_step != 4; ++row_step)
         for (uint column_step = 0; column_step != 4; ++column_step)
             accumulators[row_step][column_step] = make_filled_simdgroup_matrix<float, 8, 8>(0.f);
     nk_cross_tile_position_t position;
-    nk_cross_tile_mainloop_mxfp6e3m2_apple9_(shared, metric, arguments, piece, accumulators, position, thread_index,
-                                             simdgroup, lane);
+    nk_dots_tile_mainloop_mxfp6e3m2_apple9_(shared, metric, arguments, piece, accumulators, position, thread_index,
+                                            simdgroup, lane);
     uint const first_row = position.first_row, first_column = position.first_column;
-    float const a_tensor = nk_cross_tensor_scale_metal_(arguments.a_tensor_present, arguments.a_tensor_scale);
-    float const b_tensor = nk_cross_tensor_scale_metal_(arguments.b_tensor_present, arguments.b_tensor_scale);
+    float const a_tensor = nk_dots_tensor_scale_metal_(arguments.a_tensor_present, arguments.a_tensor_scale);
+    float const b_tensor = nk_dots_tensor_scale_metal_(arguments.b_tensor_present, arguments.b_tensor_scale);
     float norm = as_type<float>(thread_index < nk_cross_tile_apple9_k ? position.row_norm : position.column_norm) *
                  position.norm_scale;
-    if (device uchar *slot = nk_cross_piece_slot_metal_(
+    if (device uchar *slot = nk_dots_piece_slot_metal_(
             arguments, piece, group, nk_cross_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 8))) {
-        nk_cross_tile_store_slot_wide_apple9_<nk::e3m2_t>(slot, arguments, shared.tile, &shared.rebase, piece,
-                                                          first_row, first_column, simdgroup, lane, accumulators);
+        nk_dots_tile_store_slot_wide_apple9_<nk::e3m2_t>(slot, arguments, shared.tile, &shared.rebase, piece, first_row,
+                                                         first_column, simdgroup, lane, accumulators);
         return;
     }
-    nk_cross_tensor_factor_t const factor = nk_cross_tensor_factor_metal_(a_tensor, b_tensor);
-    nk_cross_rebased_dots_apple9_<nk::e3m2_t>(arguments, shared, first_row, first_column, simdgroup, lane, accumulators,
-                                              factor);
-    nk_cross_store_tile_apple9_(metric, arguments, shared.tile, first_row, first_column, thread_index, simdgroup, lane,
-                                accumulators, norm, nk_cross_tensor_factor_unit_metal_k);
+    nk_dots_tensor_factor_t const factor = nk_dots_tensor_factor_metal_(a_tensor, b_tensor);
+    nk_dots_rebased_dots_apple9_<nk::e3m2_t>(arguments, shared, first_row, first_column, simdgroup, lane, accumulators,
+                                             factor);
+    nk_dots_store_tile_apple9_(metric, arguments, shared.tile, first_row, first_column, thread_index, simdgroup, lane,
+                               accumulators, norm, nk_dots_tensor_factor_unit_metal_k);
 }
 
-using nk_cross_shared_mxfp4_apple9_t = nk_cross_rebased_shared_apple9_t;
+using nk_cross_shared_mxfp4_apple9_t = nk_dots_rebased_shared_apple9_t;
 
 /** Walks @p piece of an MXFP4 tile into @p accumulators and the norm of @p position . */
-void nk_cross_tile_mainloop_mxfp4_apple9_(threadgroup nk_cross_shared_mxfp4_apple9_t &shared, nk_cross_metric_t metric,
-                                          constant nk_cross_tile_arguments_metal_t &arguments,
-                                          thread nk_cross_piece_metal_t const &piece,
-                                          thread simdgroup_matrix<float, 8, 8> (&accumulators)[4][4],
-                                          thread nk_cross_tile_position_t &position, uint thread_index, uint simdgroup,
-                                          uint lane) {
-    constexpr uint side = nk_cross_tile_apple9_k, step = nk_cross_step_apple9_k, pitch = nk_cross_pitch_apple9_k;
+void nk_dots_tile_mainloop_mxfp4_apple9_(threadgroup nk_cross_shared_mxfp4_apple9_t &shared, nk_cross_metric_t metric,
+                                         constant nk_dots_tile_arguments_metal_t &arguments,
+                                         thread nk_dots_piece_metal_t const &piece,
+                                         thread simdgroup_matrix<float, 8, 8> (&accumulators)[4][4],
+                                         thread nk_cross_tile_position_t &position, uint thread_index, uint simdgroup,
+                                         uint lane) {
+    constexpr uint side = nk_cross_tile_apple9_k, step = nk_dots_step_apple9_k, pitch = nk_dots_pitch_apple9_k;
     constexpr uint chunk_dimensions = nk::e2m1x2_t::chunk_values, chunks_per_line = step / chunk_dimensions;
     constexpr uint chunks_per_thread = 2 * side * chunks_per_line / nk_cross_threads_apple9_k, block_dimensions = 32;
     uint const first_row = piece.first_row, first_column = piece.first_column;
     device uchar const *a_scales = (device uchar const *)arguments.a_scales;
     device uchar const *b_scales = (device uchar const *)arguments.b_scales;
-    float const a_tensor = nk_cross_tensor_scale_metal_(arguments.a_tensor_present, arguments.a_tensor_scale);
-    float const b_tensor = nk_cross_tensor_scale_metal_(arguments.b_tensor_present, arguments.b_tensor_scale);
+    float const a_tensor = nk_dots_tensor_scale_metal_(arguments.a_tensor_present, arguments.a_tensor_scale);
+    float const b_tensor = nk_dots_tensor_scale_metal_(arguments.b_tensor_present, arguments.b_tensor_scale);
     threadgroup bfloat(*stage)[side][pitch] = (threadgroup bfloat(*)[side][pitch])shared.tile.stage;
-    nk_cross_rebase_tile_ue8m0_metal_(arguments, first_row, first_column, piece, step, thread_index, shared.rebase);
+    nk_dots_rebase_tile_ue8m0_metal_(arguments, first_row, first_column, piece, step, thread_index, shared.rebase);
     device uint4 const *lines[chunks_per_thread];
     device uchar const *scale_lines[chunks_per_thread];
     int line_bases[chunks_per_thread];
@@ -1220,7 +1219,7 @@ void nk_cross_tile_mainloop_mxfp4_apple9_(threadgroup nk_cross_shared_mxfp4_appl
         uint const operand = chunk_index / (side * chunks_per_line), line = chunk_index / chunks_per_line % side;
         line_dimensions[index] = chunk_index % chunks_per_line * chunk_dimensions;
         stage_quads[index] = (threadgroup vec<bfloat, 4> *)&stage[operand][line][line_dimensions[index]];
-        lines[index] = nk_cross_line_apple9_(arguments, first_row, first_column, operand, line);
+        lines[index] = nk_dots_line_apple9_(arguments, first_row, first_column, operand, line);
         scale_lines[index] = operand ? b_scales + (first_column + line) * arguments.b_scales_stride
                                      : a_scales + (first_row + line) * arguments.a_scales_stride;
         line_bases[index] = shared.rebase.bases[operand][line] - 14;
@@ -1236,17 +1235,17 @@ void nk_cross_tile_mainloop_mxfp4_apple9_(threadgroup nk_cross_shared_mxfp4_appl
                    : nk_cross_scaled_norm_mxfp4_metal_(arguments.a + norm_vector * arguments.a_stride, arguments.depth,
                                                        0, a_scales + norm_vector * arguments.a_scales_stride, a_tensor);
     float unused_norm = 0;
-    uint const walk_start = nk_cross_piece_slab_metal_(piece, piece.first_slab) * step;
+    uint const walk_start = nk_dots_piece_slab_metal_(piece, piece.first_slab) * step;
     uint4 chunks[chunks_per_thread];
     uchar codes[chunks_per_thread];
     for (uint index = 0; index != chunks_per_thread; ++index)
-        chunks[index] = nk_cross_line_chunk_apple9_(lines[index], (walk_start + line_dimensions[index]),
-                                                    arguments.depth, chunk_dimensions),
+        chunks[index] = nk_dots_line_chunk_apple9_(lines[index], (walk_start + line_dimensions[index]), arguments.depth,
+                                                   chunk_dimensions),
         codes[index] = lines[index] ? scale_lines[index][(walk_start + line_dimensions[index]) / block_dimensions] : 0;
     for (uint walked = piece.first_slab; walked != piece.end_slab; ++walked) {
-        uint const next_start = nk_cross_piece_slab_metal_(piece, walked + 1) * step;
+        uint const next_start = nk_dots_piece_slab_metal_(piece, walked + 1) * step;
         for (uint index = 0; index != chunks_per_thread; ++index) {
-            float const scale = nk_cross_relative_scale_ue8m0_metal_(codes[index], line_bases[index]);
+            float const scale = nk_dots_relative_scale_ue8m0_metal_(codes[index], line_bases[index]);
             for (uint quad = 0; quad != chunk_dimensions / 4; ++quad)
                 stage_quads[index][quad] = vec<bfloat, 4>(
                     float4(nk_e2m1x4_to_f16x4_shifted_metal_(chunks[index][quad / 2] >> (quad % 2 * 16))) * scale);
@@ -1254,13 +1253,13 @@ void nk_cross_tile_mainloop_mxfp4_apple9_(threadgroup nk_cross_shared_mxfp4_appl
         threadgroup_barrier(mem_flags::mem_threadgroup);
         // The next step's chunks and scales load while the simdgroups multiply this one
         for (uint index = 0; index != chunks_per_thread; ++index)
-            chunks[index] = nk_cross_line_chunk_apple9_(lines[index], next_start + line_dimensions[index],
-                                                        arguments.depth, chunk_dimensions),
+            chunks[index] = nk_dots_line_chunk_apple9_(lines[index], next_start + line_dimensions[index],
+                                                       arguments.depth, chunk_dimensions),
             codes[index] = lines[index] && next_start < arguments.depth
                                ? scale_lines[index][(next_start + line_dimensions[index]) / block_dimensions]
                                : 0;
-        nk_cross_fold_step_bf16_apple9_(nk_cross_metric_dot_k, arguments, shared.tile, thread_index, simdgroup,
-                                        accumulators, unused_norm);
+        nk_dots_update_step_bf16_apple9_(nk_cross_metric_dot_k, arguments, shared.tile, thread_index, simdgroup,
+                                         accumulators, unused_norm);
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
     position.first_row = first_row, position.first_column = first_column;
@@ -1269,56 +1268,56 @@ void nk_cross_tile_mainloop_mxfp4_apple9_(threadgroup nk_cross_shared_mxfp4_appl
     position.row_norm = row_line ? as_type<uint>(norm) : 0, position.column_norm = row_line ? 0 : as_type<uint>(norm);
 }
 
-void nk_cross_tile_mxfp4_apple9_(nk_cross_metric_t metric, constant nk_cross_tile_arguments_metal_t &arguments,
+void nk_cross_tile_mxfp4_apple9_(nk_cross_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
                                  threadgroup nk_cross_shared_mxfp4_apple9_t &shared,
-                                 thread nk_cross_piece_metal_t const &piece, uint group, uint thread_index,
+                                 thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index,
                                  uint simdgroup, uint lane) {
     simdgroup_matrix<float, 8, 8> accumulators[4][4];
     for (uint row_step = 0; row_step != 4; ++row_step)
         for (uint column_step = 0; column_step != 4; ++column_step)
             accumulators[row_step][column_step] = make_filled_simdgroup_matrix<float, 8, 8>(0.f);
     nk_cross_tile_position_t position;
-    nk_cross_tile_mainloop_mxfp4_apple9_(shared, metric, arguments, piece, accumulators, position, thread_index,
-                                         simdgroup, lane);
+    nk_dots_tile_mainloop_mxfp4_apple9_(shared, metric, arguments, piece, accumulators, position, thread_index,
+                                        simdgroup, lane);
     uint const first_row = position.first_row, first_column = position.first_column;
-    float const a_tensor = nk_cross_tensor_scale_metal_(arguments.a_tensor_present, arguments.a_tensor_scale);
-    float const b_tensor = nk_cross_tensor_scale_metal_(arguments.b_tensor_present, arguments.b_tensor_scale);
+    float const a_tensor = nk_dots_tensor_scale_metal_(arguments.a_tensor_present, arguments.a_tensor_scale);
+    float const b_tensor = nk_dots_tensor_scale_metal_(arguments.b_tensor_present, arguments.b_tensor_scale);
     float norm = as_type<float>(thread_index < nk_cross_tile_apple9_k ? position.row_norm : position.column_norm) *
                  position.norm_scale;
-    if (device uchar *slot = nk_cross_piece_slot_metal_(
+    if (device uchar *slot = nk_dots_piece_slot_metal_(
             arguments, piece, group, nk_cross_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 8))) {
-        nk_cross_tile_store_slot_wide_apple9_<nk::e2m1x2_t>(slot, arguments, shared.tile, &shared.rebase, piece,
-                                                            first_row, first_column, simdgroup, lane, accumulators);
+        nk_dots_tile_store_slot_wide_apple9_<nk::e2m1x2_t>(slot, arguments, shared.tile, &shared.rebase, piece,
+                                                           first_row, first_column, simdgroup, lane, accumulators);
         return;
     }
-    nk_cross_tensor_factor_t const factor = nk_cross_tensor_factor_metal_(a_tensor, b_tensor);
-    nk_cross_rebased_dots_apple9_<nk::e2m1x2_t>(arguments, shared, first_row, first_column, simdgroup, lane,
-                                                accumulators, factor);
-    nk_cross_store_tile_apple9_(metric, arguments, shared.tile, first_row, first_column, thread_index, simdgroup, lane,
-                                accumulators, norm, nk_cross_tensor_factor_unit_metal_k);
+    nk_dots_tensor_factor_t const factor = nk_dots_tensor_factor_metal_(a_tensor, b_tensor);
+    nk_dots_rebased_dots_apple9_<nk::e2m1x2_t>(arguments, shared, first_row, first_column, simdgroup, lane,
+                                               accumulators, factor);
+    nk_dots_store_tile_apple9_(metric, arguments, shared.tile, first_row, first_column, thread_index, simdgroup, lane,
+                               accumulators, norm, nk_dots_tensor_factor_unit_metal_k);
 }
 
 /*  The NVFP4 tile is the E2M1 one with each code times its UE4M3 block scale as it stages: those
  *  halves are exact and their products exact in @c float, so the sums run the whole depth and only
  *  they round. Its norms are the scaled ones every NVFP4 tile and pack shares. */
 
-using nk_cross_shared_nvfp4_apple9_t = nk_cross_shared_apple9_t;
+using nk_cross_shared_nvfp4_apple9_t = nk_dots_shared_apple9_t;
 
 /** Walks @p piece of an NVFP4 tile into @p accumulators and the norm of @p position . */
-void nk_cross_tile_mainloop_nvfp4_apple9_(threadgroup nk_cross_shared_nvfp4_apple9_t &shared, nk_cross_metric_t metric,
-                                          constant nk_cross_tile_arguments_metal_t &arguments,
-                                          thread nk_cross_piece_metal_t const &piece,
-                                          thread simdgroup_matrix<float, 8, 8> (&accumulators)[4][4],
-                                          thread nk_cross_tile_position_t &position, uint thread_index, uint simdgroup,
-                                          uint lane) {
-    constexpr uint side = nk_cross_tile_apple9_k, step = nk_cross_step_apple9_k, pitch = nk_cross_pitch_apple9_k;
+void nk_dots_tile_mainloop_nvfp4_apple9_(threadgroup nk_cross_shared_nvfp4_apple9_t &shared, nk_cross_metric_t metric,
+                                         constant nk_dots_tile_arguments_metal_t &arguments,
+                                         thread nk_dots_piece_metal_t const &piece,
+                                         thread simdgroup_matrix<float, 8, 8> (&accumulators)[4][4],
+                                         thread nk_cross_tile_position_t &position, uint thread_index, uint simdgroup,
+                                         uint lane) {
+    constexpr uint side = nk_cross_tile_apple9_k, step = nk_dots_step_apple9_k, pitch = nk_dots_pitch_apple9_k;
     constexpr uint chunk_dimensions = nk::e2m1x2_t::chunk_values, chunks_per_line = step / chunk_dimensions;
     constexpr uint chunks_per_thread = 2 * side * chunks_per_line / nk_cross_threads_apple9_k, block_dimensions = 16;
     uint const first_row = piece.first_row, first_column = piece.first_column;
     device uchar const *a_scales = (device uchar const *)arguments.a_scales;
     device uchar const *b_scales = (device uchar const *)arguments.b_scales;
-    float const a_tensor = nk_cross_tensor_scale_metal_(arguments.a_tensor_present, arguments.a_tensor_scale);
-    float const b_tensor = nk_cross_tensor_scale_metal_(arguments.b_tensor_present, arguments.b_tensor_scale);
+    float const a_tensor = nk_dots_tensor_scale_metal_(arguments.a_tensor_present, arguments.a_tensor_scale);
+    float const b_tensor = nk_dots_tensor_scale_metal_(arguments.b_tensor_present, arguments.b_tensor_scale);
     threadgroup half(*stage)[side][pitch] = (threadgroup half(*)[side][pitch])shared.stage;
     device uint4 const *lines[chunks_per_thread];
     device uchar const *scale_lines[chunks_per_thread];
@@ -1329,7 +1328,7 @@ void nk_cross_tile_mainloop_nvfp4_apple9_(threadgroup nk_cross_shared_nvfp4_appl
         uint const operand = chunk_index / (side * chunks_per_line), line = chunk_index / chunks_per_line % side;
         line_dimensions[index] = chunk_index % chunks_per_line * chunk_dimensions;
         stage_quads[index] = (threadgroup vec<half, 4> *)&stage[operand][line][line_dimensions[index]];
-        lines[index] = nk_cross_line_apple9_(arguments, first_row, first_column, operand, line);
+        lines[index] = nk_dots_line_apple9_(arguments, first_row, first_column, operand, line);
         scale_lines[index] = operand ? b_scales + (first_column + line) * arguments.b_scales_stride
                                      : a_scales + (first_row + line) * arguments.a_scales_stride;
     }
@@ -1339,23 +1338,23 @@ void nk_cross_tile_mainloop_nvfp4_apple9_(threadgroup nk_cross_shared_nvfp4_appl
     if (metric != nk_cross_metric_dot_k && (norm_operand == 0 || arguments.upper_triangle) &&
         norm_vector < (norm_operand ? arguments.column_count : arguments.rows_end))
         norm = norm_operand
-                   ? nk_cross_scaled_norm_nvfp4_metal_(arguments.b + norm_vector * arguments.b_stride, arguments.depth,
-                                                       0, b_scales + norm_vector * arguments.b_scales_stride, b_tensor)
-                   : nk_cross_scaled_norm_nvfp4_metal_(arguments.a + norm_vector * arguments.a_stride, arguments.depth,
-                                                       0, a_scales + norm_vector * arguments.a_scales_stride, a_tensor);
+                   ? nk_dots_sumsq_lane_nvfp4_metal_(arguments.b + norm_vector * arguments.b_stride, arguments.depth, 0,
+                                                     b_scales + norm_vector * arguments.b_scales_stride, b_tensor)
+                   : nk_dots_sumsq_lane_nvfp4_metal_(arguments.a + norm_vector * arguments.a_stride, arguments.depth, 0,
+                                                     a_scales + norm_vector * arguments.a_scales_stride, a_tensor);
     float unused_norm = 0;
-    uint const walk_start = nk_cross_piece_slab_metal_(piece, piece.first_slab) * step;
+    uint const walk_start = nk_dots_piece_slab_metal_(piece, piece.first_slab) * step;
     static_assert(chunk_dimensions == 2 * block_dimensions, "a chunk spans a pair of blocks");
     uint4 chunks[chunks_per_thread];
     uint scale_pairs[chunks_per_thread];
     for (uint index = 0; index != chunks_per_thread; ++index) {
-        chunks[index] = nk_cross_line_chunk_apple9_(lines[index], (walk_start + line_dimensions[index]),
-                                                    arguments.depth, chunk_dimensions);
-        scale_pairs[index] = nk_cross_scale_pair_ue4m3_metal_(lines[index] ? scale_lines[index] : nullptr,
-                                                              (walk_start + line_dimensions[index]), arguments.depth);
+        chunks[index] = nk_dots_line_chunk_apple9_(lines[index], (walk_start + line_dimensions[index]), arguments.depth,
+                                                   chunk_dimensions);
+        scale_pairs[index] = nk_dots_scale_pair_ue4m3_metal_(lines[index] ? scale_lines[index] : nullptr,
+                                                             (walk_start + line_dimensions[index]), arguments.depth);
     }
     for (uint walked = piece.first_slab; walked != piece.end_slab; ++walked) {
-        uint const next_start = nk_cross_piece_slab_metal_(piece, walked + 1) * step;
+        uint const next_start = nk_dots_piece_slab_metal_(piece, walked + 1) * step;
         for (uint index = 0; index != chunks_per_thread; ++index) {
             half const first_scale = half(as_type<float>(nk_ue4m3_to_f32_metal_(scale_pairs[index] & 0xFFu)));
             half const second_scale = half(as_type<float>(nk_ue4m3_to_f32_metal_(scale_pairs[index] >> 8)));
@@ -1367,12 +1366,12 @@ void nk_cross_tile_mainloop_nvfp4_apple9_(threadgroup nk_cross_shared_nvfp4_appl
         // The next step's chunks and scales load while the simdgroups multiply this one
         for (uint index = 0; index != chunks_per_thread; ++index) {
             uint const dimension = next_start + line_dimensions[index];
-            chunks[index] = nk_cross_line_chunk_apple9_(lines[index], dimension, arguments.depth, chunk_dimensions);
-            scale_pairs[index] = nk_cross_scale_pair_ue4m3_metal_(lines[index] ? scale_lines[index] : nullptr,
-                                                                  dimension, arguments.depth);
+            chunks[index] = nk_dots_line_chunk_apple9_(lines[index], dimension, arguments.depth, chunk_dimensions);
+            scale_pairs[index] = nk_dots_scale_pair_ue4m3_metal_(lines[index] ? scale_lines[index] : nullptr, dimension,
+                                                                 arguments.depth);
         }
-        nk_cross_fold_step_f16_apple9_(nk_cross_metric_dot_k, arguments, shared, thread_index, simdgroup, accumulators,
-                                       unused_norm);
+        nk_dots_update_step_f16_apple9_(nk_cross_metric_dot_k, arguments, shared, thread_index, simdgroup, accumulators,
+                                        unused_norm);
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
     position.first_row = first_row, position.first_column = first_column;
@@ -1381,31 +1380,31 @@ void nk_cross_tile_mainloop_nvfp4_apple9_(threadgroup nk_cross_shared_nvfp4_appl
     position.row_norm = row_line ? as_type<uint>(norm) : 0, position.column_norm = row_line ? 0 : as_type<uint>(norm);
 }
 
-void nk_cross_tile_nvfp4_apple9_(nk_cross_metric_t metric, constant nk_cross_tile_arguments_metal_t &arguments,
+void nk_cross_tile_nvfp4_apple9_(nk_cross_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
                                  threadgroup nk_cross_shared_nvfp4_apple9_t &shared,
-                                 thread nk_cross_piece_metal_t const &piece, uint group, uint thread_index,
+                                 thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index,
                                  uint simdgroup, uint lane) {
     simdgroup_matrix<float, 8, 8> accumulators[4][4];
     for (uint row_step = 0; row_step != 4; ++row_step)
         for (uint column_step = 0; column_step != 4; ++column_step)
             accumulators[row_step][column_step] = make_filled_simdgroup_matrix<float, 8, 8>(0.f);
     nk_cross_tile_position_t position;
-    nk_cross_tile_mainloop_nvfp4_apple9_(shared, metric, arguments, piece, accumulators, position, thread_index,
-                                         simdgroup, lane);
+    nk_dots_tile_mainloop_nvfp4_apple9_(shared, metric, arguments, piece, accumulators, position, thread_index,
+                                        simdgroup, lane);
     uint const first_row = position.first_row, first_column = position.first_column;
-    float const a_tensor = nk_cross_tensor_scale_metal_(arguments.a_tensor_present, arguments.a_tensor_scale);
-    float const b_tensor = nk_cross_tensor_scale_metal_(arguments.b_tensor_present, arguments.b_tensor_scale);
+    float const a_tensor = nk_dots_tensor_scale_metal_(arguments.a_tensor_present, arguments.a_tensor_scale);
+    float const b_tensor = nk_dots_tensor_scale_metal_(arguments.b_tensor_present, arguments.b_tensor_scale);
     float norm = as_type<float>(thread_index < nk_cross_tile_apple9_k ? position.row_norm : position.column_norm) *
                  position.norm_scale;
-    if (device uchar *slot = nk_cross_piece_slot_metal_(
+    if (device uchar *slot = nk_dots_piece_slot_metal_(
             arguments, piece, group, nk_cross_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 8))) {
-        nk_cross_tile_store_slot_wide_apple9_<nk::e2m1x2_t>(slot, arguments, shared, nullptr, piece, first_row,
-                                                            first_column, simdgroup, lane, accumulators);
+        nk_dots_tile_store_slot_wide_apple9_<nk::e2m1x2_t>(slot, arguments, shared, nullptr, piece, first_row,
+                                                           first_column, simdgroup, lane, accumulators);
         return;
     }
-    nk_cross_tensor_factor_t const factor = nk_cross_tensor_factor_metal_(a_tensor, b_tensor);
-    nk_cross_store_tile_apple9_(metric, arguments, shared, first_row, first_column, thread_index, simdgroup, lane,
-                                accumulators, norm, factor);
+    nk_dots_tensor_factor_t const factor = nk_dots_tensor_factor_metal_(a_tensor, b_tensor);
+    nk_dots_store_tile_apple9_(metric, arguments, shared, first_row, first_column, thread_index, simdgroup, lane,
+                               accumulators, norm, factor);
 }
 
 #pragma region Kernels

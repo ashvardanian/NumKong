@@ -258,8 +258,8 @@ NUMKONG_API nk_status_t nk_each_swiglu_f32_metal(nk_f32_t const *gate, nk_f32_t 
                                                  nk_size_t columns, nk_size_t gate_stride, nk_size_t up_stride,
                                                  nk_size_t y_stride, nk_f32_t gate_scale, nk_f32_t output_scale,
                                                  nk_stream_t stream) {
-    return nk_each_swiglu_launch_metal_("nk_each_swiglu_f32_gated_metal_kernel_",
-                                        "nk_each_swiglu_f32_ungated_metal_kernel_", sizeof(nk_f32_t), gate, up, y, rows,
+    return nk_each_swiglu_launch_metal_("nk_each_swiglu_gated_f32_metal_kernel_",
+                                        "nk_each_swiglu_ungated_f32_metal_kernel_", sizeof(nk_f32_t), gate, up, y, rows,
                                         columns, gate_stride, up_stride, y_stride, gate_scale, output_scale, stream);
 }
 #endif
@@ -269,8 +269,8 @@ NUMKONG_API nk_status_t nk_each_swiglu_f16_metal(nk_f16_t const *gate, nk_f16_t 
                                                  nk_size_t columns, nk_size_t gate_stride, nk_size_t up_stride,
                                                  nk_size_t y_stride, nk_f32_t gate_scale, nk_f32_t output_scale,
                                                  nk_stream_t stream) {
-    return nk_each_swiglu_launch_metal_("nk_each_swiglu_f16_gated_metal_kernel_",
-                                        "nk_each_swiglu_f16_ungated_metal_kernel_", sizeof(nk_f16_t), gate, up, y, rows,
+    return nk_each_swiglu_launch_metal_("nk_each_swiglu_gated_f16_metal_kernel_",
+                                        "nk_each_swiglu_ungated_f16_metal_kernel_", sizeof(nk_f16_t), gate, up, y, rows,
                                         columns, gate_stride, up_stride, y_stride, gate_scale, output_scale, stream);
 }
 #endif
@@ -281,7 +281,7 @@ NUMKONG_API nk_status_t nk_each_swiglu_bf16_metal(nk_bf16_t const *gate, nk_bf16
                                                   nk_size_t up_stride, nk_size_t y_stride, nk_f32_t gate_scale,
                                                   nk_f32_t output_scale, nk_stream_t stream) {
     return nk_each_swiglu_launch_metal_(
-        "nk_each_swiglu_bf16_gated_metal_kernel_", "nk_each_swiglu_bf16_ungated_metal_kernel_", sizeof(nk_bf16_t), gate,
+        "nk_each_swiglu_gated_bf16_metal_kernel_", "nk_each_swiglu_ungated_bf16_metal_kernel_", sizeof(nk_bf16_t), gate,
         up, y, rows, columns, gate_stride, up_stride, y_stride, gate_scale, output_scale, stream);
 }
 #endif
@@ -292,7 +292,7 @@ NUMKONG_API nk_status_t nk_each_swiglu_e4m3_metal(nk_e4m3_t const *gate, nk_e4m3
                                                   nk_size_t up_stride, nk_size_t y_stride, nk_f32_t gate_scale,
                                                   nk_f32_t output_scale, nk_stream_t stream) {
     return nk_each_swiglu_launch_metal_(
-        "nk_each_swiglu_e4m3_gated_metal_kernel_", "nk_each_swiglu_e4m3_ungated_metal_kernel_", sizeof(nk_e4m3_t), gate,
+        "nk_each_swiglu_gated_e4m3_metal_kernel_", "nk_each_swiglu_ungated_e4m3_metal_kernel_", sizeof(nk_e4m3_t), gate,
         up, y, rows, columns, gate_stride, up_stride, y_stride, gate_scale, output_scale, stream);
 }
 #endif
@@ -301,8 +301,8 @@ NUMKONG_API nk_status_t nk_each_swiglu_e4m3_metal(nk_e4m3_t const *gate, nk_e4m3
 NUMKONG_API nk_status_t nk_each_rmsnorm_f16_metal(nk_f16_t const *x, nk_f32_t const *gamma, nk_f16_t *y, nk_size_t rows,
                                                   nk_size_t groups, nk_size_t columns, nk_size_t x_stride,
                                                   nk_size_t y_stride, nk_f32_t epsilon, nk_stream_t stream) {
-    return nk_each_rmsnorm_launch_metal_("nk_each_rmsnorm_f16_scaled_metal_kernel_",
-                                         "nk_each_rmsnorm_f16_unscaled_metal_kernel_", sizeof(nk_f16_t),
+    return nk_each_rmsnorm_launch_metal_("nk_each_rmsnorm_scaled_f16_metal_kernel_",
+                                         "nk_each_rmsnorm_unscaled_f16_metal_kernel_", sizeof(nk_f16_t),
                                          sizeof(nk_f16_t), 1, x, gamma, y, NUMKONG_NULL, NUMKONG_NULL, rows, groups,
                                          columns, x_stride, y_stride, epsilon, stream);
 }
@@ -313,8 +313,8 @@ NUMKONG_API nk_status_t nk_each_rmsnorm_bf16_metal(nk_bf16_t const *x, nk_f32_t 
                                                    nk_size_t rows, nk_size_t groups, nk_size_t columns,
                                                    nk_size_t x_stride, nk_size_t y_stride, nk_f32_t epsilon,
                                                    nk_stream_t stream) {
-    return nk_each_rmsnorm_launch_metal_("nk_each_rmsnorm_bf16_scaled_metal_kernel_",
-                                         "nk_each_rmsnorm_bf16_unscaled_metal_kernel_", sizeof(nk_bf16_t),
+    return nk_each_rmsnorm_launch_metal_("nk_each_rmsnorm_scaled_bf16_metal_kernel_",
+                                         "nk_each_rmsnorm_unscaled_bf16_metal_kernel_", sizeof(nk_bf16_t),
                                          sizeof(nk_bf16_t), 1, x, gamma, y, NUMKONG_NULL, NUMKONG_NULL, rows, groups,
                                          columns, x_stride, y_stride, epsilon, stream);
 }
@@ -325,8 +325,8 @@ NUMKONG_API nk_status_t nk_each_rmsnorm_e4m3_metal(nk_e4m3_t const *x, nk_f32_t 
                                                    nk_size_t rows, nk_size_t groups, nk_size_t columns,
                                                    nk_size_t x_stride, nk_size_t y_stride, nk_f32_t epsilon,
                                                    nk_stream_t stream) {
-    return nk_each_rmsnorm_launch_metal_("nk_each_rmsnorm_e4m3_scaled_metal_kernel_",
-                                         "nk_each_rmsnorm_e4m3_unscaled_metal_kernel_", sizeof(nk_e4m3_t),
+    return nk_each_rmsnorm_launch_metal_("nk_each_rmsnorm_scaled_e4m3_metal_kernel_",
+                                         "nk_each_rmsnorm_unscaled_e4m3_metal_kernel_", sizeof(nk_e4m3_t),
                                          sizeof(nk_e4m3_t), 1, x, gamma, y, NUMKONG_NULL, NUMKONG_NULL, rows, groups,
                                          columns, x_stride, y_stride, epsilon, stream);
 }
@@ -337,8 +337,8 @@ NUMKONG_API nk_status_t nk_each_rmscast_bf16_metal(nk_f32_t const *x, nk_f32_t c
                                                    nk_size_t rows, nk_size_t groups, nk_size_t columns,
                                                    nk_size_t x_stride, nk_size_t y_stride, nk_f32_t epsilon,
                                                    nk_stream_t stream) {
-    return nk_each_rmsnorm_launch_metal_("nk_each_rmscast_bf16_scaled_metal_kernel_",
-                                         "nk_each_rmscast_bf16_unscaled_metal_kernel_", sizeof(nk_f32_t),
+    return nk_each_rmsnorm_launch_metal_("nk_each_rmscast_scaled_bf16_metal_kernel_",
+                                         "nk_each_rmscast_unscaled_bf16_metal_kernel_", sizeof(nk_f32_t),
                                          sizeof(nk_bf16_t), 1, x, gamma, y, NUMKONG_NULL, NUMKONG_NULL, rows, groups,
                                          columns, x_stride, y_stride, epsilon, stream);
 }
@@ -348,8 +348,8 @@ NUMKONG_API nk_status_t nk_each_rmscast_bf16_metal(nk_f32_t const *x, nk_f32_t c
 NUMKONG_API nk_status_t nk_each_rmscast_f16_metal(nk_f32_t const *x, nk_f32_t const *gamma, nk_f16_t *y, nk_size_t rows,
                                                   nk_size_t groups, nk_size_t columns, nk_size_t x_stride,
                                                   nk_size_t y_stride, nk_f32_t epsilon, nk_stream_t stream) {
-    return nk_each_rmsnorm_launch_metal_("nk_each_rmscast_f16_scaled_metal_kernel_",
-                                         "nk_each_rmscast_f16_unscaled_metal_kernel_", sizeof(nk_f32_t),
+    return nk_each_rmsnorm_launch_metal_("nk_each_rmscast_scaled_f16_metal_kernel_",
+                                         "nk_each_rmscast_unscaled_f16_metal_kernel_", sizeof(nk_f32_t),
                                          sizeof(nk_f16_t), 1, x, gamma, y, NUMKONG_NULL, NUMKONG_NULL, rows, groups,
                                          columns, x_stride, y_stride, epsilon, stream);
 }
@@ -360,8 +360,8 @@ NUMKONG_API nk_status_t nk_each_rmscast_e4m3_metal(nk_f32_t const *x, nk_f32_t c
                                                    nk_size_t rows, nk_size_t groups, nk_size_t columns,
                                                    nk_size_t x_stride, nk_size_t y_stride, nk_f32_t epsilon,
                                                    nk_stream_t stream) {
-    return nk_each_rmsnorm_launch_metal_("nk_each_rmscast_e4m3_scaled_metal_kernel_",
-                                         "nk_each_rmscast_e4m3_unscaled_metal_kernel_", sizeof(nk_f32_t),
+    return nk_each_rmsnorm_launch_metal_("nk_each_rmscast_scaled_e4m3_metal_kernel_",
+                                         "nk_each_rmscast_unscaled_e4m3_metal_kernel_", sizeof(nk_f32_t),
                                          sizeof(nk_e4m3_t), 1, x, gamma, y, NUMKONG_NULL, NUMKONG_NULL, rows, groups,
                                          columns, x_stride, y_stride, epsilon, stream);
 }
@@ -372,8 +372,8 @@ NUMKONG_API nk_status_t nk_each_rmscast_e5m2_metal(nk_f32_t const *x, nk_f32_t c
                                                    nk_size_t rows, nk_size_t groups, nk_size_t columns,
                                                    nk_size_t x_stride, nk_size_t y_stride, nk_f32_t epsilon,
                                                    nk_stream_t stream) {
-    return nk_each_rmsnorm_launch_metal_("nk_each_rmscast_e5m2_scaled_metal_kernel_",
-                                         "nk_each_rmscast_e5m2_unscaled_metal_kernel_", sizeof(nk_f32_t),
+    return nk_each_rmsnorm_launch_metal_("nk_each_rmscast_scaled_e5m2_metal_kernel_",
+                                         "nk_each_rmscast_unscaled_e5m2_metal_kernel_", sizeof(nk_f32_t),
                                          sizeof(nk_e5m2_t), 1, x, gamma, y, NUMKONG_NULL, NUMKONG_NULL, rows, groups,
                                          columns, x_stride, y_stride, epsilon, stream);
 }
@@ -384,8 +384,8 @@ NUMKONG_API nk_status_t nk_each_rmscast_e2m3_metal(nk_f32_t const *x, nk_f32_t c
                                                    nk_size_t rows, nk_size_t groups, nk_size_t columns,
                                                    nk_size_t x_stride, nk_size_t y_stride, nk_f32_t epsilon,
                                                    nk_stream_t stream) {
-    return nk_each_rmsnorm_launch_metal_("nk_each_rmscast_e2m3_scaled_metal_kernel_",
-                                         "nk_each_rmscast_e2m3_unscaled_metal_kernel_", sizeof(nk_f32_t),
+    return nk_each_rmsnorm_launch_metal_("nk_each_rmscast_scaled_e2m3_metal_kernel_",
+                                         "nk_each_rmscast_unscaled_e2m3_metal_kernel_", sizeof(nk_f32_t),
                                          sizeof(nk_e2m3_t), 1, x, gamma, y, NUMKONG_NULL, NUMKONG_NULL, rows, groups,
                                          columns, x_stride, y_stride, epsilon, stream);
 }
@@ -396,8 +396,8 @@ NUMKONG_API nk_status_t nk_each_rmscast_e3m2_metal(nk_f32_t const *x, nk_f32_t c
                                                    nk_size_t rows, nk_size_t groups, nk_size_t columns,
                                                    nk_size_t x_stride, nk_size_t y_stride, nk_f32_t epsilon,
                                                    nk_stream_t stream) {
-    return nk_each_rmsnorm_launch_metal_("nk_each_rmscast_e3m2_scaled_metal_kernel_",
-                                         "nk_each_rmscast_e3m2_unscaled_metal_kernel_", sizeof(nk_f32_t),
+    return nk_each_rmsnorm_launch_metal_("nk_each_rmscast_scaled_e3m2_metal_kernel_",
+                                         "nk_each_rmscast_unscaled_e3m2_metal_kernel_", sizeof(nk_f32_t),
                                          sizeof(nk_e3m2_t), 1, x, gamma, y, NUMKONG_NULL, NUMKONG_NULL, rows, groups,
                                          columns, x_stride, y_stride, epsilon, stream);
 }
@@ -407,8 +407,8 @@ NUMKONG_API nk_status_t nk_each_rmscast_e3m2_metal(nk_f32_t const *x, nk_f32_t c
 NUMKONG_API nk_status_t nk_each_rmscast_i8_metal(nk_i32_t const *x, nk_f32_t const *gamma, nk_i8_t *y, nk_size_t rows,
                                                  nk_size_t groups, nk_size_t columns, nk_size_t x_stride,
                                                  nk_size_t y_stride, nk_f32_t epsilon, nk_stream_t stream) {
-    return nk_each_rmsnorm_launch_metal_("nk_each_rmscast_i8_scaled_metal_kernel_",
-                                         "nk_each_rmscast_i8_unscaled_metal_kernel_", sizeof(nk_i32_t), sizeof(nk_i8_t),
+    return nk_each_rmsnorm_launch_metal_("nk_each_rmscast_scaled_i8_metal_kernel_",
+                                         "nk_each_rmscast_unscaled_i8_metal_kernel_", sizeof(nk_i32_t), sizeof(nk_i8_t),
                                          1, x, gamma, y, NUMKONG_NULL, NUMKONG_NULL, rows, groups, columns, x_stride,
                                          y_stride, epsilon, stream);
 }
@@ -418,8 +418,8 @@ NUMKONG_API nk_status_t nk_each_rmscast_i8_metal(nk_i32_t const *x, nk_f32_t con
 NUMKONG_API nk_status_t nk_each_rmscast_u8_metal(nk_u32_t const *x, nk_f32_t const *gamma, nk_u8_t *y, nk_size_t rows,
                                                  nk_size_t groups, nk_size_t columns, nk_size_t x_stride,
                                                  nk_size_t y_stride, nk_f32_t epsilon, nk_stream_t stream) {
-    return nk_each_rmsnorm_launch_metal_("nk_each_rmscast_u8_scaled_metal_kernel_",
-                                         "nk_each_rmscast_u8_unscaled_metal_kernel_", sizeof(nk_u32_t), sizeof(nk_u8_t),
+    return nk_each_rmsnorm_launch_metal_("nk_each_rmscast_scaled_u8_metal_kernel_",
+                                         "nk_each_rmscast_unscaled_u8_metal_kernel_", sizeof(nk_u32_t), sizeof(nk_u8_t),
                                          1, x, gamma, y, NUMKONG_NULL, NUMKONG_NULL, rows, groups, columns, x_stride,
                                          y_stride, epsilon, stream);
 }
@@ -430,7 +430,7 @@ NUMKONG_API nk_status_t nk_each_rmscast_nvfp4_metal(nk_f32_t const *x, nk_f32_t 
                                                     nk_size_t x_stride, nk_size_t y_stride, nk_f32_t epsilon,
                                                     nk_stream_t stream) {
     return nk_each_rmsnorm_launch_metal_(
-        "nk_each_rmscast_nvfp4_scaled_metal_kernel_", "nk_each_rmscast_nvfp4_unscaled_metal_kernel_", sizeof(nk_f32_t),
+        "nk_each_rmscast_scaled_nvfp4_metal_kernel_", "nk_each_rmscast_unscaled_nvfp4_metal_kernel_", sizeof(nk_f32_t),
         nk_nvfp4().block_bytes, nk_nvfp4().block_size, x, gamma, y->elements, y->scales, y->tensor_scale, rows, groups,
         columns, x_stride, y_stride, epsilon, stream);
 }
@@ -442,7 +442,7 @@ NUMKONG_API nk_status_t nk_each_rmscast_mxfp4_metal(nk_f32_t const *x, nk_f32_t 
                                                     nk_size_t x_stride, nk_size_t y_stride, nk_f32_t epsilon,
                                                     nk_stream_t stream) {
     return nk_each_rmsnorm_launch_metal_(
-        "nk_each_rmscast_mxfp4_scaled_metal_kernel_", "nk_each_rmscast_mxfp4_unscaled_metal_kernel_", sizeof(nk_f32_t),
+        "nk_each_rmscast_scaled_mxfp4_metal_kernel_", "nk_each_rmscast_unscaled_mxfp4_metal_kernel_", sizeof(nk_f32_t),
         nk_mxfp4().block_bytes, nk_mxfp4().block_size, x, gamma, y->elements, y->scales, NUMKONG_NULL, rows, groups,
         columns, x_stride, y_stride, epsilon, stream);
 }
@@ -454,7 +454,7 @@ NUMKONG_API nk_status_t nk_each_rmscast_mxfp6e2m3_metal(nk_f32_t const *x, nk_f3
                                                         nk_size_t columns, nk_size_t x_stride, nk_size_t y_stride,
                                                         nk_f32_t epsilon, nk_stream_t stream) {
     return nk_each_rmsnorm_launch_metal_(
-        "nk_each_rmscast_mxfp6e2m3_scaled_metal_kernel_", "nk_each_rmscast_mxfp6e2m3_unscaled_metal_kernel_",
+        "nk_each_rmscast_scaled_mxfp6e2m3_metal_kernel_", "nk_each_rmscast_unscaled_mxfp6e2m3_metal_kernel_",
         sizeof(nk_f32_t), nk_mxfp6e2m3().block_bytes, nk_mxfp6e2m3().block_size, x, gamma, y->elements, y->scales,
         NUMKONG_NULL, rows, groups, columns, x_stride, y_stride, epsilon, stream);
 }
@@ -466,7 +466,7 @@ NUMKONG_API nk_status_t nk_each_rmscast_mxfp6e3m2_metal(nk_f32_t const *x, nk_f3
                                                         nk_size_t columns, nk_size_t x_stride, nk_size_t y_stride,
                                                         nk_f32_t epsilon, nk_stream_t stream) {
     return nk_each_rmsnorm_launch_metal_(
-        "nk_each_rmscast_mxfp6e3m2_scaled_metal_kernel_", "nk_each_rmscast_mxfp6e3m2_unscaled_metal_kernel_",
+        "nk_each_rmscast_scaled_mxfp6e3m2_metal_kernel_", "nk_each_rmscast_unscaled_mxfp6e3m2_metal_kernel_",
         sizeof(nk_f32_t), nk_mxfp6e3m2().block_bytes, nk_mxfp6e3m2().block_size, x, gamma, y->elements, y->scales,
         NUMKONG_NULL, rows, groups, columns, x_stride, y_stride, epsilon, stream);
 }
@@ -478,7 +478,7 @@ NUMKONG_API nk_status_t nk_each_rmscast_mxfp8e4m3_metal(nk_f32_t const *x, nk_f3
                                                         nk_size_t columns, nk_size_t x_stride, nk_size_t y_stride,
                                                         nk_f32_t epsilon, nk_stream_t stream) {
     return nk_each_rmsnorm_launch_metal_(
-        "nk_each_rmscast_mxfp8e4m3_scaled_metal_kernel_", "nk_each_rmscast_mxfp8e4m3_unscaled_metal_kernel_",
+        "nk_each_rmscast_scaled_mxfp8e4m3_metal_kernel_", "nk_each_rmscast_unscaled_mxfp8e4m3_metal_kernel_",
         sizeof(nk_f32_t), nk_mxfp8e4m3().block_bytes, nk_mxfp8e4m3().block_size, x, gamma, y->elements, y->scales,
         NUMKONG_NULL, rows, groups, columns, x_stride, y_stride, epsilon, stream);
 }
@@ -490,7 +490,7 @@ NUMKONG_API nk_status_t nk_each_rmscast_mxfp8e5m2_metal(nk_f32_t const *x, nk_f3
                                                         nk_size_t columns, nk_size_t x_stride, nk_size_t y_stride,
                                                         nk_f32_t epsilon, nk_stream_t stream) {
     return nk_each_rmsnorm_launch_metal_(
-        "nk_each_rmscast_mxfp8e5m2_scaled_metal_kernel_", "nk_each_rmscast_mxfp8e5m2_unscaled_metal_kernel_",
+        "nk_each_rmscast_scaled_mxfp8e5m2_metal_kernel_", "nk_each_rmscast_unscaled_mxfp8e5m2_metal_kernel_",
         sizeof(nk_f32_t), nk_mxfp8e5m2().block_bytes, nk_mxfp8e5m2().block_size, x, gamma, y->elements, y->scales,
         NUMKONG_NULL, rows, groups, columns, x_stride, y_stride, epsilon, stream);
 }
@@ -502,7 +502,7 @@ NUMKONG_API nk_status_t nk_each_rmscast_mxint8_metal(nk_f32_t const *x, nk_f32_t
                                                      nk_size_t x_stride, nk_size_t y_stride, nk_f32_t epsilon,
                                                      nk_stream_t stream) {
     return nk_each_rmsnorm_launch_metal_(
-        "nk_each_rmscast_mxint8_scaled_metal_kernel_", "nk_each_rmscast_mxint8_unscaled_metal_kernel_",
+        "nk_each_rmscast_scaled_mxint8_metal_kernel_", "nk_each_rmscast_unscaled_mxint8_metal_kernel_",
         sizeof(nk_f32_t), nk_mxint8().block_bytes, nk_mxint8().block_size, x, gamma, y->elements, y->scales,
         NUMKONG_NULL, rows, groups, columns, x_stride, y_stride, epsilon, stream);
 }

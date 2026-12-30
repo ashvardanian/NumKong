@@ -126,7 +126,7 @@ extern "C" {
     }
 
 /** Generates @c nk_vdot_<input_type>_, a conjugated complex dot product, simply accumulated. */
-#define nk_define_vdot_complex_(input_type, accumulator_type, output_complex_type, load_and_convert)              \
+#define nk_define_dot_vdot_complex_(input_type, accumulator_type, output_complex_type, load_and_convert)          \
     NUMKONG_INLINE void nk_vdot_##input_type##_serial_(nk_##input_type##_t const *a_pairs,                        \
                                                        nk_##input_type##_t const *b_pairs, nk_size_t count_pairs, \
                                                        nk_##output_complex_type##_t *result) {                    \
@@ -145,7 +145,7 @@ extern "C" {
     }
 
 /** Generates @c nk_<api_name>_<input_type>_serial, the public kernel over its helper. */
-#define nk_define_dot_serial_(api_name, input_type, output_type)                                                      \
+#define nk_define_dot_entries_(api_name, input_type, output_type)                                                     \
     NUMKONG_API nk_status_t nk_##api_name##_##input_type##_serial(nk_##input_type##_t const *a,                       \
                                                                   nk_##input_type##_t const *b, nk_size_t n,          \
                                                                   nk_##output_type##_t *result, nk_stream_t stream) { \
@@ -163,13 +163,13 @@ extern "C" {
 
 nk_define_dot_(f32, f64, f64, nk_assign_from_to_)                 // nk_dot_f32_serial_
 nk_define_dot_complex_(f32c, f64, f64c, nk_assign_from_to_)       // nk_dot_f32c_serial_
-nk_define_vdot_complex_(f32c, f64, f64c, nk_assign_from_to_)      // nk_vdot_f32c_serial_
+nk_define_dot_vdot_complex_(f32c, f64, f64c, nk_assign_from_to_)  // nk_vdot_f32c_serial_
 nk_define_dot_(f16, f32, f32, nk_f16_to_f32_serial_)              // nk_dot_f16_serial_
 nk_define_dot_complex_(f16c, f32, f32c, nk_f16_to_f32_serial_)    // nk_dot_f16c_serial_
-nk_define_vdot_complex_(f16c, f32, f32c, nk_f16_to_f32_serial_)   // nk_vdot_f16c_serial_
+nk_define_dot_vdot_complex_(f16c, f32, f32c, nk_f16_to_f32_serial_) // nk_vdot_f16c_serial_
 nk_define_dot_(bf16, f32, f32, nk_bf16_to_f32_serial_)            // nk_dot_bf16_serial_
 nk_define_dot_complex_(bf16c, f32, f32c, nk_bf16_to_f32_serial_)  // nk_dot_bf16c_serial_
-nk_define_vdot_complex_(bf16c, f32, f32c, nk_bf16_to_f32_serial_) // nk_vdot_bf16c_serial_
+nk_define_dot_vdot_complex_(bf16c, f32, f32c, nk_bf16_to_f32_serial_) // nk_vdot_bf16c_serial_
 nk_define_dot_(e4m3, f32, f32, nk_e4m3_to_f32_serial_)            // nk_dot_e4m3_serial_
 nk_define_dot_(e5m2, f32, f32, nk_e5m2_to_f32_serial_)            // nk_dot_e5m2_serial_
 nk_define_dot_(e2m3, f32, f32, nk_e2m3_to_f32_serial_)            // nk_dot_e2m3_serial_
@@ -178,7 +178,7 @@ nk_define_dot_(u8, u32, u32, nk_assign_from_to_)                  // nk_dot_u8_s
 
 #undef nk_define_dot_
 #undef nk_define_dot_complex_
-#undef nk_define_vdot_complex_
+#undef nk_define_dot_vdot_complex_
 
 NUMKONG_INLINE void nk_dot_i8_serial_(nk_i8_t const *a, nk_i8_t const *b, nk_size_t n, nk_i32_t *result) {
     nk_u32_t sum = 0;
@@ -212,11 +212,11 @@ NUMKONG_INLINE nk_f32_t nk_dot_e2m1_from_sum_serial_(nk_u32_t sum) {
 #pragma region F32 and F64 Floats
 
 #if NUMKONG_DTYPE_F32
-nk_define_dot_serial_(dot, f32, f64)
+nk_define_dot_entries_(dot, f32, f64)
 #endif
 #if NUMKONG_DTYPE_F32C
-nk_define_dot_serial_(dot, f32c, f64c)
-nk_define_dot_serial_(vdot, f32c, f64c)
+nk_define_dot_entries_(dot, f32c, f64c)
+nk_define_dot_entries_(vdot, f32c, f64c)
 #endif
 
 #pragma endregion F32 and F64 Floats
@@ -224,32 +224,32 @@ nk_define_dot_serial_(vdot, f32c, f64c)
 #pragma region F16 and BF16 Floats
 
 #if NUMKONG_DTYPE_F16
-nk_define_dot_serial_(dot, f16, f32)
+nk_define_dot_entries_(dot, f16, f32)
 #endif
 #if NUMKONG_DTYPE_F16C
-nk_define_dot_serial_(dot, f16c, f32c)
-nk_define_dot_serial_(vdot, f16c, f32c)
+nk_define_dot_entries_(dot, f16c, f32c)
+nk_define_dot_entries_(vdot, f16c, f32c)
 #endif
 
 #if NUMKONG_DTYPE_BF16
-nk_define_dot_serial_(dot, bf16, f32)
+nk_define_dot_entries_(dot, bf16, f32)
 #endif
 #if NUMKONG_DTYPE_BF16C
-nk_define_dot_serial_(dot, bf16c, f32c)
-nk_define_dot_serial_(vdot, bf16c, f32c)
+nk_define_dot_entries_(dot, bf16c, f32c)
+nk_define_dot_entries_(vdot, bf16c, f32c)
 #endif
 
 #if NUMKONG_DTYPE_E4M3
-nk_define_dot_serial_(dot, e4m3, f32)
+nk_define_dot_entries_(dot, e4m3, f32)
 #endif
 #if NUMKONG_DTYPE_E5M2
-nk_define_dot_serial_(dot, e5m2, f32)
+nk_define_dot_entries_(dot, e5m2, f32)
 #endif
 #if NUMKONG_DTYPE_E2M3
-nk_define_dot_serial_(dot, e2m3, f32)
+nk_define_dot_entries_(dot, e2m3, f32)
 #endif
 #if NUMKONG_DTYPE_E3M2
-nk_define_dot_serial_(dot, e3m2, f32)
+nk_define_dot_entries_(dot, e3m2, f32)
 #endif
 
 NUMKONG_API nk_status_t nk_dot_e2m1_serial(nk_e2m1x2_t const *a, nk_e2m1x2_t const *b, nk_size_t n, nk_f32_t *result,
@@ -269,10 +269,10 @@ NUMKONG_API nk_status_t nk_dot_e2m1_serial(nk_e2m1x2_t const *a, nk_e2m1x2_t con
 #pragma region I8 and U8 Integers
 
 #if NUMKONG_DTYPE_I8
-nk_define_dot_serial_(dot, i8, i32)
+nk_define_dot_entries_(dot, i8, i32)
 #endif
 #if NUMKONG_DTYPE_U8
-nk_define_dot_serial_(dot, u8, u32)
+nk_define_dot_entries_(dot, u8, u32)
 #endif
 
 NUMKONG_API nk_status_t nk_dot_i4_serial(nk_i4x2_t const *a, nk_i4x2_t const *b, nk_size_t n, nk_i32_t *result,
@@ -383,7 +383,7 @@ NUMKONG_API nk_status_t nk_vdot_f64c_serial(nk_f64c_t const *a_pairs, nk_f64c_t 
 
 #endif // NUMKONG_TARGET_SERIAL
 
-#undef nk_define_dot_serial_
+#undef nk_define_dot_entries_
 
 typedef struct nk_dot_state_f64x2_serial_t {
     nk_f64_t sums[2];

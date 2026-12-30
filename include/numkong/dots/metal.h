@@ -41,7 +41,7 @@
 
 #if NUMKONG_ARCH_METAL_
 #include "numkong/metal.h"       // `nk_metal_call_t`
-#include "numkong/dots/serial.h" // `nk_cross_packed_buffer_header_t`, `nk_cross_padded_values_serial_`
+#include "numkong/dots/serial.h" // `nk_cross_packed_buffer_header_t`, `nk_dots_padded_values_serial_`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -81,7 +81,7 @@ typedef struct {
     nk_u32_t a_tensor_present, b_tensor_present;
     nk_u64_t slots;
     nk_u32_t column_tiles, tile_rows, tile_columns, group_rows, tiles, whole_tiles, spread_blocks, depth_slabs, norm;
-} nk_cross_tile_arguments_metal_t;
+} nk_dots_tile_arguments_metal_t;
 
 /** The launch record of a pack kernel, laid out as the kernels' record of the same name. It opens
  *  with the GPU addresses of B, the packed buffer, B's block scales and its tensor scale, the last
@@ -92,14 +92,14 @@ typedef struct {
     nk_u32_t column_count, depth, depth_padded_values, columns_begin, columns_end;
     nk_u64_t scales_stride;
     nk_u32_t tensor_present;
-} nk_cross_pack_arguments_metal_t;
+} nk_dots_pack_arguments_metal_t;
 
-nk_static_assert_(sizeof(nk_cross_tile_arguments_metal_t) == 176, nk_cross_tile_arguments_metal_must_be_176_bytes);
-nk_static_assert_(sizeof(nk_cross_pack_arguments_metal_t) == 96, nk_cross_pack_arguments_metal_must_be_96_bytes);
-nk_static_assert_(offsetof(nk_cross_tile_arguments_metal_t, a_stride) == 56,
-                  nk_cross_tile_arguments_metal_must_open_with_7_addresses);
-nk_static_assert_(offsetof(nk_cross_pack_arguments_metal_t, b_stride) == 32,
-                  nk_cross_pack_arguments_metal_must_open_with_4_addresses);
+nk_static_assert_(sizeof(nk_dots_tile_arguments_metal_t) == 176, nk_dots_tile_arguments_metal_must_be_176_bytes);
+nk_static_assert_(sizeof(nk_dots_pack_arguments_metal_t) == 96, nk_dots_pack_arguments_metal_must_be_96_bytes);
+nk_static_assert_(offsetof(nk_dots_tile_arguments_metal_t, a_stride) == 56,
+                  nk_dots_tile_arguments_metal_must_open_with_7_addresses);
+nk_static_assert_(offsetof(nk_dots_pack_arguments_metal_t, b_stride) == 32,
+                  nk_dots_pack_arguments_metal_must_open_with_4_addresses);
 
 NUMKONG_INLINE int nk_cross_small_int4_metal_(nk_dtype_t dtype, nk_capability_t capability, nk_size_t rows,
                                               nk_size_t columns) {
@@ -114,12 +114,12 @@ NUMKONG_INLINE nk_size_t nk_cross_tile_side_metal_(nk_dtype_t dtype, nk_capabili
 }
 
 /** Bytes of a packed B: the header, padded code and scale rows, and one norm per column. */
-NUMKONG_INLINE nk_size_t nk_cross_pack_size_metal_(nk_size_t columns, nk_size_t depth, nk_size_t depth_simd_dimensions,
-                                                   nk_size_t value_bytes, nk_size_t norm_bytes,
-                                                   nk_size_t dimensions_per_value, nk_size_t scales_stride) {
+NUMKONG_INLINE nk_size_t nk_dots_pack_size_metal_(nk_size_t columns, nk_size_t depth, nk_size_t depth_simd_dimensions,
+                                                  nk_size_t value_bytes, nk_size_t norm_bytes,
+                                                  nk_size_t dimensions_per_value, nk_size_t scales_stride) {
     if (columns > 0xFFFFFFFFu || depth > 0xFFFFFFFFu || !depth_simd_dimensions || !dimensions_per_value) return 0;
-    nk_size_t const values = nk_cross_padded_values_serial_(depth, depth_simd_dimensions, dimensions_per_value,
-                                                            value_bytes);
+    nk_size_t const values = nk_dots_padded_values_serial_(depth, depth_simd_dimensions, dimensions_per_value,
+                                                           value_bytes);
     if (values > 0xFFFFFFFFu) return 0;
     nk_size_t row_bytes, body_bytes, norms_bytes;
     if (!nk_size_mul_checked_(values, value_bytes, &row_bytes) || scales_stride > NUMKONG_SIZE_MAX - row_bytes ||
@@ -132,8 +132,8 @@ NUMKONG_INLINE nk_size_t nk_cross_pack_size_metal_(nk_size_t columns, nk_size_t 
 }
 
 /** Synchronizes, then reads the columns and depth out of a packed B's header. */
-NUMKONG_INLINE nk_status_t nk_cross_packed_shape_metal_(void const *b_packed, nk_size_t *columns, nk_size_t *depth,
-                                                        nk_stream_t stream) {
+NUMKONG_INLINE nk_status_t nk_dots_packed_shape_metal_(void const *b_packed, nk_size_t *columns, nk_size_t *depth,
+                                                       nk_stream_t stream) {
     if ((nk_size_t)b_packed & 15) return nk_misaligned_k;
     nk_status_t const status = nk_stream_synchronize_metal_(stream);
     if (status != nk_success_k) return status;
@@ -168,8 +168,8 @@ NUMKONG_INLINE nk_status_t nk_cross_pack_launch_metal_(char const *kernel, nk_cr
     nk_size_t row_bytes, b_bytes;
     nk_size_t const scales_stride = scale_blocks ? nk_size_round_up_to_multiple_(scale_blocks, 16) : 0;
     if (scales_stride > 0xFFFFFFFFu) return nk_abort_metal_(&call, nk_unexpected_dimensions_k);
-    nk_size_t const packed_bytes = nk_cross_pack_size_metal_(columns, depth, depth_simd_dimensions, value_bytes,
-                                                             norm_bytes, dimensions_per_value, scales_stride);
+    nk_size_t const packed_bytes = nk_dots_pack_size_metal_(columns, depth, depth_simd_dimensions, value_bytes,
+                                                            norm_bytes, dimensions_per_value, scales_stride);
     if (!packed_bytes || !nk_size_mul_checked_(depth / dimensions_per_value, value_bytes, &row_bytes) ||
         !nk_size_span_checked_(row_bytes ? columns_end : 0, b_stride, row_bytes, &b_bytes))
         return nk_abort_metal_(&call, nk_unexpected_dimensions_k);
@@ -194,13 +194,13 @@ NUMKONG_INLINE nk_status_t nk_cross_pack_launch_metal_(char const *kernel, nk_cr
     nk_encoder_metal_(&call, pipeline);
 
     // An empty window reads no B, so B takes the pack's address, and absent scales take 0
-    nk_cross_pack_arguments_metal_t arguments;
+    nk_dots_pack_arguments_metal_t arguments;
     arguments.b_packed = nk_count_metal_(packed_buffer, "gpuAddress") + packed_offset;
     arguments.b = b_buffer ? nk_count_metal_(b_buffer, "gpuAddress") + b_offset : arguments.b_packed;
     arguments.scales = scales_buffer ? nk_count_metal_(scales_buffer, "gpuAddress") + scales_offset : 0;
     arguments.tensor_scale = tensor_buffer ? nk_count_metal_(tensor_buffer, "gpuAddress") + tensor_offset : 0;
-    nk_size_t const values = nk_cross_padded_values_serial_(depth, depth_simd_dimensions, dimensions_per_value,
-                                                            value_bytes);
+    nk_size_t const values = nk_dots_padded_values_serial_(depth, depth_simd_dimensions, dimensions_per_value,
+                                                           value_bytes);
     arguments.b_stride = b_stride, arguments.depth_bytes = depth / dimensions_per_value * value_bytes;
     arguments.row_bytes = values * value_bytes;
     arguments.column_count = (nk_u32_t)columns, arguments.depth = (nk_u32_t)depth;
@@ -283,9 +283,9 @@ NUMKONG_INLINE nk_size_t nk_cross_spread_metal_(nk_size_t tiles, nk_size_t depth
 }
 
 /** The @p tiles a launch of @p pipeline writes, the groups it runs and how it walks them, as
- *  @c nk_cross_schedule_cuda_ finds them, for tiles @p side square of slabs @p slab_bytes each,
+ *  @c nk_dots_schedule_cuda_ finds them, for tiles @p side square of slabs @p slab_bytes each,
  *  zero where the depth never splits. The @p group_rows of row tiles that sweep the columns
- *  together are, as @c nk_cross_grid_blackwell_ picks them, the side of a near-square block of the
+ *  together are, as @c nk_dots_grid_blackwell_ picks them, the side of a near-square block of the
  *  resident tiles, or 1 where that block holds every row tile and the walk turns column-major. */
 NUMKONG_INLINE nk_status_t nk_cross_schedule_metal_(nk_metal_context_t const *context, void *pipeline,
                                                     nk_size_t threads, nk_size_t side, nk_size_t slab_bytes,
@@ -305,7 +305,7 @@ NUMKONG_INLINE nk_status_t nk_cross_schedule_metal_(nk_metal_context_t const *co
     return nk_success_k;
 }
 
-/** The workspace a launch of @p kernel from @p source takes, as @c nk_cross_workspace_cuda_ sizes
+/** The workspace a launch of @p kernel from @p source takes, as @c nk_dots_workspace_cuda_ sizes
  *  it: none for whole tiles, else two slots for every group it spreads over, of partials as wide as
  *  a dtype of @p block_size keeps. */
 NUMKONG_INLINE nk_status_t nk_cross_workspace_metal_(char const *source, nk_size_t threads, nk_size_t side,
@@ -336,7 +336,7 @@ NUMKONG_INLINE nk_status_t nk_cross_workspace_metal_(char const *source, nk_size
  *  never splits, whose partials land in the @p workspace for the @p fold kernel, a second dispatch
  *  of the same command buffer, to sum into C, reading the norms as @p norm says. A @p workspace
  *  short of two slots per spreading group runs every tile whole. */
-NUMKONG_INLINE nk_status_t nk_cross_launch_pieces_metal_(
+NUMKONG_INLINE nk_status_t nk_dots_launch_pieces_metal_(
     char const *source, nk_size_t threads, nk_size_t tile_side, char const *kernel, char const *fold, nk_u32_t norm,
     nk_size_t slab_dimensions, nk_size_t slab_bytes, nk_cross_operand_t a, nk_cross_operand_t b,
     nk_size_t b_extra_offset, void *c, nk_size_t result_bytes, nk_size_t rows_begin, nk_size_t rows_end,
@@ -408,7 +408,7 @@ NUMKONG_INLINE nk_status_t nk_cross_launch_pieces_metal_(
     nk_encoder_metal_(&call, pipeline);
 
     // A and B without bytes to read take C's address, and absent scales take 0
-    nk_cross_tile_arguments_metal_t arguments;
+    nk_dots_tile_arguments_metal_t arguments;
     arguments.a = nk_count_metal_(a_buffer, "gpuAddress") + a_offset;
     arguments.b = nk_count_metal_(b_buffer, "gpuAddress") + b_offset + b_extra_offset;
     arguments.c = nk_count_metal_(c_buffer, "gpuAddress") + c_offset;
@@ -453,14 +453,14 @@ NUMKONG_CONSTEXPR nk_u32_t nk_cross_norm_metal_(nk_dtype_t dtype) {
     return dtype == nk_u8_k || dtype == nk_u4_k ? 3 : 0;
 }
 
-/** @ref nk_cross_launch_pieces_metal_ over the @c metal capability's kernels. */
-NUMKONG_INLINE nk_status_t nk_cross_launch_metal_(
+/** @ref nk_dots_launch_pieces_metal_ over the @c metal capability's kernels. */
+NUMKONG_INLINE nk_status_t nk_dots_launch_metal_(
     char const *kernel, char const *fold, nk_u32_t norm, nk_size_t slab_dimensions, nk_size_t slab_bytes,
     nk_cross_operand_t a, nk_cross_operand_t b, nk_size_t b_extra_offset, void *c, nk_size_t result_bytes,
     nk_size_t rows_begin, nk_size_t rows_end, nk_size_t column_count, nk_size_t depth, nk_size_t input_row_bytes,
     nk_size_t b_tail_bytes, nk_size_t a_stride, nk_size_t b_stride, nk_size_t c_stride, nk_u32_t upper_triangle,
     nk_size_t tile_side, nk_size_t scale_blocks, void *workspace, nk_size_t workspace_bytes, nk_stream_t stream) {
-    return nk_cross_launch_pieces_metal_(
+    return nk_dots_launch_pieces_metal_(
         nk_dots_source_metal_, nk_cross_threads_metal_k, tile_side, kernel, fold, norm, slab_dimensions, slab_bytes, a,
         b, b_extra_offset, c, result_bytes, rows_begin, rows_end, column_count, depth, input_row_bytes, b_tail_bytes,
         a_stride, b_stride, c_stride, upper_triangle, scale_blocks, workspace, workspace_bytes, stream);
@@ -480,16 +480,16 @@ NUMKONG_INLINE nk_status_t nk_cross_launch_metal_(
         nk_size_t bytes = 0;                                                                                           \
         if (!nk_cross_whole_blocks_serial_(nk_##dtype##_k, depth))                                                     \
             return nk_workspace_fill_pack_(workspace, &bytes, nk_unexpected_dimensions_k);                             \
-        bytes = nk_cross_pack_size_metal_(columns, depth, depth_width, sizeof(nk_##raw_type##_t),                      \
-                                          sizeof(nk_##norm_type##_t), per_value,                                       \
-                                          nk_cross_scales_stride_serial_(nk_##dtype##_k, depth));                      \
+        bytes = nk_dots_pack_size_metal_(columns, depth, depth_width, sizeof(nk_##raw_type##_t),                       \
+                                         sizeof(nk_##norm_type##_t), per_value,                                        \
+                                         nk_cross_scales_stride_serial_(nk_##dtype##_k, depth));                       \
         return nk_workspace_fill_pack_(workspace, &bytes, bytes ? nk_success_k : nk_unexpected_dimensions_k);          \
     }                                                                                                                  \
     NUMKONG_API nk_status_t nk_dots_packed_shape_##dtype##_##isa(void const *b, nk_size_t *columns, nk_size_t *depth,  \
                                                                  nk_stream_t stream) {                                 \
-        return nk_cross_packed_shape_metal_(b, columns, depth, stream);                                                \
+        return nk_dots_packed_shape_metal_(b, columns, depth, stream);                                                 \
     }                                                                                                                  \
-    NUMKONG_API nk_status_t nk_dots_pack_##dtype##_##isa(nk_cross_##dtype##_operand_t const *b, nk_size_t columns,     \
+    NUMKONG_API nk_status_t nk_dots_pack_##dtype##_##isa(nk_dots_operand_##dtype##_t const *b, nk_size_t columns,      \
                                                          nk_size_t depth, nk_size_t stride, void *packed,              \
                                                          nk_size_t begin, nk_size_t end, nk_stream_t stream) {         \
         if (!nk_cross_whole_blocks_serial_(nk_##dtype##_k, depth)) return nk_unexpected_dimensions_k;                  \
@@ -509,7 +509,7 @@ NUMKONG_INLINE nk_status_t nk_cross_launch_metal_(
             workspace);                                                                                                \
     }                                                                                                                  \
     NUMKONG_API nk_status_t nk_dots_packed_##dtype##_##isa(                                                            \
-        nk_cross_##dtype##_operand_t const *a, void const *packed, nk_##result_type##_t *c, nk_size_t rows,            \
+        nk_dots_operand_##dtype##_t const *a, void const *packed, nk_##result_type##_t *c, nk_size_t rows,             \
         nk_size_t columns, nk_size_t depth, nk_size_t a_stride, nk_size_t c_stride, void *workspace,                   \
         nk_size_t workspace_bytes, nk_stream_t stream) {                                                               \
         nk_workspace_t pack_workspace;                                                                                 \
@@ -518,8 +518,8 @@ NUMKONG_INLINE nk_status_t nk_cross_launch_metal_(
         nk_size_t const bytes = pack_workspace.device.fastest_bytes;                                                   \
         if ((nk_size_t)packed & 15) return nk_misaligned_k;                                                            \
         if (bytes > NUMKONG_SIZE_MAX - (nk_size_t)packed) return nk_unexpected_dimensions_k;                           \
-        nk_size_t const row_bytes = nk_cross_padded_values_serial_(depth, depth_width, per_value,                      \
-                                                                   sizeof(nk_##raw_type##_t)) *                        \
+        nk_size_t const row_bytes = nk_dots_padded_values_serial_(depth, depth_width, per_value,                       \
+                                                                  sizeof(nk_##raw_type##_t)) *                         \
                                     sizeof(nk_##raw_type##_t);                                                         \
         nk_size_t const scales_stride = nk_cross_scales_stride_serial_(nk_##dtype##_k, depth);                         \
         nk_cross_operand_t b = {packed, NULL, scales_stride, NULL};                                                    \
@@ -530,7 +530,7 @@ NUMKONG_INLINE nk_status_t nk_cross_launch_metal_(
         }                                                                                                              \
         int const small_int4 = nk_cross_small_int4_metal_(nk_##dtype##_k, nk_cap_##isa##_k, rows, columns);            \
         nk_size_t const side = nk_cross_tile_side_metal_(nk_##dtype##_k, nk_cap_##isa##_k, rows, columns);             \
-        return nk_cross_launch_##isa##_(                                                                               \
+        return nk_dots_launch_##isa##_(                                                                                \
             small_int4 ? "nk_dots_small_" #dtype "_" #isa "_kernel_" : "nk_dots_" #dtype "_" #isa "_kernel_",          \
             nk_block_scaled_format_of_dtype(nk_##dtype##_k).block_size ? "nk_dots_fold_wide_metal_kernel_"             \
             : nk_##result_type##_k == nk_f32_k                         ? "nk_dots_fold_f32_metal_kernel_"              \
@@ -559,7 +559,7 @@ NUMKONG_INLINE nk_status_t nk_cross_launch_metal_(
             stream, workspace);                                                                                        \
     }                                                                                                                  \
     NUMKONG_API nk_status_t nk_dots_symmetric_##dtype##_##isa(                                                         \
-        nk_cross_##dtype##_operand_t const *vectors, nk_size_t vector_count, nk_size_t depth, nk_size_t stride,        \
+        nk_dots_operand_##dtype##_t const *vectors, nk_size_t vector_count, nk_size_t depth, nk_size_t stride,         \
         nk_##result_type##_t *result, nk_size_t result_stride, nk_size_t rows_begin, nk_size_t rows_end,               \
         void *workspace, nk_size_t workspace_bytes, nk_stream_t stream) {                                              \
         if (!nk_cross_whole_blocks_serial_(nk_##dtype##_k, depth)) return nk_unexpected_dimensions_k;                  \
@@ -569,7 +569,7 @@ NUMKONG_INLINE nk_status_t nk_cross_launch_metal_(
         int const small_int4 = nk_cross_small_int4_metal_(nk_##dtype##_k, nk_cap_##isa##_k, window_rows,               \
                                                           vector_count);                                               \
         nk_size_t const side = nk_cross_tile_side_metal_(nk_##dtype##_k, nk_cap_##isa##_k, window_rows, vector_count); \
-        return nk_cross_launch_##isa##_(                                                                               \
+        return nk_dots_launch_##isa##_(                                                                                \
             small_int4 ? "nk_dots_small_" #dtype "_" #isa "_kernel_" : "nk_dots_" #dtype "_" #isa "_kernel_",          \
             nk_block_scaled_format_of_dtype(nk_##dtype##_k).block_size ? "nk_dots_fold_wide_metal_kernel_"             \
             : nk_##result_type##_k == nk_f32_k                         ? "nk_dots_fold_f32_metal_kernel_"              \

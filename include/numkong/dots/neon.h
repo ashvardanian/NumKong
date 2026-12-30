@@ -89,9 +89,9 @@ nk_define_cross_scaled_exact_(mxfp8e5m2, neon, nk_e5m2_load_f32_serial_, nk_f16_
 /** Decodes @p count one-byte scales at @p codes, a multiple of 16, into the F32 slots ending at
  *  @p end in lane order: groups of four blocks run last group first, each in block order, so one
  *  load gives a four-block step its scales. UE8M0 codes are rebased by @p base first, 0x00 and 0xFF
- *  kept; values match @c nk_cross_scales_to_f32_serial_ bit for bit. */
-NUMKONG_INLINE void nk_cross_scales_to_f32_neon_(nk_block_scaled_format_t format, nk_u8_t const *codes, nk_size_t count,
-                                                 nk_i32_t base, nk_u8_t *end) {
+ *  kept; values match @c nk_dots_scales_to_f32_serial_ bit for bit. */
+NUMKONG_INLINE void nk_dots_scales_to_f32_neon_(nk_block_scaled_format_t format, nk_u8_t const *codes, nk_size_t count,
+                                                nk_i32_t base, nk_u8_t *end) {
     int const ue4m3 = format.scale_dtype == nk_ue4m3_k;
     for (nk_size_t block = 0; block != count; block += 16) {
         uint8x16_t codes_u8x16 = vld1q_u8(codes + block);
@@ -125,49 +125,49 @@ NUMKONG_INLINE void nk_cross_scales_to_f32_neon_(nk_block_scaled_format_t format
 
 #pragma region Norms
 
-NUMKONG_INLINE nk_f64_t nk_dots_reduce_sumsq_f64_neon_(nk_f64_t const *data, nk_size_t count, nk_size_t stride) {
+NUMKONG_INLINE nk_f64_t nk_dots_sumsq_f64_neon_(nk_f64_t const *data, nk_size_t count, nk_size_t stride) {
     nk_f64_t sum, sumsq;
     nk_reduce_moments_chunked_f64_neon_(data, count, stride, &sum, &sumsq);
     return sumsq;
 }
 
-NUMKONG_INLINE nk_f64_t nk_dots_reduce_sumsq_f32_neon_(nk_f32_t const *data, nk_size_t count, nk_size_t stride) {
+NUMKONG_INLINE nk_f64_t nk_dots_sumsq_f32_neon_(nk_f32_t const *data, nk_size_t count, nk_size_t stride) {
     nk_f64_t sum, sumsq;
     nk_reduce_moments_chunked_f32_neon_(data, count, stride, &sum, &sumsq);
     return sumsq;
 }
 
-NUMKONG_INLINE nk_f32_t nk_dots_reduce_sumsq_f16_neon_(nk_f16_t const *data, nk_size_t count, nk_size_t stride) {
+NUMKONG_INLINE nk_f32_t nk_dots_sumsq_f16_neon_(nk_f16_t const *data, nk_size_t count, nk_size_t stride) {
     nk_f32_t sum, sumsq;
     nk_reduce_moments_chunked_f16_neon_(data, count, stride, &sum, &sumsq);
     return sumsq;
 }
 
-NUMKONG_INLINE nk_f32_t nk_dots_reduce_sumsq_e4m3_neon_(nk_e4m3_t const *data, nk_size_t count, nk_size_t stride) {
+NUMKONG_INLINE nk_f32_t nk_dots_sumsq_e4m3_neon_(nk_e4m3_t const *data, nk_size_t count, nk_size_t stride) {
     nk_f32_t sum, sumsq;
     nk_reduce_moments_chunked_e4m3_neon_(data, count, stride, &sum, &sumsq);
     return sumsq;
 }
 
-NUMKONG_INLINE nk_f32_t nk_dots_reduce_sumsq_e5m2_neon_(nk_e5m2_t const *data, nk_size_t count, nk_size_t stride) {
+NUMKONG_INLINE nk_f32_t nk_dots_sumsq_e5m2_neon_(nk_e5m2_t const *data, nk_size_t count, nk_size_t stride) {
     nk_f32_t sum, sumsq;
     nk_reduce_moments_chunked_e5m2_neon_(data, count, stride, &sum, &sumsq);
     return sumsq;
 }
 
-NUMKONG_INLINE nk_f32_t nk_dots_reduce_sumsq_e2m3_neon_(nk_e2m3_t const *data, nk_size_t count, nk_size_t stride) {
+NUMKONG_INLINE nk_f32_t nk_dots_sumsq_e2m3_neon_(nk_e2m3_t const *data, nk_size_t count, nk_size_t stride) {
     nk_f32_t sum, sumsq;
     nk_reduce_moments_chunked_e2m3_neon_(data, count, stride, &sum, &sumsq);
     return sumsq;
 }
 
-NUMKONG_INLINE nk_f32_t nk_dots_reduce_sumsq_e3m2_neon_(nk_e3m2_t const *data, nk_size_t count, nk_size_t stride) {
+NUMKONG_INLINE nk_f32_t nk_dots_sumsq_e3m2_neon_(nk_e3m2_t const *data, nk_size_t count, nk_size_t stride) {
     nk_f32_t sum, sumsq;
     nk_reduce_moments_chunked_e3m2_neon_(data, count, stride, &sum, &sumsq);
     return sumsq;
 }
 
-NUMKONG_INLINE nk_u32_t nk_dots_reduce_sum_u1_neon_(nk_u1x8_t const *data, nk_size_t count_bits, nk_size_t stride) {
+NUMKONG_INLINE nk_u32_t nk_dots_sum_u1_neon_(nk_u1x8_t const *data, nk_size_t count_bits, nk_size_t stride) {
     nk_u64_t sum, sumsq;
     nk_unused_(stride);
     nk_reduce_moments_contiguous_u1_neon_(data, count_bits, &sum, &sumsq);
@@ -697,7 +697,7 @@ NUMKONG_INLINE void nk_dots_gradients_block_f16_neon_(nk_f32_t const *c_gradient
 #if NUMKONG_DTYPE_F32
 nk_define_cross_pack_rows_(dots, f32, neon, f32, f32, nk_b128_vec_t, nk_load_b128_neon_, nk_partial_load_b32x4_neon_,
                            nk_store_b128_neon_, nk_partial_store_b32x4_neon_, /*simd_width=*/4,
-                           /*dimensions_per_value=*/1, nk_cross_pack_scales_bytes_serial_)
+                           /*dimensions_per_value=*/1, nk_dots_pack_scales_bytes_serial_)
 
 nk_define_cross_packed_tile_(dots, f32, neon, f32, f32, f64, nk_b64_vec_t, nk_dot_state_f32x2_neon_t, nk_b256_vec_t,
                              nk_dot_init_f32x2_neon, nk_load_b64_neon_, nk_partial_load_b32x2_neon_, nk_load_b64_neon_,
@@ -709,7 +709,7 @@ nk_define_cross_packed_tile_(dots, f32, neon, f32, f32, f64, nk_b64_vec_t, nk_do
 #if NUMKONG_DTYPE_U1
 nk_define_cross_pack_rows_(dots, u1, neon, u1x8, u1x8, nk_b128_vec_t, nk_load_b128_neon_, nk_partial_load_b8x16_neon_,
                            nk_store_b128_neon_, nk_partial_store_b8x16_neon_, /*simd_width=*/16,
-                           /*dimensions_per_value=*/8, nk_cross_pack_scales_bytes_serial_)
+                           /*dimensions_per_value=*/8, nk_dots_pack_scales_bytes_serial_)
 
 nk_define_cross_packed_tile_(dots, u1, neon, u1x8, u1x8, u32, nk_b128_vec_t, nk_dot_state_u1x128_neon_t, nk_b128_vec_t,
                              nk_dot_init_u1x128_neon, nk_load_b128_neon_, nk_partial_load_b1x128_neon_,
@@ -721,7 +721,7 @@ nk_define_cross_packed_tile_(dots, u1, neon, u1x8, u1x8, u32, nk_b128_vec_t, nk_
 #if NUMKONG_DTYPE_BF16
 nk_define_cross_pack_rows_(dots, bf16, neon, bf16, bf16, nk_b128_vec_t, nk_load_b128_neon_, nk_partial_load_b16x8_neon_,
                            nk_store_b128_neon_, nk_partial_store_b16x8_neon_, /*simd_width=*/8,
-                           /*dimensions_per_value=*/1, nk_cross_pack_scales_bytes_serial_)
+                           /*dimensions_per_value=*/1, nk_dots_pack_scales_bytes_serial_)
 
 nk_define_cross_packed_tile_(dots, bf16, neon, bf16, bf16, f32, nk_b128_vec_t, nk_dot_state_bf16x8_neon_t,
                              nk_b128_vec_t, nk_dot_init_bf16x8_neon, nk_load_b128_neon_, nk_partial_load_b16x8_neon_,
@@ -734,7 +734,7 @@ nk_define_cross_packed_tile_(dots, bf16, neon, bf16, bf16, f32, nk_b128_vec_t, n
 #if NUMKONG_DTYPE_F16
 nk_define_cross_pack_rows_(dots, f16, neon, f16, f16, nk_b128_vec_t, nk_load_b128_neon_, nk_partial_load_b16x8_neon_,
                            nk_store_b128_neon_, nk_partial_store_b16x8_neon_, /*simd_width=*/8,
-                           /*dimensions_per_value=*/1, nk_cross_pack_scales_bytes_serial_)
+                           /*dimensions_per_value=*/1, nk_dots_pack_scales_bytes_serial_)
 
 nk_define_cross_packed_tile_(dots, f16, neon, f16, f16, f32, nk_b128_vec_t, nk_dot_state_f16x8_neon_t, nk_b128_vec_t,
                              nk_dot_init_f16x8_neon, nk_load_b128_neon_, nk_partial_load_b16x8_neon_,
@@ -747,7 +747,7 @@ nk_define_cross_packed_tile_(dots, f16, neon, f16, f16, f32, nk_b128_vec_t, nk_d
 #if NUMKONG_DTYPE_F64
 nk_define_cross_pack_rows_(dots, f64, neon, f64, f64, nk_b128_vec_t, nk_load_b128_neon_, nk_partial_load_b64x2_neon_,
                            nk_store_b128_neon_, nk_partial_store_b64x2_neon_, /*simd_width=*/2,
-                           /*dimensions_per_value=*/1, nk_cross_pack_scales_bytes_serial_)
+                           /*dimensions_per_value=*/1, nk_dots_pack_scales_bytes_serial_)
 
 nk_define_cross_packed_tile_(dots, f64, neon, f64, f64, f64, nk_b128_vec_t, nk_dot_state_f64x2_neon_t, nk_b256_vec_t,
                              nk_dot_init_f64x2_neon, nk_load_b128_neon_, nk_partial_load_b64x2_neon_,
@@ -759,14 +759,14 @@ nk_define_cross_packed_tile_(dots, f64, neon, f64, f64, f64, nk_b128_vec_t, nk_d
 #if NUMKONG_DTYPE_NVFP4
 nk_define_cross_pack_rows_(dots, nvfp4, neon, e2m1x2, u16, nk_b512_vec_t, nk_e2m1x64_to_i8x64_neon_,
                            nk_partial_load_e2m1x64_to_i8x64_neon_, nk_store_b512_neon_, nk_partial_store_i8x64_neon_,
-                           /*simd_width=*/32, /*dimensions_per_value=*/2, nk_cross_pack_scales_bytes_serial_)
+                           /*simd_width=*/32, /*dimensions_per_value=*/2, nk_dots_pack_scales_bytes_serial_)
 
 nk_define_cross_scaled_packed_tile_(dots, nvfp4, neon, u16, nk_dot_operand_scaled_i8x64_neon_t,
                                     nk_dot_state_scaled_f32_neon_t, nk_dot_init_scaled_f32_neon,
                                     nk_load_scaled_nvfp4x64_neon_, nk_dot_update_scaled_nvfp4x64_neon,
                                     nk_dot_finalize_scaled_f32_neon, nk_dot_f32x4_from_relative_neon_,
                                     nk_cross_scaled_exact_wide_nvfp4_neon_, nk_dot_from_wide_f32_serial_,
-                                    nk_cross_scales_to_f32_neon_, /*normalized=*/0,
+                                    nk_dots_scales_to_f32_neon_, /*normalized=*/0,
                                     /*prepare_norms=*/0, /*depth_simd_dimensions=*/64, /*dimensions_per_value=*/2,
                                     /*scale_bytes=*/1, /*register_rows=*/2, /*register_columns=*/4)
 #endif
@@ -775,14 +775,14 @@ nk_define_cross_scaled_packed_tile_(dots, nvfp4, neon, u16, nk_dot_operand_scale
 nk_define_cross_pack_rows_(dots, mxfp4, neon, e2m1x2, u16, nk_b1024_vec_t, nk_e2m1x128_to_i8x128_neon_,
                            nk_partial_load_e2m1x128_to_i8x128_neon_, nk_store_i8x128_neon_,
                            nk_partial_store_i8x128_neon_, /*simd_width=*/64, /*dimensions_per_value=*/2,
-                           nk_cross_pack_scales_ue8m0_rebased_serial_)
+                           nk_dots_pack_scales_rebased_ue8m0_serial_)
 
 nk_define_cross_scaled_packed_tile_(dots, mxfp4, neon, u16, nk_dot_operand_scaled_i8x128_neon_t,
                                     nk_dot_state_scaled_f32_neon_t, nk_dot_init_scaled_f32_neon,
                                     nk_load_scaled_e2m1x128_neon_, nk_dot_update_scaled_i8x128_neon,
                                     nk_dot_finalize_scaled_f32_neon, nk_dot_f32x4_from_relative_neon_,
                                     nk_cross_scaled_exact_wide_mxfp4_neon_, nk_dot_from_wide_f32_serial_,
-                                    nk_cross_scales_to_f32_neon_, /*normalized=*/0,
+                                    nk_dots_scales_to_f32_neon_, /*normalized=*/0,
                                     /*prepare_norms=*/0, /*depth_simd_dimensions=*/128, /*dimensions_per_value=*/2,
                                     /*scale_bytes=*/1, /*register_rows=*/4, /*register_columns=*/8)
 #endif
@@ -791,14 +791,14 @@ nk_define_cross_scaled_packed_tile_(dots, mxfp4, neon, u16, nk_dot_operand_scale
 nk_define_cross_pack_rows_(dots, mxfp6e2m3, neon, e2m3, i8, nk_b1024_vec_t, nk_e2m3x128_to_i8x128_neon_,
                            nk_partial_load_e2m3x128_to_i8x128_neon_, nk_store_i8x128_neon_,
                            nk_partial_store_i8x128_neon_, /*simd_width=*/128, /*dimensions_per_value=*/1,
-                           nk_cross_pack_scales_ue8m0_rebased_serial_)
+                           nk_dots_pack_scales_rebased_ue8m0_serial_)
 
 nk_define_cross_scaled_packed_tile_(dots, mxfp6e2m3, neon, i8, nk_dot_operand_scaled_i8x128_neon_t,
                                     nk_dot_state_scaled_f32_neon_t, nk_dot_init_scaled_f32_neon,
                                     nk_load_scaled_e2m3x128_neon_, nk_dot_update_scaled_i8x128_neon,
                                     nk_dot_finalize_scaled_f32_neon, nk_dot_f32x4_from_relative_neon_,
                                     nk_cross_scaled_exact_wide_mxfp6e2m3_neon_, nk_dot_from_wide_f32_serial_,
-                                    nk_cross_scales_to_f32_neon_,
+                                    nk_dots_scales_to_f32_neon_,
                                     /*normalized=*/0, /*prepare_norms=*/0, /*depth_simd_dimensions=*/128,
                                     /*dimensions_per_value=*/1, /*scale_bytes=*/1, /*register_rows=*/4,
                                     /*register_columns=*/8)
@@ -807,14 +807,14 @@ nk_define_cross_scaled_packed_tile_(dots, mxfp6e2m3, neon, i8, nk_dot_operand_sc
 #if NUMKONG_DTYPE_MXFP6E3M2
 nk_define_cross_pack_rows_(dots, mxfp6e3m2, neon, e3m2, i16, nk_b256_vec_t, nk_load_e3m2x16_to_i16x16_neon_,
                            nk_partial_load_e3m2x16_to_i16x16_neon_, nk_store_b256_neon_, nk_partial_store_b16x16_neon_,
-                           /*simd_width=*/16, /*dimensions_per_value=*/1, nk_cross_pack_scales_ue8m0_rebased_serial_)
+                           /*simd_width=*/16, /*dimensions_per_value=*/1, nk_dots_pack_scales_rebased_ue8m0_serial_)
 
 nk_define_cross_scaled_packed_tile_(dots, mxfp6e3m2, neon, i16, nk_dot_operand_scaled_e3m2x32_neon_t,
                                     nk_dot_state_scaled_f32_neon_t, nk_dot_init_scaled_f32_neon,
                                     nk_load_scaled_e3m2x32_neon_, nk_dot_update_scaled_e3m2x32_neon,
                                     nk_dot_finalize_scaled_f32_neon, nk_dot_f32x4_from_relative_neon_,
                                     nk_cross_scaled_exact_wide_mxfp6e3m2_neon_, nk_dot_from_wide_f32_serial_,
-                                    nk_cross_scales_to_f32_neon_,
+                                    nk_dots_scales_to_f32_neon_,
                                     /*normalized=*/0, /*prepare_norms=*/0,
                                     /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1, /*scale_bytes=*/1,
                                     /*register_rows=*/2, /*register_columns=*/4)
@@ -823,14 +823,14 @@ nk_define_cross_scaled_packed_tile_(dots, mxfp6e3m2, neon, i16, nk_dot_operand_s
 #if NUMKONG_DTYPE_MXFP8E4M3
 nk_define_cross_pack_rows_(dots, mxfp8e4m3, neon, e4m3, f16, nk_b256_vec_t, nk_load_e4m3x16_to_f16x16_neon_,
                            nk_partial_load_e4m3x16_to_f16x16_neon_, nk_store_b256_neon_, nk_partial_store_b16x16_neon_,
-                           /*simd_width=*/16, /*dimensions_per_value=*/1, nk_cross_pack_scales_ue8m0_rebased_serial_)
+                           /*simd_width=*/16, /*dimensions_per_value=*/1, nk_dots_pack_scales_rebased_ue8m0_serial_)
 
 nk_define_cross_scaled_packed_tile_(dots, mxfp8e4m3, neon, f16, nk_dot_operand_scaled_f16x32_neon_t,
                                     nk_dot_state_scaled_f32_neon_t, nk_dot_init_scaled_f32_neon,
                                     nk_load_scaled_f16x32_neon_, nk_dot_update_scaled_f16x32_neon,
                                     nk_dot_finalize_scaled_f32_neon, nk_dot_f32x4_from_relative_neon_,
                                     nk_cross_scaled_exact_wide_mxfp8e4m3_neon_, nk_dot_from_wide_f32_serial_,
-                                    nk_cross_scales_to_f32_neon_, /*normalized=*/0,
+                                    nk_dots_scales_to_f32_neon_, /*normalized=*/0,
                                     /*prepare_norms=*/0,
                                     /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1, /*scale_bytes=*/1,
                                     /*register_rows=*/2, /*register_columns=*/4)
@@ -839,14 +839,14 @@ nk_define_cross_scaled_packed_tile_(dots, mxfp8e4m3, neon, f16, nk_dot_operand_s
 #if NUMKONG_DTYPE_MXFP8E5M2
 nk_define_cross_pack_rows_(dots, mxfp8e5m2, neon, e5m2, f16, nk_b256_vec_t, nk_load_e5m2x16_to_f16x16_neon_,
                            nk_partial_load_e5m2x16_to_f16x16_neon_, nk_store_b256_neon_, nk_partial_store_b16x16_neon_,
-                           /*simd_width=*/16, /*dimensions_per_value=*/1, nk_cross_pack_scales_ue8m0_rebased_serial_)
+                           /*simd_width=*/16, /*dimensions_per_value=*/1, nk_dots_pack_scales_rebased_ue8m0_serial_)
 
 nk_define_cross_scaled_packed_tile_(dots, mxfp8e5m2, neon, f16, nk_dot_operand_scaled_f16x32_neon_t,
                                     nk_dot_state_scaled_f32_neon_t, nk_dot_init_scaled_f32_neon,
                                     nk_load_scaled_f16x32_neon_, nk_dot_update_scaled_f16x32_neon,
                                     nk_dot_finalize_scaled_f32_neon, nk_dot_f32x4_from_relative_neon_,
                                     nk_cross_scaled_exact_wide_mxfp8e5m2_neon_, nk_dot_from_wide_f32_serial_,
-                                    nk_cross_scales_to_f32_neon_, /*normalized=*/0,
+                                    nk_dots_scales_to_f32_neon_, /*normalized=*/0,
                                     /*prepare_norms=*/0,
                                     /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1, /*scale_bytes=*/1,
                                     /*register_rows=*/2, /*register_columns=*/4)
@@ -855,11 +855,11 @@ nk_define_cross_scaled_packed_tile_(dots, mxfp8e5m2, neon, f16, nk_dot_operand_s
 
 #pragma endregion Packed Tiles
 
-NUMKONG_INLINE nk_f32_t nk_dots_reduce_sumsq_bf16_neon_(nk_bf16_t const *data, nk_size_t count, nk_size_t stride) {
+NUMKONG_INLINE nk_f32_t nk_dots_sumsq_bf16_neon_(nk_bf16_t const *data, nk_size_t count, nk_size_t stride) {
     nk_f32_t sum, sumsq;
     nk_unused_(stride);
     nk_reduce_moments_contiguous_bf16_neon_(data, count, &sum, &sumsq);
-    nk_reduce_moments_rescan_bf16_serial_(data, count, sizeof(nk_bf16_t), &sum, &sumsq);
+    nk_reduce_moments_recompute_bf16_serial_(data, count, sizeof(nk_bf16_t), &sum, &sumsq);
     return sumsq;
 }
 
@@ -874,7 +874,7 @@ nk_define_cross_pack_size_(dots, f32, neon, f32, f32, /*norm_value_type=*/f64, /
                            /*dimensions_per_value=*/1, /*scale_bytes=*/1)
 nk_define_cross_packed_shape_(dots, f32, neon)
 
-nk_define_cross_pack_(dots, f32, neon, f32, f32, /*norm_value_type=*/f64, nk_dots_reduce_sumsq_f32_neon_,
+nk_define_cross_pack_(dots, f32, neon, f32, f32, /*norm_value_type=*/f64, nk_dots_sumsq_f32_neon_,
                       /*depth_simd_dimensions=*/2, /*dimensions_per_value=*/1, /*scale_bytes=*/1)
 
 nk_define_cross_symmetric_(dots, f32, neon, f32, f64, nk_b64_vec_t, nk_dot_state_f32x2_neon_t, nk_b256_vec_t,
@@ -894,7 +894,7 @@ nk_define_cross_pack_size_(dots, u1, neon, u1x8, u1x8, /*norm_value_type=*/u32, 
                            /*dimensions_per_value=*/8, /*scale_bytes=*/1)
 nk_define_cross_packed_shape_(dots, u1, neon)
 
-nk_define_cross_pack_(dots, u1, neon, u1x8, u1x8, /*norm_value_type=*/u32, nk_dots_reduce_sum_u1_neon_,
+nk_define_cross_pack_(dots, u1, neon, u1x8, u1x8, /*norm_value_type=*/u32, nk_dots_sum_u1_neon_,
                       /*depth_simd_dimensions=*/128, /*dimensions_per_value=*/8, /*scale_bytes=*/1)
 
 nk_define_cross_symmetric_(dots, u1, neon, u1x8, u32, nk_b128_vec_t, nk_dot_state_u1x128_neon_t, nk_b128_vec_t,
@@ -914,7 +914,7 @@ nk_define_cross_pack_size_(dots, bf16, neon, bf16, bf16, /*norm_value_type=*/f32
                            /*dimensions_per_value=*/1, /*scale_bytes=*/1)
 nk_define_cross_packed_shape_(dots, bf16, neon)
 
-nk_define_cross_pack_(dots, bf16, neon, bf16, bf16, /*norm_value_type=*/f32, nk_dots_reduce_sumsq_bf16_neon_,
+nk_define_cross_pack_(dots, bf16, neon, bf16, bf16, /*norm_value_type=*/f32, nk_dots_sumsq_bf16_neon_,
                       /*depth_simd_dimensions=*/8, /*dimensions_per_value=*/1, /*scale_bytes=*/1)
 
 nk_define_cross_symmetric_(dots, bf16, neon, bf16, f32, nk_b128_vec_t, nk_dot_state_bf16x8_neon_t, nk_b128_vec_t,
@@ -934,7 +934,7 @@ nk_define_cross_pack_size_(dots, f16, neon, f16, f16, /*norm_value_type=*/f32, /
                            /*dimensions_per_value=*/1, /*scale_bytes=*/1)
 nk_define_cross_packed_shape_(dots, f16, neon)
 
-nk_define_cross_pack_(dots, f16, neon, f16, f16, /*norm_value_type=*/f32, nk_dots_reduce_sumsq_f16_neon_,
+nk_define_cross_pack_(dots, f16, neon, f16, f16, /*norm_value_type=*/f32, nk_dots_sumsq_f16_neon_,
                       /*depth_simd_dimensions=*/8, /*dimensions_per_value=*/1, /*scale_bytes=*/1)
 
 nk_define_cross_symmetric_(dots, f16, neon, f16, f32, nk_b128_vec_t, nk_dot_state_f16x8_neon_t, nk_b128_vec_t,
@@ -954,7 +954,7 @@ nk_define_cross_pack_size_(dots, f64, neon, f64, f64, /*norm_value_type=*/f64, /
                            /*dimensions_per_value=*/1, /*scale_bytes=*/1)
 nk_define_cross_packed_shape_(dots, f64, neon)
 
-nk_define_cross_pack_(dots, f64, neon, f64, f64, /*norm_value_type=*/f64, nk_dots_reduce_sumsq_f64_neon_,
+nk_define_cross_pack_(dots, f64, neon, f64, f64, /*norm_value_type=*/f64, nk_dots_sumsq_f64_neon_,
                       /*depth_simd_dimensions=*/2, /*dimensions_per_value=*/1, /*scale_bytes=*/1)
 
 nk_define_cross_symmetric_(dots, f64, neon, f64, f64, nk_b128_vec_t, nk_dot_state_f64x2_neon_t, nk_b256_vec_t,
@@ -973,7 +973,7 @@ nk_define_cross_pack_size_(dots, nvfp4, neon, e2m1x2, u16, /*norm_value_type=*/f
                            /*dimensions_per_value=*/2, /*scale_bytes=*/1)
 nk_define_cross_packed_shape_(dots, nvfp4, neon)
 
-nk_define_cross_pack_(dots, nvfp4, neon, e2m1x2, u16, /*norm_value_type=*/f32, nk_dots_reduce_sumsq_e2m1_serial_,
+nk_define_cross_pack_(dots, nvfp4, neon, e2m1x2, u16, /*norm_value_type=*/f32, nk_dots_sumsq_e2m1_serial_,
                       /*depth_simd_dimensions=*/128, /*dimensions_per_value=*/2, /*scale_bytes=*/1)
 
 nk_define_cross_scaled_packed_(dots, nvfp4, neon, u16, /*scale_bytes=*/1)
@@ -990,7 +990,7 @@ nk_define_cross_pack_size_(dots, mxfp4, neon, e2m1x2, u16, /*norm_value_type=*/f
                            /*dimensions_per_value=*/2, /*scale_bytes=*/1)
 nk_define_cross_packed_shape_(dots, mxfp4, neon)
 
-nk_define_cross_pack_(dots, mxfp4, neon, e2m1x2, u16, /*norm_value_type=*/f32, nk_dots_reduce_sumsq_e2m1_serial_,
+nk_define_cross_pack_(dots, mxfp4, neon, e2m1x2, u16, /*norm_value_type=*/f32, nk_dots_sumsq_e2m1_serial_,
                       /*depth_simd_dimensions=*/128, /*dimensions_per_value=*/2, /*scale_bytes=*/1)
 
 nk_define_cross_scaled_packed_(dots, mxfp4, neon, u16, /*scale_bytes=*/1)
@@ -1007,7 +1007,7 @@ nk_define_cross_pack_size_(dots, mxfp6e2m3, neon, e2m3, i8, /*norm_value_type=*/
                            /*dimensions_per_value=*/1, /*scale_bytes=*/1)
 nk_define_cross_packed_shape_(dots, mxfp6e2m3, neon)
 
-nk_define_cross_pack_(dots, mxfp6e2m3, neon, e2m3, i8, /*norm_value_type=*/f32, nk_dots_reduce_sumsq_e2m3_neon_,
+nk_define_cross_pack_(dots, mxfp6e2m3, neon, e2m3, i8, /*norm_value_type=*/f32, nk_dots_sumsq_e2m3_neon_,
                       /*depth_simd_dimensions=*/128, /*dimensions_per_value=*/1, /*scale_bytes=*/1)
 
 nk_define_cross_scaled_packed_(dots, mxfp6e2m3, neon, i8, /*scale_bytes=*/1)
@@ -1024,7 +1024,7 @@ nk_define_cross_pack_size_(dots, mxfp6e3m2, neon, e3m2, i16, /*norm_value_type=*
                            /*dimensions_per_value=*/1, /*scale_bytes=*/1)
 nk_define_cross_packed_shape_(dots, mxfp6e3m2, neon)
 
-nk_define_cross_pack_(dots, mxfp6e3m2, neon, e3m2, i16, /*norm_value_type=*/f32, nk_dots_reduce_sumsq_e3m2_neon_,
+nk_define_cross_pack_(dots, mxfp6e3m2, neon, e3m2, i16, /*norm_value_type=*/f32, nk_dots_sumsq_e3m2_neon_,
                       /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1, /*scale_bytes=*/1)
 
 nk_define_cross_scaled_packed_(dots, mxfp6e3m2, neon, i16, /*scale_bytes=*/1)
@@ -1041,7 +1041,7 @@ nk_define_cross_pack_size_(dots, mxfp8e4m3, neon, e4m3, f16, /*norm_value_type=*
                            /*dimensions_per_value=*/1, /*scale_bytes=*/1)
 nk_define_cross_packed_shape_(dots, mxfp8e4m3, neon)
 
-nk_define_cross_pack_(dots, mxfp8e4m3, neon, e4m3, f16, /*norm_value_type=*/f32, nk_dots_reduce_sumsq_e4m3_neon_,
+nk_define_cross_pack_(dots, mxfp8e4m3, neon, e4m3, f16, /*norm_value_type=*/f32, nk_dots_sumsq_e4m3_neon_,
                       /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1, /*scale_bytes=*/1)
 
 nk_define_cross_scaled_packed_(dots, mxfp8e4m3, neon, f16, /*scale_bytes=*/1)
@@ -1058,7 +1058,7 @@ nk_define_cross_pack_size_(dots, mxfp8e5m2, neon, e5m2, f16, /*norm_value_type=*
                            /*dimensions_per_value=*/1, /*scale_bytes=*/1)
 nk_define_cross_packed_shape_(dots, mxfp8e5m2, neon)
 
-nk_define_cross_pack_(dots, mxfp8e5m2, neon, e5m2, f16, /*norm_value_type=*/f32, nk_dots_reduce_sumsq_e5m2_neon_,
+nk_define_cross_pack_(dots, mxfp8e5m2, neon, e5m2, f16, /*norm_value_type=*/f32, nk_dots_sumsq_e5m2_neon_,
                       /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1, /*scale_bytes=*/1)
 
 nk_define_cross_scaled_packed_(dots, mxfp8e5m2, neon, f16, /*scale_bytes=*/1)
@@ -1074,15 +1074,15 @@ NUMKONG_API nk_status_t nk_dots_pack_transposed_bf16_neon(nk_bf16_t const *b, nk
                                                           nk_size_t columns_end, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    nk_size_t const values_stride = nk_cross_pack_layout_serial_(b_packed, columns, depth,
-                                                                 /*depth_simd_dimensions=*/8, sizeof(nk_bf16_t),
-                                                                 columns_begin);
+    nk_size_t const values_stride = nk_dots_pack_init_serial_(b_packed, columns, depth,
+                                                              /*depth_simd_dimensions=*/8, sizeof(nk_bf16_t),
+                                                              columns_begin);
     nk_bf16_t *packed = (nk_bf16_t *)nk_advance_bytes_(b_packed, sizeof(nk_cross_packed_buffer_header_t));
     nk_f32_t *norms = (nk_f32_t *)(packed + columns * values_stride);
     nk_dots_transpose_rows_b16_neon_((nk_u16_t const *)b, b_stride, columns_begin, columns_end, depth,
                                      (nk_u16_t *)(packed + columns_begin * values_stride), values_stride);
     for (nk_size_t column = columns_begin; column < columns_end; ++column)
-        norms[column] = nk_dots_reduce_sumsq_bf16_neon_(packed + column * values_stride, depth, sizeof(nk_bf16_t));
+        norms[column] = nk_dots_sumsq_bf16_neon_(packed + column * values_stride, depth, sizeof(nk_bf16_t));
     return nk_success_k;
 }
 
@@ -1091,15 +1091,15 @@ NUMKONG_API nk_status_t nk_dots_pack_transposed_f16_neon(nk_f16_t const *b, nk_s
                                                          nk_size_t columns_end, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    nk_size_t const values_stride = nk_cross_pack_layout_serial_(b_packed, columns, depth,
-                                                                 /*depth_simd_dimensions=*/8, sizeof(nk_f16_t),
-                                                                 columns_begin);
+    nk_size_t const values_stride = nk_dots_pack_init_serial_(b_packed, columns, depth,
+                                                              /*depth_simd_dimensions=*/8, sizeof(nk_f16_t),
+                                                              columns_begin);
     nk_f16_t *packed = (nk_f16_t *)nk_advance_bytes_(b_packed, sizeof(nk_cross_packed_buffer_header_t));
     nk_f32_t *norms = (nk_f32_t *)(packed + columns * values_stride);
     nk_dots_transpose_rows_b16_neon_((nk_u16_t const *)b, b_stride, columns_begin, columns_end, depth,
                                      (nk_u16_t *)(packed + columns_begin * values_stride), values_stride);
     for (nk_size_t column = columns_begin; column < columns_end; ++column)
-        norms[column] = nk_dots_reduce_sumsq_f16_neon_(packed + column * values_stride, depth, sizeof(nk_f16_t));
+        norms[column] = nk_dots_sumsq_f16_neon_(packed + column * values_stride, depth, sizeof(nk_f16_t));
     return nk_success_k;
 }
 
@@ -1108,15 +1108,15 @@ NUMKONG_API nk_status_t nk_dots_pack_transposed_f32_neon(nk_f32_t const *b, nk_s
                                                          nk_size_t columns_end, nk_stream_t stream) {
     if (!NUMKONG_DTYPE_F32) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
-    nk_size_t const values_stride = nk_cross_pack_layout_serial_(b_packed, columns, depth,
-                                                                 /*depth_simd_dimensions=*/2, sizeof(nk_f32_t),
-                                                                 columns_begin);
+    nk_size_t const values_stride = nk_dots_pack_init_serial_(b_packed, columns, depth,
+                                                              /*depth_simd_dimensions=*/2, sizeof(nk_f32_t),
+                                                              columns_begin);
     nk_f32_t *packed = (nk_f32_t *)nk_advance_bytes_(b_packed, sizeof(nk_cross_packed_buffer_header_t));
     nk_f64_t *norms = (nk_f64_t *)(packed + columns * values_stride);
     nk_dots_transpose_rows_b32_neon_((nk_u32_t const *)b, b_stride, columns_begin, columns_end, depth,
                                      (nk_u32_t *)(packed + columns_begin * values_stride), values_stride);
     for (nk_size_t column = columns_begin; column < columns_end; ++column)
-        norms[column] = nk_dots_reduce_sumsq_f32_neon_(packed + column * values_stride, depth, sizeof(nk_f32_t));
+        norms[column] = nk_dots_sumsq_f32_neon_(packed + column * values_stride, depth, sizeof(nk_f32_t));
     return nk_success_k;
 }
 

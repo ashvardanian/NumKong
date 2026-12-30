@@ -1075,12 +1075,12 @@ static __global__ void __launch_bounds__(nk_shapes_pair_threads_simt_k, nk_shape
         // An oversized pair finishes from a private record that no slower warp still reads
         if (rows > schedule.row_points || columns > schedule.column_points) {
             nk_f64_t const unsolvable = nk_f64_nan_();
-            if (threadIdx.x == 0) nk_gromovwassersteins_finish_f32_rocm_(&schedule, pair, &unsolvable);
+            if (threadIdx.x == 0) nk_gromovwassersteins_finalize_f32_rocm_(&schedule, pair, &unsolvable);
             continue;
         }
         nk_gromovwassersteins_warp_packed_f32_rocm_(a, b, scratch, records, rank, warps,
                                                     threadIdx.x % nk_shapes_lanes_simt_k);
-        if (threadIdx.x == 0) nk_gromovwassersteins_finish_f32_rocm_(&schedule, pair, start_records);
+        if (threadIdx.x == 0) nk_gromovwassersteins_finalize_f32_rocm_(&schedule, pair, start_records);
     }
 }
 
@@ -1095,7 +1095,7 @@ static __global__ void __launch_bounds__(nk_shapes_lanes_simt_k, nk_shapes_trans
                                                     nk_shapes_pack_simt_(schedule.b_packed, pair % schedule.columns),
                                                     schedule.row_points, schedule.column_points, scratch, threadIdx.x,
                                                     schedule.rotations != NUMKONG_NULL, records);
-        if (threadIdx.x == 0) nk_gromovwassersteins_finish_f32_rocm_(&schedule, pair, records);
+        if (threadIdx.x == 0) nk_gromovwassersteins_finalize_f32_rocm_(&schedule, pair, records);
     }
 }
 #endif
@@ -1115,12 +1115,12 @@ static __global__ void __launch_bounds__(nk_shapes_pair_threads_simt_k, nk_shape
         // An oversized pair finishes from a private record that no slower warp still reads
         if (rows > schedule.row_points || columns > schedule.column_points) {
             nk_f32_t const unsolvable = nk_f32_nan_();
-            if (threadIdx.x == 0) nk_gromovwassersteins_finish_f16_rocm_(&schedule, pair, &unsolvable);
+            if (threadIdx.x == 0) nk_gromovwassersteins_finalize_f16_rocm_(&schedule, pair, &unsolvable);
             continue;
         }
         nk_gromovwassersteins_warp_packed_f16_rocm_(a, b, scratch, records, rank, warps,
                                                     threadIdx.x % nk_shapes_lanes_simt_k);
-        if (threadIdx.x == 0) nk_gromovwassersteins_finish_f16_rocm_(&schedule, pair, start_records);
+        if (threadIdx.x == 0) nk_gromovwassersteins_finalize_f16_rocm_(&schedule, pair, start_records);
     }
 }
 
@@ -1135,7 +1135,7 @@ static __global__ void __launch_bounds__(nk_shapes_lanes_simt_k, nk_shapes_trans
                                                     nk_shapes_pack_simt_(schedule.b_packed, pair % schedule.columns),
                                                     schedule.row_points, schedule.column_points, scratch, threadIdx.x,
                                                     schedule.rotations != NUMKONG_NULL, records);
-        if (threadIdx.x == 0) nk_gromovwassersteins_finish_f16_rocm_(&schedule, pair, records);
+        if (threadIdx.x == 0) nk_gromovwassersteins_finalize_f16_rocm_(&schedule, pair, records);
     }
 }
 #endif
