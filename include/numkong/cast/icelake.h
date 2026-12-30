@@ -136,7 +136,6 @@ NUMKONG_INLINE __m512i nk_e5m2x32_to_bf16x32_icelake_(__m256i e5m2x32) {
 NUMKONG_INLINE __m512i nk_e2m3x32_to_bf16x32_icelake_(__m256i e2m3x32) {
     __m512i e2m3_i16x32 = _mm512_cvtepu8_epi16(e2m3x32);
     __m512i sign_i16x32 = _mm512_and_si512(e2m3_i16x32, _mm512_set1_epi16(0x20)); // E2M3 sign at bit 5
-    __m512i index_i16x32 = _mm512_and_si512(e2m3_i16x32, _mm512_set1_epi16(0x1F));
 
     // 32-entry LUT for E2M3 magnitude (5 bits: bits [4:3]=exp, bits [2:0]=mant)
     // E2M3: bias=1, range [0, 7.5] for positive, subnormals = mant/8 (OCP MX v1.0)
@@ -147,8 +146,8 @@ NUMKONG_INLINE __m512i nk_e2m3x32_to_bf16x32_icelake_(__m256i e2m3x32) {
         0x3FF0, 0x3FE0, 0x3FD0, 0x3FC0, 0x3FB0, 0x3FA0, 0x3F90, 0x3F80,  // [15-8] exp=1: bf16_exp=127
         0x3F60, 0x3F40, 0x3F20, 0x3F00, 0x3EC0, 0x3E80, 0x3E00, 0x0000); // [7-0] exp=0: subnormals 7/8..1/8, 0
 
-    // Single permutexvar for 32-entry lookup
-    __m512i result_i16x32 = _mm512_permutexvar_epi16(index_i16x32, lut_i16x32);
+    // Single permutexvar for 32-entry lookup, which reads only the 5 magnitude bits, so no mask
+    __m512i result_i16x32 = _mm512_permutexvar_epi16(e2m3_i16x32, lut_i16x32);
 
     // Apply sign: shift E2M3 bit 5 to BF16 bit 15, then OR
     sign_i16x32 = _mm512_slli_epi16(sign_i16x32, 10);
@@ -161,7 +160,6 @@ NUMKONG_INLINE __m512i nk_e2m3x32_to_bf16x32_icelake_(__m256i e2m3x32) {
 NUMKONG_INLINE __m512i nk_e3m2x32_to_bf16x32_icelake_(__m256i e3m2x32) {
     __m512i e3m2_i16x32 = _mm512_cvtepu8_epi16(e3m2x32);
     __m512i sign_i16x32 = _mm512_and_si512(e3m2_i16x32, _mm512_set1_epi16(0x20)); // E3M2 sign at bit 5
-    __m512i index_i16x32 = _mm512_and_si512(e3m2_i16x32, _mm512_set1_epi16(0x1F));
 
     // 32-entry LUT for E3M2 magnitude (5 bits: bits [4:2]=exp, bits [1:0]=mant)
     // E3M2: bias=3, range [0, 28] for positive, subnormals = mant/16 (OCP Microscaling v1.0)
@@ -176,8 +174,8 @@ NUMKONG_INLINE __m512i nk_e3m2x32_to_bf16x32_icelake_(__m256i e3m2x32) {
         0x3EE0, 0x3EC0, 0x3EA0, 0x3E80,          // [7-4] exp=1, mant=3-0: bf16_exp=125
         0x3E40, 0x3E00, 0x3D80, 0x0000);         // [3-0] exp=0: subnormals 3/16, 2/16, 1/16, 0
 
-    // Single permutexvar for 32-entry lookup
-    __m512i result_i16x32 = _mm512_permutexvar_epi16(index_i16x32, lut_i16x32);
+    // Single permutexvar for 32-entry lookup, which reads only the 5 magnitude bits, so no mask
+    __m512i result_i16x32 = _mm512_permutexvar_epi16(e3m2_i16x32, lut_i16x32);
 
     // Apply sign: shift E3M2 bit 5 to BF16 bit 15, then OR
     sign_i16x32 = _mm512_slli_epi16(sign_i16x32, 10);

@@ -609,8 +609,9 @@ NUMKONG_INLINE __m512i nk_e3m2x32_to_i16x32_skylake_(__m256i codes_u8x32) {
         32,  40,  48,  56,  64,  80,  96,  112,  128,  160,  192,  224,  256,  320,  384,  448, //
         0,   -1,  -2,  -3,  -4,  -5,  -6,  -7,   -8,   -10,  -12,  -14,  -16,  -20,  -24,  -28, //
         -32, -40, -48, -56, -64, -80, -96, -112, -128, -160, -192, -224, -256, -320, -384, -448};
-    __m512i index_i16x32 = _mm512_and_si512(_mm512_cvtepu8_epi16(codes_u8x32), _mm512_set1_epi16(0x3F));
-    return _mm512_permutex2var_epi16(_mm512_loadu_si512(lut_data), index_i16x32, _mm512_loadu_si512(lut_data + 32));
+    // The permute reads only the 6 bits of a code, so no mask, which GCC would keep as wasted work
+    return _mm512_permutex2var_epi16(_mm512_loadu_si512(lut_data), _mm512_cvtepu8_epi16(codes_u8x32),
+                                     _mm512_loadu_si512(lut_data + 32));
 }
 
 /** Loads 32 E3M2 codes as the signed halfwords @c nk_dot_update_e3m2x32_skylake multiplies. */

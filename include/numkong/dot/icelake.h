@@ -256,11 +256,11 @@ NUMKONG_INLINE void nk_dot_update_i4x128_icelake(nk_dot_state_i4x128_icelake_t *
     __m512i a_biased_low_u8x64 = _mm512_xor_si512(_mm512_and_si512(a.zmm, nibble_mask_u8x64), bias_xor_mask_u8x64);
     __m512i a_biased_high_u8x64 = _mm512_xor_si512(_mm512_and_si512(_mm512_srli_epi16(a.zmm, 4), nibble_mask_u8x64),
                                                    bias_xor_mask_u8x64);
-    __m512i b_biased_low_u8x64 = _mm512_xor_si512(_mm512_and_si512(b.zmm, nibble_mask_u8x64), bias_xor_mask_u8x64);
-    __m512i b_biased_high_u8x64 = _mm512_xor_si512(_mm512_and_si512(_mm512_srli_epi16(b.zmm, 4), nibble_mask_u8x64),
-                                                   bias_xor_mask_u8x64);
-    __m512i b_signed_low_i8x64 = _mm512_sub_epi8(b_biased_low_u8x64, bias_xor_mask_u8x64);
-    __m512i b_signed_high_i8x64 = _mm512_sub_epi8(b_biased_high_u8x64, bias_xor_mask_u8x64);
+    // A table on port 5, as Clang turns a clearer XOR and subtraction into three shifts on port 0
+    __m512i const signed_nibbles_i8x64 = _mm512_set4_epi32((int)0xFFFEFDFC, (int)0xFBFAF9F8, 0x07060504, 0x03020100);
+    __m512i b_signed_low_i8x64 = _mm512_shuffle_epi8(signed_nibbles_i8x64, _mm512_and_si512(b.zmm, nibble_mask_u8x64));
+    __m512i b_signed_high_i8x64 = _mm512_shuffle_epi8(signed_nibbles_i8x64,
+                                                      _mm512_and_si512(_mm512_srli_epi16(b.zmm, 4), nibble_mask_u8x64));
 
     state->biased_product_sum_i32x16 = _mm512_dpbusd_epi32(state->biased_product_sum_i32x16, a_biased_low_u8x64,
                                                            b_signed_low_i8x64);
