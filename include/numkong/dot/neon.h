@@ -41,8 +41,8 @@
  *  To build memory-optimal tiled algorithms, this file defines following structures and
  *  force-inlined @c NUMKONG_INLINE functions:
  *
- *  - nk_dot_f32x2 state for f32 inputs with double-precision accumulation,
- *  - nk_dot_f64x2 state with Dot2 stable dot-products for f64 inputs.
+ *  - nk_dot_state_f32x2 for f32 inputs with double-precision accumulation,
+ *  - nk_dot_state_f64x2 with Dot2 stable dot-products for f64 inputs.
  *
  *  @code{.c}
  *  nk_dot_state_f32x2_neon_t state_first, state_second, state_third, state_fourth;

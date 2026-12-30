@@ -1112,7 +1112,7 @@ void ashvardanian::numkong::test::run_alignments_rocm_cases() {}
     )
     numkong_add_gpu_leaf(
         numkong_test_metal "${NUMKONG_METAL_ARCH}" numkong_metal_capabilities_compiled_ test/cross_metal.cpp
-        test/each_metal.cpp test/cast_metal.cpp test/shapes_metal.cpp test/alignments_metal.cpp
+        test/each_metal.cpp test/reduce_metal.cpp test/cast_metal.cpp test/shapes_metal.cpp test/alignments_metal.cpp
     )
     foreach (test_ numkong_cpu_test numkong_cpu_shared_test)
         if (TARGET ${test_})

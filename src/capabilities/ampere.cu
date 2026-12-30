@@ -10,7 +10,7 @@
 
 #include "numkong/dots/ampere.cuh"      // `nk_dots_packed_f64_ampere`
 #include "numkong/spatials/ampere.cuh"  // `nk_angulars_packed_f64_ampere`
-#include "numkong/attention/ampere.cuh" // `nk_define_attention_pack_size_simt_`
+#include "numkong/attention/ampere.cuh" // `nk_define_attention_packed_entries_simt_`
 #include "numkong/each/ampere.cuh"      // `nk_define_each_rmsnorm_simt_`
 #include "numkong/cast/ampere.cuh"      // `nk_cast_ampere`
 

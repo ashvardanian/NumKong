@@ -29,8 +29,8 @@
 using namespace mpp::tensor_ops;
 
 /** Side of the output tile one threadgroup owns, and the depth one widened step stages. */
-constant uint nk_cross_tile_apple10_k = 64;
-static_assert(nk_cross_tile_apple10_k == nk_cross_tile_metal_k, "unscaled kernels share the launch tile size");
+constant uint nk_dots_tile_apple10_k = 64;
+static_assert(nk_dots_tile_apple10_k == nk_dots_tile_metal_k, "unscaled kernels share the launch tile size");
 
 /** Simdgroups of one threadgroup, which every tile's @c matmul2d spans. */
 constant uint nk_dots_simdgroups_apple10_k = 4;
@@ -56,7 +56,7 @@ constant uint nk_dots_direct_slab_bytes_apple10_k = 64;
 
 /** Threadgroup memory of a tile @c matmul2d reads straight from device memory: its norms. */
 struct nk_dots_shared_apple10_t {
-    uint norms[2][nk_cross_tile_apple10_k];
+    uint norms[2][nk_dots_tile_apple10_k];
 };
 
 /** Depth of one widened step: 32 keeps a tile's staging at 8 KB, so more tiles stay resident. */
@@ -64,17 +64,17 @@ constant uint nk_dots_widened_step_apple10_k = 32;
 
 /** Threadgroup memory of a widened tile: one step of A and of B as @c half, and the norms. */
 struct nk_dots_widened_shared_apple10_t {
-    alignas(16) half a_stage[nk_cross_tile_apple10_k][nk_dots_widened_step_apple10_k];
-    alignas(16) half b_stage[nk_cross_tile_apple10_k][nk_dots_widened_step_apple10_k];
-    uint norms[2][nk_cross_tile_apple10_k];
+    alignas(16) half a_stage[nk_dots_tile_apple10_k][nk_dots_widened_step_apple10_k];
+    alignas(16) half b_stage[nk_dots_tile_apple10_k][nk_dots_widened_step_apple10_k];
+    uint norms[2][nk_dots_tile_apple10_k];
 };
 
 /** Threadgroup memory of a 4-bit tile: one step of A widened to bytes, of B as stored, and the
  *  tile's norms. */
 struct nk_dots_int4_shared_apple10_t {
-    uchar a_stage[nk_cross_tile_apple10_k][64];
-    alignas(128) uchar b_stage[nk_cross_tile_apple10_k][nk_dots_int4_pitch_apple10_k];
-    uint norms[2][nk_cross_tile_apple10_k];
+    uchar a_stage[nk_dots_tile_apple10_k][64];
+    alignas(128) uchar b_stage[nk_dots_tile_apple10_k][nk_dots_int4_pitch_apple10_k];
+    uint norms[2][nk_dots_tile_apple10_k];
 };
 
 /** Threadgroup memory of a 4-bit tile of side 32, which small outputs launch to fill the GPU. */
@@ -87,9 +87,9 @@ struct nk_dots_small_int4_shared_apple10_t {
 /** Threadgroup memory of an MX tile: one step of A and of B as @c bfloat, the norms, and the
  *  tile's rebasing. */
 struct nk_dots_rebased_shared_apple10_t {
-    alignas(16) bfloat a_stage[nk_cross_tile_apple10_k][nk_dots_widened_step_apple10_k];
-    alignas(16) bfloat b_stage[nk_cross_tile_apple10_k][nk_dots_widened_step_apple10_k];
-    uint norms[2][nk_cross_tile_apple10_k];
+    alignas(16) bfloat a_stage[nk_dots_tile_apple10_k][nk_dots_widened_step_apple10_k];
+    alignas(16) bfloat b_stage[nk_dots_tile_apple10_k][nk_dots_widened_step_apple10_k];
+    uint norms[2][nk_dots_tile_apple10_k];
     nk_dots_rebase_metal_t rebase;
 };
 
@@ -120,7 +120,8 @@ void nk_dots_row_norms_i8_apple10_(constant nk_dots_tile_arguments_metal_t &argu
     for (uint line = simdgroup; line < (arguments.upper_triangle ? 2 * side : side);
          line += nk_dots_simdgroups_apple10_k) {
         ulong const address = nk_dots_norm_line_apple10_(arguments, first_row, first_column, side, line);
-        uint const norm = address ? simd_sum(nk_i8_lane_sumsq_metal_(address, arguments.depth, lane, nullptr, 1)) : 0;
+        uint const norm = address ? simd_sum(nk_dots_sumsq_lane_i8_metal_(address, arguments.depth, lane, nullptr, 1))
+                                  : 0;
         if (lane == 0) norms[line] = as_type<uint>(norm);
     }
     if (!arguments.upper_triangle) nk_dots_packed_norms_apple10_(arguments, first_column, side, norms, simdgroup, lane);
@@ -131,7 +132,8 @@ void nk_dots_row_norms_u8_apple10_(constant nk_dots_tile_arguments_metal_t &argu
     for (uint line = simdgroup; line < (arguments.upper_triangle ? 2 * side : side);
          line += nk_dots_simdgroups_apple10_k) {
         ulong const address = nk_dots_norm_line_apple10_(arguments, first_row, first_column, side, line);
-        uint const norm = address ? simd_sum(nk_u8_lane_sumsq_metal_(address, arguments.depth, lane, nullptr, 1)) : 0;
+        uint const norm = address ? simd_sum(nk_dots_sumsq_lane_u8_metal_(address, arguments.depth, lane, nullptr, 1))
+                                  : 0;
         if (lane == 0) norms[line] = as_type<uint>(norm);
     }
     if (!arguments.upper_triangle) nk_dots_packed_norms_apple10_(arguments, first_column, side, norms, simdgroup, lane);
@@ -142,7 +144,8 @@ void nk_dots_row_norms_i4_apple10_(constant nk_dots_tile_arguments_metal_t &argu
     for (uint line = simdgroup; line < (arguments.upper_triangle ? 2 * side : side);
          line += nk_dots_simdgroups_apple10_k) {
         ulong const address = nk_dots_norm_line_apple10_(arguments, first_row, first_column, side, line);
-        uint const norm = address ? simd_sum(nk_i4_lane_sumsq_metal_(address, arguments.depth, lane, nullptr, 1)) : 0;
+        uint const norm = address ? simd_sum(nk_dots_sumsq_lane_i4_metal_(address, arguments.depth, lane, nullptr, 1))
+                                  : 0;
         if (lane == 0) norms[line] = as_type<uint>(norm);
     }
     if (!arguments.upper_triangle) nk_dots_packed_norms_apple10_(arguments, first_column, side, norms, simdgroup, lane);
@@ -153,7 +156,8 @@ void nk_dots_row_norms_u4_apple10_(constant nk_dots_tile_arguments_metal_t &argu
     for (uint line = simdgroup; line < (arguments.upper_triangle ? 2 * side : side);
          line += nk_dots_simdgroups_apple10_k) {
         ulong const address = nk_dots_norm_line_apple10_(arguments, first_row, first_column, side, line);
-        uint const norm = address ? simd_sum(nk_u4_lane_sumsq_metal_(address, arguments.depth, lane, nullptr, 1)) : 0;
+        uint const norm = address ? simd_sum(nk_dots_sumsq_lane_u4_metal_(address, arguments.depth, lane, nullptr, 1))
+                                  : 0;
         if (lane == 0) norms[line] = as_type<uint>(norm);
     }
     if (!arguments.upper_triangle) nk_dots_packed_norms_apple10_(arguments, first_column, side, norms, simdgroup, lane);
@@ -164,7 +168,8 @@ void nk_dots_row_norms_f16_apple10_(constant nk_dots_tile_arguments_metal_t &arg
     for (uint line = simdgroup; line < (arguments.upper_triangle ? 2 * side : side);
          line += nk_dots_simdgroups_apple10_k) {
         ulong const address = nk_dots_norm_line_apple10_(arguments, first_row, first_column, side, line);
-        float const norm = address ? simd_sum(nk_f16_lane_sumsq_metal_(address, arguments.depth, lane, nullptr, 1)) : 0;
+        float const norm = address ? simd_sum(nk_dots_sumsq_lane_f16_metal_(address, arguments.depth, lane, nullptr, 1))
+                                   : 0;
         if (lane == 0) norms[line] = as_type<uint>(norm);
     }
     if (!arguments.upper_triangle) nk_dots_packed_norms_apple10_(arguments, first_column, side, norms, simdgroup, lane);
@@ -187,8 +192,9 @@ void nk_dots_row_norms_e4m3_apple10_(constant nk_dots_tile_arguments_metal_t &ar
     for (uint line = simdgroup; line < (arguments.upper_triangle ? 2 * side : side);
          line += nk_dots_simdgroups_apple10_k) {
         ulong const address = nk_dots_norm_line_apple10_(arguments, first_row, first_column, side, line);
-        float const norm = address ? simd_sum(nk_e4m3_lane_sumsq_metal_(address, arguments.depth, lane, nullptr, 1))
-                                   : 0;
+        float const norm = address
+                               ? simd_sum(nk_dots_sumsq_lane_e4m3_metal_(address, arguments.depth, lane, nullptr, 1))
+                               : 0;
         if (lane == 0) norms[line] = as_type<uint>(norm);
     }
     if (!arguments.upper_triangle) nk_dots_packed_norms_apple10_(arguments, first_column, side, norms, simdgroup, lane);
@@ -199,8 +205,9 @@ void nk_dots_row_norms_e5m2_apple10_(constant nk_dots_tile_arguments_metal_t &ar
     for (uint line = simdgroup; line < (arguments.upper_triangle ? 2 * side : side);
          line += nk_dots_simdgroups_apple10_k) {
         ulong const address = nk_dots_norm_line_apple10_(arguments, first_row, first_column, side, line);
-        float const norm = address ? simd_sum(nk_e5m2_lane_sumsq_metal_(address, arguments.depth, lane, nullptr, 1))
-                                   : 0;
+        float const norm = address
+                               ? simd_sum(nk_dots_sumsq_lane_e5m2_metal_(address, arguments.depth, lane, nullptr, 1))
+                               : 0;
         if (lane == 0) norms[line] = as_type<uint>(norm);
     }
     if (!arguments.upper_triangle) nk_dots_packed_norms_apple10_(arguments, first_column, side, norms, simdgroup, lane);
@@ -211,8 +218,9 @@ void nk_dots_row_norms_e3m2_apple10_(constant nk_dots_tile_arguments_metal_t &ar
     for (uint line = simdgroup; line < (arguments.upper_triangle ? 2 * side : side);
          line += nk_dots_simdgroups_apple10_k) {
         ulong const address = nk_dots_norm_line_apple10_(arguments, first_row, first_column, side, line);
-        float const norm = address ? simd_sum(nk_e3m2_lane_sumsq_metal_(address, arguments.depth, lane, nullptr, 1))
-                                   : 0;
+        float const norm = address
+                               ? simd_sum(nk_dots_sumsq_lane_e3m2_metal_(address, arguments.depth, lane, nullptr, 1))
+                               : 0;
         if (lane == 0) norms[line] = as_type<uint>(norm);
     }
     if (!arguments.upper_triangle) nk_dots_packed_norms_apple10_(arguments, first_column, side, norms, simdgroup, lane);
@@ -223,8 +231,9 @@ void nk_dots_row_norms_e2m3_apple10_(constant nk_dots_tile_arguments_metal_t &ar
     for (uint line = simdgroup; line < (arguments.upper_triangle ? 2 * side : side);
          line += nk_dots_simdgroups_apple10_k) {
         ulong const address = nk_dots_norm_line_apple10_(arguments, first_row, first_column, side, line);
-        float const norm = address ? simd_sum(nk_e2m3_lane_sumsq_metal_(address, arguments.depth, lane, nullptr, 1))
-                                   : 0;
+        float const norm = address
+                               ? simd_sum(nk_dots_sumsq_lane_e2m3_metal_(address, arguments.depth, lane, nullptr, 1))
+                               : 0;
         if (lane == 0) norms[line] = as_type<uint>(norm);
     }
     if (!arguments.upper_triangle) nk_dots_packed_norms_apple10_(arguments, first_column, side, norms, simdgroup, lane);
@@ -235,8 +244,9 @@ void nk_dots_row_norms_e2m1_apple10_(constant nk_dots_tile_arguments_metal_t &ar
     for (uint line = simdgroup; line < (arguments.upper_triangle ? 2 * side : side);
          line += nk_dots_simdgroups_apple10_k) {
         ulong const address = nk_dots_norm_line_apple10_(arguments, first_row, first_column, side, line);
-        float const norm = address ? simd_sum(nk_e2m1_lane_sumsq_metal_(address, arguments.depth, lane, nullptr, 1))
-                                   : 0;
+        float const norm = address
+                               ? simd_sum(nk_dots_sumsq_lane_e2m1_metal_(address, arguments.depth, lane, nullptr, 1))
+                               : 0;
         if (lane == 0) norms[line] = as_type<uint>(norm);
     }
     if (!arguments.upper_triangle) nk_dots_packed_norms_apple10_(arguments, first_column, side, norms, simdgroup, lane);
@@ -246,11 +256,11 @@ void nk_dots_row_norms_e2m1_apple10_(constant nk_dots_tile_arguments_metal_t &ar
  *  everything else cell by cell, distances from the tile's flat @p norms. A template only over the
  *  cooperative tensor type @c matmul2d returns. */
 template <typename tile_type_>
-void nk_dots_store_f32_apple10_(nk_cross_metric_t metric, thread tile_type_ &tile,
+void nk_dots_store_f32_apple10_(nk_dots_metric_t metric, thread tile_type_ &tile,
                                 constant nk_dots_tile_arguments_metal_t &arguments, uint first_row, uint first_column,
                                 uint side, threadgroup float const *norms) {
     bool const on_diagonal = arguments.upper_triangle != 0 && first_row + side > first_column;
-    if (metric == nk_cross_metric_dot_k && !on_diagonal) {
+    if (metric == nk_dots_metric_dot_k && !on_diagonal) {
         tensor<device float, dextents<int32_t, 2>, tensor_inline> c_cells(
             (device float *)arguments.c, dextents<int32_t, 2>(arguments.column_count, arguments.rows_end),
             array<int32_t, 2> {1, (int32_t)arguments.c_stride});
@@ -275,11 +285,11 @@ void nk_dots_store_f32_apple10_(nk_cross_metric_t metric, thread tile_type_ &til
  *  else cell by cell, distances from the tile's flat @p norms. A template only over the cooperative
  *  tensor type @c matmul2d returns. */
 template <typename tile_type_>
-void nk_dots_store_i32_apple10_(nk_cross_metric_t metric, thread tile_type_ &tile,
+void nk_dots_store_i32_apple10_(nk_dots_metric_t metric, thread tile_type_ &tile,
                                 constant nk_dots_tile_arguments_metal_t &arguments, uint first_row, uint first_column,
                                 uint side, threadgroup uint const *norms) {
     bool const on_diagonal = arguments.upper_triangle != 0 && first_row + side > first_column;
-    if (metric == nk_cross_metric_dot_k && !on_diagonal) {
+    if (metric == nk_dots_metric_dot_k && !on_diagonal) {
         tensor<device int, dextents<int32_t, 2>, tensor_inline> c_cells(
             (device int *)arguments.c, dextents<int32_t, 2>(arguments.column_count, arguments.rows_end),
             array<int32_t, 2> {1, (int32_t)arguments.c_stride});
@@ -356,22 +366,22 @@ inline device uchar const *nk_dots_widened_line_apple10_(constant nk_dots_tile_a
  *  I8, U8, F16 and BF16 tiles are @b [64,64] tiles of C = A × Bᵀ, with B given row-major as
  *  @b [columns,depth], read by @c matmul2d straight from device memory. */
 
-using nk_cross_shared_i8_apple10_t = nk_dots_shared_apple10_t;
+using nk_dots_shared_i8_apple10_t = nk_dots_shared_apple10_t;
 
 /** Walks @p piece of an I8 tile into @p accumulators , zeroed first, and its first row and column
  *  into @p position , as the CUDA tiers' main loops do; its norms stay in @p shared . A template
  *  only over the cooperative tensor type @c matmul2d returns. */
 template <typename tile_type_>
-void nk_dots_tile_mainloop_i8_apple10_(threadgroup nk_cross_shared_i8_apple10_t &shared, nk_cross_metric_t metric,
+void nk_dots_tile_mainloop_i8_apple10_(threadgroup nk_dots_shared_i8_apple10_t &shared, nk_dots_metric_t metric,
                                        constant nk_dots_tile_arguments_metal_t &arguments,
                                        thread nk_dots_piece_metal_t const &piece, thread tile_type_ &accumulators,
-                                       thread nk_cross_tile_position_t &position, uint thread_index, uint simdgroup,
+                                       thread nk_dots_tile_position_t &position, uint thread_index, uint simdgroup,
                                        uint lane) {
-    constexpr uint side = nk_cross_tile_apple10_k, slab_depth = nk_dots_direct_slab_bytes_apple10_k / sizeof(int8_t);
+    constexpr uint side = nk_dots_tile_apple10_k, slab_depth = nk_dots_direct_slab_bytes_apple10_k / sizeof(int8_t);
     uint const first_row = piece.first_row, first_column = piece.first_column;
     uint const depth_begin = piece.first_slab * slab_depth;
     uint const depth_end = min(piece.end_slab * slab_depth, arguments.depth);
-    if (metric != nk_cross_metric_dot_k && !piece.first_slab)
+    if (metric != nk_dots_metric_dot_k && !piece.first_slab)
         nk_dots_row_norms_i8_apple10_(arguments, first_row, first_column, side, &shared.norms[0][0], simdgroup, lane);
 
     // `matmul2d` rejects `const` element types, so the operands shed it; neither is ever written.
@@ -397,50 +407,50 @@ void nk_dots_tile_mainloop_i8_apple10_(threadgroup nk_cross_shared_i8_apple10_t 
     position.row_norm = 0, position.column_norm = 0, position.output_scale = 1, position.norm_scale = 1;
 }
 
-void nk_cross_tile_i8_apple10_(nk_cross_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
-                               threadgroup nk_cross_shared_i8_apple10_t &shared,
-                               thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index, uint simdgroup,
-                               uint lane) {
-    constexpr uint side = nk_cross_tile_apple10_k;
+void nk_dots_tile_i8_apple10_(nk_dots_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
+                              threadgroup nk_dots_shared_i8_apple10_t &shared,
+                              thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index, uint simdgroup,
+                              uint lane) {
+    constexpr uint side = nk_dots_tile_apple10_k;
     constexpr auto descriptor = matmul2d_descriptor(side, side, static_cast<int>(dynamic_extent),
                                                     /*transpose_left=*/false, /*transpose_right=*/true,
                                                     /*relaxed_precision=*/false);
     matmul2d<descriptor, execution_simdgroups<nk_dots_simdgroups_apple10_k>> multiply;
     using operand_tensor_t = tensor<device int8_t, dextents<int32_t, 2>, tensor_inline>;
     auto accumulators = multiply.template get_destination_cooperative_tensor<operand_tensor_t, operand_tensor_t, int>();
-    nk_cross_tile_position_t position;
+    nk_dots_tile_position_t position;
     nk_dots_tile_mainloop_i8_apple10_(shared, metric, arguments, piece, accumulators, position, thread_index, simdgroup,
                                       lane);
     uint const first_row = position.first_row, first_column = position.first_column;
     if (device uchar *slot = nk_dots_piece_slot_metal_(
-            arguments, piece, group, nk_cross_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 4))) {
+            arguments, piece, group, nk_dots_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 4))) {
         nk_dots_tile_store_slot_apple10_<int>(accumulators, slot, side, thread_index,
-                                              metric != nk_cross_metric_dot_k && !piece.first_slab
+                                              metric != nk_dots_metric_dot_k && !piece.first_slab
                                                   ? (threadgroup uint const *)&shared.norms[0][0]
                                                   : nullptr);
         return;
     }
-    if (metric != nk_cross_metric_dot_k) threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (metric != nk_dots_metric_dot_k) threadgroup_barrier(mem_flags::mem_threadgroup);
     nk_dots_store_i32_apple10_(metric, accumulators, arguments, first_row, first_column, side,
                                (threadgroup uint const *)&shared.norms[0][0]);
 }
 
-using nk_cross_shared_u8_apple10_t = nk_dots_shared_apple10_t;
+using nk_dots_shared_u8_apple10_t = nk_dots_shared_apple10_t;
 
 /** Walks @p piece of a U8 tile into @p accumulators , zeroed first, and its first row and column
  *  into @p position , as the CUDA tiers' main loops do; its norms stay in @p shared . A template
  *  only over the cooperative tensor type @c matmul2d returns. */
 template <typename tile_type_>
-void nk_dots_tile_mainloop_u8_apple10_(threadgroup nk_cross_shared_u8_apple10_t &shared, nk_cross_metric_t metric,
+void nk_dots_tile_mainloop_u8_apple10_(threadgroup nk_dots_shared_u8_apple10_t &shared, nk_dots_metric_t metric,
                                        constant nk_dots_tile_arguments_metal_t &arguments,
                                        thread nk_dots_piece_metal_t const &piece, thread tile_type_ &accumulators,
-                                       thread nk_cross_tile_position_t &position, uint thread_index, uint simdgroup,
+                                       thread nk_dots_tile_position_t &position, uint thread_index, uint simdgroup,
                                        uint lane) {
-    constexpr uint side = nk_cross_tile_apple10_k, slab_depth = nk_dots_direct_slab_bytes_apple10_k / sizeof(uchar);
+    constexpr uint side = nk_dots_tile_apple10_k, slab_depth = nk_dots_direct_slab_bytes_apple10_k / sizeof(uchar);
     uint const first_row = piece.first_row, first_column = piece.first_column;
     uint const depth_begin = piece.first_slab * slab_depth;
     uint const depth_end = min(piece.end_slab * slab_depth, arguments.depth);
-    if (metric != nk_cross_metric_dot_k && !piece.first_slab)
+    if (metric != nk_dots_metric_dot_k && !piece.first_slab)
         nk_dots_row_norms_u8_apple10_(arguments, first_row, first_column, side, &shared.norms[0][0], simdgroup, lane);
 
     // `matmul2d` rejects `const` element types, so the operands shed it; neither is ever written.
@@ -466,50 +476,50 @@ void nk_dots_tile_mainloop_u8_apple10_(threadgroup nk_cross_shared_u8_apple10_t 
     position.row_norm = 0, position.column_norm = 0, position.output_scale = 1, position.norm_scale = 1;
 }
 
-void nk_cross_tile_u8_apple10_(nk_cross_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
-                               threadgroup nk_cross_shared_u8_apple10_t &shared,
-                               thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index, uint simdgroup,
-                               uint lane) {
-    constexpr uint side = nk_cross_tile_apple10_k;
+void nk_dots_tile_u8_apple10_(nk_dots_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
+                              threadgroup nk_dots_shared_u8_apple10_t &shared,
+                              thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index, uint simdgroup,
+                              uint lane) {
+    constexpr uint side = nk_dots_tile_apple10_k;
     constexpr auto descriptor = matmul2d_descriptor(side, side, static_cast<int>(dynamic_extent),
                                                     /*transpose_left=*/false, /*transpose_right=*/true,
                                                     /*relaxed_precision=*/false);
     matmul2d<descriptor, execution_simdgroups<nk_dots_simdgroups_apple10_k>> multiply;
     using operand_tensor_t = tensor<device uchar, dextents<int32_t, 2>, tensor_inline>;
     auto accumulators = multiply.template get_destination_cooperative_tensor<operand_tensor_t, operand_tensor_t, int>();
-    nk_cross_tile_position_t position;
+    nk_dots_tile_position_t position;
     nk_dots_tile_mainloop_u8_apple10_(shared, metric, arguments, piece, accumulators, position, thread_index, simdgroup,
                                       lane);
     uint const first_row = position.first_row, first_column = position.first_column;
     if (device uchar *slot = nk_dots_piece_slot_metal_(
-            arguments, piece, group, nk_cross_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 4))) {
+            arguments, piece, group, nk_dots_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 4))) {
         nk_dots_tile_store_slot_apple10_<int>(accumulators, slot, side, thread_index,
-                                              metric != nk_cross_metric_dot_k && !piece.first_slab
+                                              metric != nk_dots_metric_dot_k && !piece.first_slab
                                                   ? (threadgroup uint const *)&shared.norms[0][0]
                                                   : nullptr);
         return;
     }
-    if (metric != nk_cross_metric_dot_k) threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (metric != nk_dots_metric_dot_k) threadgroup_barrier(mem_flags::mem_threadgroup);
     nk_dots_store_i32_apple10_(metric, accumulators, arguments, first_row, first_column, side,
                                (threadgroup uint const *)&shared.norms[0][0]);
 }
 
-using nk_cross_shared_f16_apple10_t = nk_dots_shared_apple10_t;
+using nk_dots_shared_f16_apple10_t = nk_dots_shared_apple10_t;
 
 /** Walks @p piece of an F16 tile into @p accumulators , zeroed first, and its first row and column
  *  into @p position , as the CUDA tiers' main loops do; its norms stay in @p shared . A template
  *  only over the cooperative tensor type @c matmul2d returns. */
 template <typename tile_type_>
-void nk_dots_tile_mainloop_f16_apple10_(threadgroup nk_cross_shared_f16_apple10_t &shared, nk_cross_metric_t metric,
+void nk_dots_tile_mainloop_f16_apple10_(threadgroup nk_dots_shared_f16_apple10_t &shared, nk_dots_metric_t metric,
                                         constant nk_dots_tile_arguments_metal_t &arguments,
                                         thread nk_dots_piece_metal_t const &piece, thread tile_type_ &accumulators,
-                                        thread nk_cross_tile_position_t &position, uint thread_index, uint simdgroup,
+                                        thread nk_dots_tile_position_t &position, uint thread_index, uint simdgroup,
                                         uint lane) {
-    constexpr uint side = nk_cross_tile_apple10_k, slab_depth = nk_dots_direct_slab_bytes_apple10_k / sizeof(half);
+    constexpr uint side = nk_dots_tile_apple10_k, slab_depth = nk_dots_direct_slab_bytes_apple10_k / sizeof(half);
     uint const first_row = piece.first_row, first_column = piece.first_column;
     uint const depth_begin = piece.first_slab * slab_depth;
     uint const depth_end = min(piece.end_slab * slab_depth, arguments.depth);
-    if (metric != nk_cross_metric_dot_k && !piece.first_slab)
+    if (metric != nk_dots_metric_dot_k && !piece.first_slab)
         nk_dots_row_norms_f16_apple10_(arguments, first_row, first_column, side, &shared.norms[0][0], simdgroup, lane);
 
     // `matmul2d` rejects `const` element types, so the operands shed it; neither is ever written.
@@ -535,11 +545,11 @@ void nk_dots_tile_mainloop_f16_apple10_(threadgroup nk_cross_shared_f16_apple10_
     position.row_norm = 0, position.column_norm = 0, position.output_scale = 1, position.norm_scale = 1;
 }
 
-void nk_cross_tile_f16_apple10_(nk_cross_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
-                                threadgroup nk_cross_shared_f16_apple10_t &shared,
-                                thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index,
-                                uint simdgroup, uint lane) {
-    constexpr uint side = nk_cross_tile_apple10_k;
+void nk_dots_tile_f16_apple10_(nk_dots_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
+                               threadgroup nk_dots_shared_f16_apple10_t &shared,
+                               thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index, uint simdgroup,
+                               uint lane) {
+    constexpr uint side = nk_dots_tile_apple10_k;
     constexpr auto descriptor = matmul2d_descriptor(side, side, static_cast<int>(dynamic_extent),
                                                     /*transpose_left=*/false, /*transpose_right=*/true,
                                                     /*relaxed_precision=*/false);
@@ -547,39 +557,39 @@ void nk_cross_tile_f16_apple10_(nk_cross_metric_t metric, constant nk_dots_tile_
     using operand_tensor_t = tensor<device half, dextents<int32_t, 2>, tensor_inline>;
     auto accumulators =
         multiply.template get_destination_cooperative_tensor<operand_tensor_t, operand_tensor_t, float>();
-    nk_cross_tile_position_t position;
+    nk_dots_tile_position_t position;
     nk_dots_tile_mainloop_f16_apple10_(shared, metric, arguments, piece, accumulators, position, thread_index,
                                        simdgroup, lane);
     uint const first_row = position.first_row, first_column = position.first_column;
     if (device uchar *slot = nk_dots_piece_slot_metal_(
-            arguments, piece, group, nk_cross_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 4))) {
+            arguments, piece, group, nk_dots_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 4))) {
         nk_dots_tile_store_slot_apple10_<float>(accumulators, slot, side, thread_index,
-                                                metric != nk_cross_metric_dot_k && !piece.first_slab
+                                                metric != nk_dots_metric_dot_k && !piece.first_slab
                                                     ? (threadgroup uint const *)&shared.norms[0][0]
                                                     : nullptr);
         return;
     }
-    if (metric != nk_cross_metric_dot_k) threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (metric != nk_dots_metric_dot_k) threadgroup_barrier(mem_flags::mem_threadgroup);
     nk_dots_store_f32_apple10_(metric, accumulators, arguments, first_row, first_column, side,
                                (threadgroup float const *)&shared.norms[0][0]);
 }
 
-using nk_cross_shared_bf16_apple10_t = nk_dots_shared_apple10_t;
+using nk_dots_shared_bf16_apple10_t = nk_dots_shared_apple10_t;
 
 /** Walks @p piece of a BF16 tile into @p accumulators , zeroed first, and its first row and column
  *  into @p position , as the CUDA tiers' main loops do; its norms stay in @p shared . A template
  *  only over the cooperative tensor type @c matmul2d returns. */
 template <typename tile_type_>
-void nk_dots_tile_mainloop_bf16_apple10_(threadgroup nk_cross_shared_bf16_apple10_t &shared, nk_cross_metric_t metric,
+void nk_dots_tile_mainloop_bf16_apple10_(threadgroup nk_dots_shared_bf16_apple10_t &shared, nk_dots_metric_t metric,
                                          constant nk_dots_tile_arguments_metal_t &arguments,
                                          thread nk_dots_piece_metal_t const &piece, thread tile_type_ &accumulators,
-                                         thread nk_cross_tile_position_t &position, uint thread_index, uint simdgroup,
+                                         thread nk_dots_tile_position_t &position, uint thread_index, uint simdgroup,
                                          uint lane) {
-    constexpr uint side = nk_cross_tile_apple10_k, slab_depth = nk_dots_direct_slab_bytes_apple10_k / sizeof(bfloat);
+    constexpr uint side = nk_dots_tile_apple10_k, slab_depth = nk_dots_direct_slab_bytes_apple10_k / sizeof(bfloat);
     uint const first_row = piece.first_row, first_column = piece.first_column;
     uint const depth_begin = piece.first_slab * slab_depth;
     uint const depth_end = min(piece.end_slab * slab_depth, arguments.depth);
-    if (metric != nk_cross_metric_dot_k && !piece.first_slab)
+    if (metric != nk_dots_metric_dot_k && !piece.first_slab)
         nk_dots_row_norms_bf16_apple10_(arguments, first_row, first_column, side, &shared.norms[0][0], simdgroup, lane);
 
     // `matmul2d` rejects `const` element types, so the operands shed it; neither is ever written.
@@ -605,11 +615,11 @@ void nk_dots_tile_mainloop_bf16_apple10_(threadgroup nk_cross_shared_bf16_apple1
     position.row_norm = 0, position.column_norm = 0, position.output_scale = 1, position.norm_scale = 1;
 }
 
-void nk_cross_tile_bf16_apple10_(nk_cross_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
-                                 threadgroup nk_cross_shared_bf16_apple10_t &shared,
-                                 thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index,
-                                 uint simdgroup, uint lane) {
-    constexpr uint side = nk_cross_tile_apple10_k;
+void nk_dots_tile_bf16_apple10_(nk_dots_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
+                                threadgroup nk_dots_shared_bf16_apple10_t &shared,
+                                thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index,
+                                uint simdgroup, uint lane) {
+    constexpr uint side = nk_dots_tile_apple10_k;
     constexpr auto descriptor = matmul2d_descriptor(side, side, static_cast<int>(dynamic_extent),
                                                     /*transpose_left=*/false, /*transpose_right=*/true,
                                                     /*relaxed_precision=*/false);
@@ -617,24 +627,24 @@ void nk_cross_tile_bf16_apple10_(nk_cross_metric_t metric, constant nk_dots_tile
     using operand_tensor_t = tensor<device bfloat, dextents<int32_t, 2>, tensor_inline>;
     auto accumulators =
         multiply.template get_destination_cooperative_tensor<operand_tensor_t, operand_tensor_t, float>();
-    nk_cross_tile_position_t position;
+    nk_dots_tile_position_t position;
     nk_dots_tile_mainloop_bf16_apple10_(shared, metric, arguments, piece, accumulators, position, thread_index,
                                         simdgroup, lane);
     uint const first_row = position.first_row, first_column = position.first_column;
     if (device uchar *slot = nk_dots_piece_slot_metal_(
-            arguments, piece, group, nk_cross_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 4))) {
+            arguments, piece, group, nk_dots_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 4))) {
         nk_dots_tile_store_slot_apple10_<float>(accumulators, slot, side, thread_index,
-                                                metric != nk_cross_metric_dot_k && !piece.first_slab
+                                                metric != nk_dots_metric_dot_k && !piece.first_slab
                                                     ? (threadgroup uint const *)&shared.norms[0][0]
                                                     : nullptr);
         return;
     }
-    if (metric != nk_cross_metric_dot_k) threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (metric != nk_dots_metric_dot_k) threadgroup_barrier(mem_flags::mem_threadgroup);
     threadgroup float const *norms = (threadgroup float const *)&shared.norms[0][0];
     nk_dots_store_f32_apple10_(metric, accumulators, arguments, first_row, first_column, side, norms);
-    if (metric != nk_cross_metric_dot_k)
-        nk_cross_rescan_cells_bf16_metal_(metric, arguments, norms, norms + side, side, first_row, first_column,
-                                          thread_index, lane, nk_dots_simdgroups_apple10_k * 32);
+    if (metric != nk_dots_metric_dot_k)
+        nk_dots_recompute_cells_bf16_metal_(metric, arguments, norms, norms + side, side, first_row, first_column,
+                                            thread_index, lane, nk_dots_simdgroups_apple10_k * 32);
 }
 
 /** Multiplies a tile of sums of shifted halves back by 2 to the power of @p exponent, exactly, as
@@ -659,22 +669,22 @@ void nk_dots_unshift_tile_apple10_(thread tile_type_ &tile, int exponent, nk_dot
  *  step's chunk while @c matmul2d multiplies the current one. Staging zero-pads past the last row,
  *  column and dimension, so every step multiplies full static tiles, unchecked by @c matmul2d. */
 
-using nk_cross_shared_e4m3_apple10_t = nk_dots_widened_shared_apple10_t;
+using nk_dots_shared_e4m3_apple10_t = nk_dots_widened_shared_apple10_t;
 
 /** Walks @p piece of an E4M3 tile into @p accumulators , zeroed first, and its first row and column
  *  into @p position , as the CUDA tiers' main loops do; its norms stay in @p shared . A template
  *  only over the cooperative tensor type @c matmul2d returns. */
 template <typename tile_type_>
-void nk_dots_tile_mainloop_e4m3_apple10_(threadgroup nk_cross_shared_e4m3_apple10_t &shared, nk_cross_metric_t metric,
+void nk_dots_tile_mainloop_e4m3_apple10_(threadgroup nk_dots_shared_e4m3_apple10_t &shared, nk_dots_metric_t metric,
                                          constant nk_dots_tile_arguments_metal_t &arguments,
                                          thread nk_dots_piece_metal_t const &piece, thread tile_type_ &accumulators,
-                                         thread nk_cross_tile_position_t &position, uint thread_index, uint simdgroup,
+                                         thread nk_dots_tile_position_t &position, uint thread_index, uint simdgroup,
                                          uint lane) {
-    constexpr uint side = nk_cross_tile_apple10_k, step = nk_dots_widened_step_apple10_k;
+    constexpr uint side = nk_dots_tile_apple10_k, step = nk_dots_widened_step_apple10_k;
     constexpr uint chunk_values = nk::e4m3_t::chunk_values, chunks_per_line = step / chunk_values;
     static_assert(side * chunks_per_line == nk_dots_simdgroups_apple10_k * 32, "a chunk of A and of B per thread");
     uint const first_row = piece.first_row, first_column = piece.first_column;
-    if (metric != nk_cross_metric_dot_k && !piece.first_slab)
+    if (metric != nk_dots_metric_dot_k && !piece.first_slab)
         nk_dots_row_norms_e4m3_apple10_(arguments, first_row, first_column, side, &shared.norms[0][0], simdgroup, lane);
     uint const line = thread_index / chunks_per_line, first_offset = thread_index % chunks_per_line * chunk_values;
     device uchar const *a_line = nk_dots_widened_line_apple10_(arguments, first_row, first_column, 0, line);
@@ -712,51 +722,51 @@ void nk_dots_tile_mainloop_e4m3_apple10_(threadgroup nk_cross_shared_e4m3_apple1
     position.row_norm = 0, position.column_norm = 0, position.output_scale = 65536.0f, position.norm_scale = 1;
 }
 
-void nk_cross_tile_e4m3_apple10_(nk_cross_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
-                                 threadgroup nk_cross_shared_e4m3_apple10_t &shared,
-                                 thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index,
-                                 uint simdgroup, uint lane) {
-    constexpr uint side = nk_cross_tile_apple10_k, step = nk_dots_widened_step_apple10_k;
+void nk_dots_tile_e4m3_apple10_(nk_dots_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
+                                threadgroup nk_dots_shared_e4m3_apple10_t &shared,
+                                thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index,
+                                uint simdgroup, uint lane) {
+    constexpr uint side = nk_dots_tile_apple10_k, step = nk_dots_widened_step_apple10_k;
     constexpr auto descriptor = matmul2d_descriptor(side, side, step, /*transpose_left=*/false,
                                                     /*transpose_right=*/true, /*relaxed_precision=*/false,
                                                     matmul2d_descriptor::mode::multiply_accumulate);
     matmul2d<descriptor, execution_simdgroups<nk_dots_simdgroups_apple10_k>> multiply;
     using stage_tensor_t = tensor<threadgroup half, extents<int32_t, step, side>, tensor_inline>;
     auto accumulators = multiply.template get_destination_cooperative_tensor<stage_tensor_t, stage_tensor_t, float>();
-    nk_cross_tile_position_t position;
+    nk_dots_tile_position_t position;
     nk_dots_tile_mainloop_e4m3_apple10_(shared, metric, arguments, piece, accumulators, position, thread_index,
                                         simdgroup, lane);
     uint const first_row = position.first_row, first_column = position.first_column;
     nk_dots_unshift_tile_apple10_(accumulators, 16, nk_dots_tensor_factor_unit_metal_k);
     if (device uchar *slot = nk_dots_piece_slot_metal_(
-            arguments, piece, group, nk_cross_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 4))) {
+            arguments, piece, group, nk_dots_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 4))) {
         nk_dots_tile_store_slot_apple10_<float>(accumulators, slot, side, thread_index,
-                                                metric != nk_cross_metric_dot_k && !piece.first_slab
+                                                metric != nk_dots_metric_dot_k && !piece.first_slab
                                                     ? (threadgroup uint const *)&shared.norms[0][0]
                                                     : nullptr);
         return;
     }
-    if (metric != nk_cross_metric_dot_k) threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (metric != nk_dots_metric_dot_k) threadgroup_barrier(mem_flags::mem_threadgroup);
     nk_dots_store_f32_apple10_(metric, accumulators, arguments, first_row, first_column, side,
                                (threadgroup float const *)&shared.norms[0][0]);
 }
 
-using nk_cross_shared_e5m2_apple10_t = nk_dots_widened_shared_apple10_t;
+using nk_dots_shared_e5m2_apple10_t = nk_dots_widened_shared_apple10_t;
 
 /** Walks @p piece of an E5M2 tile into @p accumulators , zeroed first, and its first row and column
  *  into @p position , as the CUDA tiers' main loops do; its norms stay in @p shared . A template
  *  only over the cooperative tensor type @c matmul2d returns. */
 template <typename tile_type_>
-void nk_dots_tile_mainloop_e5m2_apple10_(threadgroup nk_cross_shared_e5m2_apple10_t &shared, nk_cross_metric_t metric,
+void nk_dots_tile_mainloop_e5m2_apple10_(threadgroup nk_dots_shared_e5m2_apple10_t &shared, nk_dots_metric_t metric,
                                          constant nk_dots_tile_arguments_metal_t &arguments,
                                          thread nk_dots_piece_metal_t const &piece, thread tile_type_ &accumulators,
-                                         thread nk_cross_tile_position_t &position, uint thread_index, uint simdgroup,
+                                         thread nk_dots_tile_position_t &position, uint thread_index, uint simdgroup,
                                          uint lane) {
-    constexpr uint side = nk_cross_tile_apple10_k, step = nk_dots_widened_step_apple10_k;
+    constexpr uint side = nk_dots_tile_apple10_k, step = nk_dots_widened_step_apple10_k;
     constexpr uint chunk_values = nk::e5m2_t::chunk_values, chunks_per_line = step / chunk_values;
     static_assert(side * chunks_per_line == nk_dots_simdgroups_apple10_k * 32, "a chunk of A and of B per thread");
     uint const first_row = piece.first_row, first_column = piece.first_column;
-    if (metric != nk_cross_metric_dot_k && !piece.first_slab)
+    if (metric != nk_dots_metric_dot_k && !piece.first_slab)
         nk_dots_row_norms_e5m2_apple10_(arguments, first_row, first_column, side, &shared.norms[0][0], simdgroup, lane);
     uint const line = thread_index / chunks_per_line, first_offset = thread_index % chunks_per_line * chunk_values;
     device uchar const *a_line = nk_dots_widened_line_apple10_(arguments, first_row, first_column, 0, line);
@@ -793,50 +803,50 @@ void nk_dots_tile_mainloop_e5m2_apple10_(threadgroup nk_cross_shared_e5m2_apple1
     position.row_norm = 0, position.column_norm = 0, position.output_scale = 1, position.norm_scale = 1;
 }
 
-void nk_cross_tile_e5m2_apple10_(nk_cross_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
-                                 threadgroup nk_cross_shared_e5m2_apple10_t &shared,
-                                 thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index,
-                                 uint simdgroup, uint lane) {
-    constexpr uint side = nk_cross_tile_apple10_k, step = nk_dots_widened_step_apple10_k;
+void nk_dots_tile_e5m2_apple10_(nk_dots_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
+                                threadgroup nk_dots_shared_e5m2_apple10_t &shared,
+                                thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index,
+                                uint simdgroup, uint lane) {
+    constexpr uint side = nk_dots_tile_apple10_k, step = nk_dots_widened_step_apple10_k;
     constexpr auto descriptor = matmul2d_descriptor(side, side, step, /*transpose_left=*/false,
                                                     /*transpose_right=*/true, /*relaxed_precision=*/false,
                                                     matmul2d_descriptor::mode::multiply_accumulate);
     matmul2d<descriptor, execution_simdgroups<nk_dots_simdgroups_apple10_k>> multiply;
     using stage_tensor_t = tensor<threadgroup half, extents<int32_t, step, side>, tensor_inline>;
     auto accumulators = multiply.template get_destination_cooperative_tensor<stage_tensor_t, stage_tensor_t, float>();
-    nk_cross_tile_position_t position;
+    nk_dots_tile_position_t position;
     nk_dots_tile_mainloop_e5m2_apple10_(shared, metric, arguments, piece, accumulators, position, thread_index,
                                         simdgroup, lane);
     uint const first_row = position.first_row, first_column = position.first_column;
     if (device uchar *slot = nk_dots_piece_slot_metal_(
-            arguments, piece, group, nk_cross_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 4))) {
+            arguments, piece, group, nk_dots_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 4))) {
         nk_dots_tile_store_slot_apple10_<float>(accumulators, slot, side, thread_index,
-                                                metric != nk_cross_metric_dot_k && !piece.first_slab
+                                                metric != nk_dots_metric_dot_k && !piece.first_slab
                                                     ? (threadgroup uint const *)&shared.norms[0][0]
                                                     : nullptr);
         return;
     }
-    if (metric != nk_cross_metric_dot_k) threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (metric != nk_dots_metric_dot_k) threadgroup_barrier(mem_flags::mem_threadgroup);
     nk_dots_store_f32_apple10_(metric, accumulators, arguments, first_row, first_column, side,
                                (threadgroup float const *)&shared.norms[0][0]);
 }
 
-using nk_cross_shared_e3m2_apple10_t = nk_dots_widened_shared_apple10_t;
+using nk_dots_shared_e3m2_apple10_t = nk_dots_widened_shared_apple10_t;
 
 /** Walks @p piece of an E3M2 tile into @p accumulators , zeroed first, and its first row and column
  *  into @p position , as the CUDA tiers' main loops do; its norms stay in @p shared . A template
  *  only over the cooperative tensor type @c matmul2d returns. */
 template <typename tile_type_>
-void nk_dots_tile_mainloop_e3m2_apple10_(threadgroup nk_cross_shared_e3m2_apple10_t &shared, nk_cross_metric_t metric,
+void nk_dots_tile_mainloop_e3m2_apple10_(threadgroup nk_dots_shared_e3m2_apple10_t &shared, nk_dots_metric_t metric,
                                          constant nk_dots_tile_arguments_metal_t &arguments,
                                          thread nk_dots_piece_metal_t const &piece, thread tile_type_ &accumulators,
-                                         thread nk_cross_tile_position_t &position, uint thread_index, uint simdgroup,
+                                         thread nk_dots_tile_position_t &position, uint thread_index, uint simdgroup,
                                          uint lane) {
-    constexpr uint side = nk_cross_tile_apple10_k, step = nk_dots_widened_step_apple10_k;
+    constexpr uint side = nk_dots_tile_apple10_k, step = nk_dots_widened_step_apple10_k;
     constexpr uint chunk_values = nk::e3m2_t::chunk_values, chunks_per_line = step / chunk_values;
     static_assert(side * chunks_per_line == nk_dots_simdgroups_apple10_k * 32, "a chunk of A and of B per thread");
     uint const first_row = piece.first_row, first_column = piece.first_column;
-    if (metric != nk_cross_metric_dot_k && !piece.first_slab)
+    if (metric != nk_dots_metric_dot_k && !piece.first_slab)
         nk_dots_row_norms_e3m2_apple10_(arguments, first_row, first_column, side, &shared.norms[0][0], simdgroup, lane);
     uint const line = thread_index / chunks_per_line, first_offset = thread_index % chunks_per_line * chunk_values;
     device uchar const *a_line = nk_dots_widened_line_apple10_(arguments, first_row, first_column, 0, line);
@@ -874,51 +884,51 @@ void nk_dots_tile_mainloop_e3m2_apple10_(threadgroup nk_cross_shared_e3m2_apple1
     position.row_norm = 0, position.column_norm = 0, position.output_scale = 16777216.0f, position.norm_scale = 1;
 }
 
-void nk_cross_tile_e3m2_apple10_(nk_cross_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
-                                 threadgroup nk_cross_shared_e3m2_apple10_t &shared,
-                                 thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index,
-                                 uint simdgroup, uint lane) {
-    constexpr uint side = nk_cross_tile_apple10_k, step = nk_dots_widened_step_apple10_k;
+void nk_dots_tile_e3m2_apple10_(nk_dots_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
+                                threadgroup nk_dots_shared_e3m2_apple10_t &shared,
+                                thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index,
+                                uint simdgroup, uint lane) {
+    constexpr uint side = nk_dots_tile_apple10_k, step = nk_dots_widened_step_apple10_k;
     constexpr auto descriptor = matmul2d_descriptor(side, side, step, /*transpose_left=*/false,
                                                     /*transpose_right=*/true, /*relaxed_precision=*/false,
                                                     matmul2d_descriptor::mode::multiply_accumulate);
     matmul2d<descriptor, execution_simdgroups<nk_dots_simdgroups_apple10_k>> multiply;
     using stage_tensor_t = tensor<threadgroup half, extents<int32_t, step, side>, tensor_inline>;
     auto accumulators = multiply.template get_destination_cooperative_tensor<stage_tensor_t, stage_tensor_t, float>();
-    nk_cross_tile_position_t position;
+    nk_dots_tile_position_t position;
     nk_dots_tile_mainloop_e3m2_apple10_(shared, metric, arguments, piece, accumulators, position, thread_index,
                                         simdgroup, lane);
     uint const first_row = position.first_row, first_column = position.first_column;
     nk_dots_unshift_tile_apple10_(accumulators, 24, nk_dots_tensor_factor_unit_metal_k);
     if (device uchar *slot = nk_dots_piece_slot_metal_(
-            arguments, piece, group, nk_cross_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 4))) {
+            arguments, piece, group, nk_dots_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 4))) {
         nk_dots_tile_store_slot_apple10_<float>(accumulators, slot, side, thread_index,
-                                                metric != nk_cross_metric_dot_k && !piece.first_slab
+                                                metric != nk_dots_metric_dot_k && !piece.first_slab
                                                     ? (threadgroup uint const *)&shared.norms[0][0]
                                                     : nullptr);
         return;
     }
-    if (metric != nk_cross_metric_dot_k) threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (metric != nk_dots_metric_dot_k) threadgroup_barrier(mem_flags::mem_threadgroup);
     nk_dots_store_f32_apple10_(metric, accumulators, arguments, first_row, first_column, side,
                                (threadgroup float const *)&shared.norms[0][0]);
 }
 
-using nk_cross_shared_e2m3_apple10_t = nk_dots_widened_shared_apple10_t;
+using nk_dots_shared_e2m3_apple10_t = nk_dots_widened_shared_apple10_t;
 
 /** Walks @p piece of an E2M3 tile into @p accumulators , zeroed first, and its first row and column
  *  into @p position , as the CUDA tiers' main loops do; its norms stay in @p shared . A template
  *  only over the cooperative tensor type @c matmul2d returns. */
 template <typename tile_type_>
-void nk_dots_tile_mainloop_e2m3_apple10_(threadgroup nk_cross_shared_e2m3_apple10_t &shared, nk_cross_metric_t metric,
+void nk_dots_tile_mainloop_e2m3_apple10_(threadgroup nk_dots_shared_e2m3_apple10_t &shared, nk_dots_metric_t metric,
                                          constant nk_dots_tile_arguments_metal_t &arguments,
                                          thread nk_dots_piece_metal_t const &piece, thread tile_type_ &accumulators,
-                                         thread nk_cross_tile_position_t &position, uint thread_index, uint simdgroup,
+                                         thread nk_dots_tile_position_t &position, uint thread_index, uint simdgroup,
                                          uint lane) {
-    constexpr uint side = nk_cross_tile_apple10_k, step = nk_dots_widened_step_apple10_k;
+    constexpr uint side = nk_dots_tile_apple10_k, step = nk_dots_widened_step_apple10_k;
     constexpr uint chunk_values = nk::e2m3_t::chunk_values, chunks_per_line = step / chunk_values;
     static_assert(side * chunks_per_line == nk_dots_simdgroups_apple10_k * 32, "a chunk of A and of B per thread");
     uint const first_row = piece.first_row, first_column = piece.first_column;
-    if (metric != nk_cross_metric_dot_k && !piece.first_slab)
+    if (metric != nk_dots_metric_dot_k && !piece.first_slab)
         nk_dots_row_norms_e2m3_apple10_(arguments, first_row, first_column, side, &shared.norms[0][0], simdgroup, lane);
     uint const line = thread_index / chunks_per_line, first_offset = thread_index % chunks_per_line * chunk_values;
     device uchar const *a_line = nk_dots_widened_line_apple10_(arguments, first_row, first_column, 0, line);
@@ -956,52 +966,52 @@ void nk_dots_tile_mainloop_e2m3_apple10_(threadgroup nk_cross_shared_e2m3_apple1
     position.row_norm = 0, position.column_norm = 0, position.output_scale = 268435456.0f, position.norm_scale = 1;
 }
 
-void nk_cross_tile_e2m3_apple10_(nk_cross_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
-                                 threadgroup nk_cross_shared_e2m3_apple10_t &shared,
-                                 thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index,
-                                 uint simdgroup, uint lane) {
-    constexpr uint side = nk_cross_tile_apple10_k, step = nk_dots_widened_step_apple10_k;
+void nk_dots_tile_e2m3_apple10_(nk_dots_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
+                                threadgroup nk_dots_shared_e2m3_apple10_t &shared,
+                                thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index,
+                                uint simdgroup, uint lane) {
+    constexpr uint side = nk_dots_tile_apple10_k, step = nk_dots_widened_step_apple10_k;
     constexpr auto descriptor = matmul2d_descriptor(side, side, step, /*transpose_left=*/false,
                                                     /*transpose_right=*/true, /*relaxed_precision=*/false,
                                                     matmul2d_descriptor::mode::multiply_accumulate);
     matmul2d<descriptor, execution_simdgroups<nk_dots_simdgroups_apple10_k>> multiply;
     using stage_tensor_t = tensor<threadgroup half, extents<int32_t, step, side>, tensor_inline>;
     auto accumulators = multiply.template get_destination_cooperative_tensor<stage_tensor_t, stage_tensor_t, float>();
-    nk_cross_tile_position_t position;
+    nk_dots_tile_position_t position;
     nk_dots_tile_mainloop_e2m3_apple10_(shared, metric, arguments, piece, accumulators, position, thread_index,
                                         simdgroup, lane);
     uint const first_row = position.first_row, first_column = position.first_column;
     nk_dots_unshift_tile_apple10_(accumulators, 28, nk_dots_tensor_factor_unit_metal_k);
     if (device uchar *slot = nk_dots_piece_slot_metal_(
-            arguments, piece, group, nk_cross_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 4))) {
+            arguments, piece, group, nk_dots_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 4))) {
         nk_dots_tile_store_slot_apple10_<float>(accumulators, slot, side, thread_index,
-                                                metric != nk_cross_metric_dot_k && !piece.first_slab
+                                                metric != nk_dots_metric_dot_k && !piece.first_slab
                                                     ? (threadgroup uint const *)&shared.norms[0][0]
                                                     : nullptr);
         return;
     }
-    if (metric != nk_cross_metric_dot_k) threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (metric != nk_dots_metric_dot_k) threadgroup_barrier(mem_flags::mem_threadgroup);
     nk_dots_store_f32_apple10_(metric, accumulators, arguments, first_row, first_column, side,
                                (threadgroup float const *)&shared.norms[0][0]);
 }
 
-using nk_cross_shared_e2m1_apple10_t = nk_dots_widened_shared_apple10_t;
+using nk_dots_shared_e2m1_apple10_t = nk_dots_widened_shared_apple10_t;
 
 /** Walks @p piece of an E2M1 tile into @p accumulators , zeroed first, and its first row and column
  *  into @p position , as the CUDA tiers' main loops do; its norms stay in @p shared . A template
  *  only over the cooperative tensor type @c matmul2d returns. */
 template <typename tile_type_>
-void nk_dots_tile_mainloop_e2m1_apple10_(threadgroup nk_cross_shared_e2m1_apple10_t &shared, nk_cross_metric_t metric,
+void nk_dots_tile_mainloop_e2m1_apple10_(threadgroup nk_dots_shared_e2m1_apple10_t &shared, nk_dots_metric_t metric,
                                          constant nk_dots_tile_arguments_metal_t &arguments,
                                          thread nk_dots_piece_metal_t const &piece, thread tile_type_ &accumulators,
-                                         thread nk_cross_tile_position_t &position, uint thread_index, uint simdgroup,
+                                         thread nk_dots_tile_position_t &position, uint thread_index, uint simdgroup,
                                          uint lane) {
-    constexpr uint side = nk_cross_tile_apple10_k, step = nk_dots_widened_step_apple10_k;
+    constexpr uint side = nk_dots_tile_apple10_k, step = nk_dots_widened_step_apple10_k;
     constexpr uint chunk_values = nk::e2m1x2_t::chunk_values;
     static_assert(chunk_values == step && 2 * side == nk_dots_simdgroups_apple10_k * 32, "a line per thread");
     uint const first_row = piece.first_row, first_column = piece.first_column;
     threadgroup float *norms = (threadgroup float *)&shared.norms[0][0];
-    if (metric != nk_cross_metric_dot_k && !piece.first_slab)
+    if (metric != nk_dots_metric_dot_k && !piece.first_slab)
         nk_dots_row_norms_e2m1_apple10_(arguments, first_row, first_column, side, &shared.norms[0][0], simdgroup, lane);
     uint const operand = thread_index / side, line = thread_index % side;
     device uchar const *codes = nk_dots_widened_line_apple10_(arguments, first_row, first_column, operand, line);
@@ -1033,11 +1043,11 @@ void nk_dots_tile_mainloop_e2m1_apple10_(threadgroup nk_cross_shared_e2m1_apple1
     position.row_norm = 0, position.column_norm = 0, position.output_scale = 268435456.0f, position.norm_scale = 1;
 }
 
-void nk_cross_tile_e2m1_apple10_(nk_cross_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
-                                 threadgroup nk_cross_shared_e2m1_apple10_t &shared,
-                                 thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index,
-                                 uint simdgroup, uint lane) {
-    constexpr uint side = nk_cross_tile_apple10_k, step = nk_dots_widened_step_apple10_k;
+void nk_dots_tile_e2m1_apple10_(nk_dots_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
+                                threadgroup nk_dots_shared_e2m1_apple10_t &shared,
+                                thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index,
+                                uint simdgroup, uint lane) {
+    constexpr uint side = nk_dots_tile_apple10_k, step = nk_dots_widened_step_apple10_k;
     threadgroup float *norms = (threadgroup float *)&shared.norms[0][0];
     constexpr auto descriptor = matmul2d_descriptor(side, side, step, /*transpose_left=*/false,
                                                     /*transpose_right=*/true, /*relaxed_precision=*/false,
@@ -1045,19 +1055,19 @@ void nk_cross_tile_e2m1_apple10_(nk_cross_metric_t metric, constant nk_dots_tile
     matmul2d<descriptor, execution_simdgroups<nk_dots_simdgroups_apple10_k>> multiply;
     using stage_tensor_t = tensor<threadgroup half, extents<int32_t, step, side>, tensor_inline>;
     auto accumulators = multiply.template get_destination_cooperative_tensor<stage_tensor_t, stage_tensor_t, float>();
-    nk_cross_tile_position_t position;
+    nk_dots_tile_position_t position;
     nk_dots_tile_mainloop_e2m1_apple10_(shared, metric, arguments, piece, accumulators, position, thread_index,
                                         simdgroup, lane);
     uint const first_row = position.first_row, first_column = position.first_column;
     nk_dots_unshift_tile_apple10_(accumulators, 28, nk_dots_tensor_factor_unit_metal_k);
     if (device uchar *slot = nk_dots_piece_slot_metal_(
-            arguments, piece, group, nk_cross_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 4))) {
+            arguments, piece, group, nk_dots_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 4))) {
         nk_dots_tile_store_slot_apple10_<float>(
             accumulators, slot, side, thread_index,
-            metric != nk_cross_metric_dot_k && !piece.first_slab ? (threadgroup uint const *)norms : nullptr);
+            metric != nk_dots_metric_dot_k && !piece.first_slab ? (threadgroup uint const *)norms : nullptr);
         return;
     }
-    if (metric != nk_cross_metric_dot_k) threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (metric != nk_dots_metric_dot_k) threadgroup_barrier(mem_flags::mem_threadgroup);
     nk_dots_store_f32_apple10_(metric, accumulators, arguments, first_row, first_column, side, norms);
 }
 
@@ -1069,10 +1079,10 @@ void nk_cross_tile_e2m1_apple10_(nk_cross_metric_t metric, constant nk_dots_tile
  *  first row and column into @p position , as the other helpers do; its norms stay in @p shared . A
  *  template over the side, the threadgroup memory and the cooperative tensor type. */
 template <uint side_, typename shared_type_, typename tile_type_>
-void nk_dots_tile_mainloop_i4_apple10_(threadgroup shared_type_ &shared, nk_cross_metric_t metric,
+void nk_dots_tile_mainloop_i4_apple10_(threadgroup shared_type_ &shared, nk_dots_metric_t metric,
                                        constant nk_dots_tile_arguments_metal_t &arguments,
                                        thread nk_dots_piece_metal_t const &piece, thread tile_type_ &accumulators,
-                                       thread nk_cross_tile_position_t &position, uint thread_index, uint simdgroup,
+                                       thread nk_dots_tile_position_t &position, uint thread_index, uint simdgroup,
                                        uint lane) {
     constexpr uint side = side_, step = 64, threads = nk_dots_simdgroups_apple10_k * 32;
     uint const first_row = piece.first_row, first_column = piece.first_column;
@@ -1081,7 +1091,7 @@ void nk_dots_tile_mainloop_i4_apple10_(threadgroup shared_type_ &shared, nk_cros
     threadgroup int8_t (*a_stage)[step] = (threadgroup int8_t (*)[step])shared.a_stage;
     threadgroup nk_i4_storage_apple10_t(*b_stage)[nk_dots_int4_pitch_apple10_k] =
         (threadgroup nk_i4_storage_apple10_t(*)[nk_dots_int4_pitch_apple10_k])shared.b_stage;
-    if (metric != nk_cross_metric_dot_k && !piece.first_slab)
+    if (metric != nk_dots_metric_dot_k && !piece.first_slab)
         nk_dots_row_norms_i4_apple10_(arguments, first_row, first_column, side, &shared.norms[0][0], simdgroup, lane);
     constexpr auto descriptor = matmul2d_descriptor(side, side, step, /*transpose_left=*/false,
                                                     /*transpose_right=*/true, /*relaxed_precision=*/false,
@@ -1127,7 +1137,7 @@ void nk_dots_tile_mainloop_i4_apple10_(threadgroup shared_type_ &shared, nk_cros
 }
 
 template <uint side_, typename shared_type_>
-void nk_dots_tile_sized_i4_apple10_(nk_cross_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
+void nk_dots_tile_sized_i4_apple10_(nk_dots_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
                                     threadgroup shared_type_ &shared, thread nk_dots_piece_metal_t const &piece,
                                     uint group, uint thread_index, uint simdgroup, uint lane) {
     constexpr uint side = side_, step = 64;
@@ -1138,19 +1148,19 @@ void nk_dots_tile_sized_i4_apple10_(nk_cross_metric_t metric, constant nk_dots_t
     using stage_tensor_t = tensor<threadgroup int8_t, extents<int32_t, step, side>, tensor_inline>;
     using packed_tensor_t = tensor<threadgroup nk_i4_operand_apple10_t, extents<int32_t, step, side>, tensor_inline>;
     auto accumulators = multiply.template get_destination_cooperative_tensor<stage_tensor_t, packed_tensor_t, int>();
-    nk_cross_tile_position_t position;
+    nk_dots_tile_position_t position;
     nk_dots_tile_mainloop_i4_apple10_<side_>(shared, metric, arguments, piece, accumulators, position, thread_index,
                                              simdgroup, lane);
     uint const first_row = position.first_row, first_column = position.first_column;
     threadgroup uint *norms = &shared.norms[0][0];
     if (device uchar *slot = nk_dots_piece_slot_metal_(
-            arguments, piece, group, nk_cross_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 4))) {
+            arguments, piece, group, nk_dots_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 4))) {
         nk_dots_tile_store_slot_apple10_<int>(
             accumulators, slot, side, thread_index,
-            metric != nk_cross_metric_dot_k && !piece.first_slab ? (threadgroup uint const *)norms : nullptr);
+            metric != nk_dots_metric_dot_k && !piece.first_slab ? (threadgroup uint const *)norms : nullptr);
         return;
     }
-    if (metric != nk_cross_metric_dot_k) threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (metric != nk_dots_metric_dot_k) threadgroup_barrier(mem_flags::mem_threadgroup);
     nk_dots_store_i32_apple10_(metric, accumulators, arguments, first_row, first_column, side, norms);
 }
 
@@ -1158,10 +1168,10 @@ void nk_dots_tile_sized_i4_apple10_(nk_cross_metric_t metric, constant nk_dots_t
  *  first row and column into @p position , as the other helpers do; its norms stay in @p shared . A
  *  template over the side, the threadgroup memory and the cooperative tensor type. */
 template <uint side_, typename shared_type_, typename tile_type_>
-void nk_dots_tile_mainloop_u4_apple10_(threadgroup shared_type_ &shared, nk_cross_metric_t metric,
+void nk_dots_tile_mainloop_u4_apple10_(threadgroup shared_type_ &shared, nk_dots_metric_t metric,
                                        constant nk_dots_tile_arguments_metal_t &arguments,
                                        thread nk_dots_piece_metal_t const &piece, thread tile_type_ &accumulators,
-                                       thread nk_cross_tile_position_t &position, uint thread_index, uint simdgroup,
+                                       thread nk_dots_tile_position_t &position, uint thread_index, uint simdgroup,
                                        uint lane) {
     constexpr uint side = side_, step = 64, threads = nk_dots_simdgroups_apple10_k * 32;
     uint const first_row = piece.first_row, first_column = piece.first_column;
@@ -1170,7 +1180,7 @@ void nk_dots_tile_mainloop_u4_apple10_(threadgroup shared_type_ &shared, nk_cros
     threadgroup uchar(*a_stage)[step] = (threadgroup uchar(*)[step])shared.a_stage;
     threadgroup nk_u4_storage_apple10_t(*b_stage)[nk_dots_int4_pitch_apple10_k] =
         (threadgroup nk_u4_storage_apple10_t(*)[nk_dots_int4_pitch_apple10_k])shared.b_stage;
-    if (metric != nk_cross_metric_dot_k && !piece.first_slab)
+    if (metric != nk_dots_metric_dot_k && !piece.first_slab)
         nk_dots_row_norms_u4_apple10_(arguments, first_row, first_column, side, &shared.norms[0][0], simdgroup, lane);
     constexpr auto descriptor = matmul2d_descriptor(side, side, step, /*transpose_left=*/false,
                                                     /*transpose_right=*/true, /*relaxed_precision=*/false,
@@ -1216,7 +1226,7 @@ void nk_dots_tile_mainloop_u4_apple10_(threadgroup shared_type_ &shared, nk_cros
 }
 
 template <uint side_, typename shared_type_>
-void nk_dots_tile_sized_u4_apple10_(nk_cross_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
+void nk_dots_tile_sized_u4_apple10_(nk_dots_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
                                     threadgroup shared_type_ &shared, thread nk_dots_piece_metal_t const &piece,
                                     uint group, uint thread_index, uint simdgroup, uint lane) {
     constexpr uint side = side_, step = 64;
@@ -1227,42 +1237,42 @@ void nk_dots_tile_sized_u4_apple10_(nk_cross_metric_t metric, constant nk_dots_t
     using stage_tensor_t = tensor<threadgroup uchar, extents<int32_t, step, side>, tensor_inline>;
     using packed_tensor_t = tensor<threadgroup nk_u4_operand_apple10_t, extents<int32_t, step, side>, tensor_inline>;
     auto accumulators = multiply.template get_destination_cooperative_tensor<stage_tensor_t, packed_tensor_t, int>();
-    nk_cross_tile_position_t position;
+    nk_dots_tile_position_t position;
     nk_dots_tile_mainloop_u4_apple10_<side_>(shared, metric, arguments, piece, accumulators, position, thread_index,
                                              simdgroup, lane);
     uint const first_row = position.first_row, first_column = position.first_column;
     threadgroup uint *norms = &shared.norms[0][0];
     if (device uchar *slot = nk_dots_piece_slot_metal_(
-            arguments, piece, group, nk_cross_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 4))) {
+            arguments, piece, group, nk_dots_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 4))) {
         nk_dots_tile_store_slot_apple10_<int>(
             accumulators, slot, side, thread_index,
-            metric != nk_cross_metric_dot_k && !piece.first_slab ? (threadgroup uint const *)norms : nullptr);
+            metric != nk_dots_metric_dot_k && !piece.first_slab ? (threadgroup uint const *)norms : nullptr);
         return;
     }
-    if (metric != nk_cross_metric_dot_k) threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (metric != nk_dots_metric_dot_k) threadgroup_barrier(mem_flags::mem_threadgroup);
     nk_dots_store_i32_apple10_(metric, accumulators, arguments, first_row, first_column, side, norms);
 }
 
-using nk_cross_shared_i4_apple10_t = nk_dots_int4_shared_apple10_t;
-void nk_cross_tile_i4_apple10_(nk_cross_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
-                               threadgroup nk_cross_shared_i4_apple10_t &shared,
-                               thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index, uint simdgroup,
-                               uint lane) {
-    nk_dots_tile_sized_i4_apple10_<nk_cross_tile_apple10_k>(metric, arguments, shared, piece, group, thread_index,
-                                                            simdgroup, lane);
+using nk_dots_shared_i4_apple10_t = nk_dots_int4_shared_apple10_t;
+void nk_dots_tile_i4_apple10_(nk_dots_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
+                              threadgroup nk_dots_shared_i4_apple10_t &shared,
+                              thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index, uint simdgroup,
+                              uint lane) {
+    nk_dots_tile_sized_i4_apple10_<nk_dots_tile_apple10_k>(metric, arguments, shared, piece, group, thread_index,
+                                                           simdgroup, lane);
 }
 
-using nk_cross_shared_u4_apple10_t = nk_dots_int4_shared_apple10_t;
-void nk_cross_tile_u4_apple10_(nk_cross_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
-                               threadgroup nk_cross_shared_u4_apple10_t &shared,
-                               thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index, uint simdgroup,
-                               uint lane) {
-    nk_dots_tile_sized_u4_apple10_<nk_cross_tile_apple10_k>(metric, arguments, shared, piece, group, thread_index,
-                                                            simdgroup, lane);
+using nk_dots_shared_u4_apple10_t = nk_dots_int4_shared_apple10_t;
+void nk_dots_tile_u4_apple10_(nk_dots_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
+                              threadgroup nk_dots_shared_u4_apple10_t &shared,
+                              thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index, uint simdgroup,
+                              uint lane) {
+    nk_dots_tile_sized_u4_apple10_<nk_dots_tile_apple10_k>(metric, arguments, shared, piece, group, thread_index,
+                                                           simdgroup, lane);
 }
 
 using nk_dots_shared_small_i4_apple10_t = nk_dots_small_int4_shared_apple10_t;
-void nk_dots_tile_small_i4_apple10_(nk_cross_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
+void nk_dots_tile_small_i4_apple10_(nk_dots_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
                                     threadgroup nk_dots_shared_small_i4_apple10_t &shared,
                                     thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index,
                                     uint simdgroup, uint lane) {
@@ -1270,7 +1280,7 @@ void nk_dots_tile_small_i4_apple10_(nk_cross_metric_t metric, constant nk_dots_t
 }
 
 using nk_dots_shared_small_u4_apple10_t = nk_dots_small_int4_shared_apple10_t;
-void nk_dots_tile_small_u4_apple10_(nk_cross_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
+void nk_dots_tile_small_u4_apple10_(nk_dots_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
                                     threadgroup nk_dots_shared_small_u4_apple10_t &shared,
                                     thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index,
                                     uint simdgroup, uint lane) {
@@ -1311,7 +1321,7 @@ void nk_dots_tile_store_slot_wide_apple10_(thread tile_type_ &tile, device uchar
         if (!tile.is_valid_element(index)) continue;
         auto const cell = tile.get_multidimensional_index(index);
         uint const tile_column = uint(cell[0]), tile_row = uint(cell[1]);
-        partials[tile_row * nk_cross_tile_apple10_k + tile_column] = nk_dots_wide_partial_metal_<element_type_>(
+        partials[tile_row * nk_dots_tile_apple10_k + tile_column] = nk_dots_wide_partial_metal_<element_type_>(
             arguments, rebase, first_row, first_column, first_row + tile_row, first_column + tile_column, tile[index],
             exponent, first_dimension, end_dimension);
     }
@@ -1325,20 +1335,19 @@ void nk_dots_tile_store_slot_wide_apple10_(thread tile_type_ &tile, device uchar
  *  per step. The next step's codes and scales load while @c matmul2d multiplies the current one.
  *  The epilogue applies both bases, and cells past the window take exact block sums. */
 
-using nk_cross_shared_mxfp8e4m3_apple10_t = nk_dots_rebased_shared_apple10_t;
+using nk_dots_shared_mxfp8e4m3_apple10_t = nk_dots_rebased_shared_apple10_t;
 
 /** Walks @p piece of an MXFP8 E4M3 tile into @p accumulators , zeroed first, and its first row and
  *  column into @p position , as the CUDA tiers' main loops do; its norms stay in @p shared . A
  *  template only over the cooperative tensor type @c matmul2d returns. */
 template <typename tile_type_>
-void nk_dots_tile_mainloop_mxfp8e4m3_apple10_(threadgroup nk_cross_shared_mxfp8e4m3_apple10_t &shared,
-                                              nk_cross_metric_t metric,
+void nk_dots_tile_mainloop_mxfp8e4m3_apple10_(threadgroup nk_dots_shared_mxfp8e4m3_apple10_t &shared,
+                                              nk_dots_metric_t metric,
                                               constant nk_dots_tile_arguments_metal_t &arguments,
                                               thread nk_dots_piece_metal_t const &piece,
-                                              thread tile_type_ &accumulators,
-                                              thread nk_cross_tile_position_t &position, uint thread_index,
-                                              uint simdgroup, uint lane) {
-    constexpr uint side = nk_cross_tile_apple10_k, step = nk_dots_widened_step_apple10_k, block_dimensions = 32;
+                                              thread tile_type_ &accumulators, thread nk_dots_tile_position_t &position,
+                                              uint thread_index, uint simdgroup, uint lane) {
+    constexpr uint side = nk_dots_tile_apple10_k, step = nk_dots_widened_step_apple10_k, block_dimensions = 32;
     constexpr uint chunk_values = nk::e4m3_t::chunk_values, chunks_per_line = step / chunk_values;
     static_assert(side * chunks_per_line == nk_dots_simdgroups_apple10_k * 32, "a chunk of A and of B per thread");
     static_assert(step == block_dimensions, "a line reads one block scale per step");
@@ -1346,7 +1355,7 @@ void nk_dots_tile_mainloop_mxfp8e4m3_apple10_(threadgroup nk_cross_shared_mxfp8e
     float const a_tensor = nk_dots_tensor_scale_metal_(arguments.a_tensor_present, arguments.a_tensor_scale);
     float const b_tensor = nk_dots_tensor_scale_metal_(arguments.b_tensor_present, arguments.b_tensor_scale);
     threadgroup float *norms = (threadgroup float *)&shared.norms[0][0];
-    if (metric != nk_cross_metric_dot_k && !piece.first_slab)
+    if (metric != nk_dots_metric_dot_k && !piece.first_slab)
         nk_dots_scaled_norms_mxfp8e4m3_metal_(arguments, first_row, first_column, thread_index, a_tensor, b_tensor,
                                               side, norms);
     nk_dots_rebase_tile_ue8m0_metal_(arguments, first_row, first_column, piece, step, thread_index, shared.rebase);
@@ -1397,11 +1406,11 @@ void nk_dots_tile_mainloop_mxfp8e4m3_apple10_(threadgroup nk_cross_shared_mxfp8e
     position.row_norm = 0, position.column_norm = 0, position.output_scale = 1, position.norm_scale = 1;
 }
 
-void nk_cross_tile_mxfp8e4m3_apple10_(nk_cross_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
-                                      threadgroup nk_cross_shared_mxfp8e4m3_apple10_t &shared,
-                                      thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index,
-                                      uint simdgroup, uint lane) {
-    constexpr uint side = nk_cross_tile_apple10_k, step = nk_dots_widened_step_apple10_k;
+void nk_dots_tile_mxfp8e4m3_apple10_(nk_dots_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
+                                     threadgroup nk_dots_shared_mxfp8e4m3_apple10_t &shared,
+                                     thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index,
+                                     uint simdgroup, uint lane) {
+    constexpr uint side = nk_dots_tile_apple10_k, step = nk_dots_widened_step_apple10_k;
     float const a_tensor = nk_dots_tensor_scale_metal_(arguments.a_tensor_present, arguments.a_tensor_scale);
     float const b_tensor = nk_dots_tensor_scale_metal_(arguments.b_tensor_present, arguments.b_tensor_scale);
     threadgroup float *norms = (threadgroup float *)&shared.norms[0][0];
@@ -1411,12 +1420,12 @@ void nk_cross_tile_mxfp8e4m3_apple10_(nk_cross_metric_t metric, constant nk_dots
     matmul2d<descriptor, execution_simdgroups<nk_dots_simdgroups_apple10_k>> multiply;
     using stage_tensor_t = tensor<threadgroup bfloat, extents<int32_t, step, side>, tensor_inline>;
     auto accumulators = multiply.template get_destination_cooperative_tensor<stage_tensor_t, stage_tensor_t, float>();
-    nk_cross_tile_position_t position;
+    nk_dots_tile_position_t position;
     nk_dots_tile_mainloop_mxfp8e4m3_apple10_(shared, metric, arguments, piece, accumulators, position, thread_index,
                                              simdgroup, lane);
     uint const first_row = position.first_row, first_column = position.first_column;
     if (device uchar *slot = nk_dots_piece_slot_metal_(
-            arguments, piece, group, nk_cross_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 8))) {
+            arguments, piece, group, nk_dots_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 8))) {
         nk_dots_tile_store_slot_wide_apple10_<nk::e4m3_t>(accumulators, slot, arguments, &shared.rebase, piece,
                                                           first_row, first_column, 0);
         return;
@@ -1424,22 +1433,25 @@ void nk_cross_tile_mxfp8e4m3_apple10_(nk_cross_metric_t metric, constant nk_dots
     nk_dots_tensor_factor_t const factor = nk_dots_tensor_factor_metal_(a_tensor, b_tensor);
     nk_dots_rebased_dots_apple10_<nk::e4m3_t>(accumulators, arguments, shared.rebase, first_row, first_column, factor);
     nk_dots_store_f32_apple10_(metric, accumulators, arguments, first_row, first_column, side, norms);
+    if (metric != nk_dots_metric_dot_k)
+        nk_dots_recompute_cells_ue8m0_metal_<nk::e4m3_t>(metric, arguments, norms, norms + side, side, first_row,
+                                                         first_column, thread_index, lane,
+                                                         nk_dots_simdgroups_apple10_k * 32);
 }
 
-using nk_cross_shared_mxfp8e5m2_apple10_t = nk_dots_rebased_shared_apple10_t;
+using nk_dots_shared_mxfp8e5m2_apple10_t = nk_dots_rebased_shared_apple10_t;
 
 /** Walks @p piece of an MXFP8 E5M2 tile into @p accumulators , zeroed first, and its first row and
  *  column into @p position , as the CUDA tiers' main loops do; its norms stay in @p shared . A
  *  template only over the cooperative tensor type @c matmul2d returns. */
 template <typename tile_type_>
-void nk_dots_tile_mainloop_mxfp8e5m2_apple10_(threadgroup nk_cross_shared_mxfp8e5m2_apple10_t &shared,
-                                              nk_cross_metric_t metric,
+void nk_dots_tile_mainloop_mxfp8e5m2_apple10_(threadgroup nk_dots_shared_mxfp8e5m2_apple10_t &shared,
+                                              nk_dots_metric_t metric,
                                               constant nk_dots_tile_arguments_metal_t &arguments,
                                               thread nk_dots_piece_metal_t const &piece,
-                                              thread tile_type_ &accumulators,
-                                              thread nk_cross_tile_position_t &position, uint thread_index,
-                                              uint simdgroup, uint lane) {
-    constexpr uint side = nk_cross_tile_apple10_k, step = nk_dots_widened_step_apple10_k, block_dimensions = 32;
+                                              thread tile_type_ &accumulators, thread nk_dots_tile_position_t &position,
+                                              uint thread_index, uint simdgroup, uint lane) {
+    constexpr uint side = nk_dots_tile_apple10_k, step = nk_dots_widened_step_apple10_k, block_dimensions = 32;
     constexpr uint chunk_values = nk::e5m2_t::chunk_values, chunks_per_line = step / chunk_values;
     static_assert(side * chunks_per_line == nk_dots_simdgroups_apple10_k * 32, "a chunk of A and of B per thread");
     static_assert(step == block_dimensions, "a line reads one block scale per step");
@@ -1447,7 +1459,7 @@ void nk_dots_tile_mainloop_mxfp8e5m2_apple10_(threadgroup nk_cross_shared_mxfp8e
     float const a_tensor = nk_dots_tensor_scale_metal_(arguments.a_tensor_present, arguments.a_tensor_scale);
     float const b_tensor = nk_dots_tensor_scale_metal_(arguments.b_tensor_present, arguments.b_tensor_scale);
     threadgroup float *norms = (threadgroup float *)&shared.norms[0][0];
-    if (metric != nk_cross_metric_dot_k && !piece.first_slab)
+    if (metric != nk_dots_metric_dot_k && !piece.first_slab)
         nk_dots_scaled_norms_mxfp8e5m2_metal_(arguments, first_row, first_column, thread_index, a_tensor, b_tensor,
                                               side, norms);
     nk_dots_rebase_tile_ue8m0_metal_(arguments, first_row, first_column, piece, step, thread_index, shared.rebase);
@@ -1498,11 +1510,11 @@ void nk_dots_tile_mainloop_mxfp8e5m2_apple10_(threadgroup nk_cross_shared_mxfp8e
     position.row_norm = 0, position.column_norm = 0, position.output_scale = 1, position.norm_scale = 1;
 }
 
-void nk_cross_tile_mxfp8e5m2_apple10_(nk_cross_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
-                                      threadgroup nk_cross_shared_mxfp8e5m2_apple10_t &shared,
-                                      thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index,
-                                      uint simdgroup, uint lane) {
-    constexpr uint side = nk_cross_tile_apple10_k, step = nk_dots_widened_step_apple10_k;
+void nk_dots_tile_mxfp8e5m2_apple10_(nk_dots_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
+                                     threadgroup nk_dots_shared_mxfp8e5m2_apple10_t &shared,
+                                     thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index,
+                                     uint simdgroup, uint lane) {
+    constexpr uint side = nk_dots_tile_apple10_k, step = nk_dots_widened_step_apple10_k;
     float const a_tensor = nk_dots_tensor_scale_metal_(arguments.a_tensor_present, arguments.a_tensor_scale);
     float const b_tensor = nk_dots_tensor_scale_metal_(arguments.b_tensor_present, arguments.b_tensor_scale);
     threadgroup float *norms = (threadgroup float *)&shared.norms[0][0];
@@ -1512,12 +1524,12 @@ void nk_cross_tile_mxfp8e5m2_apple10_(nk_cross_metric_t metric, constant nk_dots
     matmul2d<descriptor, execution_simdgroups<nk_dots_simdgroups_apple10_k>> multiply;
     using stage_tensor_t = tensor<threadgroup bfloat, extents<int32_t, step, side>, tensor_inline>;
     auto accumulators = multiply.template get_destination_cooperative_tensor<stage_tensor_t, stage_tensor_t, float>();
-    nk_cross_tile_position_t position;
+    nk_dots_tile_position_t position;
     nk_dots_tile_mainloop_mxfp8e5m2_apple10_(shared, metric, arguments, piece, accumulators, position, thread_index,
                                              simdgroup, lane);
     uint const first_row = position.first_row, first_column = position.first_column;
     if (device uchar *slot = nk_dots_piece_slot_metal_(
-            arguments, piece, group, nk_cross_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 8))) {
+            arguments, piece, group, nk_dots_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 8))) {
         nk_dots_tile_store_slot_wide_apple10_<nk::e5m2_t>(accumulators, slot, arguments, &shared.rebase, piece,
                                                           first_row, first_column, 0);
         return;
@@ -1525,22 +1537,25 @@ void nk_cross_tile_mxfp8e5m2_apple10_(nk_cross_metric_t metric, constant nk_dots
     nk_dots_tensor_factor_t const factor = nk_dots_tensor_factor_metal_(a_tensor, b_tensor);
     nk_dots_rebased_dots_apple10_<nk::e5m2_t>(accumulators, arguments, shared.rebase, first_row, first_column, factor);
     nk_dots_store_f32_apple10_(metric, accumulators, arguments, first_row, first_column, side, norms);
+    if (metric != nk_dots_metric_dot_k)
+        nk_dots_recompute_cells_ue8m0_metal_<nk::e5m2_t>(metric, arguments, norms, norms + side, side, first_row,
+                                                         first_column, thread_index, lane,
+                                                         nk_dots_simdgroups_apple10_k * 32);
 }
 
-using nk_cross_shared_mxfp6e2m3_apple10_t = nk_dots_rebased_shared_apple10_t;
+using nk_dots_shared_mxfp6e2m3_apple10_t = nk_dots_rebased_shared_apple10_t;
 
 /** Walks @p piece of an MXFP6 E2M3 tile into @p accumulators , zeroed first, and its first row and
  *  column into @p position , as the CUDA tiers' main loops do; its norms stay in @p shared . A
  *  template only over the cooperative tensor type @c matmul2d returns. */
 template <typename tile_type_>
-void nk_dots_tile_mainloop_mxfp6e2m3_apple10_(threadgroup nk_cross_shared_mxfp6e2m3_apple10_t &shared,
-                                              nk_cross_metric_t metric,
+void nk_dots_tile_mainloop_mxfp6e2m3_apple10_(threadgroup nk_dots_shared_mxfp6e2m3_apple10_t &shared,
+                                              nk_dots_metric_t metric,
                                               constant nk_dots_tile_arguments_metal_t &arguments,
                                               thread nk_dots_piece_metal_t const &piece,
-                                              thread tile_type_ &accumulators,
-                                              thread nk_cross_tile_position_t &position, uint thread_index,
-                                              uint simdgroup, uint lane) {
-    constexpr uint side = nk_cross_tile_apple10_k, step = nk_dots_widened_step_apple10_k, block_dimensions = 32;
+                                              thread tile_type_ &accumulators, thread nk_dots_tile_position_t &position,
+                                              uint thread_index, uint simdgroup, uint lane) {
+    constexpr uint side = nk_dots_tile_apple10_k, step = nk_dots_widened_step_apple10_k, block_dimensions = 32;
     constexpr uint chunk_values = nk::e2m3_t::chunk_values, chunks_per_line = step / chunk_values;
     static_assert(side * chunks_per_line == nk_dots_simdgroups_apple10_k * 32, "a chunk of A and of B per thread");
     static_assert(step == block_dimensions, "a line reads one block scale per step");
@@ -1548,7 +1563,7 @@ void nk_dots_tile_mainloop_mxfp6e2m3_apple10_(threadgroup nk_cross_shared_mxfp6e
     float const a_tensor = nk_dots_tensor_scale_metal_(arguments.a_tensor_present, arguments.a_tensor_scale);
     float const b_tensor = nk_dots_tensor_scale_metal_(arguments.b_tensor_present, arguments.b_tensor_scale);
     threadgroup float *norms = (threadgroup float *)&shared.norms[0][0];
-    if (metric != nk_cross_metric_dot_k && !piece.first_slab)
+    if (metric != nk_dots_metric_dot_k && !piece.first_slab)
         nk_dots_scaled_norms_mxfp6e2m3_metal_(arguments, first_row, first_column, thread_index, a_tensor, b_tensor,
                                               side, norms);
     nk_dots_rebase_tile_ue8m0_metal_(arguments, first_row, first_column, piece, step, thread_index, shared.rebase);
@@ -1599,11 +1614,11 @@ void nk_dots_tile_mainloop_mxfp6e2m3_apple10_(threadgroup nk_cross_shared_mxfp6e
     position.row_norm = 0, position.column_norm = 0, position.output_scale = 1, position.norm_scale = 1;
 }
 
-void nk_cross_tile_mxfp6e2m3_apple10_(nk_cross_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
-                                      threadgroup nk_cross_shared_mxfp6e2m3_apple10_t &shared,
-                                      thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index,
-                                      uint simdgroup, uint lane) {
-    constexpr uint side = nk_cross_tile_apple10_k, step = nk_dots_widened_step_apple10_k;
+void nk_dots_tile_mxfp6e2m3_apple10_(nk_dots_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
+                                     threadgroup nk_dots_shared_mxfp6e2m3_apple10_t &shared,
+                                     thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index,
+                                     uint simdgroup, uint lane) {
+    constexpr uint side = nk_dots_tile_apple10_k, step = nk_dots_widened_step_apple10_k;
     float const a_tensor = nk_dots_tensor_scale_metal_(arguments.a_tensor_present, arguments.a_tensor_scale);
     float const b_tensor = nk_dots_tensor_scale_metal_(arguments.b_tensor_present, arguments.b_tensor_scale);
     threadgroup float *norms = (threadgroup float *)&shared.norms[0][0];
@@ -1613,12 +1628,12 @@ void nk_cross_tile_mxfp6e2m3_apple10_(nk_cross_metric_t metric, constant nk_dots
     matmul2d<descriptor, execution_simdgroups<nk_dots_simdgroups_apple10_k>> multiply;
     using stage_tensor_t = tensor<threadgroup bfloat, extents<int32_t, step, side>, tensor_inline>;
     auto accumulators = multiply.template get_destination_cooperative_tensor<stage_tensor_t, stage_tensor_t, float>();
-    nk_cross_tile_position_t position;
+    nk_dots_tile_position_t position;
     nk_dots_tile_mainloop_mxfp6e2m3_apple10_(shared, metric, arguments, piece, accumulators, position, thread_index,
                                              simdgroup, lane);
     uint const first_row = position.first_row, first_column = position.first_column;
     if (device uchar *slot = nk_dots_piece_slot_metal_(
-            arguments, piece, group, nk_cross_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 8))) {
+            arguments, piece, group, nk_dots_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 8))) {
         nk_dots_tile_store_slot_wide_apple10_<nk::e2m3_t>(accumulators, slot, arguments, &shared.rebase, piece,
                                                           first_row, first_column, 0);
         return;
@@ -1626,22 +1641,25 @@ void nk_cross_tile_mxfp6e2m3_apple10_(nk_cross_metric_t metric, constant nk_dots
     nk_dots_tensor_factor_t const factor = nk_dots_tensor_factor_metal_(a_tensor, b_tensor);
     nk_dots_rebased_dots_apple10_<nk::e2m3_t>(accumulators, arguments, shared.rebase, first_row, first_column, factor);
     nk_dots_store_f32_apple10_(metric, accumulators, arguments, first_row, first_column, side, norms);
+    if (metric != nk_dots_metric_dot_k)
+        nk_dots_recompute_cells_ue8m0_metal_<nk::e2m3_t>(metric, arguments, norms, norms + side, side, first_row,
+                                                         first_column, thread_index, lane,
+                                                         nk_dots_simdgroups_apple10_k * 32);
 }
 
-using nk_cross_shared_mxfp6e3m2_apple10_t = nk_dots_rebased_shared_apple10_t;
+using nk_dots_shared_mxfp6e3m2_apple10_t = nk_dots_rebased_shared_apple10_t;
 
 /** Walks @p piece of an MXFP6 E3M2 tile into @p accumulators , zeroed first, and its first row and
  *  column into @p position , as the CUDA tiers' main loops do; its norms stay in @p shared . A
  *  template only over the cooperative tensor type @c matmul2d returns. */
 template <typename tile_type_>
-void nk_dots_tile_mainloop_mxfp6e3m2_apple10_(threadgroup nk_cross_shared_mxfp6e3m2_apple10_t &shared,
-                                              nk_cross_metric_t metric,
+void nk_dots_tile_mainloop_mxfp6e3m2_apple10_(threadgroup nk_dots_shared_mxfp6e3m2_apple10_t &shared,
+                                              nk_dots_metric_t metric,
                                               constant nk_dots_tile_arguments_metal_t &arguments,
                                               thread nk_dots_piece_metal_t const &piece,
-                                              thread tile_type_ &accumulators,
-                                              thread nk_cross_tile_position_t &position, uint thread_index,
-                                              uint simdgroup, uint lane) {
-    constexpr uint side = nk_cross_tile_apple10_k, step = nk_dots_widened_step_apple10_k, block_dimensions = 32;
+                                              thread tile_type_ &accumulators, thread nk_dots_tile_position_t &position,
+                                              uint thread_index, uint simdgroup, uint lane) {
+    constexpr uint side = nk_dots_tile_apple10_k, step = nk_dots_widened_step_apple10_k, block_dimensions = 32;
     constexpr uint chunk_values = nk::e3m2_t::chunk_values, chunks_per_line = step / chunk_values;
     static_assert(side * chunks_per_line == nk_dots_simdgroups_apple10_k * 32, "a chunk of A and of B per thread");
     static_assert(step == block_dimensions, "a line reads one block scale per step");
@@ -1649,7 +1667,7 @@ void nk_dots_tile_mainloop_mxfp6e3m2_apple10_(threadgroup nk_cross_shared_mxfp6e
     float const a_tensor = nk_dots_tensor_scale_metal_(arguments.a_tensor_present, arguments.a_tensor_scale);
     float const b_tensor = nk_dots_tensor_scale_metal_(arguments.b_tensor_present, arguments.b_tensor_scale);
     threadgroup float *norms = (threadgroup float *)&shared.norms[0][0];
-    if (metric != nk_cross_metric_dot_k && !piece.first_slab)
+    if (metric != nk_dots_metric_dot_k && !piece.first_slab)
         nk_dots_scaled_norms_mxfp6e3m2_metal_(arguments, first_row, first_column, thread_index, a_tensor, b_tensor,
                                               side, norms);
     nk_dots_rebase_tile_ue8m0_metal_(arguments, first_row, first_column, piece, step, thread_index, shared.rebase);
@@ -1700,11 +1718,11 @@ void nk_dots_tile_mainloop_mxfp6e3m2_apple10_(threadgroup nk_cross_shared_mxfp6e
     position.row_norm = 0, position.column_norm = 0, position.output_scale = 1, position.norm_scale = 1;
 }
 
-void nk_cross_tile_mxfp6e3m2_apple10_(nk_cross_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
-                                      threadgroup nk_cross_shared_mxfp6e3m2_apple10_t &shared,
-                                      thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index,
-                                      uint simdgroup, uint lane) {
-    constexpr uint side = nk_cross_tile_apple10_k, step = nk_dots_widened_step_apple10_k;
+void nk_dots_tile_mxfp6e3m2_apple10_(nk_dots_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
+                                     threadgroup nk_dots_shared_mxfp6e3m2_apple10_t &shared,
+                                     thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index,
+                                     uint simdgroup, uint lane) {
+    constexpr uint side = nk_dots_tile_apple10_k, step = nk_dots_widened_step_apple10_k;
     float const a_tensor = nk_dots_tensor_scale_metal_(arguments.a_tensor_present, arguments.a_tensor_scale);
     float const b_tensor = nk_dots_tensor_scale_metal_(arguments.b_tensor_present, arguments.b_tensor_scale);
     threadgroup float *norms = (threadgroup float *)&shared.norms[0][0];
@@ -1714,12 +1732,12 @@ void nk_cross_tile_mxfp6e3m2_apple10_(nk_cross_metric_t metric, constant nk_dots
     matmul2d<descriptor, execution_simdgroups<nk_dots_simdgroups_apple10_k>> multiply;
     using stage_tensor_t = tensor<threadgroup bfloat, extents<int32_t, step, side>, tensor_inline>;
     auto accumulators = multiply.template get_destination_cooperative_tensor<stage_tensor_t, stage_tensor_t, float>();
-    nk_cross_tile_position_t position;
+    nk_dots_tile_position_t position;
     nk_dots_tile_mainloop_mxfp6e3m2_apple10_(shared, metric, arguments, piece, accumulators, position, thread_index,
                                              simdgroup, lane);
     uint const first_row = position.first_row, first_column = position.first_column;
     if (device uchar *slot = nk_dots_piece_slot_metal_(
-            arguments, piece, group, nk_cross_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 8))) {
+            arguments, piece, group, nk_dots_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 8))) {
         nk_dots_tile_store_slot_wide_apple10_<nk::e3m2_t>(accumulators, slot, arguments, &shared.rebase, piece,
                                                           first_row, first_column, 0);
         return;
@@ -1727,20 +1745,24 @@ void nk_cross_tile_mxfp6e3m2_apple10_(nk_cross_metric_t metric, constant nk_dots
     nk_dots_tensor_factor_t const factor = nk_dots_tensor_factor_metal_(a_tensor, b_tensor);
     nk_dots_rebased_dots_apple10_<nk::e3m2_t>(accumulators, arguments, shared.rebase, first_row, first_column, factor);
     nk_dots_store_f32_apple10_(metric, accumulators, arguments, first_row, first_column, side, norms);
+    if (metric != nk_dots_metric_dot_k)
+        nk_dots_recompute_cells_ue8m0_metal_<nk::e3m2_t>(metric, arguments, norms, norms + side, side, first_row,
+                                                         first_column, thread_index, lane,
+                                                         nk_dots_simdgroups_apple10_k * 32);
 }
 
-using nk_cross_shared_mxfp4_apple10_t = nk_dots_rebased_shared_apple10_t;
+using nk_dots_shared_mxfp4_apple10_t = nk_dots_rebased_shared_apple10_t;
 
 /** Walks @p piece of an MXFP4 tile into @p accumulators , zeroed first, and its first row and
  *  column into @p position , as the CUDA tiers' main loops do; its norms stay in @p shared . A
  *  template only over the cooperative tensor type @c matmul2d returns. */
 template <typename tile_type_>
-void nk_dots_tile_mainloop_mxfp4_apple10_(threadgroup nk_cross_shared_mxfp4_apple10_t &shared, nk_cross_metric_t metric,
+void nk_dots_tile_mainloop_mxfp4_apple10_(threadgroup nk_dots_shared_mxfp4_apple10_t &shared, nk_dots_metric_t metric,
                                           constant nk_dots_tile_arguments_metal_t &arguments,
                                           thread nk_dots_piece_metal_t const &piece, thread tile_type_ &accumulators,
-                                          thread nk_cross_tile_position_t &position, uint thread_index, uint simdgroup,
+                                          thread nk_dots_tile_position_t &position, uint thread_index, uint simdgroup,
                                           uint lane) {
-    constexpr uint side = nk_cross_tile_apple10_k, step = nk_dots_widened_step_apple10_k, block_dimensions = 32;
+    constexpr uint side = nk_dots_tile_apple10_k, step = nk_dots_widened_step_apple10_k, block_dimensions = 32;
     constexpr uint chunk_values = nk::e2m1x2_t::chunk_values;
     static_assert(chunk_values == step && 2 * side == nk_dots_simdgroups_apple10_k * 32, "a line per thread");
     static_assert(step == block_dimensions, "a line reads one block scale per step");
@@ -1748,7 +1770,7 @@ void nk_dots_tile_mainloop_mxfp4_apple10_(threadgroup nk_cross_shared_mxfp4_appl
     float const a_tensor = nk_dots_tensor_scale_metal_(arguments.a_tensor_present, arguments.a_tensor_scale);
     float const b_tensor = nk_dots_tensor_scale_metal_(arguments.b_tensor_present, arguments.b_tensor_scale);
     threadgroup float *norms = (threadgroup float *)&shared.norms[0][0];
-    if (metric != nk_cross_metric_dot_k && !piece.first_slab)
+    if (metric != nk_dots_metric_dot_k && !piece.first_slab)
         nk_dots_scaled_norms_mxfp4_metal_(arguments, first_row, first_column, thread_index, a_tensor, b_tensor, side,
                                           norms);
     nk_dots_rebase_tile_ue8m0_metal_(arguments, first_row, first_column, piece, step, thread_index, shared.rebase);
@@ -1793,11 +1815,11 @@ void nk_dots_tile_mainloop_mxfp4_apple10_(threadgroup nk_cross_shared_mxfp4_appl
     position.row_norm = 0, position.column_norm = 0, position.output_scale = 1, position.norm_scale = 1;
 }
 
-void nk_cross_tile_mxfp4_apple10_(nk_cross_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
-                                  threadgroup nk_cross_shared_mxfp4_apple10_t &shared,
-                                  thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index,
-                                  uint simdgroup, uint lane) {
-    constexpr uint side = nk_cross_tile_apple10_k, step = nk_dots_widened_step_apple10_k;
+void nk_dots_tile_mxfp4_apple10_(nk_dots_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
+                                 threadgroup nk_dots_shared_mxfp4_apple10_t &shared,
+                                 thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index,
+                                 uint simdgroup, uint lane) {
+    constexpr uint side = nk_dots_tile_apple10_k, step = nk_dots_widened_step_apple10_k;
     float const a_tensor = nk_dots_tensor_scale_metal_(arguments.a_tensor_present, arguments.a_tensor_scale);
     float const b_tensor = nk_dots_tensor_scale_metal_(arguments.b_tensor_present, arguments.b_tensor_scale);
     threadgroup float *norms = (threadgroup float *)&shared.norms[0][0];
@@ -1807,12 +1829,12 @@ void nk_cross_tile_mxfp4_apple10_(nk_cross_metric_t metric, constant nk_dots_til
     matmul2d<descriptor, execution_simdgroups<nk_dots_simdgroups_apple10_k>> multiply;
     using stage_tensor_t = tensor<threadgroup bfloat, extents<int32_t, step, side>, tensor_inline>;
     auto accumulators = multiply.template get_destination_cooperative_tensor<stage_tensor_t, stage_tensor_t, float>();
-    nk_cross_tile_position_t position;
+    nk_dots_tile_position_t position;
     nk_dots_tile_mainloop_mxfp4_apple10_(shared, metric, arguments, piece, accumulators, position, thread_index,
                                          simdgroup, lane);
     uint const first_row = position.first_row, first_column = position.first_column;
     if (device uchar *slot = nk_dots_piece_slot_metal_(
-            arguments, piece, group, nk_cross_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 8))) {
+            arguments, piece, group, nk_dots_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 8))) {
         nk_dots_tile_store_slot_wide_apple10_<nk::e2m1x2_t>(accumulators, slot, arguments, &shared.rebase, piece,
                                                             first_row, first_column, 0);
         return;
@@ -1821,6 +1843,10 @@ void nk_cross_tile_mxfp4_apple10_(nk_cross_metric_t metric, constant nk_dots_til
     nk_dots_rebased_dots_apple10_<nk::e2m1x2_t>(accumulators, arguments, shared.rebase, first_row, first_column,
                                                 factor);
     nk_dots_store_f32_apple10_(metric, accumulators, arguments, first_row, first_column, side, norms);
+    if (metric != nk_dots_metric_dot_k)
+        nk_dots_recompute_cells_ue8m0_metal_<nk::e2m1x2_t>(metric, arguments, norms, norms + side, side, first_row,
+                                                           first_column, thread_index, lane,
+                                                           nk_dots_simdgroups_apple10_k * 32);
 }
 
 /*  The NVFP4 tile is the E2M1 one with each shifted code times its UE4M3 block scale as it stages:
@@ -1828,25 +1854,25 @@ void nk_cross_tile_mxfp4_apple10_(nk_cross_metric_t metric, constant nk_dots_til
  *  @c float, so @c matmul2d sums the whole depth into one tile, zeroed once and drained once, and
  *  only the sums round. Each block's scale decodes once per step. */
 
-using nk_cross_shared_nvfp4_apple10_t = nk_dots_widened_shared_apple10_t;
+using nk_dots_shared_nvfp4_apple10_t = nk_dots_widened_shared_apple10_t;
 
 /** Walks @p piece of an NVFP4 tile into @p accumulators , zeroed first, and its first row and
  *  column into @p position , as the CUDA tiers' main loops do; its norms stay in @p shared . A
  *  template only over the cooperative tensor type @c matmul2d returns. */
 template <typename tile_type_>
-void nk_dots_tile_mainloop_nvfp4_apple10_(threadgroup nk_cross_shared_nvfp4_apple10_t &shared, nk_cross_metric_t metric,
+void nk_dots_tile_mainloop_nvfp4_apple10_(threadgroup nk_dots_shared_nvfp4_apple10_t &shared, nk_dots_metric_t metric,
                                           constant nk_dots_tile_arguments_metal_t &arguments,
                                           thread nk_dots_piece_metal_t const &piece, thread tile_type_ &accumulators,
-                                          thread nk_cross_tile_position_t &position, uint thread_index, uint simdgroup,
+                                          thread nk_dots_tile_position_t &position, uint thread_index, uint simdgroup,
                                           uint lane) {
-    constexpr uint side = nk_cross_tile_apple10_k, step = nk_dots_widened_step_apple10_k;
+    constexpr uint side = nk_dots_tile_apple10_k, step = nk_dots_widened_step_apple10_k;
     constexpr uint chunk_values = nk::e2m1x2_t::chunk_values;
     static_assert(chunk_values == step && 2 * side == nk_dots_simdgroups_apple10_k * 32, "a line per thread");
     uint const first_row = piece.first_row, first_column = piece.first_column;
     float const a_tensor = nk_dots_tensor_scale_metal_(arguments.a_tensor_present, arguments.a_tensor_scale);
     float const b_tensor = nk_dots_tensor_scale_metal_(arguments.b_tensor_present, arguments.b_tensor_scale);
     threadgroup float *norms = (threadgroup float *)&shared.norms[0][0];
-    if (metric != nk_cross_metric_dot_k && !piece.first_slab)
+    if (metric != nk_dots_metric_dot_k && !piece.first_slab)
         nk_dots_scaled_norms_nvfp4_metal_(arguments, first_row, first_column, thread_index, a_tensor, b_tensor, side,
                                           norms);
     uint const operand = thread_index / side, line = thread_index % side;
@@ -1889,11 +1915,11 @@ void nk_dots_tile_mainloop_nvfp4_apple10_(threadgroup nk_cross_shared_nvfp4_appl
     position.row_norm = 0, position.column_norm = 0, position.output_scale = 268435456.0f, position.norm_scale = 1;
 }
 
-void nk_cross_tile_nvfp4_apple10_(nk_cross_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
-                                  threadgroup nk_cross_shared_nvfp4_apple10_t &shared,
-                                  thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index,
-                                  uint simdgroup, uint lane) {
-    constexpr uint side = nk_cross_tile_apple10_k, step = nk_dots_widened_step_apple10_k;
+void nk_dots_tile_nvfp4_apple10_(nk_dots_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
+                                 threadgroup nk_dots_shared_nvfp4_apple10_t &shared,
+                                 thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index,
+                                 uint simdgroup, uint lane) {
+    constexpr uint side = nk_dots_tile_apple10_k, step = nk_dots_widened_step_apple10_k;
     float const a_tensor = nk_dots_tensor_scale_metal_(arguments.a_tensor_present, arguments.a_tensor_scale);
     float const b_tensor = nk_dots_tensor_scale_metal_(arguments.b_tensor_present, arguments.b_tensor_scale);
     threadgroup float *norms = (threadgroup float *)&shared.norms[0][0];
@@ -1903,12 +1929,12 @@ void nk_cross_tile_nvfp4_apple10_(nk_cross_metric_t metric, constant nk_dots_til
     matmul2d<descriptor, execution_simdgroups<nk_dots_simdgroups_apple10_k>> multiply;
     using stage_tensor_t = tensor<threadgroup half, extents<int32_t, step, side>, tensor_inline>;
     auto accumulators = multiply.template get_destination_cooperative_tensor<stage_tensor_t, stage_tensor_t, float>();
-    nk_cross_tile_position_t position;
+    nk_dots_tile_position_t position;
     nk_dots_tile_mainloop_nvfp4_apple10_(shared, metric, arguments, piece, accumulators, position, thread_index,
                                          simdgroup, lane);
     uint const first_row = position.first_row, first_column = position.first_column;
     if (device uchar *slot = nk_dots_piece_slot_metal_(
-            arguments, piece, group, nk_cross_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 8))) {
+            arguments, piece, group, nk_dots_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 8))) {
         nk_dots_tile_store_slot_wide_apple10_<nk::e2m1x2_t>(accumulators, slot, arguments, nullptr, piece, first_row,
                                                             first_column, 28);
         return;
@@ -1920,24 +1946,24 @@ void nk_cross_tile_nvfp4_apple10_(nk_cross_metric_t metric, constant nk_dots_til
 
 #pragma region Kernels
 
-nk_define_cross_tile_metal_(dot, i8, apple10)
-nk_define_cross_tile_metal_(dot, u8, apple10)
-nk_define_cross_tile_metal_(dot, f16, apple10)
-nk_define_cross_tile_metal_(dot, bf16, apple10)
-nk_define_cross_tile_metal_(dot, e4m3, apple10)
-nk_define_cross_tile_metal_(dot, e5m2, apple10)
-nk_define_cross_tile_metal_(dot, e3m2, apple10)
-nk_define_cross_tile_metal_(dot, e2m3, apple10)
-nk_define_cross_tile_metal_(dot, e2m1, apple10)
-nk_define_cross_tile_metal_(dot, mxfp8e4m3, apple10)
-nk_define_cross_tile_metal_(dot, mxfp8e5m2, apple10)
-nk_define_cross_tile_metal_(dot, mxfp6e2m3, apple10)
-nk_define_cross_tile_metal_(dot, mxfp6e3m2, apple10)
-nk_define_cross_tile_metal_(dot, mxfp4, apple10)
-nk_define_cross_tile_metal_(dot, nvfp4, apple10)
-nk_define_cross_tile_metal_(dot, i4, apple10)
-nk_define_cross_tile_metal_(dot, u4, apple10)
-nk_define_cross_tile_metal_(dot, small_i4, apple10)
-nk_define_cross_tile_metal_(dot, small_u4, apple10)
+nk_define_dots_tile_metal_(dot, i8, apple10, nk_dots_tile_i8_apple10_)
+nk_define_dots_tile_metal_(dot, u8, apple10, nk_dots_tile_u8_apple10_)
+nk_define_dots_tile_metal_(dot, f16, apple10, nk_dots_tile_f16_apple10_)
+nk_define_dots_tile_metal_(dot, bf16, apple10, nk_dots_tile_bf16_apple10_)
+nk_define_dots_tile_metal_(dot, e4m3, apple10, nk_dots_tile_e4m3_apple10_)
+nk_define_dots_tile_metal_(dot, e5m2, apple10, nk_dots_tile_e5m2_apple10_)
+nk_define_dots_tile_metal_(dot, e3m2, apple10, nk_dots_tile_e3m2_apple10_)
+nk_define_dots_tile_metal_(dot, e2m3, apple10, nk_dots_tile_e2m3_apple10_)
+nk_define_dots_tile_metal_(dot, e2m1, apple10, nk_dots_tile_e2m1_apple10_)
+nk_define_dots_tile_metal_(dot, mxfp8e4m3, apple10, nk_dots_tile_mxfp8e4m3_apple10_)
+nk_define_dots_tile_metal_(dot, mxfp8e5m2, apple10, nk_dots_tile_mxfp8e5m2_apple10_)
+nk_define_dots_tile_metal_(dot, mxfp6e2m3, apple10, nk_dots_tile_mxfp6e2m3_apple10_)
+nk_define_dots_tile_metal_(dot, mxfp6e3m2, apple10, nk_dots_tile_mxfp6e3m2_apple10_)
+nk_define_dots_tile_metal_(dot, mxfp4, apple10, nk_dots_tile_mxfp4_apple10_)
+nk_define_dots_tile_metal_(dot, nvfp4, apple10, nk_dots_tile_nvfp4_apple10_)
+nk_define_dots_tile_metal_(dot, i4, apple10, nk_dots_tile_i4_apple10_)
+nk_define_dots_tile_metal_(dot, u4, apple10, nk_dots_tile_u4_apple10_)
+nk_define_dots_tile_metal_(dot, small_i4, apple10, nk_dots_tile_small_i4_apple10_)
+nk_define_dots_tile_metal_(dot, small_u4, apple10, nk_dots_tile_small_u4_apple10_)
 
 #pragma endregion Kernels

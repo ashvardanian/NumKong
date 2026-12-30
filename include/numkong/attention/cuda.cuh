@@ -364,84 +364,12 @@ NUMKONG_DEVICE void nk_attention_fallback_i8_cuda_(nk_attention_arguments_t cons
     }
 }
 
-/** The dot product of NVFP4 @p query_row and @p key_row, each its E2M1 codes then its blocks'
- *  UE4M3 scales, shared by @p lanes lanes and returned in each: F32 FMAs of exact products. */
-NUMKONG_DEVICE nk_f32_t nk_attention_score_nvfp4_cuda_(nk_byte_t const *query_row, nk_byte_t const *query_scales,
-                                                       nk_byte_t const *key_row, nk_size_t depth, unsigned lane,
-                                                       unsigned lanes) {
-    nk_f32_t sum = 0;
-    for (nk_size_t element = lane; element < depth; element += lanes)
-        sum = fmaf(nk_attention_decode_nvfp4_simt_(query_row, query_scales, element),
-                   nk_attention_decode_nvfp4_simt_(key_row, key_row + depth / 2, element), sum);
-    for (unsigned offset = lanes / 2; offset != 0; offset >>= 1) sum += nk_shuffle_xor_f32_cuda_(sum, offset);
-    return sum;
-}
-
-/** The whole NVFP4 kernel of every CUDA capability: one warp per row attending to its keys in the
- *  serial backend's two sweeps, the largest score first, then the weighted V elements summed into
- *  the output row, every element decoded exactly to F32. The query and key tensor scales enter the
- *  scores as an F32 mantissa product and 3 powers of two, and the value tensor scale multiplies
- *  each output once the partition divides it. */
-NUMKONG_DEVICE void nk_attention_fallback_nvfp4_cuda_(nk_attention_arguments_t const *arguments) {
-    __shared__ nk_u64_t prefix[nk_attention_threads_k + 1];
-    __shared__ nk_u64_t warp_totals[nk_attention_threads_k / 32];
-    unsigned const lanes = nk_warp_lanes_cuda_(), lane = threadIdx.x % lanes, group = threadIdx.x / lanes;
-    unsigned const groups = nk_attention_threads_k / lanes;
-    nk_size_t const depth = arguments->depth, row_bytes = nk_attention_row_bytes_simt_(nk_nvfp4_k, depth);
-    nk_attention_packed_header_t const *header = (nk_attention_packed_header_t const *)arguments->packed;
-    nk_f32_t const query_tensor_scale = arguments->query_tensor_scale ? *arguments->query_tensor_scale : 1.0f;
-    nk_i32_t query_exponent, key_exponent;
-    nk_f32_t const query_mantissa = nk_f32_split_simt_(query_tensor_scale, &query_exponent);
-    nk_f32_t const scale2 = arguments->scale2 * query_mantissa *
-                            nk_f32_split_simt_(header->key_tensor_scale, &key_exponent);
-    nk_f32_t score_powers[3];
-    nk_f32_split_powers_simt_(query_exponent + key_exponent, score_powers);
-    nk_f32_t const value_tensor_scale = header->value_tensor_scale;
-    nk_attention_schedule_t schedule;
-    if (!nk_attention_schedule_init_cuda_(arguments, &schedule, prefix, warp_totals)) return;
-    nk_attention_work_t work;
-    for (nk_size_t item = blockIdx.x; nk_attention_schedule_next_cuda_(&schedule, prefix, warp_totals, item, &work);
-         item += gridDim.x) {
-        nk_size_t length, plane_bytes;
-        nk_byte_t const *keys_plane = nk_attention_keys_plane_simt_(arguments, &work, row_bytes, &length, &plane_bytes);
-        nk_byte_t const *values_plane = keys_plane + arguments->key_value_head_count * plane_bytes;
-        nk_size_t const positions_padded = plane_bytes / row_bytes;
-        for (nk_size_t local = group; local < work.row_count; local += groups) {
-            nk_size_t const row = work.row_first + local;
-            nk_size_t const token = work.query_first + row / work.heads_selected;
-            nk_size_t const head = work.head_first + row % work.heads_selected;
-            nk_byte_t const *query_row = arguments->queries + token * arguments->query_stride + head * depth / 2;
-            nk_byte_t const *query_scales = arguments->query_scales + token * arguments->query_scales_stride +
-                                            head * depth / 16;
-            nk_f32_t *output_row = nk_attention_output_row_simt_(arguments, &work, local);
-            nk_size_t key_begin, key_end;
-            nk_diagonal_band_row_range_simt_(arguments->band, nk_attention_row_position_simt_(&work, local, length),
-                                             length, &key_begin, &key_end);
-            nk_f32_t row_max = nk_attention_negative_infinity_simt_(), weights_sum = 0;
-            for (nk_size_t position = key_begin; position < key_end; ++position) {
-                nk_f32_t const score = nk_attention_score_nvfp4_cuda_(
-                    query_row, query_scales, keys_plane + position * row_bytes, depth, lane, lanes);
-                row_max = fmaxf(row_max, nk_f32_scale_powers_simt_(score * scale2, score_powers));
-            }
-            for (nk_size_t element = lane; element < depth; element += lanes) output_row[element] = 0;
-            for (nk_size_t position = key_begin; position < key_end; ++position) {
-                nk_f32_t const score = nk_attention_score_nvfp4_cuda_(
-                    query_row, query_scales, keys_plane + position * row_bytes, depth, lane, lanes);
-                nk_f32_t const weight = exp2f(nk_f32_scale_powers_simt_(score * scale2, score_powers) - row_max);
-                weights_sum += weight;
-                nk_attention_add_values_nvfp4_simt_(output_row, weight, values_plane, positions_padded, depth, position,
-                                                    lane, lanes);
-            }
-            // The partition divides first, so a tensor scale near F32's smallest keeps its outputs
-            nk_f32_t const inverse = weights_sum > 0 ? 1.0f / weights_sum : 0.0f;
-            for (nk_size_t element = lane; element < depth; element += lanes)
-                output_row[element] = output_row[element] * inverse * value_tensor_scale;
-            nk_f32_t *const log_sum_exp_slot = nk_attention_log_sum_exp_slot_simt_(arguments, &work, local);
-            if (log_sum_exp_slot && lane == 0)
-                *log_sum_exp_slot = nk_attention_log_sum_exp_simt_(row_max, weights_sum, 1.0f);
-        }
-    }
-}
+nk_define_attention_fallback_block_scaled_simt_(nvfp4, e2m1, ue4m3, cuda)
+nk_define_attention_fallback_block_scaled_simt_(mxfp4, e2m1, ue8m0, cuda)
+nk_define_attention_fallback_block_scaled_simt_(mxfp6e2m3, e2m3, ue8m0, cuda)
+nk_define_attention_fallback_block_scaled_simt_(mxfp6e3m2, e3m2, ue8m0, cuda)
+nk_define_attention_fallback_block_scaled_simt_(mxfp8e4m3, e4m3, ue8m0, cuda)
+nk_define_attention_fallback_block_scaled_simt_(mxfp8e5m2, e5m2, ue8m0, cuda)
 
 #pragma endregion Tile
 
@@ -702,30 +630,32 @@ NUMKONG_DEVICE void nk_attention_backward_queries_bf16_cuda_(nk_attention_backwa
 
 #pragma region Launchers
 
-/** Whether the device of @p stream reaches the @p query_token_count rows of @p queries, each of
- *  @p query_bytes of codes and @p query_blocks block scales, the F32 rows of @p output and any
- *  @p log_sum_exp, and the first query offset and pack byte, as only the pack's device header
- *  knows the segment count and the pack's extent. */
-NUMKONG_INLINE nk_status_t nk_attention_accessible_cuda_(nk_size_t head_count, nk_size_t depth,
-                                                         nk_u32_t const *query_offsets, nk_size_t query_token_count,
-                                                         nk_cross_operand_t const *queries, nk_size_t query_stride,
+/** Whether the device of @p stream reaches the query rows of @p arguments , each of @p query_bytes
+ *  of codes and @p query_blocks block scales, the F32 rows of the output and any log-sum-exps, and
+ *  the first query offset and pack byte, as only the pack's device header knows the segment count
+ *  and the pack's extent. */
+NUMKONG_INLINE nk_status_t nk_attention_accessible_cuda_(nk_attention_arguments_t const *arguments,
                                                          nk_size_t query_bytes, nk_size_t query_blocks,
-                                                         void const *key_value_packed, void const *output,
-                                                         nk_size_t output_stride, void const *log_sum_exp,
                                                          nk_stream_t stream) {
-    if (!query_token_count) return nk_success_k;
+    if (!arguments->query_token_count) return nk_success_k;
     int caller = 0;
     nk_status_t const entered = nk_device_enter_cuda_(stream, &caller);
     if (entered != nk_success_k) return entered;
-    nk_size_t const row_values = head_count * depth, last_row = query_token_count - 1;
+    nk_size_t const row_values = arguments->head_count * arguments->depth;
+    nk_size_t const last_row = arguments->query_token_count - 1;
     int const reached =
-        nk_memory_accessible_cuda_(queries->elements, last_row * query_stride + query_bytes) &&
-        nk_memory_accessible_cuda_(queries->scales,
-                                   query_blocks ? last_row * queries->scales_stride + query_blocks : 0) &&
-        nk_memory_accessible_cuda_(queries->tensor_scale, queries->tensor_scale ? sizeof(nk_f32_t) : 0) &&
-        nk_memory_accessible_cuda_(output, last_row * output_stride + row_values * sizeof(nk_f32_t)) &&
-        nk_memory_accessible_cuda_(log_sum_exp, log_sum_exp ? query_token_count * head_count * sizeof(nk_f32_t) : 0) &&
-        nk_memory_accessible_cuda_(query_offsets, sizeof(nk_u32_t)) && nk_memory_accessible_cuda_(key_value_packed, 1);
+        nk_memory_accessible_cuda_(arguments->queries, last_row * arguments->query_stride + query_bytes) &&
+        nk_memory_accessible_cuda_(arguments->query_scales,
+                                   query_blocks ? last_row * arguments->query_scales_stride + query_blocks : 0) &&
+        nk_memory_accessible_cuda_(arguments->query_tensor_scale,
+                                   arguments->query_tensor_scale ? sizeof(nk_f32_t) : 0) &&
+        nk_memory_accessible_cuda_(arguments->output,
+                                   last_row * arguments->output_stride + row_values * sizeof(nk_f32_t)) &&
+        nk_memory_accessible_cuda_(
+            arguments->log_sum_exp,
+            arguments->log_sum_exp ? arguments->query_token_count * arguments->head_count * sizeof(nk_f32_t) : 0) &&
+        nk_memory_accessible_cuda_(arguments->query_offsets, sizeof(nk_u32_t)) &&
+        nk_memory_accessible_cuda_(arguments->packed, 1);
     nk_device_leave_cuda_(caller);
     return reached ? nk_success_k : nk_device_memory_mismatch_k;
 }
@@ -760,20 +690,15 @@ NUMKONG_INLINE nk_status_t nk_attention_backward_accessible_cuda_(nk_attention_b
     return reached ? nk_success_k : nk_device_memory_mismatch_k;
 }
 
-/** Validates the contract and launches @p kernel with as many blocks as stay resident. */
-NUMKONG_INLINE nk_status_t nk_attention_launch_cuda_(
-    void const *kernel, nk_cross_operand_t const *queries, void const *packed, nk_f32_t *output, nk_f32_t *log_sum_exp,
-    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_u32_t const *query_offsets,
-    nk_size_t query_token_count, nk_size_t query_stride, nk_size_t output_stride, nk_f32_t scale, nk_size_t keys_before,
-    nk_size_t keys_after, nk_size_t tasks_begin, nk_size_t tasks_end, nk_stream_t stream) {
-    if (((nk_size_t)packed & 15) || (((nk_size_t)output | output_stride) & 3)) return nk_misaligned_k;
-    if (key_value_head_count == 0 || head_count % key_value_head_count != 0) return nk_unexpected_dimensions_k;
-    if (tasks_begin >= tasks_end || depth == 0) return nk_success_k;
-    nk_attention_arguments_t arguments = nk_attention_arguments_init_simt_(
-        queries->elements, packed, output, log_sum_exp, head_count, key_value_head_count, depth, query_offsets,
-        query_token_count, query_stride, output_stride, scale, 1, 1, keys_before, keys_after, tasks_begin, tasks_end);
-    arguments.query_scales = queries->scales, arguments.query_scales_stride = queries->scales_stride;
-    arguments.query_tensor_scale = queries->tensor_scale;
+/** Validates the contract and launches @p kernel , the one a capability without tiles has, with as
+ *  many blocks as stay resident. */
+NUMKONG_INLINE nk_status_t nk_attention_launch_cuda_(void const *, void const *, void const *kernel,
+                                                     nk_attention_arguments_t arguments, nk_stream_t stream) {
+    if (((nk_size_t)arguments.packed & 15) || (((nk_size_t)arguments.output | arguments.output_stride) & 3))
+        return nk_misaligned_k;
+    if (arguments.key_value_head_count == 0 || arguments.head_count % arguments.key_value_head_count != 0)
+        return nk_unexpected_dimensions_k;
+    if (arguments.tasks_begin >= arguments.tasks_end || arguments.depth == 0) return nk_success_k;
     return nk_launch_resident_cuda_(kernel, nk_attention_threads_k, 0, NUMKONG_SIZE_MAX, &arguments, stream);
 }
 
@@ -870,201 +795,6 @@ NUMKONG_INLINE nk_status_t nk_attention_rope_launch_cuda_(void const *kernel, nk
 
 #pragma endregion Launchers
 
-#pragma region Attention Macros
-
-/** Generates a shape accessor that copies a device pack's header back, reports its flags, and
- *  locates the slots and key counts in device memory. */
-#define nk_define_attention_packed_shape_cuda_(input_type_name, isa_suffix)                                   \
-    NUMKONG_API nk_status_t nk_attention_packed_shape_##input_type_name##_##isa_suffix(                       \
-        void const *key_value_packed, nk_size_t *key_value_head_count, nk_size_t *depth, nk_size_t *segments, \
-        nk_u32_t const **key_offsets, nk_u32_t const **key_lengths, nk_stream_t stream) {                     \
-        nk_attention_packed_header_t header;                                                                  \
-        nk_status_t const status = nk_read_cuda_(&header, key_value_packed, sizeof(header), stream);          \
-        if (status != nk_success_k) return status;                                                            \
-        return nk_attention_packed_shape_(&header, key_value_packed, key_value_head_count, depth, segments,   \
-                                          key_offsets, key_lengths);                                          \
-    }
-
-/**
- *  @brief Generates a device pack: the kernel, one block per task, and the entry point, which
- *      writes the directory when the window starts at task 0.
- *
- *  V keeps position rows for BF16 and takes σ-ordered depth rows for 1-byte dtypes and NVFP4.
- */
-#define nk_define_attention_pack_cuda_(input_type_name, isa_suffix, input_value_type)                                 \
-    static __global__ void __launch_bounds__(nk_attention_pack_threads_k, 1)                                          \
-        nk_attention_pack_##input_type_name##_##isa_suffix##_kernel_(                                                 \
-            nk_cross_operand_t keys, nk_cross_operand_t values, nk_size_t key_value_head_count, nk_size_t depth,      \
-            nk_u32_t const *key_offsets, nk_u32_t const *key_lengths, nk_size_t segment_count, nk_size_t key_stride,  \
-            nk_size_t value_stride, nk_byte_t *packed, nk_size_t tasks_begin, nk_size_t tasks_end) {                  \
-        nk_attention_pack_payload_##input_value_type##_simt_(keys, values, key_value_head_count, depth, key_offsets,  \
-                                                             key_lengths, segment_count, key_stride, value_stride,    \
-                                                             packed, tasks_begin, tasks_end);                         \
-    }                                                                                                                 \
-    NUMKONG_API nk_status_t nk_attention_pack_##input_type_name##_##isa_suffix(                                       \
-        nk_size_t key_value_head_count, nk_size_t depth, nk_u32_t const *key_offsets, nk_u32_t const *key_lengths,    \
-        nk_size_t segment_count, nk_dots_operand_##input_type_name##_t const *keys, nk_size_t key_stride,             \
-        nk_dots_operand_##input_type_name##_t const *values, nk_size_t value_stride, void *key_value_packed,          \
-        nk_size_t tasks_begin, nk_size_t tasks_end, nk_stream_t stream) {                                             \
-        if (!nk_cross_whole_blocks_serial_(nk_##input_type_name##_k, depth)) return nk_unexpected_dimensions_k;       \
-        nk_cross_operand_t const key = nk_cross_operand_serial_(nk_##input_type_name##_k, keys, key_stride);          \
-        nk_cross_operand_t const value = nk_cross_operand_serial_(nk_##input_type_name##_k, values, value_stride);    \
-        return nk_attention_pack_launch_cuda_(                                                                        \
-            (void const *)nk_attention_pack_directory_##isa_suffix##_kernel_,                                         \
-            (void const *)nk_attention_pack_##input_type_name##_##isa_suffix##_kernel_,                               \
-            nk_attention_row_bytes_simt_(nk_##input_type_name##_k, depth), &key, &value, key_value_head_count, depth, \
-            key_offsets, key_lengths, segment_count, key_stride, value_stride, key_value_packed, tasks_begin,         \
-            tasks_end, stream);                                                                                       \
-    }
-
-/** Generates a device append: the kernel, one block per task, whose last block to finish advances
- *  the lengths, and the entry point, writing the rows with
- *  @c nk_attention_append_payload_<type>_simt_ as @c nk_define_attention_pack_cuda_ lays them. */
-#define nk_define_attention_append_cuda_(input_type_name, isa_suffix, input_value_type)                                \
-    static __global__ void __launch_bounds__(nk_attention_pack_threads_k, 1)                                           \
-        nk_attention_append_##input_type_name##_##isa_suffix##_kernel_(                                                \
-            nk_cross_operand_t keys, nk_cross_operand_t values, nk_size_t key_value_head_count, nk_size_t depth,       \
-            nk_u32_t const *append_counts, nk_size_t segment_count, nk_size_t key_stride, nk_size_t value_stride,      \
-            nk_byte_t *packed, nk_size_t tasks_begin, nk_size_t tasks_end) {                                           \
-        nk_attention_append_payload_##input_value_type##_simt_(keys, values, key_value_head_count, depth,              \
-                                                               append_counts, segment_count, key_stride, value_stride, \
-                                                               packed, tasks_begin, tasks_end);                        \
-        nk_attention_append_finalize_simt_(append_counts, key_value_head_count, segment_count, packed, tasks_begin,    \
-                                           tasks_end);                                                                 \
-    }                                                                                                                  \
-    NUMKONG_API nk_status_t nk_attention_append_##input_type_name##_##isa_suffix(                                      \
-        nk_size_t key_value_head_count, nk_size_t depth, nk_u32_t const *append_counts, nk_size_t segment_count,       \
-        nk_dots_operand_##input_type_name##_t const *keys, nk_size_t key_stride,                                       \
-        nk_dots_operand_##input_type_name##_t const *values, nk_size_t value_stride, void *key_value_packed,           \
-        nk_size_t tasks_begin, nk_size_t tasks_end, nk_stream_t stream) {                                              \
-        if (!nk_cross_whole_blocks_serial_(nk_##input_type_name##_k, depth)) return nk_unexpected_dimensions_k;        \
-        nk_cross_operand_t const key = nk_cross_operand_serial_(nk_##input_type_name##_k, keys, key_stride);           \
-        nk_cross_operand_t const value = nk_cross_operand_serial_(nk_##input_type_name##_k, values, value_stride);     \
-        return nk_attention_append_launch_cuda_(                                                                       \
-            (void const *)nk_attention_append_##input_type_name##_##isa_suffix##_kernel_, &key, &value,                \
-            key_value_head_count, depth, append_counts, segment_count, key_stride, value_stride, key_value_packed,     \
-            tasks_begin, tasks_end, stream);                                                                           \
-    }
-
-/**
- *  @brief Generates every attention entry of one dtype on @p isa_suffix, with its own pack, and the
- *      public attention entry point over the fallback kernel, which the vendor baselines run for
- *      every dtype and the other capabilities for NVFP4.
- *
- *  The entry point trusts the pack, as reading its header would wait on the stream.
- */
-#define nk_define_attention_baseline_cuda_(input_type_name, isa_suffix, input_value_type)                             \
-    nk_define_attention_pack_size_simt_(input_type_name, isa_suffix)                                                  \
-    nk_define_attention_packed_shape_cuda_(input_type_name, isa_suffix)                                               \
-    nk_define_attention_pack_cuda_(input_type_name, isa_suffix, input_value_type)                                     \
-    nk_define_attention_append_cuda_(input_type_name, isa_suffix, input_value_type)                                   \
-    static __global__ void __launch_bounds__(nk_attention_threads_k, 1)                                               \
-        nk_attention_packed_##input_type_name##_##isa_suffix##_kernel_(nk_attention_arguments_t arguments) {          \
-        nk_attention_fallback_##input_value_type##_cuda_(&arguments);                                                 \
-    }                                                                                                                 \
-    NUMKONG_API nk_status_t nk_attention_packed_workspace_##input_type_name##_##isa_suffix(                           \
-        nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_size_t query_token_count,           \
-        nk_size_t keys_before, nk_size_t keys_after, nk_workspace_t *workspace, nk_stream_t stream) {                 \
-        nk_unused_(head_count), nk_unused_(key_value_head_count), nk_unused_(depth), nk_unused_(query_token_count),   \
-            nk_unused_(keys_before), nk_unused_(keys_after), nk_unused_(stream);                                      \
-        nk_workspace_fill_device_(workspace, 0, 0, 0);                                                                \
-        return nk_success_k;                                                                                          \
-    }                                                                                                                 \
-    NUMKONG_API nk_status_t nk_attention_packed_##input_type_name##_##isa_suffix(                                     \
-        nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_u32_t const *query_offsets,         \
-        nk_size_t query_token_count, nk_f32_t scale, nk_size_t keys_before, nk_size_t keys_after,                     \
-        nk_dots_operand_##input_type_name##_t const *queries, nk_size_t query_stride, void const *key_value_packed,   \
-        nk_f32_t *output, nk_size_t output_stride, nk_f32_t *log_sum_exp, nk_size_t tasks_begin, nk_size_t tasks_end, \
-        void *workspace, nk_size_t workspace_bytes, nk_stream_t stream) {                                             \
-        nk_unused_(workspace), nk_unused_(workspace_bytes);                                                           \
-        if (!nk_cross_whole_blocks_serial_(nk_##input_type_name##_k, depth)) return nk_unexpected_dimensions_k;       \
-        nk_cross_operand_t const query = nk_cross_operand_serial_(nk_##input_type_name##_k, queries, query_stride);   \
-        nk_status_t const reached = nk_attention_accessible_cuda_(                                                    \
-            head_count, depth, query_offsets, query_token_count, &query, query_stride,                                \
-            nk_attention_codes_bytes_simt_(nk_##input_type_name##_k, head_count * depth),                             \
-            nk_cross_scale_blocks_serial_(nk_##input_type_name##_k, head_count * depth), key_value_packed, output,    \
-            output_stride, log_sum_exp, stream);                                                                      \
-        if (reached != nk_success_k) return reached;                                                                  \
-        return nk_attention_launch_cuda_(                                                                             \
-            (void const *)nk_attention_packed_##input_type_name##_##isa_suffix##_kernel_, &query, key_value_packed,   \
-            output, log_sum_exp, head_count, key_value_head_count, depth, query_offsets, query_token_count,           \
-            query_stride, output_stride, scale, keys_before, keys_after, tasks_begin, tasks_end, stream);             \
-    }
-
-/** Generates the gradients entry point of one dtype over the capability's
- *  @c nk_attention_backward_keys_<type>_<capability>_kernel_ and its queries twin, which @p launch
- *  starts, as @c nk_attention_backward_launch_cuda_ does, and its size query, which answers what
- *  @p workspace_size does, as @c nk_attention_backward_workspace_size_cuda_ answers. */
-#define nk_define_attention_backward_cuda_(input_type_name, isa_suffix, input_value_type, launch, workspace_size)      \
-    NUMKONG_API nk_status_t nk_attention_packed_gradients_workspace_##input_type_name##_##isa_suffix(                  \
-        nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_size_t query_token_count,            \
-        nk_size_t keys_before, nk_size_t keys_after, nk_workspace_t *workspace, nk_stream_t stream) {                  \
-        nk_unused_(keys_before), nk_unused_(keys_after), nk_unused_(stream);                                           \
-        nk_workspace_fill_device_(workspace,                                                                           \
-                                  workspace_size(head_count, key_value_head_count, depth, query_token_count), 0, 0);   \
-        return nk_success_k;                                                                                           \
-    }                                                                                                                  \
-    NUMKONG_API nk_status_t nk_attention_packed_gradients_##input_type_name##_##isa_suffix(                            \
-        nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_u32_t const *query_offsets,          \
-        nk_size_t query_token_count, nk_f32_t scale, nk_size_t keys_before, nk_size_t keys_after,                      \
-        nk_##input_value_type##_t const *queries, nk_size_t query_stride, void const *key_value_packed,                \
-        nk_f32_t const *output, nk_f32_t const *output_gradient, nk_size_t output_stride, nk_f32_t const *log_sum_exp, \
-        nk_f32_t *query_gradient, nk_size_t query_gradient_stride, nk_f32_t *key_gradient, nk_f32_t *value_gradient,   \
-        nk_size_t key_value_gradient_stride, nk_size_t tasks_begin, nk_size_t tasks_end, void *workspace,              \
-        nk_size_t workspace_bytes, nk_stream_t stream) {                                                               \
-        nk_attention_backward_arguments_t const arguments = nk_attention_backward_arguments_init_simt_(                \
-            queries, key_value_packed, output, output_gradient, log_sum_exp, query_gradient, key_gradient,             \
-            value_gradient, head_count, key_value_head_count, depth, query_offsets, query_token_count, query_stride,   \
-            output_stride, query_gradient_stride, key_value_gradient_stride, scale, keys_before, keys_after,           \
-            tasks_begin, tasks_end);                                                                                   \
-        nk_status_t const reached = nk_attention_backward_accessible_cuda_(                                            \
-            &arguments, sizeof(nk_##input_value_type##_t), workspace, workspace_bytes, stream);                        \
-        if (reached != nk_success_k) return reached;                                                                   \
-        return launch((void const *)nk_attention_backward_keys_##input_type_name##_##isa_suffix##_kernel_,             \
-                      (void const *)nk_attention_backward_queries_##input_type_name##_##isa_suffix##_kernel_,          \
-                      arguments, workspace, workspace_bytes, stream);                                                  \
-    }
-
-/** Generates the RoPE kernel of @p input_type for @p isa_suffix, after @c nk_define_attention_rope_
- *  of the serial backend, and its entry point: each warp rotates one head of one row, so the row
- *  and head divisions happen once per head rather than once per pair. */
-#define nk_define_attention_rope_cuda_(input_type, isa_suffix, load_and_convert, convert_and_store)                   \
-    static __global__ void __launch_bounds__(nk_attention_threads_k, 1)                                               \
-        nk_attention_rope_##input_type##_##isa_suffix##_kernel_(nk_attention_rope_arguments_t arguments) {            \
-        unsigned const lanes = nk_warp_lanes_cuda_(), lane = threadIdx.x % lanes;                                     \
-        nk_size_t const groups = blockDim.x / lanes;                                                                  \
-        for (nk_size_t head = (nk_size_t)blockIdx.x * groups + threadIdx.x / lanes; head < arguments.heads;           \
-             head += (nk_size_t)gridDim.x * groups) {                                                                 \
-            nk_size_t const row = head / arguments.head_count;                                                        \
-            nk_size_t const first = (head - row * arguments.head_count) * 2 * arguments.half_depth;                   \
-            nk_f32_t const *cos_row = arguments.cos + row * arguments.half_depth;                                     \
-            nk_f32_t const *sin_row = arguments.sin + row * arguments.half_depth;                                     \
-            nk_##input_type##_t const *x = (nk_##input_type##_t const *)(arguments.x + row * arguments.x_stride) +    \
-                                           first;                                                                     \
-            nk_##input_type##_t *y = (nk_##input_type##_t *)(arguments.y + row * arguments.y_stride) + first;         \
-            for (nk_size_t pair = lane; pair < arguments.half_depth; pair += lanes) {                                 \
-                nk_f32_t low, high;                                                                                   \
-                load_and_convert(x + pair, &low);                                                                     \
-                load_and_convert(x + pair + arguments.half_depth, &high);                                             \
-                nk_f32_t const cosine = cos_row[pair], sine = sin_row[pair];                                          \
-                nk_f32_t const rotated_low = low * cosine - high * sine;                                              \
-                nk_f32_t const rotated_high = low * sine + high * cosine;                                             \
-                convert_and_store(&rotated_low, y + pair);                                                            \
-                convert_and_store(&rotated_high, y + pair + arguments.half_depth);                                    \
-            }                                                                                                         \
-        }                                                                                                             \
-    }                                                                                                                 \
-    NUMKONG_API nk_status_t nk_attention_rope_##input_type##_##isa_suffix(                                            \
-        nk_##input_type##_t const *x, nk_f32_t const *cos, nk_f32_t const *sin, nk_##input_type##_t *y,               \
-        nk_size_t rows, nk_size_t head_count, nk_size_t depth, nk_size_t x_stride, nk_size_t y_stride,                \
-        nk_stream_t stream) {                                                                                         \
-        return nk_attention_rope_launch_cuda_((void const *)&nk_attention_rope_##input_type##_##isa_suffix##_kernel_, \
-                                              sizeof(nk_##input_type##_t), x, cos, sin, y, rows, head_count, depth,   \
-                                              x_stride, y_stride, stream);                                            \
-    }
-
-#pragma endregion Attention Macros
-
 #pragma region Pack
 
 /** Writes the header and the directory, one block walking the segments 128 at a time. */
@@ -1113,8 +843,8 @@ NUMKONG_DEVICE void nk_attention_pack_directory_cuda_(unsigned char *packed, nk_
 
 /** Whether the current device reaches the first codes, block scales and tensor scales of @p keys
  *  and @p values, as only the device arrays give their extents; nothing for no segments. */
-NUMKONG_INLINE int nk_attention_operands_accessible_cuda_(nk_cross_operand_t const *keys,
-                                                          nk_cross_operand_t const *values, nk_size_t segment_count) {
+NUMKONG_INLINE int nk_attention_operands_accessible_cuda_(nk_dots_operand_t const *keys,
+                                                          nk_dots_operand_t const *values, nk_size_t segment_count) {
     nk_size_t const first = segment_count ? 1 : 0;
     return nk_memory_accessible_cuda_(keys->elements, first) && nk_memory_accessible_cuda_(values->elements, first) &&
            nk_memory_accessible_cuda_(keys->scales, keys->scales ? first : 0) &&
@@ -1126,8 +856,8 @@ NUMKONG_INLINE int nk_attention_operands_accessible_cuda_(nk_cross_operand_t con
 /** Launches the directory writer for a window starting at task 0, then @p payload_kernel over the
  *  window; @p directory_kernel is the tier's own @ref nk_attention_pack_directory_cuda_ . */
 NUMKONG_INLINE nk_status_t nk_attention_pack_launch_cuda_(
-    void const *directory_kernel, void const *payload_kernel, nk_size_t row_bytes, nk_cross_operand_t const *keys,
-    nk_cross_operand_t const *values, nk_size_t key_value_head_count, nk_size_t depth, nk_u32_t const *key_offsets,
+    void const *directory_kernel, void const *payload_kernel, nk_size_t row_bytes, nk_dots_operand_t const *keys,
+    nk_dots_operand_t const *values, nk_size_t key_value_head_count, nk_size_t depth, nk_u32_t const *key_offsets,
     nk_u32_t const *key_lengths, nk_size_t segment_count, nk_size_t key_stride, nk_size_t value_stride, void *packed,
     nk_size_t tasks_begin, nk_size_t tasks_end, nk_stream_t stream) {
     if ((nk_size_t)packed & 15) return nk_misaligned_k;
@@ -1180,13 +910,10 @@ NUMKONG_INLINE nk_status_t nk_attention_pack_launch_cuda_(
 /** Launches @p kernel over an append's window of whole segments, a block per task up to 65535, the
  *  block count its @ref nk_attention_append_finalize_simt_ counts tickets to. Appends into one pack
  *  share the header's ticket, so they run one after another on a stream. */
-NUMKONG_INLINE nk_status_t nk_attention_append_launch_cuda_(void const *kernel, nk_cross_operand_t const *keys,
-                                                            nk_cross_operand_t const *values,
-                                                            nk_size_t key_value_head_count, nk_size_t depth,
-                                                            nk_u32_t const *append_counts, nk_size_t segment_count,
-                                                            nk_size_t key_stride, nk_size_t value_stride, void *packed,
-                                                            nk_size_t tasks_begin, nk_size_t tasks_end,
-                                                            nk_stream_t stream) {
+NUMKONG_INLINE nk_status_t nk_attention_append_launch_cuda_(
+    void const *kernel, nk_dots_operand_t const *keys, nk_dots_operand_t const *values, nk_size_t key_value_head_count,
+    nk_size_t depth, nk_u32_t const *append_counts, nk_size_t segment_count, nk_size_t key_stride,
+    nk_size_t value_stride, void *packed, nk_size_t tasks_begin, nk_size_t tasks_end, nk_stream_t stream) {
     if ((nk_size_t)packed & 15) return nk_misaligned_k;
     if (key_value_head_count == 0 || key_value_head_count > NUMKONG_U32_MAX || depth > NUMKONG_U32_MAX ||
         segment_count > NUMKONG_U32_MAX)
@@ -1228,7 +955,8 @@ static __global__ void __launch_bounds__(nk_attention_threads_k, 1)
                                       row_bytes, directory_bytes);
 }
 #if NUMKONG_DTYPE_BF16
-nk_define_attention_baseline_cuda_(bf16, cuda, bf16)
+nk_define_attention_baseline_entries_simt_(bf16, cuda, cuda, nk_attention_fallback_bf16_cuda_,
+                                           nk_attention_pack_directory_cuda_kernel_)
 #endif
 #if NUMKONG_DTYPE_BF16
 /** The two backward kernels of BF16 on the CUDA baseline, keys and values first. */
@@ -1240,29 +968,55 @@ static __global__ void __launch_bounds__(nk_attention_threads_k, 1)
     nk_attention_backward_queries_bf16_cuda_kernel_(nk_attention_backward_arguments_t arguments) {
     nk_attention_backward_queries_bf16_cuda_(&arguments);
 }
-nk_define_attention_backward_cuda_(bf16, cuda, bf16, nk_attention_backward_launch_cuda_,
-                                   nk_attention_backward_workspace_size_cuda_)
+nk_define_attention_gradients_entries_simt_(cuda, cuda, nk_attention_backward_launch_cuda_,
+                                            nk_attention_backward_workspace_size_cuda_,
+                                            nk_attention_backward_keys_bf16_cuda_kernel_,
+                                            nk_attention_backward_queries_bf16_cuda_kernel_)
 #endif
 #if NUMKONG_DTYPE_F16
-nk_define_attention_baseline_cuda_(f16, cuda, f16)
+nk_define_attention_baseline_entries_simt_(f16, cuda, cuda, nk_attention_fallback_f16_cuda_,
+                                           nk_attention_pack_directory_cuda_kernel_)
 #endif
 #if NUMKONG_DTYPE_E4M3
-nk_define_attention_baseline_cuda_(e4m3, cuda, e4m3)
+nk_define_attention_baseline_entries_simt_(e4m3, cuda, cuda, nk_attention_fallback_e4m3_cuda_,
+                                           nk_attention_pack_directory_cuda_kernel_)
 #endif
 #if NUMKONG_DTYPE_NVFP4
-nk_define_attention_baseline_cuda_(nvfp4, cuda, nvfp4)
+nk_define_attention_baseline_entries_simt_(nvfp4, cuda, cuda, nk_attention_fallback_nvfp4_cuda_,
+                                           nk_attention_pack_directory_cuda_kernel_)
+#endif
+#if NUMKONG_DTYPE_MXFP4
+nk_define_attention_baseline_entries_simt_(mxfp4, cuda, cuda, nk_attention_fallback_mxfp4_cuda_,
+                                           nk_attention_pack_directory_cuda_kernel_)
+#endif
+#if NUMKONG_DTYPE_MXFP6E2M3
+nk_define_attention_baseline_entries_simt_(mxfp6e2m3, cuda, cuda, nk_attention_fallback_mxfp6e2m3_cuda_,
+                                           nk_attention_pack_directory_cuda_kernel_)
+#endif
+#if NUMKONG_DTYPE_MXFP6E3M2
+nk_define_attention_baseline_entries_simt_(mxfp6e3m2, cuda, cuda, nk_attention_fallback_mxfp6e3m2_cuda_,
+                                           nk_attention_pack_directory_cuda_kernel_)
+#endif
+#if NUMKONG_DTYPE_MXFP8E4M3
+nk_define_attention_baseline_entries_simt_(mxfp8e4m3, cuda, cuda, nk_attention_fallback_mxfp8e4m3_cuda_,
+                                           nk_attention_pack_directory_cuda_kernel_)
+#endif
+#if NUMKONG_DTYPE_MXFP8E5M2
+nk_define_attention_baseline_entries_simt_(mxfp8e5m2, cuda, cuda, nk_attention_fallback_mxfp8e5m2_cuda_,
+                                           nk_attention_pack_directory_cuda_kernel_)
 #endif
 #if NUMKONG_DTYPE_I8
-nk_define_attention_baseline_cuda_(i8, cuda, i8)
+nk_define_attention_baseline_entries_simt_(i8, cuda, cuda, nk_attention_fallback_i8_cuda_,
+                                           nk_attention_pack_directory_cuda_kernel_)
 #endif
 #if NUMKONG_DTYPE_F32
-nk_define_attention_rope_cuda_(f32, cuda, nk_assign_from_to_, nk_assign_from_to_)
+nk_define_attention_rope_entries_simt_(f32, cuda, nk_assign_from_to_, nk_assign_from_to_)
 #endif
 #if NUMKONG_DTYPE_BF16
-nk_define_attention_rope_cuda_(bf16, cuda, nk_bf16_to_f32_simt_, nk_f32_to_bf16_simt_)
+nk_define_attention_rope_entries_simt_(bf16, cuda, nk_bf16_to_f32_simt_, nk_f32_to_bf16_simt_)
 #endif
 #if NUMKONG_DTYPE_E4M3
-nk_define_attention_rope_cuda_(e4m3, cuda, nk_e4m3_to_f32_simt_, nk_f32_to_e4m3_simt_)
+nk_define_attention_rope_entries_simt_(e4m3, cuda, nk_e4m3_to_f32_simt_, nk_f32_to_e4m3_simt_)
 #endif
 #endif // NUMKONG_FAMILY_ATTENTION
 #endif // NUMKONG_TARGET_CUDA

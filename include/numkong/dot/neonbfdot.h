@@ -32,7 +32,7 @@
  *  To build memory-optimal tiled algorithms, this file defines following structures and
  *  force-inlined @c NUMKONG_INLINE functions:
  *
- *  - nk_dot_bf16x8 state with native BFDOT bf16 dot-products.
+ *  - nk_dot_state_bf16x8 with native BFDOT bf16 dot-products.
  *
  *  @code{.c}
  *  nk_dot_state_bf16x8_neonbfdot_t state_first, state_second, state_third, state_fourth;

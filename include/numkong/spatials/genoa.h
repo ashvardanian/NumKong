@@ -14,7 +14,7 @@
 
 #include "numkong/spatial/haswell.h" // `nk_angular_through_f32_from_dot_haswell_`
 #include "numkong/dots/genoa.h"      // `nk_dots_sumsq_bf16_genoa_`
-#include "numkong/dots/serial.h"     // `nk_define_cross_normalized_packed_`
+#include "numkong/dots/serial.h"     // `nk_define_dots_normalized_entries_`
 #include "numkong/cast/icelake.h"   // `nk_e5m2x32_to_bf16x32_icelake_`
 #include "numkong/dot/skylake.h"    // `nk_dot_finalize_through_f32_skylake_`
 #include "numkong/reduce/skylake.h" // `nk_reduce_add_f32x16_skylake_`
@@ -37,60 +37,42 @@ extern "C" {
 #endif
 
 #if NUMKONG_DTYPE_BF16
-nk_define_cross_normalized_packed_(angular, bf16, genoa, bf16, bf16, f32, /*norm_value_type=*/f32, f32, nk_b128_vec_t,
-                                   nk_dots_packed_bf16_genoa, nk_angular_through_f32_from_dot_haswell_,
-                                   nk_dots_sumsq_bf16_genoa_, nk_load_b128_haswell_, nk_partial_load_b32x4_skylake_,
-                                   nk_store_b128_haswell_, nk_partial_store_b32x4_skylake_, 1)
-nk_define_cross_normalized_packed_(euclidean, bf16, genoa, bf16, bf16, f32, /*norm_value_type=*/f32, f32, nk_b128_vec_t,
-                                   nk_dots_packed_bf16_genoa, nk_euclidean_through_f32_from_dot_haswell_,
-                                   nk_dots_sumsq_bf16_genoa_, nk_load_b128_haswell_, nk_partial_load_b32x4_skylake_,
-                                   nk_store_b128_haswell_, nk_partial_store_b32x4_skylake_, 1)
-nk_define_cross_normalized_symmetric_(angular, bf16, genoa, bf16, f32, /*norm_value_type=*/f32, f32, nk_b128_vec_t,
-                                      nk_dots_symmetric_bf16_genoa, nk_angular_through_f32_from_dot_haswell_,
-                                      nk_dots_sumsq_bf16_genoa_, nk_load_b128_haswell_, nk_partial_load_b32x4_skylake_,
-                                      nk_store_b128_haswell_, nk_partial_store_b32x4_skylake_, 1)
-nk_define_cross_normalized_symmetric_(euclidean, bf16, genoa, bf16, f32, /*norm_value_type=*/f32, f32, nk_b128_vec_t,
-                                      nk_dots_symmetric_bf16_genoa, nk_euclidean_through_f32_from_dot_haswell_,
-                                      nk_dots_sumsq_bf16_genoa_, nk_load_b128_haswell_, nk_partial_load_b32x4_skylake_,
-                                      nk_store_b128_haswell_, nk_partial_store_b32x4_skylake_, 1)
+nk_define_dots_normalized_entries_(angular, bf16, genoa, nk_bf16_t, nk_f32_t, nk_f32_t, nk_f32_t, nk_b128_vec_t,
+                                   nk_dots_packed_bf16_genoa, nk_dots_symmetric_bf16_genoa,
+                                   nk_angular_through_f32_from_dot_haswell_, nk_dots_sumsq_bf16_genoa_,
+                                   nk_load_b128_haswell_, nk_partial_load_b32x4_skylake_, nk_store_b128_haswell_,
+                                   nk_partial_store_b32x4_skylake_)
+nk_define_dots_normalized_entries_(euclidean, bf16, genoa, nk_bf16_t, nk_f32_t, nk_f32_t, nk_f32_t, nk_b128_vec_t,
+                                   nk_dots_packed_bf16_genoa, nk_dots_symmetric_bf16_genoa,
+                                   nk_euclidean_through_f32_from_dot_haswell_, nk_dots_sumsq_bf16_genoa_,
+                                   nk_load_b128_haswell_, nk_partial_load_b32x4_skylake_, nk_store_b128_haswell_,
+                                   nk_partial_store_b32x4_skylake_)
 #endif
 
 #if NUMKONG_DTYPE_E4M3
-nk_define_cross_normalized_packed_(angular, e4m3, genoa, e4m3, bf16, f32, /*norm_value_type=*/f32, f32, nk_b128_vec_t,
-                                   nk_dots_packed_e4m3_genoa, nk_angular_through_f32_from_dot_haswell_,
-                                   nk_dots_sumsq_e4m3_genoa_, nk_load_b128_haswell_, nk_partial_load_b32x4_skylake_,
-                                   nk_store_b128_haswell_, nk_partial_store_b32x4_skylake_, 1)
-nk_define_cross_normalized_packed_(euclidean, e4m3, genoa, e4m3, bf16, f32, /*norm_value_type=*/f32, f32, nk_b128_vec_t,
-                                   nk_dots_packed_e4m3_genoa, nk_euclidean_through_f32_from_dot_haswell_,
-                                   nk_dots_sumsq_e4m3_genoa_, nk_load_b128_haswell_, nk_partial_load_b32x4_skylake_,
-                                   nk_store_b128_haswell_, nk_partial_store_b32x4_skylake_, 1)
-nk_define_cross_normalized_symmetric_(angular, e4m3, genoa, e4m3, f32, /*norm_value_type=*/f32, f32, nk_b128_vec_t,
-                                      nk_dots_symmetric_e4m3_genoa, nk_angular_through_f32_from_dot_haswell_,
-                                      nk_dots_sumsq_e4m3_genoa_, nk_load_b128_haswell_, nk_partial_load_b32x4_skylake_,
-                                      nk_store_b128_haswell_, nk_partial_store_b32x4_skylake_, 1)
-nk_define_cross_normalized_symmetric_(euclidean, e4m3, genoa, e4m3, f32, /*norm_value_type=*/f32, f32, nk_b128_vec_t,
-                                      nk_dots_symmetric_e4m3_genoa, nk_euclidean_through_f32_from_dot_haswell_,
-                                      nk_dots_sumsq_e4m3_genoa_, nk_load_b128_haswell_, nk_partial_load_b32x4_skylake_,
-                                      nk_store_b128_haswell_, nk_partial_store_b32x4_skylake_, 1)
+nk_define_dots_normalized_entries_(angular, e4m3, genoa, nk_e4m3_t, nk_f32_t, nk_f32_t, nk_f32_t, nk_b128_vec_t,
+                                   nk_dots_packed_e4m3_genoa, nk_dots_symmetric_e4m3_genoa,
+                                   nk_angular_through_f32_from_dot_haswell_, nk_dots_sumsq_e4m3_genoa_,
+                                   nk_load_b128_haswell_, nk_partial_load_b32x4_skylake_, nk_store_b128_haswell_,
+                                   nk_partial_store_b32x4_skylake_)
+nk_define_dots_normalized_entries_(euclidean, e4m3, genoa, nk_e4m3_t, nk_f32_t, nk_f32_t, nk_f32_t, nk_b128_vec_t,
+                                   nk_dots_packed_e4m3_genoa, nk_dots_symmetric_e4m3_genoa,
+                                   nk_euclidean_through_f32_from_dot_haswell_, nk_dots_sumsq_e4m3_genoa_,
+                                   nk_load_b128_haswell_, nk_partial_load_b32x4_skylake_, nk_store_b128_haswell_,
+                                   nk_partial_store_b32x4_skylake_)
 #endif
 
 #if NUMKONG_DTYPE_E5M2
-nk_define_cross_normalized_packed_(angular, e5m2, genoa, e5m2, bf16, f32, /*norm_value_type=*/f32, f32, nk_b128_vec_t,
-                                   nk_dots_packed_e5m2_genoa, nk_angular_through_f32_from_dot_haswell_,
-                                   nk_dots_sumsq_e5m2_genoa_, nk_load_b128_haswell_, nk_partial_load_b32x4_skylake_,
-                                   nk_store_b128_haswell_, nk_partial_store_b32x4_skylake_, 1)
-nk_define_cross_normalized_packed_(euclidean, e5m2, genoa, e5m2, bf16, f32, /*norm_value_type=*/f32, f32, nk_b128_vec_t,
-                                   nk_dots_packed_e5m2_genoa, nk_euclidean_through_f32_from_dot_haswell_,
-                                   nk_dots_sumsq_e5m2_genoa_, nk_load_b128_haswell_, nk_partial_load_b32x4_skylake_,
-                                   nk_store_b128_haswell_, nk_partial_store_b32x4_skylake_, 1)
-nk_define_cross_normalized_symmetric_(angular, e5m2, genoa, e5m2, f32, /*norm_value_type=*/f32, f32, nk_b128_vec_t,
-                                      nk_dots_symmetric_e5m2_genoa, nk_angular_through_f32_from_dot_haswell_,
-                                      nk_dots_sumsq_e5m2_genoa_, nk_load_b128_haswell_, nk_partial_load_b32x4_skylake_,
-                                      nk_store_b128_haswell_, nk_partial_store_b32x4_skylake_, 1)
-nk_define_cross_normalized_symmetric_(euclidean, e5m2, genoa, e5m2, f32, /*norm_value_type=*/f32, f32, nk_b128_vec_t,
-                                      nk_dots_symmetric_e5m2_genoa, nk_euclidean_through_f32_from_dot_haswell_,
-                                      nk_dots_sumsq_e5m2_genoa_, nk_load_b128_haswell_, nk_partial_load_b32x4_skylake_,
-                                      nk_store_b128_haswell_, nk_partial_store_b32x4_skylake_, 1)
+nk_define_dots_normalized_entries_(angular, e5m2, genoa, nk_e5m2_t, nk_f32_t, nk_f32_t, nk_f32_t, nk_b128_vec_t,
+                                   nk_dots_packed_e5m2_genoa, nk_dots_symmetric_e5m2_genoa,
+                                   nk_angular_through_f32_from_dot_haswell_, nk_dots_sumsq_e5m2_genoa_,
+                                   nk_load_b128_haswell_, nk_partial_load_b32x4_skylake_, nk_store_b128_haswell_,
+                                   nk_partial_store_b32x4_skylake_)
+nk_define_dots_normalized_entries_(euclidean, e5m2, genoa, nk_e5m2_t, nk_f32_t, nk_f32_t, nk_f32_t, nk_b128_vec_t,
+                                   nk_dots_packed_e5m2_genoa, nk_dots_symmetric_e5m2_genoa,
+                                   nk_euclidean_through_f32_from_dot_haswell_, nk_dots_sumsq_e5m2_genoa_,
+                                   nk_load_b128_haswell_, nk_partial_load_b32x4_skylake_, nk_store_b128_haswell_,
+                                   nk_partial_store_b32x4_skylake_)
 #endif
 
 #if NUMKONG_DTYPE_BF16 || NUMKONG_DTYPE_E4M3 || NUMKONG_DTYPE_E5M2

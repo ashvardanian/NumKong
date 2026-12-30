@@ -11,5 +11,5 @@
 #include "numkong/reduce/sierra.h"   // `nk_reduce_moments_i8_sierra`
 #include "numkong/dot/sierra.h"      // `nk_dot_i8_sierra`
 #include "numkong/spatial/sierra.h"  // `nk_angular_i8_sierra`
-#include "numkong/dots/sierra.h"     // `nk_define_cross_pack_size_`
-#include "numkong/spatials/sierra.h" // `nk_define_cross_normalized_packed_`
+#include "numkong/dots/sierra.h"     // `nk_define_dots_pack_entries_`
+#include "numkong/spatials/sierra.h" // `nk_define_dots_normalized_entries_`

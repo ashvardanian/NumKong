@@ -15,5 +15,5 @@
 #include "numkong/shapes/powervsx.h"     // `nk_shapes_pack_f16_powervsx`
 #include "numkong/alignments/powervsx.h" // `nk_alignment_f64_powervsx`
 #include "numkong/dots/powervsx.h"       // `nk_dots_pack_transposed_f32_powervsx`
-#include "numkong/sets/powervsx.h"       // `nk_define_cross_normalized_packed_`
-#include "numkong/spatials/powervsx.h"   // `nk_define_cross_normalized_packed_`
+#include "numkong/sets/powervsx.h"       // `nk_define_dots_normalized_entries_`
+#include "numkong/spatials/powervsx.h"   // `nk_define_dots_normalized_entries_`

@@ -8,10 +8,11 @@
 
 #include "numkong/metal.h"            // `objc_autoreleasePoolPop`
 #include "numkong/attention/metal.h"  // `nk_attention_pack_i8_metal`
-#include "numkong/dots/metal.h"       // `nk_define_cross_metal_`
+#include "numkong/dots/metal.h"       // `nk_define_dots_entries_metal_`
 #include "numkong/each/metal.h"       // `nk_each_add_f32_metal`
+#include "numkong/reduce/metal.h"     // `nk_reduce_minmax_f32_metal`
 #include "numkong/cast/metal.h"       // `nk_cast_metal`
-#include "numkong/spatials/metal.h"   // `nk_define_spatials_metal_`
+#include "numkong/spatials/metal.h"   // `nk_define_spatials_entries_metal_`
 #include "numkong/shapes/metal.h"     // `nk_rmsds_packed_f16_metal`
 #include "numkong/alignments/metal.h" // `nk_alignment_f32_metal`
 

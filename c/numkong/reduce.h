@@ -44,6 +44,8 @@
  *  - WASM: V128, V128Relaxed
  *  - Power: VSX
  *  - NVIDIA and AMD: the CUDA and ROCm baselines on every device
+ *  - Apple: the Metal baseline on every device, without the F64 min/max and the F32 and F64
+ *    moments, whose sums are F64
  *
  *  @section reduce_numerical_stability Numerical stability
  *
@@ -1350,6 +1352,116 @@ NUMKONG_API nk_status_t nk_reduce_minmax_u4_rocm(nk_u4x2_t const *, nk_size_t, n
 NUMKONG_API nk_status_t nk_reduce_minmax_u1_rocm(nk_u1x8_t const *, nk_size_t, nk_size_t, nk_u8_t *, nk_size_t *,
                                                  nk_u8_t *, nk_size_t *, nk_stream_t stream);
 #endif // NUMKONG_TARGET_ROCM
+#if NUMKONG_TARGET_METAL
+/** @copydoc nk_reduce_moments_f64_best */
+NUMKONG_API nk_status_t nk_reduce_moments_f16_metal(nk_f16_t const *, nk_size_t, nk_size_t, nk_f32_t *, nk_f32_t *,
+                                                    nk_stream_t stream);
+/** @copydoc nk_reduce_moments_f64_best */
+NUMKONG_API nk_status_t nk_reduce_moments_bf16_metal(nk_bf16_t const *, nk_size_t, nk_size_t, nk_f32_t *, nk_f32_t *,
+                                                     nk_stream_t stream);
+/** @copydoc nk_reduce_moments_f64_best */
+NUMKONG_API nk_status_t nk_reduce_moments_e4m3_metal(nk_e4m3_t const *, nk_size_t, nk_size_t, nk_f32_t *, nk_f32_t *,
+                                                     nk_stream_t stream);
+/** @copydoc nk_reduce_moments_f64_best */
+NUMKONG_API nk_status_t nk_reduce_moments_e5m2_metal(nk_e5m2_t const *, nk_size_t, nk_size_t, nk_f32_t *, nk_f32_t *,
+                                                     nk_stream_t stream);
+/** @copydoc nk_reduce_moments_f64_best */
+NUMKONG_API nk_status_t nk_reduce_moments_e2m3_metal(nk_e2m3_t const *, nk_size_t, nk_size_t, nk_f32_t *, nk_f32_t *,
+                                                     nk_stream_t stream);
+/** @copydoc nk_reduce_moments_f64_best */
+NUMKONG_API nk_status_t nk_reduce_moments_e3m2_metal(nk_e3m2_t const *, nk_size_t, nk_size_t, nk_f32_t *, nk_f32_t *,
+                                                     nk_stream_t stream);
+/** @copydoc nk_reduce_moments_f64_best */
+NUMKONG_API nk_status_t nk_reduce_moments_e2m1_metal(nk_e2m1x2_t const *, nk_size_t, nk_size_t, nk_f32_t *, nk_f32_t *,
+                                                     nk_stream_t stream);
+/** @copydoc nk_reduce_moments_f64_best */
+NUMKONG_API nk_status_t nk_reduce_moments_i8_metal(nk_i8_t const *, nk_size_t, nk_size_t, nk_i64_t *, nk_u64_t *,
+                                                   nk_stream_t stream);
+/** @copydoc nk_reduce_moments_f64_best */
+NUMKONG_API nk_status_t nk_reduce_moments_u8_metal(nk_u8_t const *, nk_size_t, nk_size_t, nk_u64_t *, nk_u64_t *,
+                                                   nk_stream_t stream);
+/** @copydoc nk_reduce_moments_f64_best */
+NUMKONG_API nk_status_t nk_reduce_moments_i16_metal(nk_i16_t const *, nk_size_t, nk_size_t, nk_i64_t *, nk_u64_t *,
+                                                    nk_stream_t stream);
+/** @copydoc nk_reduce_moments_f64_best */
+NUMKONG_API nk_status_t nk_reduce_moments_u16_metal(nk_u16_t const *, nk_size_t, nk_size_t, nk_u64_t *, nk_u64_t *,
+                                                    nk_stream_t stream);
+/** @copydoc nk_reduce_moments_f64_best */
+NUMKONG_API nk_status_t nk_reduce_moments_i32_metal(nk_i32_t const *, nk_size_t, nk_size_t, nk_i64_t *, nk_u64_t *,
+                                                    nk_stream_t stream);
+/** @copydoc nk_reduce_moments_f64_best */
+NUMKONG_API nk_status_t nk_reduce_moments_u32_metal(nk_u32_t const *, nk_size_t, nk_size_t, nk_u64_t *, nk_u64_t *,
+                                                    nk_stream_t stream);
+/** @copydoc nk_reduce_moments_f64_best */
+NUMKONG_API nk_status_t nk_reduce_moments_i64_metal(nk_i64_t const *, nk_size_t, nk_size_t, nk_i64_t *, nk_u64_t *,
+                                                    nk_stream_t stream);
+/** @copydoc nk_reduce_moments_f64_best */
+NUMKONG_API nk_status_t nk_reduce_moments_u64_metal(nk_u64_t const *, nk_size_t, nk_size_t, nk_u64_t *, nk_u64_t *,
+                                                    nk_stream_t stream);
+/** @copydoc nk_reduce_moments_f64_best */
+NUMKONG_API nk_status_t nk_reduce_moments_i4_metal(nk_i4x2_t const *, nk_size_t, nk_size_t, nk_i64_t *, nk_u64_t *,
+                                                   nk_stream_t stream);
+/** @copydoc nk_reduce_moments_f64_best */
+NUMKONG_API nk_status_t nk_reduce_moments_u4_metal(nk_u4x2_t const *, nk_size_t, nk_size_t, nk_u64_t *, nk_u64_t *,
+                                                   nk_stream_t stream);
+/** @copydoc nk_reduce_moments_f64_best */
+NUMKONG_API nk_status_t nk_reduce_moments_u1_metal(nk_u1x8_t const *, nk_size_t, nk_size_t, nk_u64_t *, nk_u64_t *,
+                                                   nk_stream_t stream);
+/** @copydoc nk_reduce_minmax_f64_best */
+NUMKONG_API nk_status_t nk_reduce_minmax_f32_metal(nk_f32_t const *, nk_size_t, nk_size_t, nk_f32_t *, nk_size_t *,
+                                                   nk_f32_t *, nk_size_t *, nk_stream_t stream);
+/** @copydoc nk_reduce_minmax_f64_best */
+NUMKONG_API nk_status_t nk_reduce_minmax_f16_metal(nk_f16_t const *, nk_size_t, nk_size_t, nk_f16_t *, nk_size_t *,
+                                                   nk_f16_t *, nk_size_t *, nk_stream_t stream);
+/** @copydoc nk_reduce_minmax_f64_best */
+NUMKONG_API nk_status_t nk_reduce_minmax_bf16_metal(nk_bf16_t const *, nk_size_t, nk_size_t, nk_bf16_t *, nk_size_t *,
+                                                    nk_bf16_t *, nk_size_t *, nk_stream_t stream);
+/** @copydoc nk_reduce_minmax_f64_best */
+NUMKONG_API nk_status_t nk_reduce_minmax_e4m3_metal(nk_e4m3_t const *, nk_size_t, nk_size_t, nk_e4m3_t *, nk_size_t *,
+                                                    nk_e4m3_t *, nk_size_t *, nk_stream_t stream);
+/** @copydoc nk_reduce_minmax_f64_best */
+NUMKONG_API nk_status_t nk_reduce_minmax_e5m2_metal(nk_e5m2_t const *, nk_size_t, nk_size_t, nk_e5m2_t *, nk_size_t *,
+                                                    nk_e5m2_t *, nk_size_t *, nk_stream_t stream);
+/** @copydoc nk_reduce_minmax_f64_best */
+NUMKONG_API nk_status_t nk_reduce_minmax_e2m3_metal(nk_e2m3_t const *, nk_size_t, nk_size_t, nk_e2m3_t *, nk_size_t *,
+                                                    nk_e2m3_t *, nk_size_t *, nk_stream_t stream);
+/** @copydoc nk_reduce_minmax_f64_best */
+NUMKONG_API nk_status_t nk_reduce_minmax_e3m2_metal(nk_e3m2_t const *, nk_size_t, nk_size_t, nk_e3m2_t *, nk_size_t *,
+                                                    nk_e3m2_t *, nk_size_t *, nk_stream_t stream);
+/** @copydoc nk_reduce_minmax_f64_best */
+NUMKONG_API nk_status_t nk_reduce_minmax_i8_metal(nk_i8_t const *, nk_size_t, nk_size_t, nk_i8_t *, nk_size_t *,
+                                                  nk_i8_t *, nk_size_t *, nk_stream_t stream);
+/** @copydoc nk_reduce_minmax_f64_best */
+NUMKONG_API nk_status_t nk_reduce_minmax_u8_metal(nk_u8_t const *, nk_size_t, nk_size_t, nk_u8_t *, nk_size_t *,
+                                                  nk_u8_t *, nk_size_t *, nk_stream_t stream);
+/** @copydoc nk_reduce_minmax_f64_best */
+NUMKONG_API nk_status_t nk_reduce_minmax_i16_metal(nk_i16_t const *, nk_size_t, nk_size_t, nk_i16_t *, nk_size_t *,
+                                                   nk_i16_t *, nk_size_t *, nk_stream_t stream);
+/** @copydoc nk_reduce_minmax_f64_best */
+NUMKONG_API nk_status_t nk_reduce_minmax_u16_metal(nk_u16_t const *, nk_size_t, nk_size_t, nk_u16_t *, nk_size_t *,
+                                                   nk_u16_t *, nk_size_t *, nk_stream_t stream);
+/** @copydoc nk_reduce_minmax_f64_best */
+NUMKONG_API nk_status_t nk_reduce_minmax_i32_metal(nk_i32_t const *, nk_size_t, nk_size_t, nk_i32_t *, nk_size_t *,
+                                                   nk_i32_t *, nk_size_t *, nk_stream_t stream);
+/** @copydoc nk_reduce_minmax_f64_best */
+NUMKONG_API nk_status_t nk_reduce_minmax_u32_metal(nk_u32_t const *, nk_size_t, nk_size_t, nk_u32_t *, nk_size_t *,
+                                                   nk_u32_t *, nk_size_t *, nk_stream_t stream);
+/** @copydoc nk_reduce_minmax_f64_best */
+NUMKONG_API nk_status_t nk_reduce_minmax_i64_metal(nk_i64_t const *, nk_size_t, nk_size_t, nk_i64_t *, nk_size_t *,
+                                                   nk_i64_t *, nk_size_t *, nk_stream_t stream);
+/** @copydoc nk_reduce_minmax_f64_best */
+NUMKONG_API nk_status_t nk_reduce_minmax_u64_metal(nk_u64_t const *, nk_size_t, nk_size_t, nk_u64_t *, nk_size_t *,
+                                                   nk_u64_t *, nk_size_t *, nk_stream_t stream);
+/** @copydoc nk_reduce_minmax_f64_best */
+NUMKONG_API nk_status_t nk_reduce_minmax_i4_metal(nk_i4x2_t const *, nk_size_t, nk_size_t, nk_i8_t *, nk_size_t *,
+                                                  nk_i8_t *, nk_size_t *, nk_stream_t stream);
+/** @copydoc nk_reduce_minmax_f64_best */
+NUMKONG_API nk_status_t nk_reduce_minmax_u4_metal(nk_u4x2_t const *, nk_size_t, nk_size_t, nk_u8_t *, nk_size_t *,
+                                                  nk_u8_t *, nk_size_t *, nk_stream_t stream);
+/** @copydoc nk_reduce_minmax_f64_best */
+NUMKONG_API nk_status_t nk_reduce_minmax_u1_metal(nk_u1x8_t const *, nk_size_t, nk_size_t, nk_u8_t *, nk_size_t *,
+                                                  nk_u8_t *, nk_size_t *, nk_stream_t stream);
+#endif // NUMKONG_TARGET_METAL
 
 /**
  *  @brief Returns the accumulator dtype for the @c sum output of reduce_moments.
@@ -1468,8 +1580,9 @@ NUMKONG_API nk_status_t nk_reduce_find_kernel(nk_kernel_kind_t kind, nk_dtype_t 
 #include "numkong/reduce/rvv.h"         // `nk_reduce_moments_f32_rvv`
 #include "numkong/reduce/v128.h"        // `nk_reduce_moments_f64_v128`
 #include "numkong/reduce/v128relaxed.h" // `nk_reduce_moments_f32_v128relaxed`
-#include "numkong/reduce/cuda.cuh"      // `nk_define_reduce_moments_simt_`
-#include "numkong/reduce/rocm.cuh"      // `nk_define_reduce_moments_simt_`
+#include "numkong/reduce/cuda.cuh"      // `nk_define_reduce_moments_entries_simt_`
+#include "numkong/reduce/rocm.cuh"      // `nk_define_reduce_moments_entries_simt_`
+#include "numkong/reduce/metal.h"       // `nk_reduce_minmax_f32_metal`
 
 #ifdef __cplusplus
 extern "C" {

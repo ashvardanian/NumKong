@@ -8,9 +8,9 @@
 #define NUMKONG_TARGET_ROCM 0
 #include "numkong/numkong.h" // `nk_status_t`
 
-#include "numkong/dots/cdna3.cuh"      // `nk_define_cross_pack_rocm_`
-#include "numkong/spatials/cdna3.cuh"  // `nk_define_cross_rocm_`
-#include "numkong/attention/cdna3.cuh" // `nk_define_attention_pack_size_simt_`
+#include "numkong/dots/cdna3.cuh"      // `nk_define_dots_entries_rocm_`
+#include "numkong/spatials/cdna3.cuh"  // `nk_define_dots_entries_rocm_`
+#include "numkong/attention/cdna3.cuh" // `nk_define_attention_packed_entries_simt_`
 
 /** The width of this unit's empty probe kernel, which the runtime loads but never launches. */
 enum { nk_probe_threads_cdna3_k = 1 };

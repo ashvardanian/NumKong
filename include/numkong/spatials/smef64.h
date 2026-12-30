@@ -28,8 +28,7 @@ extern "C" {
 #pragma GCC target("+sme+sme-f64f64")
 #endif
 
-NUMKONG_INLINE nk_f64_t nk_dots_reduce_sumsq_f32_smef64_streaming_(nk_f32_t const *data,
-                                                                   nk_size_t count) NUMKONG_STREAMING_ {
+NUMKONG_INLINE nk_f64_t nk_dots_sumsq_f32_smef64_streaming_(nk_f32_t const *data, nk_size_t count) NUMKONG_STREAMING_ {
     svfloat64_t accumulator_even_f64x = svdup_f64(0.0);
     svfloat64_t accumulator_odd_f64x = svdup_f64(0.0);
     nk_size_t const vector_length = svcntw();
@@ -48,8 +47,7 @@ NUMKONG_INLINE nk_f64_t nk_dots_reduce_sumsq_f32_smef64_streaming_(nk_f32_t cons
     return nk_svaddv_f64_(svptrue_b64(), accumulator_even_f64x) + nk_svaddv_f64_(svptrue_b64(), accumulator_odd_f64x);
 }
 
-NUMKONG_INLINE nk_f64_t nk_dots_reduce_sumsq_f64_smef64_streaming_(nk_f64_t const *data,
-                                                                   nk_size_t count) NUMKONG_STREAMING_ {
+NUMKONG_INLINE nk_f64_t nk_dots_sumsq_f64_smef64_streaming_(nk_f64_t const *data, nk_size_t count) NUMKONG_STREAMING_ {
     svfloat64_t sum_f64x = svdup_f64(0.0), compensation_f64x = svdup_f64(0.0);
     nk_size_t const vector_length = svcntd();
     for (nk_size_t i = 0; i < count; i += vector_length) {
@@ -107,7 +105,7 @@ NUMKONG_OUTLINED void nk_angulars_packed_finalize_f32_smef64_streaming_( //
     for (nk_size_t row_index = 0; row_index < rows; row_index++) {
         nk_f32_t const *a_row = (nk_f32_t const *)nk_advance_bytes_const_(a, row_index * a_stride);
         nk_f64_t *c_row = (nk_f64_t *)nk_advance_bytes_(c, row_index * c_stride);
-        nk_f64_t query_norm_sq_f64 = nk_dots_reduce_sumsq_f32_smef64_streaming_(a_row, depth);
+        nk_f64_t query_norm_sq_f64 = nk_dots_sumsq_f32_smef64_streaming_(a_row, depth);
         svfloat64_t query_norm_sq_f64x = svdup_n_f64(query_norm_sq_f64);
 
         for (nk_size_t col_index = 0; col_index < columns; col_index += svcntd()) {
@@ -135,7 +133,7 @@ NUMKONG_OUTLINED void nk_euclideans_packed_finalize_f32_smef64_streaming_( //
     for (nk_size_t row_index = 0; row_index < rows; row_index++) {
         nk_f32_t const *a_row = (nk_f32_t const *)nk_advance_bytes_const_(a, row_index * a_stride);
         nk_f64_t *c_row = (nk_f64_t *)nk_advance_bytes_(c, row_index * c_stride);
-        nk_f64_t query_norm_sq_f64 = nk_dots_reduce_sumsq_f32_smef64_streaming_(a_row, depth);
+        nk_f64_t query_norm_sq_f64 = nk_dots_sumsq_f32_smef64_streaming_(a_row, depth);
         svfloat64_t query_norm_sq_f64x = svdup_n_f64(query_norm_sq_f64);
 
         for (nk_size_t col_index = 0; col_index < columns; col_index += svcntd()) {
@@ -160,7 +158,7 @@ NUMKONG_OUTLINED void nk_angulars_symmetric_finalize_f32_smef64_streaming_( //
     for (nk_size_t row_index = rows_begin; row_index < rows_end; ++row_index) {
         nk_f32_t const *row_vector = vectors + row_index * stride_elements;
         nk_f64_t *result_row = (nk_f64_t *)nk_advance_bytes_(result, row_index * result_stride);
-        nk_f64_t const norm = nk_dots_reduce_sumsq_f32_smef64_streaming_(row_vector, depth);
+        nk_f64_t const norm = nk_dots_sumsq_f32_smef64_streaming_(row_vector, depth);
         result_row[row_index] = norm;
     }
     // column-chunked post-processing
@@ -169,7 +167,7 @@ NUMKONG_OUTLINED void nk_angulars_symmetric_finalize_f32_smef64_streaming_( //
         nk_size_t chunk_end = chunk_start + 256 < vector_count ? chunk_start + 256 : vector_count;
         for (nk_size_t col = chunk_start; col < chunk_end; ++col) {
             nk_f32_t const *col_vector = vectors + col * stride_elements;
-            column_norms[col - chunk_start] = nk_dots_reduce_sumsq_f32_smef64_streaming_(col_vector, depth);
+            column_norms[col - chunk_start] = nk_dots_sumsq_f32_smef64_streaming_(col_vector, depth);
         }
         for (nk_size_t row_index = rows_begin; row_index < rows_end; ++row_index) {
             nk_size_t col_start = row_index + 1 > chunk_start ? row_index + 1 : chunk_start;
@@ -204,7 +202,7 @@ NUMKONG_OUTLINED void nk_euclideans_symmetric_finalize_f32_smef64_streaming_( //
     for (nk_size_t row_index = rows_begin; row_index < rows_end; ++row_index) {
         nk_f32_t const *row_vector = vectors + row_index * stride_elements;
         nk_f64_t *result_row = (nk_f64_t *)nk_advance_bytes_(result, row_index * result_stride);
-        nk_f64_t const norm = nk_dots_reduce_sumsq_f32_smef64_streaming_(row_vector, depth);
+        nk_f64_t const norm = nk_dots_sumsq_f32_smef64_streaming_(row_vector, depth);
         result_row[row_index] = norm;
     }
     // column-chunked post-processing
@@ -213,7 +211,7 @@ NUMKONG_OUTLINED void nk_euclideans_symmetric_finalize_f32_smef64_streaming_( //
         nk_size_t chunk_end = chunk_start + 256 < vector_count ? chunk_start + 256 : vector_count;
         for (nk_size_t col = chunk_start; col < chunk_end; ++col) {
             nk_f32_t const *col_vector = vectors + col * stride_elements;
-            column_norms[col - chunk_start] = nk_dots_reduce_sumsq_f32_smef64_streaming_(col_vector, depth);
+            column_norms[col - chunk_start] = nk_dots_sumsq_f32_smef64_streaming_(col_vector, depth);
         }
         for (nk_size_t row_index = rows_begin; row_index < rows_end; ++row_index) {
             nk_size_t col_start = row_index + 1 > chunk_start ? row_index + 1 : chunk_start;
@@ -251,7 +249,7 @@ NUMKONG_OUTLINED void nk_angulars_packed_finalize_f64_smef64_streaming_( //
     for (nk_size_t row_index = 0; row_index < rows; row_index++) {
         nk_f64_t const *a_row = (nk_f64_t const *)nk_advance_bytes_const_(a, row_index * a_stride);
         nk_f64_t *c_row = (nk_f64_t *)nk_advance_bytes_(c, row_index * c_stride);
-        nk_f64_t query_norm_sq_f64 = nk_dots_reduce_sumsq_f64_smef64_streaming_(a_row, depth);
+        nk_f64_t query_norm_sq_f64 = nk_dots_sumsq_f64_smef64_streaming_(a_row, depth);
         svfloat64_t query_norm_sq_f64x = svdup_n_f64(query_norm_sq_f64);
 
         for (nk_size_t col_index = 0; col_index < columns; col_index += svcntd()) {
@@ -279,7 +277,7 @@ NUMKONG_OUTLINED void nk_euclideans_packed_finalize_f64_smef64_streaming_( //
     for (nk_size_t row_index = 0; row_index < rows; row_index++) {
         nk_f64_t const *a_row = (nk_f64_t const *)nk_advance_bytes_const_(a, row_index * a_stride);
         nk_f64_t *c_row = (nk_f64_t *)nk_advance_bytes_(c, row_index * c_stride);
-        nk_f64_t query_norm_sq_f64 = nk_dots_reduce_sumsq_f64_smef64_streaming_(a_row, depth);
+        nk_f64_t query_norm_sq_f64 = nk_dots_sumsq_f64_smef64_streaming_(a_row, depth);
         svfloat64_t query_norm_sq_f64x = svdup_n_f64(query_norm_sq_f64);
 
         for (nk_size_t col_index = 0; col_index < columns; col_index += svcntd()) {
@@ -304,7 +302,7 @@ NUMKONG_OUTLINED void nk_angulars_symmetric_finalize_f64_smef64_streaming_( //
     for (nk_size_t row_index = rows_begin; row_index < rows_end; ++row_index) {
         nk_f64_t const *row_vector = vectors + row_index * stride_elements;
         nk_f64_t *result_row = (nk_f64_t *)nk_advance_bytes_(result, row_index * result_stride);
-        nk_f64_t const norm = nk_dots_reduce_sumsq_f64_smef64_streaming_(row_vector, depth);
+        nk_f64_t const norm = nk_dots_sumsq_f64_smef64_streaming_(row_vector, depth);
         result_row[row_index] = norm;
     }
     // column-chunked post-processing
@@ -313,7 +311,7 @@ NUMKONG_OUTLINED void nk_angulars_symmetric_finalize_f64_smef64_streaming_( //
         nk_size_t chunk_end = chunk_start + 256 < vector_count ? chunk_start + 256 : vector_count;
         for (nk_size_t col = chunk_start; col < chunk_end; ++col) {
             nk_f64_t const *col_vector = vectors + col * stride_elements;
-            column_norms[col - chunk_start] = nk_dots_reduce_sumsq_f64_smef64_streaming_(col_vector, depth);
+            column_norms[col - chunk_start] = nk_dots_sumsq_f64_smef64_streaming_(col_vector, depth);
         }
         for (nk_size_t row_index = rows_begin; row_index < rows_end; ++row_index) {
             nk_size_t col_start = row_index + 1 > chunk_start ? row_index + 1 : chunk_start;
@@ -348,7 +346,7 @@ NUMKONG_OUTLINED void nk_euclideans_symmetric_finalize_f64_smef64_streaming_( //
     for (nk_size_t row_index = rows_begin; row_index < rows_end; ++row_index) {
         nk_f64_t const *row_vector = vectors + row_index * stride_elements;
         nk_f64_t *result_row = (nk_f64_t *)nk_advance_bytes_(result, row_index * result_stride);
-        nk_f64_t const norm = nk_dots_reduce_sumsq_f64_smef64_streaming_(row_vector, depth);
+        nk_f64_t const norm = nk_dots_sumsq_f64_smef64_streaming_(row_vector, depth);
         result_row[row_index] = norm;
     }
     // column-chunked post-processing
@@ -357,7 +355,7 @@ NUMKONG_OUTLINED void nk_euclideans_symmetric_finalize_f64_smef64_streaming_( //
         nk_size_t chunk_end = chunk_start + 256 < vector_count ? chunk_start + 256 : vector_count;
         for (nk_size_t col = chunk_start; col < chunk_end; ++col) {
             nk_f64_t const *col_vector = vectors + col * stride_elements;
-            column_norms[col - chunk_start] = nk_dots_reduce_sumsq_f64_smef64_streaming_(col_vector, depth);
+            column_norms[col - chunk_start] = nk_dots_sumsq_f64_smef64_streaming_(col_vector, depth);
         }
         for (nk_size_t row_index = rows_begin; row_index < rows_end; ++row_index) {
             nk_size_t col_start = row_index + 1 > chunk_start ? row_index + 1 : chunk_start;

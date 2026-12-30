@@ -18,9 +18,9 @@
  *
  *  @section dot_loongsonasx_stateful Stateful Streaming Logic
  *
- *  - nk_dot_f64x4 state with Dot2 stable dot-products,
- *  - nk_dot_f32x8 state with double-precision numerics,
- *  - nk_dot_through_i32 state for 8-bit signed and unsigned integer inputs.
+ *  - nk_dot_state_f64x4 with Dot2 stable dot-products,
+ *  - nk_dot_state_f32x8 with double-precision numerics,
+ *  - nk_dot_state_through_i32 for 8-bit signed and unsigned integer inputs.
  */
 #ifndef NUMKONG_DOT_LOONGSONASX_H
 #define NUMKONG_DOT_LOONGSONASX_H

@@ -23,10 +23,10 @@
  *  To build memory-optimal tiled algorithms, this file defines following structures and
  *  force-inlined @c NUMKONG_INLINE functions:
  *
- *  - nk_dot_f64x2 state with compensated summation for numerical stability,
- *  - nk_dot_f32x4 state with simple f32 accumulation,
- *  - nk_dot_f16x8 state for f16 inputs via f32 upcasting,
- *  - nk_dot_bf16x8 state for bf16 inputs via f32 upcasting,
+ *  - nk_dot_state_f64x2 with compensated summation for numerical stability,
+ *  - nk_dot_state_f32x4 with simple f32 accumulation,
+ *  - nk_dot_state_f16x8 for f16 inputs via f32 upcasting,
+ *  - nk_dot_state_bf16x8 for bf16 inputs via f32 upcasting,
  *  - nk_dot_i8x16 for 8-bit signed integer inputs,
  *  - nk_dot_u8x16 for 8-bit unsigned integer inputs,
  *  - nk_dot_e4m3x16, nk_dot_e5m2x16, nk_dot_e2m3x16, nk_dot_e3m2x16 for FP8/FP6 inputs,
@@ -823,13 +823,13 @@ NUMKONG_INLINE void nk_dot_finalize_e2m1x16_serial(                             
 
 /** An F32 sum scaled by 2^exponent: exact block terms of any scales add without overflow or
  *  underflow, shedding only bits 2⁻¹⁴⁹ below the largest term, and round once at the end. */
-typedef struct nk_cross_wide_sum_t {
+typedef struct nk_dot_wide_sum_t {
     nk_f32_t sum;
     nk_i32_t exponent;
-} nk_cross_wide_sum_t;
+} nk_dot_wide_sum_t;
 
-NUMKONG_INLINE void nk_cross_wide_add_serial_(nk_cross_wide_sum_t *state, nk_f32_t value,
-                                              nk_i32_t exponent) NUMKONG_STREAMABLE_ {
+NUMKONG_INLINE void nk_dot_wide_add_serial_(nk_dot_wide_sum_t *state, nk_f32_t value,
+                                            nk_i32_t exponent) NUMKONG_STREAMABLE_ {
     if (value == 0) return;
     if (state->sum == 0 || exponent > state->exponent)
         state->sum = nk_scale_f32_serial_(state->sum, state->exponent - exponent), state->exponent = exponent;
@@ -841,16 +841,16 @@ NUMKONG_INLINE void nk_cross_wide_add_serial_(nk_cross_wide_sum_t *state, nk_f32
  *  once: the exact paths of block-scaled kernels finish through them. */
 
 /** The dot product, rounded once; the norms go unused. */
-NUMKONG_INLINE nk_f32_t nk_dot_from_wide_f32_serial_(nk_cross_wide_sum_t dot, nk_cross_wide_sum_t a_sumsq,
-                                                     nk_cross_wide_sum_t b_sumsq) {
+NUMKONG_INLINE nk_f32_t nk_dot_from_wide_f32_serial_(nk_dot_wide_sum_t dot, nk_dot_wide_sum_t a_sumsq,
+                                                     nk_dot_wide_sum_t b_sumsq) {
     nk_unused_(a_sumsq), nk_unused_(b_sumsq);
     return nk_scale_f32_serial_(dot.sum, dot.exponent);
 }
 
 /** The angular distance: 0 for two zero vectors, else 1 for a zero dot, else max(0, 1 − cosine),
  *  the norms' product halved through an even exponent; NaNs propagate. */
-NUMKONG_INLINE nk_f32_t nk_angular_from_wide_f32_serial_(nk_cross_wide_sum_t dot, nk_cross_wide_sum_t a_sumsq,
-                                                         nk_cross_wide_sum_t b_sumsq) {
+NUMKONG_INLINE nk_f32_t nk_angular_from_wide_f32_serial_(nk_dot_wide_sum_t dot, nk_dot_wide_sum_t a_sumsq,
+                                                         nk_dot_wide_sum_t b_sumsq) {
     if (a_sumsq.sum == 0 && b_sumsq.sum == 0) return 0;
     if (dot.sum == 0) return 1;
     nk_i32_t dot_exponent, a_exponent, b_exponent;
@@ -867,16 +867,16 @@ NUMKONG_INLINE nk_f32_t nk_angular_from_wide_f32_serial_(nk_cross_wide_sum_t dot
 
 /** The euclidean distance: ‖a‖² + ‖b‖² − 2 · dot as a wide sum of split terms,
  *  clamped at zero, its root taken through an even exponent; NaNs propagate. */
-NUMKONG_INLINE nk_f32_t nk_euclidean_from_wide_f32_serial_(nk_cross_wide_sum_t dot, nk_cross_wide_sum_t a_sumsq,
-                                                           nk_cross_wide_sum_t b_sumsq) {
-    nk_cross_wide_sum_t squares = {0, 0};
+NUMKONG_INLINE nk_f32_t nk_euclidean_from_wide_f32_serial_(nk_dot_wide_sum_t dot, nk_dot_wide_sum_t a_sumsq,
+                                                           nk_dot_wide_sum_t b_sumsq) {
+    nk_dot_wide_sum_t squares = {0, 0};
     nk_i32_t exponent;
     nk_f32_t mantissa = nk_split_f32_serial_(a_sumsq.sum, &exponent);
-    nk_cross_wide_add_serial_(&squares, mantissa, exponent + a_sumsq.exponent);
+    nk_dot_wide_add_serial_(&squares, mantissa, exponent + a_sumsq.exponent);
     mantissa = nk_split_f32_serial_(b_sumsq.sum, &exponent);
-    nk_cross_wide_add_serial_(&squares, mantissa, exponent + b_sumsq.exponent);
+    nk_dot_wide_add_serial_(&squares, mantissa, exponent + b_sumsq.exponent);
     mantissa = nk_split_f32_serial_(dot.sum, &exponent);
-    nk_cross_wide_add_serial_(&squares, -mantissa, exponent + dot.exponent + 1);
+    nk_dot_wide_add_serial_(&squares, -mantissa, exponent + dot.exponent + 1);
     if (squares.sum != squares.sum) return squares.sum;
     if (squares.sum <= 0) return 0;
     if (squares.exponent & 1) squares.sum *= 2, squares.exponent -= 1;
@@ -1064,12 +1064,11 @@ NUMKONG_INLINE void nk_load_mxfp8e5m2x32_serial_(nk_mxfp8e5m2_cref_t source,
     destination->scale = *(nk_u8_t const *)source.scales;
 }
 
-NUMKONG_INLINE void nk_dot_init_ue8m0_serial(nk_cross_wide_sum_t *state) { state->sum = 0, state->exponent = 0; }
+NUMKONG_INLINE void nk_dot_init_ue8m0_serial(nk_dot_wide_sum_t *state) { state->sum = 0, state->exponent = 0; }
 
 /** A block's F32 partial is exact for MXFP4 and MXFP6 and rounds for MXFP8; it joins the wide
  *  sum at two to its scale codes' sum less 254, 0x00 dropping it and 0xFF making it NaN. */
-NUMKONG_INLINE void nk_dot_update_ue8m0_f32x32_serial(nk_cross_wide_sum_t *state,
-                                                      nk_dot_operand_ue8m0_f32x32_serial_t a,
+NUMKONG_INLINE void nk_dot_update_ue8m0_f32x32_serial(nk_dot_wide_sum_t *state, nk_dot_operand_ue8m0_f32x32_serial_t a,
                                                       nk_dot_operand_ue8m0_f32x32_serial_t b, nk_size_t depth_offset,
                                                       nk_size_t active_dimensions) {
     nk_unused_(depth_offset), nk_unused_(active_dimensions);
@@ -1080,13 +1079,13 @@ NUMKONG_INLINE void nk_dot_update_ue8m0_f32x32_serial(nk_cross_wide_sum_t *state
         nan.u = 0x7FC00000u, partial = nan.f;
     }
     else if (a.scale == 0 || b.scale == 0) return;
-    nk_cross_wide_add_serial_(state, partial, (nk_i32_t)a.scale + b.scale - 254);
+    nk_dot_wide_add_serial_(state, partial, (nk_i32_t)a.scale + b.scale - 254);
 }
 
 /** A block's squared differences: both blocks align to the larger scale code, so each difference
  *  subtracts before it rounds, and the F32 sum of squares joins the wide sum at twice that code
  *  less 254; a 0x00 scale reads its block as zeros and 0xFF makes the block NaN. */
-NUMKONG_INLINE void nk_dot_update_differences_ue8m0_f32x32_serial(nk_cross_wide_sum_t *state,
+NUMKONG_INLINE void nk_dot_update_differences_ue8m0_f32x32_serial(nk_dot_wide_sum_t *state,
                                                                   nk_dot_operand_ue8m0_f32x32_serial_t a,
                                                                   nk_dot_operand_ue8m0_f32x32_serial_t b,
                                                                   nk_size_t depth_offset, nk_size_t active_dimensions) {
@@ -1106,7 +1105,7 @@ NUMKONG_INLINE void nk_dot_update_differences_ue8m0_f32x32_serial(nk_cross_wide_
             partial += difference * difference;
         }
     }
-    nk_cross_wide_add_serial_(state, partial, 2 * (nk_i32_t)larger - 254);
+    nk_dot_wide_add_serial_(state, partial, 2 * (nk_i32_t)larger - 254);
 }
 
 #if NUMKONG_TARGET_SERIAL
@@ -1116,7 +1115,7 @@ NUMKONG_API nk_status_t nk_dot_mxfp4_serial(nk_mxfp4_cref_t const *a, nk_mxfp4_c
     if (!NUMKONG_DTYPE_MXFP4) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp4_k);
-    nk_cross_wide_sum_t state;
+    nk_dot_wide_sum_t state;
     nk_dot_operand_ue8m0_f32x32_serial_t a_operand, b_operand;
     nk_dot_init_ue8m0_serial(&state);
     for (nk_size_t dimensions = 0; dimensions != n; dimensions += 32) {
@@ -1133,7 +1132,7 @@ NUMKONG_API nk_status_t nk_dot_mxfp6e2m3_serial(nk_mxfp6e2m3_cref_t const *a, nk
     if (!NUMKONG_DTYPE_MXFP6E2M3) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp6e2m3_k);
-    nk_cross_wide_sum_t state;
+    nk_dot_wide_sum_t state;
     nk_dot_operand_ue8m0_f32x32_serial_t a_operand, b_operand;
     nk_dot_init_ue8m0_serial(&state);
     for (nk_size_t dimensions = 0; dimensions != n; dimensions += 32) {
@@ -1150,7 +1149,7 @@ NUMKONG_API nk_status_t nk_dot_mxfp6e3m2_serial(nk_mxfp6e3m2_cref_t const *a, nk
     if (!NUMKONG_DTYPE_MXFP6E3M2) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp6e3m2_k);
-    nk_cross_wide_sum_t state;
+    nk_dot_wide_sum_t state;
     nk_dot_operand_ue8m0_f32x32_serial_t a_operand, b_operand;
     nk_dot_init_ue8m0_serial(&state);
     for (nk_size_t dimensions = 0; dimensions != n; dimensions += 32) {
@@ -1167,7 +1166,7 @@ NUMKONG_API nk_status_t nk_dot_mxfp8e4m3_serial(nk_mxfp8e4m3_cref_t const *a, nk
     if (!NUMKONG_DTYPE_MXFP8E4M3) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp8e4m3_k);
-    nk_cross_wide_sum_t state;
+    nk_dot_wide_sum_t state;
     nk_dot_operand_ue8m0_f32x32_serial_t a_operand, b_operand;
     nk_dot_init_ue8m0_serial(&state);
     for (nk_size_t dimensions = 0; dimensions != n; dimensions += 32) {
@@ -1184,7 +1183,7 @@ NUMKONG_API nk_status_t nk_dot_mxfp8e5m2_serial(nk_mxfp8e5m2_cref_t const *a, nk
     if (!NUMKONG_DTYPE_MXFP8E5M2) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_assert_dims_(n, nk_mxfp8e5m2_k);
-    nk_cross_wide_sum_t state;
+    nk_dot_wide_sum_t state;
     nk_dot_operand_ue8m0_f32x32_serial_t a_operand, b_operand;
     nk_dot_init_ue8m0_serial(&state);
     for (nk_size_t dimensions = 0; dimensions != n; dimensions += 32) {
@@ -1363,33 +1362,6 @@ NUMKONG_INLINE void nk_dot_finalize_u1x128_serial(nk_dot_state_u1x128_serial_t c
 }
 
 #pragma endregion Binary
-
-/*  Serial fallback sum helpers for progressive element-sum accumulation. The compensated symmetric
- *  GEMM macro piggybacks them on the depth loop's loaded vectors, avoiding a separate sum pass. */
-#pragma region Stateful Element Sum Helpers for Compensated GEMM
-
-/** i4x32 sum state for Haswell-layout i4 input, 32 nibbles in the 16 bytes of an nk_b128_vec_t. */
-typedef struct nk_sum_state_i4x32_serial_t {
-    nk_i64_t sum;
-} nk_sum_state_i4x32_serial_t;
-
-NUMKONG_INLINE void nk_sum_init_i4x32_serial(nk_sum_state_i4x32_serial_t *state) { state->sum = 0; }
-
-NUMKONG_INLINE void nk_sum_update_i4x32_serial(nk_sum_state_i4x32_serial_t *state, nk_b128_vec_t v) {
-    nk_u8_t const *d = (nk_u8_t const *)&v;
-    for (int i = 0; i < 16; i++) {
-        nk_i8_t low = (nk_i8_t)((d[i] & 0x0F) ^ 0x08) - 8; // sign-extend low nibble
-        nk_i8_t high = (nk_i8_t)((d[i] >> 4) ^ 0x08) - 8;  // sign-extend high nibble
-        state->sum += low + high;
-    }
-}
-
-NUMKONG_INLINE nk_i32_t nk_sum_finalize_i4x32_serial(nk_sum_state_i4x32_serial_t const *state, nk_size_t count) {
-    nk_unused_(count);
-    return (nk_i32_t)state->sum;
-}
-
-#pragma endregion Stateful Element Sum Helpers for Compensated GEMM
 
 #if defined(__GNUC__) && !defined(__clang__) && NUMKONG_ARCH_ARM64_
 #pragma GCC pop_options

@@ -852,7 +852,7 @@ example(rejects = "kernels_store_no_function_pointers", path = "include/numkong/
 
 def _helpers_end_in_capability(c):
     capability = _capability(c)
-    ending = "_(" + capability + "|##isa_suffix##|##vendor##)_((kernel|streaming)_)?$"
+    ending = "_(" + capability + "|##isa_suffix##|##capability##|##vendor##)_((kernel|streaming)_)?$"
     shared = "nk_(" + "|".join([
         "(dots|maxsim|attention)_packed_(shape|validate)",
         "(maxsim|attention)_packed_by",
@@ -900,10 +900,330 @@ example(rejects = "helpers_end_in_capability", path = "include/numkong/probe/ser
 example(accepts = "helpers_end_in_capability", path = "include/numkong/probe/simt.cuh", text = _kernel_header("include/numkong/probe/simt.cuh", r"""#define nk_define_shapes_pack_simt_(input_type, vendor) \
     NUMKONG_DEVICE int nk_shapes_warp_sum_##input_type##_##vendor##_(void) { return 1; }
 """))
-example(rejects = "helpers_end_in_capability", path = "include/numkong/probe/serial.h", text = _kernel_header("include/numkong/probe/serial.h", r"""#define nk_define_shapes_sizes_(input_type, math_type, state_type, count_type) \
+example(rejects = "helpers_end_in_capability", path = "include/numkong/probe/serial.h", also = ["codegen_macros_make_one_function"],
+        text = _kernel_header("include/numkong/probe/serial.h", r"""#define nk_define_shapes_sizes_(input_type, math_type, state_type, count_type) \
     NUMKONG_INLINE int nk_chamfers_workspace_validate_##input_type##_serial_(void) { return 1; }
 """))
 example(rejects = "helpers_end_in_capability", path = "include/numkong/probe/sme.h", text = _kernel_header("include/numkong/probe/sme.h", r"""NUMKONG_INLINE int nk_dots_packed_validate_(void) { return 1; }
+"""))
+
+MACRO_BACKENDS = "simt|cuda|rocm|metal|blackwell"
+ENTRY_MACRO = "nk_define_[a-z0-9_]+_entries_((" + MACRO_BACKENDS + ")_)?"
+
+def _macro_functions(body):
+    """Each function a macro body defines, as `[name, header]` with every parenthesized list as one `@`."""
+    functions = []
+    depth = 0
+    start = 0
+    for mark in re.finditer("[{};]", body):
+        if mark.group(0) == "{":
+            if depth == 0:
+                header = body[start:mark.start()]
+                for _ in range(header.count("(")):
+                    header = re.sub(r"\([^()]*\)", "@", header)
+                named = re.search(r"[A-Za-z0-9_@>#][\s*&]+([A-Za-z_][A-Za-z0-9_#]*)\s*@[^@=]*$", header)
+                if named and not named.group(1) in ["if", "for", "while", "switch", "constexpr"]:
+                    functions.append([named.group(1), header])
+            depth += 1
+        elif mark.group(0) == "}":
+            depth -= 1
+        if depth == 0:
+            start = mark.end()
+    return functions
+
+MACRO_DEFINITION = r"^\s*#\s*define\s+nk_define_[a-z0-9_]*\("
+
+def _macro_last_line(lines, first):
+    for last in range(first, len(lines)):
+        if not re.search(r"\\\s*$", lines[last - 1]):
+            return last
+    return len(lines)
+
+def _macro_measured(lines, first):
+    """What the `nk_define_*` macro at a line makes and pastes, each pasted name counted once."""
+    macro = blank(blank(lines[first - 1:_macro_last_line(lines, first)], "comments"), "literals")
+    text = " ".join([re.sub(r"\\\s*$", "", line, 1).strip() for line in macro])
+    body = re.sub(r"\s*##\s*", "##", text[text.find(")") + 1:])
+    parameters = [name.strip() for name in text[text.find("(") + 1:text.find(")")].split(",")]
+    made = _macro_functions(body)
+    # Metal's shaders have no public functions beside the `kernel` ones their hosts launch by name.
+    public = [name for name, header in made if re.search(r"\b(NUMKONG_(API|PUBLIC)|kernel)\b", header)]
+    stamped = re.findall(r"\bnk_define_[a-z0-9_]*", body)
+    entries = [name for name in stamped if re.fullmatch(ENTRY_MACRO, name)]
+    kernels = [name + suffix for name in public for suffix in ["_kernel_", "##_kernel_"]]
+    # An entry macro may define only its public functions' kernels, and paste beside them only names that vary by vendor.
+    hidden = {name: True for name, header in made if not name in public and not (name in kernels and "__global__" in header)}
+    hidden.update({name: True for name in stamped if not name in entries})
+    for call in re.finditer(r"([A-Za-z0-9_]*##[A-Za-z0-9_#]*_)\b(\s*\()?", body):
+        name = call.group(1)
+        varying = [part for part in name.split("##") if part in parameters and part != "vendor"]
+        if (call.group(2) or name.endswith("_kernel_")) and varying and not name in public + kernels:
+            hidden[name] = True
+    functions = len(made) + len(stamped)
+    return {
+        "name": re.search("nk_define_[a-z0-9_]*", text).group(0),
+        "vendor": "vendor" in parameters,
+        "hidden_names": ", ".join(hidden.keys()),
+        "hidden": len(hidden),
+        "functions": functions,
+        "mixed": min(len(public) + len(entries), functions - len(public) - len(entries)),
+        "pasted": len({name: True for name in re.findall("[A-Za-z0-9_]*##[A-Za-z0-9_#]*", body)}),
+    }
+
+UNWRITTEN_MACRO = {"hidden": 0, "functions": 1, "mixed": 0, "pasted": 0}
+
+# The macros renamed to the grammar, old name first, so each keeps what it made at HEAD.
+MACROS_RENAMED = {
+    "nk_define_cond_swap_": "nk_define_alignments_swaps_",
+    "nk_define_conditional_negating_swap_": "nk_define_alignments_swaps_",
+    "nk_define_sum_two_products_": "nk_define_alignments_sum_two_products_",
+    "nk_define_jacobi_": "nk_define_alignments_jacobi_",
+    "nk_define_quaternion_to_mat3x3_": "nk_define_alignments_quaternion_to_mat3x3_",
+    "nk_define_qr_givens_quaternion_": "nk_define_alignments_qr_givens_quaternion_",
+    "nk_define_sort_singular_values_": "nk_define_alignments_sort_singular_values_",
+    "nk_define_qr_orthogonal_factor_": "nk_define_alignments_qr_orthogonal_factor_",
+    "nk_define_svd3x3_": "nk_define_alignments_svd3x3_",
+    "nk_define_det3x3_": "nk_define_alignments_det3x3_",
+    "nk_define_attention_packed_simt_": "nk_define_attention_packed_entries_simt_",
+    "nk_define_attention_tma_blackwell_": "nk_define_attention_tma_entries_blackwell_",
+    "nk_define_mahalanobis_": "nk_define_curved_mahalanobis_entries_",
+    "nk_define_dot_serial_": "nk_define_dot_entries_",
+    "nk_define_vdot_complex_": "nk_define_dot_vdot_complex_",
+    "nk_define_lane_sumsq_metal_": "nk_define_dots_sumsq_lane_metal_",
+    "nk_define_cross_pack_rows_metal_": "nk_define_dots_pack_rows_metal_",
+    "nk_define_cross_tile_metal_": "nk_define_dots_tile_metal_",
+    "nk_define_each_sum_": "nk_define_each_add_entries_",
+    "nk_define_each_sum_simt_": "nk_define_each_add_entries_simt_",
+    "nk_define_each_sum_saturating_simt_": "nk_define_each_add_saturating_entries_simt_",
+    "nk_define_each_scale_simt_": "nk_define_each_scale_entries_simt_",
+    "nk_define_each_blend_simt_": "nk_define_each_blend_entries_simt_",
+    "nk_define_each_fma_simt_": "nk_define_each_fma_entries_simt_",
+    "nk_define_each_complex_simt_": "nk_define_each_complex_entries_simt_",
+    "nk_define_each_rmscast_block_scaled_": "nk_define_each_rmscast_block_scaled_entries_",
+    "nk_define_each_rmscast_block_scaled_kernel_simt_": "nk_define_each_rmscast_block_scaled_entries_simt_",
+    "nk_define_reduce_minmax_simt_": "nk_define_reduce_minmax_entries_simt_",
+    "nk_define_shapes_": "nk_define_shapes_entries_",
+    "nk_define_sparse_intersect_helpers_": "nk_define_sparse_intersect_",
+    "nk_define_sparse_intersect_": "nk_define_sparse_intersect_entries_",
+    "nk_define_sparse_dot_helpers_": "nk_define_sparse_dot_",
+    "nk_define_sparse_dot_": "nk_define_sparse_dot_entries_",
+    "nk_define_sqeuclidean_": "nk_define_spatial_sqeuclidean_",
+    "nk_define_sqeuclidean_serial_": "nk_define_spatial_sqeuclidean_entries_",
+    "nk_define_euclidean_": "nk_define_spatial_euclidean_entries_",
+}
+
+def _macros_in_head(t):
+    """The most each `nk_define_*` macro makes and pastes at HEAD, by its name there and by the name it took since,
+    where macros merged into one add up."""
+    macros = {}
+    for path, first, _ in t.grep("head", MACRO_DEFINITION, ["include/*"]):
+        macro = _macro_measured(_split_lines(t.read("head", path)), first)
+        most = macros.get(macro["name"], UNWRITTEN_MACRO)
+        macros[macro["name"]] = {measure: max(most[measure], macro[measure]) for measure in UNWRITTEN_MACRO}
+    renamed = {}
+    for old, new in MACROS_RENAMED.items():
+        merged = renamed.get(new, {measure: 0 for measure in UNWRITTEN_MACRO})
+        renamed[new] = {measure: merged[measure] + macros.get(old, UNWRITTEN_MACRO)[measure] for measure in UNWRITTEN_MACRO}
+    for new, merged in renamed.items():
+        most = macros.get(new, UNWRITTEN_MACRO)
+        macros[new] = {measure: max(most[measure], merged[measure]) for measure in UNWRITTEN_MACRO}
+    return macros
+
+fact("macros_in_head", _macros_in_head)
+
+def _macro_faults(macro, generator, allowed):
+    """How a macro breaks its rule by more than `allowed`, the measures of its definition at HEAD."""
+    if re.fullmatch(ENTRY_MACRO, macro["name"]):
+        return ["makes or pastes private functions: " + macro["hidden_names"]] if macro["hidden"] > allowed["hidden"] else []
+    faults = ["mixes private and public functions"] if macro["mixed"] and not allowed["mixed"] else []
+    if not generator and macro["pasted"] > allowed["pasted"]:
+        faults.append("pastes %d names with ##" % macro["pasted"])
+    if not generator and macro["functions"] > allowed["functions"]:
+        faults.append("makes %d functions" % macro["functions"])
+    return faults
+
+def _codegen_macros_make_one_function(c):
+    if not c.added() or not c.hit_lines("define"):
+        return []
+    hidden = []
+    for first in c.hit_lines("define"):
+        if not any([c.is_added(number) for number in range(first, _macro_last_line(c.lines(), first) + 1)]):
+            continue
+        macro = _macro_measured(c.lines(), first)
+        generator = macro["vendor"] and c.path().endswith("/simt.cuh")
+        faults = _macro_faults(macro, generator, UNWRITTEN_MACRO)
+        if faults:
+            faults = _macro_faults(macro, generator, c.fact("macros_in_head").get(macro["name"], UNWRITTEN_MACRO))
+        hidden.extend(["line %d: %s %s" % (first, macro["name"], fault) for fault in faults])
+    if not hidden:
+        return []
+    return [c.deny(hidden, "%s defines a macro that hides which functions it makes, or more than it did at HEAD;\n" % c.path() +
+                           "            a private macro takes its one function's full name first, then every function it calls,\n" +
+                           "            and only a macro that says entries pastes names,\n" +
+                           "            of public functions, of each one's __global__ kernel, and of helpers that vary only by `vendor`,\n" +
+                           "            or a generator over `vendor` in a simt.cuh, which never mixes private and public ones:")]
+
+check("codegen_macros_make_one_function", _codegen_macros_make_one_function, paths = within(["include"], C_SOURCES),
+      when = "always", patterns = {"define": MACRO_DEFINITION})
+
+ANY_MACRO_NAME = {"codegen_macro_prefix": ""}
+example(accepts = "codegen_macros_make_one_function", path = "include/numkong/probe/serial.h", settings = ANY_MACRO_NAME,
+        text = _kernel_header("include/numkong/probe/serial.h", r"""#define nk_define_probe_(probe_fn, input_type, load_fn) \
+    NUMKONG_INLINE int probe_fn(input_type const *values, int count) { \
+        /* Loads '{' too */ \
+        for (int i = 0; i < count; ++i) { load_fn(values + i, "{"); } \
+        return count; \
+    }
+"""))
+example(accepts = "codegen_macros_make_one_function", path = "include/numkong/probe/serial.h", settings = ANY_MACRO_NAME,
+        text = _kernel_header("include/numkong/probe/serial.h", r"""#define nk_define_probe_entries_(dtype, isa, probe_fn) \
+    NUMKONG_API int nk_probe_##dtype##_##isa(nk_##dtype##_t const *values, int count) { return probe_fn(values, count); } \
+    NUMKONG_API int nk_probe_size_##dtype##_##isa(int count) { return count * sizeof(nk_##dtype##_t); }
+"""))
+example(rejects = "codegen_macros_make_one_function", path = "include/numkong/probe/serial.h", settings = ANY_MACRO_NAME,
+        text = _kernel_header("include/numkong/probe/serial.h", r"""#define nk_define_probe_(dtype) \
+    NUMKONG_INLINE int nk_probe_##dtype##_serial_(void) { return 1; }
+"""))
+example(rejects = "codegen_macros_make_one_function", path = "include/numkong/probe/serial.h", settings = ANY_MACRO_NAME,
+        text = _kernel_header("include/numkong/probe/serial.h", r"""#define nk_define_probe_(probe_fn, dtype) \
+    NUMKONG_INLINE int probe_fn(nk_##dtype##_t const *values) { return values != 0; }
+"""))
+example(rejects = "codegen_macros_make_one_function", path = "include/numkong/probe/simt.cuh", settings = ANY_MACRO_NAME,
+        text = _kernel_header("include/numkong/probe/simt.cuh", r"""#define nk_define_probe_(probe_fn, kernel_fn) \
+    NUMKONG_DEVICE int probe_fn(void) { return 1; } \
+    /* Launches one probe, \
+       on every thread. */ \
+    static __global__ void __launch_bounds__(nk_probe_threads_k, 1) kernel_fn(void) { probe_fn(); }
+"""))
+example(rejects = "codegen_macros_make_one_function", path = "include/numkong/probe/serial.h", settings = ANY_MACRO_NAME,
+        text = _kernel_header("include/numkong/probe/serial.h", r"""#define nk_define_probe_entries_(dtype) \
+    NUMKONG_INLINE int nk_probe_##dtype##_serial_(void) { return 1; } \
+    NUMKONG_API int nk_probe_##dtype##_serial(void) { return nk_probe_##dtype##_serial_(); }
+"""))
+example(accepts = "codegen_macros_make_one_function", path = "include/numkong/probe/simt.cuh", settings = ANY_MACRO_NAME,
+        text = _kernel_header("include/numkong/probe/simt.cuh", r"""#define nk_define_probe_simt_(math_type, vendor) \
+    NUMKONG_DEVICE void nk_probe_wait_##math_type##_##vendor##_(void) { nk_warp_sync_##vendor##_(); } \
+    NUMKONG_DEVICE void nk_probe_##math_type##_##vendor##_(void) { nk_probe_wait_##math_type##_##vendor##_(); }
+"""))
+example(rejects = "codegen_macros_make_one_function", path = "include/numkong/probe/simt.cuh", settings = ANY_MACRO_NAME,
+        also = ["codegen_macros_follow_the_grammar"],
+        text = _kernel_header("include/numkong/probe/simt.cuh", r"""#define nk_define_probe_simt_(vendor) \
+    NUMKONG_DEVICE void nk_probe_wait_##vendor##_(void) { nk_warp_sync_##vendor##_(); } \
+    NUMKONG_API void nk_probe_##vendor(void) { nk_probe_launch_##vendor##_(); }
+"""))
+example(accepts = "codegen_macros_make_one_function", path = "include/numkong/probe/cuda.cuh", settings = ANY_MACRO_NAME,
+        text = _kernel_header("include/numkong/probe/cuda.cuh", r"""#if NUMKONG_ARCH_CUDA_
+
+#define nk_define_probe_entries_cuda_(dtype, capability, vendor, tile_fn) \
+    static __global__ void __launch_bounds__(nk_probe_threads_k, 1) nk_probe_packed_##dtype##_##capability##_kernel_(int rows) { tile_fn(rows); } \
+    NUMKONG_API int nk_probe_packed_##dtype##_##capability(int rows) { \
+        return nk_probe_launch_##vendor##_((void const *)nk_probe_packed_##dtype##_##capability##_kernel_, rows); \
+    } \
+    nk_define_probe_sizes_entries_(dtype, capability)
+
+#endif // NUMKONG_ARCH_CUDA_
+"""))
+example(rejects = "codegen_macros_make_one_function", path = "include/numkong/probe/cuda.cuh", settings = ANY_MACRO_NAME,
+        text = _kernel_header("include/numkong/probe/cuda.cuh", r"""#if NUMKONG_ARCH_CUDA_
+
+#define nk_define_probe_entries_cuda_(dtype, capability, vendor) \
+    NUMKONG_API int nk_probe_packed_##dtype##_##capability(int rows) { return nk_probe_launch_##capability##_(rows); }
+
+#endif // NUMKONG_ARCH_CUDA_
+"""))
+example(rejects = "codegen_macros_make_one_function", path = "include/numkong/probe/cuda.cuh", settings = ANY_MACRO_NAME,
+        text = _kernel_header("include/numkong/probe/cuda.cuh", r"""#if NUMKONG_ARCH_CUDA_
+
+#define nk_define_probe_entries_cuda_(dtype, capability, join_fn) \
+    static __global__ void __launch_bounds__(nk_probe_threads_k, 1) nk_probe_join_##dtype##_##capability##_kernel_(int rows) { join_fn(rows); } \
+    NUMKONG_API int nk_probe_packed_##dtype##_##capability(int rows) { return rows; }
+
+#endif // NUMKONG_ARCH_CUDA_
+"""))
+PASTING_MACRO = r"""#define nk_define_probe_(dtype) \
+    NUMKONG_INLINE int nk_probe_##dtype##_serial_(void) { return 1; }
+
+"""
+example(accepts = "codegen_macros_make_one_function", path = "include/numkong/probe/serial.h", settings = ANY_MACRO_NAME,
+        head = _kernel_header("include/numkong/probe/serial.h", PASTING_MACRO),
+        text = _kernel_header("include/numkong/probe/serial.h", PASTING_MACRO + "NUMKONG_INLINE int nk_probe_next_serial_(void) { return 2; }\n"))
+
+UNREAD_PARAMETER_MACRO = r"""#define nk_define_probe_entries_(dtype, unread) \
+    NUMKONG_INLINE int nk_probe_##dtype##_serial_(void) { return 1; } \
+    NUMKONG_API int nk_probe_##dtype##_serial(void) { return nk_probe_##dtype##_serial_(); }
+"""
+example(accepts = "codegen_macros_make_one_function", path = "include/numkong/probe/serial.h", settings = ANY_MACRO_NAME,
+        head = {"include/numkong/moved/serial.h": _kernel_header("include/numkong/moved/serial.h", UNREAD_PARAMETER_MACRO)},
+        text = _kernel_header("include/numkong/probe/serial.h", UNREAD_PARAMETER_MACRO.replace(", unread", "")))
+example(rejects = "codegen_macros_make_one_function", path = "include/numkong/probe/serial.h", settings = ANY_MACRO_NAME,
+        head = _kernel_header("include/numkong/probe/serial.h", UNREAD_PARAMETER_MACRO),
+        text = _kernel_header("include/numkong/probe/serial.h", UNREAD_PARAMETER_MACRO.replace("{ return 1; }", "{ return nk_probe_step_##dtype##_serial_(); }")))
+
+SWAP_MACROS = r"""#define nk_define_cond_swap_(type) \
+    NUMKONG_INLINE void nk_##type##_cond_swap_serial_(nk_##type##_t *a, nk_##type##_t *b) { *a = *b; }
+#define nk_define_conditional_negating_swap_(type) \
+    NUMKONG_INLINE void nk_##type##_conditional_negating_swap_serial_(nk_##type##_t *a, nk_##type##_t *b) { *a = -*b; }
+"""
+MERGED_SWAPS = r"""#define nk_define_alignments_swaps_(type) \
+    NUMKONG_INLINE void nk_##type##_cond_swap_serial_(nk_##type##_t *a, nk_##type##_t *b) { *a = *b; } \
+    NUMKONG_INLINE void nk_##type##_conditional_negating_swap_serial_(nk_##type##_t *a, nk_##type##_t *b) { *a = -*b; }
+"""
+example(accepts = "codegen_macros_make_one_function", path = "include/numkong/probe/serial.h", settings = ANY_MACRO_NAME,
+        head = _kernel_header("include/numkong/probe/serial.h", SWAP_MACROS),
+        text = _kernel_header("include/numkong/probe/serial.h", MERGED_SWAPS))
+example(rejects = "codegen_macros_make_one_function", path = "include/numkong/probe/serial.h", settings = ANY_MACRO_NAME,
+        head = _kernel_header("include/numkong/probe/serial.h", SWAP_MACROS),
+        text = _kernel_header("include/numkong/probe/serial.h", MERGED_SWAPS.rstrip("\n") + " \\\n" +
+            "    NUMKONG_INLINE void nk_##type##_rotate_serial_(nk_##type##_t *a, nk_##type##_t *b) { *a = *b; }\n"))
+
+def _codegen_macros_follow_the_grammar(c):
+    if not c.added():
+        return []
+    code = c.lines(view = "code")
+    misnamed = []
+    for first in c.hit_lines("define"):
+        last = _macro_last_line(c.lines(), first)
+        if not any([c.is_added(number) for number in range(first, last + 1)]):
+            continue
+        text = " ".join(code[first - 1:last])
+        name = re.search("nk_define_[a-z0-9_]*", text).group(0)
+        exported = re.search(r"\bNUMKONG_(API|PUBLIC)\b|\bnk_define_[a-z0-9_]*_entries_", text[text.find(")") + 1:]) != None
+        if re.search("_(" + MACRO_BACKENDS + ")_[a-z0-9]", name):
+            misnamed.append("line %d: %s names its backend before its last word" % (first, name))
+        elif "_entries_" in name and not re.fullmatch(ENTRY_MACRO, name):
+            misnamed.append("line %d: %s follows entries with a word that is no backend" % (first, name))
+        elif exported and not "_entries_" in name:
+            misnamed.append("line %d: %s makes a public function without saying entries" % (first, name))
+    if not misnamed:
+        return []
+    return [c.deny(misnamed, "%s names a macro outside nk_define_<family>[_<role>][_<variant>][_entries][_<backend>]_;\n" % c.path() +
+                             "            the backend, one of simt, cuda, rocm, metal and blackwell, comes last, and only it follows entries:")]
+
+check("codegen_macros_follow_the_grammar", _codegen_macros_follow_the_grammar, paths = within(["include"], C_SOURCES),
+      when = "always", patterns = {"define": MACRO_DEFINITION})
+example(rejects = "codegen_macros_follow_the_grammar", path = "include/numkong/probe/serial.h", settings = ANY_MACRO_NAME,
+        text = _kernel_header("include/numkong/probe/serial.h", r"""#define nk_define_probe_(probe_fn) \
+    NUMKONG_API int probe_fn(int value) { return value; }
+"""))
+example(rejects = "codegen_macros_follow_the_grammar", path = "include/numkong/probe/simt.cuh", settings = ANY_MACRO_NAME,
+        text = _kernel_header("include/numkong/probe/simt.cuh", r"""#define nk_define_probe_simt_tile_(tile_fn) \
+    NUMKONG_DEVICE int tile_fn(void) { return 1; }
+"""))
+example(rejects = "codegen_macros_follow_the_grammar", path = "include/numkong/probe/serial.h", settings = ANY_MACRO_NAME,
+        text = _kernel_header("include/numkong/probe/serial.h", r"""#define nk_define_probe_entries_tma_(probe_fn) \
+    NUMKONG_API int probe_fn(int value) { return value; }
+"""))
+example(rejects = "codegen_macros_follow_the_grammar", path = "include/numkong/probe/simt.cuh", settings = ANY_MACRO_NAME,
+        text = _kernel_header("include/numkong/probe/simt.cuh", r"""#define nk_define_probe_tma_blackwell_(dtype) nk_define_probe_entries_simt_(dtype, blackwell)
+"""))
+example(accepts = "codegen_macros_follow_the_grammar", path = "include/numkong/probe/simt.cuh", settings = ANY_MACRO_NAME,
+        text = _kernel_header("include/numkong/probe/simt.cuh", r"""#define nk_define_probe_tma_entries_blackwell_(dtype) nk_define_probe_entries_simt_(dtype, blackwell)
+#define nk_define_probe_tile_block_scaled_simt_(tile_fn) \
+    NUMKONG_DEVICE int tile_fn(void) { return 1; }
+"""))
+example(accepts = "codegen_macros_follow_the_grammar", path = "include/numkong/probe/metal.metal", settings = ANY_MACRO_NAME,
+        text = source_file("include/numkong/probe/metal.metal", r"""#define nk_define_probe_tile_metal_(tile_fn) \
+    kernel void tile_fn(device float *values) { values[0] = 1; }
 """))
 
 def _names_in_head(t):
@@ -1623,10 +1943,10 @@ example(rejects = "narrow_kernels_avoid_f64", path = "include/numkong/probe/seri
     return (nk_f32_t)wide;
 }
 
-#define nk_define_dot_(input_type, math_type) \
-    NUMKONG_API void nk_probe_##input_type##_serial(nk_##math_type##_t *result) { *result = nk_probe_step_##math_type##_serial_(); }
+#define nk_define_dot_entries_(probe_fn, result_type, step_fn) \
+    NUMKONG_API void probe_fn(result_type *result) { *result = step_fn(); }
 
-nk_define_dot_(f16, f32)
+nk_define_dot_entries_(nk_probe_f16_serial, nk_f32_t, nk_probe_step_f32_serial_)
 """))
 example(rejects = "narrow_kernels_avoid_f64", path = "include/numkong/probe/serial.h", text = _kernel_header("include/numkong/probe/serial.h", r"""NUMKONG_INLINE void nk_f32_to_i8_serial_(nk_f32_t const *from, nk_i8_t *to) {
     nk_f64_t const clamped = *from > 127.0f ? 127.0 : (nk_f64_t)*from;
@@ -2146,11 +2466,11 @@ NUMKONG_API int nk_probe_cuda(int value) { return value; }
 """))
 example(accepts = "capability_guards_shaped", path = "include/numkong/probe/cuda.cuh", text = _kernel_header("include/numkong/probe/cuda.cuh", r"""#if NUMKONG_ARCH_CUDA_
 
-#define nk_define_dot_(name) \
-    NUMKONG_API int nk_probe_##name##_cuda(int value) { return value; }
+#define nk_define_dot_entries_(probe_fn) \
+    NUMKONG_API int probe_fn(int value) { return value; }
 
 #if NUMKONG_TARGET_CUDA
-nk_define_dot_(f32)
+nk_define_dot_entries_(nk_probe_f32_cuda)
 #endif // NUMKONG_TARGET_CUDA
 
 #endif // NUMKONG_ARCH_CUDA_
@@ -2158,10 +2478,10 @@ nk_define_dot_(f32)
 example(accepts = "capability_guards_shaped", path = "include/numkong/probe/haswell.h", text = _kernel_header("include/numkong/probe/haswell.h", r"""#if NUMKONG_ARCH_X8664_
 #if NUMKONG_ARCH_X8664_HASWELL_
 
-#define nk_define_dot_(name) \
-    NUMKONG_INLINE int nk_probe_##name##_haswell_(int value) { return value; }
+#define nk_define_dot_(probe_fn) \
+    NUMKONG_INLINE int probe_fn(int value) { return value; }
 
-nk_define_dot_(f32)
+nk_define_dot_(nk_probe_f32_haswell_)
 
 #endif // NUMKONG_ARCH_X8664_HASWELL_
 #endif // NUMKONG_ARCH_X8664_
@@ -2169,10 +2489,10 @@ nk_define_dot_(f32)
 example(rejects = "capability_guards_shaped", path = "include/numkong/probe/haswell.h", text = _kernel_header("include/numkong/probe/haswell.h", r"""#if NUMKONG_ARCH_X8664_
 #if NUMKONG_ARCH_X8664_HASWELL_
 
-#define nk_define_dot_(name) \
-    NUMKONG_API int nk_probe_##name##_haswell(int value) { return value; }
+#define nk_define_dot_entries_(probe_fn) \
+    NUMKONG_API int probe_fn(int value) { return value; }
 
-nk_define_dot_(f32)
+nk_define_dot_entries_(nk_probe_f32_haswell)
 
 #endif // NUMKONG_ARCH_X8664_HASWELL_
 #endif // NUMKONG_ARCH_X8664_
@@ -3030,11 +3350,11 @@ example(accepts = "kernels_address_bytes_as_nk_byte_t", path = "include/numkong/
         text = _kernel_header("include/numkong/probe/serial.h", CHAR_ROW).replace("#endif // NUMKONG_TARGET_SERIAL\n",
             "NUMKONG_INLINE nk_f32_t nk_probe_next_serial_(nk_f32_t value) { return value; }\n\n#endif // NUMKONG_TARGET_SERIAL\n"))
 
-example(rejects = "codegen_macros_are_approved", path = "include/numkong/probe/serial.h", text = _kernel_header("include/numkong/probe/serial.h", r"""#define nk_define_probe_unapproved_(name) \
-    NUMKONG_API void nk_probe_##name##_serial(void) {}
+example(rejects = "codegen_macros_are_approved", path = "include/numkong/probe/serial.h", text = _kernel_header("include/numkong/probe/serial.h", r"""#define nk_define_probe_unapproved_(probe_fn) \
+    NUMKONG_INLINE void probe_fn(void) {}
 """))
-example(accepts = "codegen_macros_are_approved", path = "include/numkong/probe/serial.h", text = _kernel_header("include/numkong/probe/serial.h", r"""#define nk_define_dot_(name) \
-    NUMKONG_API void nk_probe_##name##_serial(void) {}
+example(accepts = "codegen_macros_are_approved", path = "include/numkong/probe/serial.h", text = _kernel_header("include/numkong/probe/serial.h", r"""#define nk_define_dot_(probe_fn) \
+    NUMKONG_INLINE void probe_fn(void) {}
 """))
 example(rejects = "template_parameter_names", path = "include/numkong/probe.metal", text = source_file("include/numkong/probe.metal", r"""template <typename stage_t, uint dtype>
 struct probe {};

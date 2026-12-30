@@ -13,7 +13,7 @@
 #if NUMKONG_ARCH_WASM_V128_
 
 #include "numkong/set/v128.h" // `nk_hamming_u32x4_from_dot_v128_`, `nk_jaccard_f32x4_from_dot_v128_`
-#include "numkong/dots/v128.h" // `nk_dots_sum_u1_serial_`, `nk_define_cross_normalized_packed_`
+#include "numkong/dots/v128.h" // `nk_dots_sum_u1_serial_`, `nk_define_dots_normalized_entries_`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -28,29 +28,16 @@ extern "C" {
 #endif
 
 #if NUMKONG_DTYPE_U1
-nk_define_cross_normalized_packed_(hamming, u1, v128, u1x8, u1x8, u32, /*norm_value_type=*/u32, u32, nk_b128_vec_t,
-                                   nk_dots_packed_u1_v128, nk_hamming_u32x4_from_dot_v128_, nk_dots_sum_u1_serial_,
-                                   nk_load_b128_v128_, nk_partial_load_b32x4_serial_, nk_store_b128_v128_,
-                                   nk_partial_store_b32x4_serial_,
-                                   /*dimensions_per_value=*/8)
+nk_define_dots_normalized_entries_(hamming, u1, v128, nk_u1x8_t, nk_u32_t, nk_u32_t, nk_u32_t, nk_b128_vec_t,
+                                   nk_dots_packed_u1_v128, nk_dots_symmetric_u1_v128, nk_hamming_u32x4_from_dot_v128_,
+                                   nk_dots_sum_u1_serial_, nk_load_b128_v128_, nk_partial_load_b32x4_serial_,
+                                   nk_store_b128_v128_, nk_partial_store_b32x4_serial_)
 
-nk_define_cross_normalized_packed_(jaccard, u1, v128, u1x8, u1x8, u32, /*norm_value_type=*/u32, f32, nk_b128_vec_t,
-                                   nk_dots_packed_u1_v128, nk_jaccard_f32x4_from_dot_v128_, nk_dots_sum_u1_serial_,
-                                   nk_load_b128_v128_, nk_partial_load_b32x4_serial_, nk_store_b128_v128_,
-                                   nk_partial_store_b32x4_serial_,
-                                   /*dimensions_per_value=*/8)
+nk_define_dots_normalized_entries_(jaccard, u1, v128, nk_u1x8_t, nk_u32_t, nk_u32_t, nk_f32_t, nk_b128_vec_t,
+                                   nk_dots_packed_u1_v128, nk_dots_symmetric_u1_v128, nk_jaccard_f32x4_from_dot_v128_,
+                                   nk_dots_sum_u1_serial_, nk_load_b128_v128_, nk_partial_load_b32x4_serial_,
+                                   nk_store_b128_v128_, nk_partial_store_b32x4_serial_)
 
-nk_define_cross_normalized_symmetric_(hamming, u1, v128, u1x8, u32, /*norm_value_type=*/u32, u32, nk_b128_vec_t,
-                                      nk_dots_symmetric_u1_v128, nk_hamming_u32x4_from_dot_v128_,
-                                      nk_dots_sum_u1_serial_, nk_load_b128_v128_, nk_partial_load_b32x4_serial_,
-                                      nk_store_b128_v128_, nk_partial_store_b32x4_serial_,
-                                      /*dimensions_per_value=*/8)
-
-nk_define_cross_normalized_symmetric_(jaccard, u1, v128, u1x8, u32, /*norm_value_type=*/u32, f32, nk_b128_vec_t,
-                                      nk_dots_symmetric_u1_v128, nk_jaccard_f32x4_from_dot_v128_,
-                                      nk_dots_sum_u1_serial_, nk_load_b128_v128_, nk_partial_load_b32x4_serial_,
-                                      nk_store_b128_v128_, nk_partial_store_b32x4_serial_,
-                                      /*dimensions_per_value=*/8)
 #endif
 
 #if NUMKONG_DTYPE_U1

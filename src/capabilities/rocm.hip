@@ -6,12 +6,12 @@
  */
 #include "numkong/numkong.h" // `nk_status_t`
 
-#include "numkong/dots/rocm.cuh"       // `nk_define_cross_pack_rocm_`
-#include "numkong/spatials/rocm.cuh"   // `nk_define_cross_rocm_`
-#include "numkong/attention/rocm.cuh"  // `nk_define_attention_baseline_rocm_`
-#include "numkong/each/rocm.cuh"       // `nk_define_each_scale_simt_`
+#include "numkong/dots/rocm.cuh"       // `nk_define_dots_entries_rocm_`
+#include "numkong/spatials/rocm.cuh"   // `nk_define_dots_entries_rocm_`
+#include "numkong/attention/rocm.cuh"  // `nk_define_attention_baseline_entries_simt_`
+#include "numkong/each/rocm.cuh"       // `nk_define_each_scale_entries_simt_`
 #include "numkong/cast/rocm.cuh"       // `nk_cast_rocm`
-#include "numkong/reduce/rocm.cuh"     // `nk_define_reduce_moments_simt_`
+#include "numkong/reduce/rocm.cuh"     // `nk_define_reduce_moments_entries_simt_`
 #include "numkong/geospatial/rocm.cuh" // `nk_terrain_pack_f32_rocm`
 #include "numkong/shapes/rocm.cuh"     // `nk_rmsds_packed_f64_rocm`
 #include "numkong/alignments/rocm.cuh" // `nk_alignment_f64_rocm`

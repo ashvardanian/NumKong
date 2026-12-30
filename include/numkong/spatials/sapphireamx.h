@@ -14,7 +14,7 @@
 
 #include "numkong/spatial/skylake.h"  // `nk_rsqrt_f32x16_skylake_`
 #include "numkong/spatial/serial.h"   // `nk_euclidean_rescaled_bf16_serial_`
-#include "numkong/dots/serial.h"      // `nk_cross_operand_t`
+#include "numkong/dots/serial.h"      // `nk_dots_operand_t`
 #include "numkong/dots/sapphireamx.h" // `nk_dots_amx_packed_header_t`
 
 #if defined(__cplusplus)
@@ -372,8 +372,7 @@ NUMKONG_INLINE void nk_angulars_packed_finalize_bf16_sapphireamx_(nk_bf16_t cons
     nk_f32_t const *b_norms = nk_dots_packed_norms_bf16_sapphireamx_(b_packed);
     int const columns_in_range = nk_dots_all_in_range_bf16_serial_(b_norms, columns, depth);
     for (nk_size_t row = 0; row < rows; row++) {
-        nk_f32_t query_norm_sq = nk_dots_reduce_sumsq_bf16_skylake_(a + row * a_stride_elements, depth,
-                                                                    sizeof(nk_bf16_t));
+        nk_f32_t query_norm_sq = nk_dots_sumsq_bf16_skylake_(a + row * a_stride_elements, depth, sizeof(nk_bf16_t));
         nk_f32_t *result_row = (nk_f32_t *)nk_advance_bytes_(c, row * c_stride);
         nk_angulars_row_f32dots_sapphireamx_(result_row, b_norms, query_norm_sq, columns);
         int const row_in_range = columns_in_range &&
@@ -395,8 +394,7 @@ NUMKONG_INLINE void nk_euclideans_packed_finalize_bf16_sapphireamx_(nk_bf16_t co
     nk_f32_t const *b_norms = nk_dots_packed_norms_bf16_sapphireamx_(b_packed);
     int const columns_in_range = nk_dots_all_in_range_bf16_serial_(b_norms, columns, depth);
     for (nk_size_t row = 0; row < rows; row++) {
-        nk_f32_t query_norm_sq = nk_dots_reduce_sumsq_bf16_skylake_(a + row * a_stride_elements, depth,
-                                                                    sizeof(nk_bf16_t));
+        nk_f32_t query_norm_sq = nk_dots_sumsq_bf16_skylake_(a + row * a_stride_elements, depth, sizeof(nk_bf16_t));
         nk_f32_t *result_row = (nk_f32_t *)nk_advance_bytes_(c, row * c_stride);
         nk_euclideans_row_f32dots_sapphireamx_(result_row, b_norms, query_norm_sq, columns);
         int const row_in_range = columns_in_range &&
@@ -423,7 +421,7 @@ NUMKONG_INLINE void nk_angulars_symmetric_finalize_bf16_sapphireamx_(nk_bf16_t c
     // Cache row norms on diagonal
     for (nk_size_t row = rows_begin; row < rows_end; row++) {
         nk_f32_t *result_row = (nk_f32_t *)nk_advance_bytes_(result, row * result_stride);
-        result_row[row] = nk_dots_reduce_sumsq_bf16_skylake_(vectors + row * stride_elements, depth, sizeof(nk_bf16_t));
+        result_row[row] = nk_dots_sumsq_bf16_skylake_(vectors + row * stride_elements, depth, sizeof(nk_bf16_t));
     }
 
     // 256-column chunks with cached norms
@@ -431,8 +429,8 @@ NUMKONG_INLINE void nk_angulars_symmetric_finalize_bf16_sapphireamx_(nk_bf16_t c
     for (nk_size_t chunk_start = 0; chunk_start < vector_count; chunk_start += 256) {
         nk_size_t chunk_end = chunk_start + 256 < vector_count ? chunk_start + 256 : vector_count;
         for (nk_size_t col = chunk_start; col < chunk_end; col++)
-            column_norms_cache[col - chunk_start] = nk_dots_reduce_sumsq_bf16_skylake_(vectors + col * stride_elements,
-                                                                                       depth, sizeof(nk_bf16_t));
+            column_norms_cache[col - chunk_start] = nk_dots_sumsq_bf16_skylake_(vectors + col * stride_elements, depth,
+                                                                                sizeof(nk_bf16_t));
         int const chunk_in_range = nk_dots_all_in_range_bf16_serial_(column_norms_cache, chunk_end - chunk_start,
                                                                      depth);
 
@@ -464,7 +462,7 @@ NUMKONG_INLINE void nk_euclideans_symmetric_finalize_bf16_sapphireamx_(nk_bf16_t
     // Cache row norms on diagonal
     for (nk_size_t row = rows_begin; row < rows_end; row++) {
         nk_f32_t *result_row = (nk_f32_t *)nk_advance_bytes_(result, row * result_stride);
-        result_row[row] = nk_dots_reduce_sumsq_bf16_skylake_(vectors + row * stride_elements, depth, sizeof(nk_bf16_t));
+        result_row[row] = nk_dots_sumsq_bf16_skylake_(vectors + row * stride_elements, depth, sizeof(nk_bf16_t));
     }
 
     // 256-column chunks with cached norms
@@ -472,8 +470,8 @@ NUMKONG_INLINE void nk_euclideans_symmetric_finalize_bf16_sapphireamx_(nk_bf16_t
     for (nk_size_t chunk_start = 0; chunk_start < vector_count; chunk_start += 256) {
         nk_size_t chunk_end = chunk_start + 256 < vector_count ? chunk_start + 256 : vector_count;
         for (nk_size_t col = chunk_start; col < chunk_end; col++)
-            column_norms_cache[col - chunk_start] = nk_dots_reduce_sumsq_bf16_skylake_(vectors + col * stride_elements,
-                                                                                       depth, sizeof(nk_bf16_t));
+            column_norms_cache[col - chunk_start] = nk_dots_sumsq_bf16_skylake_(vectors + col * stride_elements, depth,
+                                                                                sizeof(nk_bf16_t));
         int const chunk_in_range = nk_dots_all_in_range_bf16_serial_(column_norms_cache, chunk_end - chunk_start,
                                                                      depth);
 
@@ -1036,7 +1034,7 @@ NUMKONG_INLINE nk_status_t nk_spatials_packed_mxfp4_sapphireamx_(nk_kernel_kind_
                                                                  void const *b_packed, nk_f32_t *c, nk_size_t rows,
                                                                  nk_size_t columns, nk_size_t depth, nk_size_t a_stride,
                                                                  nk_size_t c_stride) {
-    nk_cross_operand_t const a_unpacked = nk_cross_operand_serial_(nk_mxfp4_k, a, a_stride);
+    nk_dots_operand_t const a_unpacked = nk_dots_operand_serial_(nk_mxfp4(), a, a_stride);
     nk_e2m1x2_t const *values = (nk_e2m1x2_t const *)a_unpacked.elements;
     nk_ue8m0_t const *scales = (nk_ue8m0_t const *)a_unpacked.scales;
     nk_size_t const scales_stride = a_unpacked.scales_stride;
@@ -1059,8 +1057,8 @@ NUMKONG_INLINE nk_status_t nk_spatials_packed_mxfp4_sapphireamx_(nk_kernel_kind_
     nk_dots_scaled_cells_sapphireamx_t cells = nk_dots_scaled_cells_packed_sapphireamx_(
         &b, metric, scales, scales_stride, rows, columns, depth, nk_dots_spread_limit_mxfp4_sapphireamx_k);
     while (nk_dots_scaled_next_cell_sapphireamx_(&cells)) {
-        nk_cross_wide_sum_t a_sumsq, b_sumsq;
-        nk_cross_wide_sum_t const dot = nk_dots_scaled_exact_mxfp4_sapphireamx_(
+        nk_dot_wide_sum_t a_sumsq, b_sumsq;
+        nk_dot_wide_sum_t const dot = nk_dots_recompute_mxfp4_sapphireamx_(
             &b, cells.column, (nk_u8_t const *)values + cells.row * a_stride,
             (nk_u8_t const *)scales + cells.row * scales_stride, depth, &a_sumsq, &b_sumsq);
         *(nk_f32_t *)nk_advance_bytes_(c, cells.row * c_stride + cells.column * sizeof(nk_f32_t)) =
@@ -1075,7 +1073,7 @@ NUMKONG_INLINE nk_status_t nk_spatials_symmetric_mxfp4_sapphireamx_(
     nk_kernel_kind_t metric, nk_mxfp4_cref_t const *vectors, nk_size_t vector_count, nk_size_t depth, nk_size_t stride,
     nk_f32_t *result, nk_size_t result_stride, nk_size_t rows_begin, nk_size_t rows_end) {
     rows_end = nk_min_of_two(rows_end, vector_count);
-    nk_cross_operand_t const vectors_unpacked = nk_cross_operand_serial_(nk_mxfp4_k, vectors, stride);
+    nk_dots_operand_t const vectors_unpacked = nk_dots_operand_serial_(nk_mxfp4(), vectors, stride);
     nk_e2m1x2_t const *values = (nk_e2m1x2_t const *)vectors_unpacked.elements;
     nk_ue8m0_t const *scales = (nk_ue8m0_t const *)vectors_unpacked.scales;
     nk_size_t const scales_stride = vectors_unpacked.scales_stride;
@@ -1114,8 +1112,8 @@ NUMKONG_INLINE nk_status_t nk_spatials_symmetric_mxfp4_sapphireamx_(
         metric, scales, scales_stride, vector_count, depth, rows_begin, rows_end,
         nk_dots_spread_limit_mxfp4_sapphireamx_k);
     while (nk_dots_scaled_next_cell_sapphireamx_(&cells)) {
-        nk_cross_wide_sum_t row_sumsq, column_sumsq;
-        nk_cross_wide_sum_t const dot = nk_cross_scaled_exact_wide_mxfp4_serial_(
+        nk_dot_wide_sum_t row_sumsq, column_sumsq;
+        nk_dot_wide_sum_t const dot = nk_dots_recompute_mxfp4_serial_(
             (nk_u8_t const *)values + cells.row * stride, (nk_u8_t const *)scales + cells.row * scales_stride,
             (nk_u8_t const *)values + cells.column * stride, (nk_u8_t const *)scales + cells.column * scales_stride,
             depth, &row_sumsq, &column_sumsq);
@@ -1828,7 +1826,7 @@ NUMKONG_API nk_status_t nk_angulars_packed_nvfp4_sapphireamx(nk_nvfp4_cref_t con
     if (!NUMKONG_DTYPE_NVFP4) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
-    nk_cross_operand_t const a_unpacked = nk_cross_operand_serial_(nk_nvfp4_k, a, a_stride);
+    nk_dots_operand_t const a_unpacked = nk_dots_operand_serial_(nk_nvfp4(), a, a_stride);
     nk_e2m1x2_t const *values = (nk_e2m1x2_t const *)a_unpacked.elements;
     nk_ue4m3_t const *scales = (nk_ue4m3_t const *)a_unpacked.scales;
     nk_size_t const scales_stride = a_unpacked.scales_stride;
@@ -1864,7 +1862,7 @@ NUMKONG_API nk_status_t nk_angulars_symmetric_nvfp4_sapphireamx(nk_nvfp4_cref_t 
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
     rows_end = nk_min_of_two(rows_end, vector_count);
-    nk_cross_operand_t const vectors_unpacked = nk_cross_operand_serial_(nk_nvfp4_k, vectors, stride);
+    nk_dots_operand_t const vectors_unpacked = nk_dots_operand_serial_(nk_nvfp4(), vectors, stride);
     nk_e2m1x2_t const *values = (nk_e2m1x2_t const *)vectors_unpacked.elements;
     nk_ue4m3_t const *scales = (nk_ue4m3_t const *)vectors_unpacked.scales;
     nk_size_t const scales_stride = vectors_unpacked.scales_stride;
@@ -1924,7 +1922,7 @@ NUMKONG_API nk_status_t nk_euclideans_packed_nvfp4_sapphireamx(nk_nvfp4_cref_t c
     if (!NUMKONG_DTYPE_NVFP4) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
-    nk_cross_operand_t const a_unpacked = nk_cross_operand_serial_(nk_nvfp4_k, a, a_stride);
+    nk_dots_operand_t const a_unpacked = nk_dots_operand_serial_(nk_nvfp4(), a, a_stride);
     nk_e2m1x2_t const *values = (nk_e2m1x2_t const *)a_unpacked.elements;
     nk_ue4m3_t const *scales = (nk_ue4m3_t const *)a_unpacked.scales;
     nk_size_t const scales_stride = a_unpacked.scales_stride;
@@ -1961,7 +1959,7 @@ NUMKONG_API nk_status_t nk_euclideans_symmetric_nvfp4_sapphireamx(nk_nvfp4_cref_
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
     rows_end = nk_min_of_two(rows_end, vector_count);
-    nk_cross_operand_t const vectors_unpacked = nk_cross_operand_serial_(nk_nvfp4_k, vectors, stride);
+    nk_dots_operand_t const vectors_unpacked = nk_dots_operand_serial_(nk_nvfp4(), vectors, stride);
     nk_e2m1x2_t const *values = (nk_e2m1x2_t const *)vectors_unpacked.elements;
     nk_ue4m3_t const *scales = (nk_ue4m3_t const *)vectors_unpacked.scales;
     nk_size_t const scales_stride = vectors_unpacked.scales_stride;
@@ -2127,7 +2125,7 @@ NUMKONG_API nk_status_t nk_angulars_packed_mxfp8e4m3_sapphireamx(nk_mxfp8e4m3_cr
     if (!NUMKONG_DTYPE_MXFP8E4M3) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
-    nk_cross_operand_t const a_unpacked = nk_cross_operand_serial_(nk_mxfp8e4m3_k, a, a_stride);
+    nk_dots_operand_t const a_unpacked = nk_dots_operand_serial_(nk_mxfp8e4m3(), a, a_stride);
     nk_u8_t const *values = (nk_u8_t const *)a_unpacked.elements, *scales = (nk_u8_t const *)a_unpacked.scales;
     nk_status_t const status = nk_spatials_packed_ue8m0_sapphireamx_(nk_e4m3_bf16_lut_sapphireamx_, nk_kernel_angular_k,
                                                                      values, scales, a_unpacked.scales_stride, b_packed,
@@ -2147,7 +2145,7 @@ NUMKONG_API nk_status_t nk_angulars_symmetric_mxfp8e4m3_sapphireamx(nk_mxfp8e4m3
     if (!NUMKONG_DTYPE_MXFP8E4M3) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
-    nk_cross_operand_t const unpacked = nk_cross_operand_serial_(nk_mxfp8e4m3_k, vectors, stride);
+    nk_dots_operand_t const unpacked = nk_dots_operand_serial_(nk_mxfp8e4m3(), vectors, stride);
     nk_u8_t const *values = (nk_u8_t const *)unpacked.elements, *scales = (nk_u8_t const *)unpacked.scales;
     nk_status_t const status = nk_spatials_symmetric_ue8m0_sapphireamx_(
         nk_e4m3_bf16_lut_sapphireamx_, nk_kernel_angular_k, values, scales, unpacked.scales_stride, vector_count, depth,
@@ -2187,7 +2185,7 @@ NUMKONG_API nk_status_t nk_euclideans_packed_mxfp8e4m3_sapphireamx(nk_mxfp8e4m3_
     if (!NUMKONG_DTYPE_MXFP8E4M3) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
-    nk_cross_operand_t const a_unpacked = nk_cross_operand_serial_(nk_mxfp8e4m3_k, a, a_stride);
+    nk_dots_operand_t const a_unpacked = nk_dots_operand_serial_(nk_mxfp8e4m3(), a, a_stride);
     nk_u8_t const *values = (nk_u8_t const *)a_unpacked.elements, *scales = (nk_u8_t const *)a_unpacked.scales;
     nk_status_t const status = nk_spatials_packed_ue8m0_sapphireamx_(
         nk_e4m3_bf16_lut_sapphireamx_, nk_kernel_euclidean_k, values, scales, a_unpacked.scales_stride, b_packed, c,
@@ -2207,7 +2205,7 @@ NUMKONG_API nk_status_t nk_euclideans_symmetric_mxfp8e4m3_sapphireamx(nk_mxfp8e4
     if (!NUMKONG_DTYPE_MXFP8E4M3) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
-    nk_cross_operand_t const unpacked = nk_cross_operand_serial_(nk_mxfp8e4m3_k, vectors, stride);
+    nk_dots_operand_t const unpacked = nk_dots_operand_serial_(nk_mxfp8e4m3(), vectors, stride);
     nk_u8_t const *values = (nk_u8_t const *)unpacked.elements, *scales = (nk_u8_t const *)unpacked.scales;
     nk_status_t const status = nk_spatials_symmetric_ue8m0_sapphireamx_(
         nk_e4m3_bf16_lut_sapphireamx_, nk_kernel_euclidean_k, values, scales, unpacked.scales_stride, vector_count,
@@ -2246,7 +2244,7 @@ NUMKONG_API nk_status_t nk_angulars_packed_mxfp8e5m2_sapphireamx(nk_mxfp8e5m2_cr
     if (!NUMKONG_DTYPE_MXFP8E5M2) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
-    nk_cross_operand_t const a_unpacked = nk_cross_operand_serial_(nk_mxfp8e5m2_k, a, a_stride);
+    nk_dots_operand_t const a_unpacked = nk_dots_operand_serial_(nk_mxfp8e5m2(), a, a_stride);
     nk_u8_t const *values = (nk_u8_t const *)a_unpacked.elements, *scales = (nk_u8_t const *)a_unpacked.scales;
     nk_status_t const status = nk_spatials_packed_ue8m0_sapphireamx_(nk_e5m2_bf16_lut_sapphireamx_, nk_kernel_angular_k,
                                                                      values, scales, a_unpacked.scales_stride, b_packed,
@@ -2266,7 +2264,7 @@ NUMKONG_API nk_status_t nk_angulars_symmetric_mxfp8e5m2_sapphireamx(nk_mxfp8e5m2
     if (!NUMKONG_DTYPE_MXFP8E5M2) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
-    nk_cross_operand_t const unpacked = nk_cross_operand_serial_(nk_mxfp8e5m2_k, vectors, stride);
+    nk_dots_operand_t const unpacked = nk_dots_operand_serial_(nk_mxfp8e5m2(), vectors, stride);
     nk_u8_t const *values = (nk_u8_t const *)unpacked.elements, *scales = (nk_u8_t const *)unpacked.scales;
     nk_status_t const status = nk_spatials_symmetric_ue8m0_sapphireamx_(
         nk_e5m2_bf16_lut_sapphireamx_, nk_kernel_angular_k, values, scales, unpacked.scales_stride, vector_count, depth,
@@ -2306,7 +2304,7 @@ NUMKONG_API nk_status_t nk_euclideans_packed_mxfp8e5m2_sapphireamx(nk_mxfp8e5m2_
     if (!NUMKONG_DTYPE_MXFP8E5M2) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
-    nk_cross_operand_t const a_unpacked = nk_cross_operand_serial_(nk_mxfp8e5m2_k, a, a_stride);
+    nk_dots_operand_t const a_unpacked = nk_dots_operand_serial_(nk_mxfp8e5m2(), a, a_stride);
     nk_u8_t const *values = (nk_u8_t const *)a_unpacked.elements, *scales = (nk_u8_t const *)a_unpacked.scales;
     nk_status_t const status = nk_spatials_packed_ue8m0_sapphireamx_(
         nk_e5m2_bf16_lut_sapphireamx_, nk_kernel_euclidean_k, values, scales, a_unpacked.scales_stride, b_packed, c,
@@ -2326,7 +2324,7 @@ NUMKONG_API nk_status_t nk_euclideans_symmetric_mxfp8e5m2_sapphireamx(nk_mxfp8e5
     if (!NUMKONG_DTYPE_MXFP8E5M2) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
-    nk_cross_operand_t const unpacked = nk_cross_operand_serial_(nk_mxfp8e5m2_k, vectors, stride);
+    nk_dots_operand_t const unpacked = nk_dots_operand_serial_(nk_mxfp8e5m2(), vectors, stride);
     nk_u8_t const *values = (nk_u8_t const *)unpacked.elements, *scales = (nk_u8_t const *)unpacked.scales;
     nk_status_t const status = nk_spatials_symmetric_ue8m0_sapphireamx_(
         nk_e5m2_bf16_lut_sapphireamx_, nk_kernel_euclidean_k, values, scales, unpacked.scales_stride, vector_count,
@@ -2365,7 +2363,7 @@ NUMKONG_API nk_status_t nk_angulars_packed_mxfp6e2m3_sapphireamx(nk_mxfp6e2m3_cr
     if (!NUMKONG_DTYPE_MXFP6E2M3) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
-    nk_cross_operand_t const a_unpacked = nk_cross_operand_serial_(nk_mxfp6e2m3_k, a, a_stride);
+    nk_dots_operand_t const a_unpacked = nk_dots_operand_serial_(nk_mxfp6e2m3(), a, a_stride);
     nk_u8_t const *values = (nk_u8_t const *)a_unpacked.elements, *scales = (nk_u8_t const *)a_unpacked.scales;
     nk_status_t const status = nk_spatials_packed_ue8m0_sapphireamx_(nk_e2m3_bf16_lut_sapphireamx_, nk_kernel_angular_k,
                                                                      values, scales, a_unpacked.scales_stride, b_packed,
@@ -2385,7 +2383,7 @@ NUMKONG_API nk_status_t nk_angulars_symmetric_mxfp6e2m3_sapphireamx(nk_mxfp6e2m3
     if (!NUMKONG_DTYPE_MXFP6E2M3) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
-    nk_cross_operand_t const unpacked = nk_cross_operand_serial_(nk_mxfp6e2m3_k, vectors, stride);
+    nk_dots_operand_t const unpacked = nk_dots_operand_serial_(nk_mxfp6e2m3(), vectors, stride);
     nk_u8_t const *values = (nk_u8_t const *)unpacked.elements, *scales = (nk_u8_t const *)unpacked.scales;
     nk_status_t const status = nk_spatials_symmetric_ue8m0_sapphireamx_(
         nk_e2m3_bf16_lut_sapphireamx_, nk_kernel_angular_k, values, scales, unpacked.scales_stride, vector_count, depth,
@@ -2425,7 +2423,7 @@ NUMKONG_API nk_status_t nk_euclideans_packed_mxfp6e2m3_sapphireamx(nk_mxfp6e2m3_
     if (!NUMKONG_DTYPE_MXFP6E2M3) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
-    nk_cross_operand_t const a_unpacked = nk_cross_operand_serial_(nk_mxfp6e2m3_k, a, a_stride);
+    nk_dots_operand_t const a_unpacked = nk_dots_operand_serial_(nk_mxfp6e2m3(), a, a_stride);
     nk_u8_t const *values = (nk_u8_t const *)a_unpacked.elements, *scales = (nk_u8_t const *)a_unpacked.scales;
     nk_status_t const status = nk_spatials_packed_ue8m0_sapphireamx_(
         nk_e2m3_bf16_lut_sapphireamx_, nk_kernel_euclidean_k, values, scales, a_unpacked.scales_stride, b_packed, c,
@@ -2445,7 +2443,7 @@ NUMKONG_API nk_status_t nk_euclideans_symmetric_mxfp6e2m3_sapphireamx(nk_mxfp6e2
     if (!NUMKONG_DTYPE_MXFP6E2M3) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
-    nk_cross_operand_t const unpacked = nk_cross_operand_serial_(nk_mxfp6e2m3_k, vectors, stride);
+    nk_dots_operand_t const unpacked = nk_dots_operand_serial_(nk_mxfp6e2m3(), vectors, stride);
     nk_u8_t const *values = (nk_u8_t const *)unpacked.elements, *scales = (nk_u8_t const *)unpacked.scales;
     nk_status_t const status = nk_spatials_symmetric_ue8m0_sapphireamx_(
         nk_e2m3_bf16_lut_sapphireamx_, nk_kernel_euclidean_k, values, scales, unpacked.scales_stride, vector_count,
@@ -2484,7 +2482,7 @@ NUMKONG_API nk_status_t nk_angulars_packed_mxfp6e3m2_sapphireamx(nk_mxfp6e3m2_cr
     if (!NUMKONG_DTYPE_MXFP6E3M2) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
-    nk_cross_operand_t const a_unpacked = nk_cross_operand_serial_(nk_mxfp6e3m2_k, a, a_stride);
+    nk_dots_operand_t const a_unpacked = nk_dots_operand_serial_(nk_mxfp6e3m2(), a, a_stride);
     nk_u8_t const *values = (nk_u8_t const *)a_unpacked.elements, *scales = (nk_u8_t const *)a_unpacked.scales;
     nk_status_t const status = nk_spatials_packed_ue8m0_sapphireamx_(nk_e3m2_bf16_lut_sapphireamx_, nk_kernel_angular_k,
                                                                      values, scales, a_unpacked.scales_stride, b_packed,
@@ -2504,7 +2502,7 @@ NUMKONG_API nk_status_t nk_angulars_symmetric_mxfp6e3m2_sapphireamx(nk_mxfp6e3m2
     if (!NUMKONG_DTYPE_MXFP6E3M2) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
-    nk_cross_operand_t const unpacked = nk_cross_operand_serial_(nk_mxfp6e3m2_k, vectors, stride);
+    nk_dots_operand_t const unpacked = nk_dots_operand_serial_(nk_mxfp6e3m2(), vectors, stride);
     nk_u8_t const *values = (nk_u8_t const *)unpacked.elements, *scales = (nk_u8_t const *)unpacked.scales;
     nk_status_t const status = nk_spatials_symmetric_ue8m0_sapphireamx_(
         nk_e3m2_bf16_lut_sapphireamx_, nk_kernel_angular_k, values, scales, unpacked.scales_stride, vector_count, depth,
@@ -2544,7 +2542,7 @@ NUMKONG_API nk_status_t nk_euclideans_packed_mxfp6e3m2_sapphireamx(nk_mxfp6e3m2_
     if (!NUMKONG_DTYPE_MXFP6E3M2) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
-    nk_cross_operand_t const a_unpacked = nk_cross_operand_serial_(nk_mxfp6e3m2_k, a, a_stride);
+    nk_dots_operand_t const a_unpacked = nk_dots_operand_serial_(nk_mxfp6e3m2(), a, a_stride);
     nk_u8_t const *values = (nk_u8_t const *)a_unpacked.elements, *scales = (nk_u8_t const *)a_unpacked.scales;
     nk_status_t const status = nk_spatials_packed_ue8m0_sapphireamx_(
         nk_e3m2_bf16_lut_sapphireamx_, nk_kernel_euclidean_k, values, scales, a_unpacked.scales_stride, b_packed, c,
@@ -2564,7 +2562,7 @@ NUMKONG_API nk_status_t nk_euclideans_symmetric_mxfp6e3m2_sapphireamx(nk_mxfp6e3
     if (!NUMKONG_DTYPE_MXFP6E3M2) return nk_unsupported_k;
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
-    nk_cross_operand_t const unpacked = nk_cross_operand_serial_(nk_mxfp6e3m2_k, vectors, stride);
+    nk_dots_operand_t const unpacked = nk_dots_operand_serial_(nk_mxfp6e3m2(), vectors, stride);
     nk_u8_t const *values = (nk_u8_t const *)unpacked.elements, *scales = (nk_u8_t const *)unpacked.scales;
     nk_status_t const status = nk_spatials_symmetric_ue8m0_sapphireamx_(
         nk_e3m2_bf16_lut_sapphireamx_, nk_kernel_euclidean_k, values, scales, unpacked.scales_stride, vector_count,

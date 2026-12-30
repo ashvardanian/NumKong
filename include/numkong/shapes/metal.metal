@@ -2031,7 +2031,7 @@ inline float nk_shapes_simdgroup_max_f32_metal_(float value) {
     return value;
 }
 
-inline void nk_cond_swap_f32_metal_(int condition, thread float &x, thread float &y) {
+inline void nk_conditional_swap_f32_metal_(int condition, thread float &x, thread float &y) {
     float const kept = x;
     x = condition ? y : x, y = condition ? kept : y;
 }
@@ -2072,15 +2072,15 @@ inline void nk_shapes_sorted_basis_f32_metal_(thread float const *spreads, threa
     bool should_swap = eigenvalue_0 < eigenvalue_1;
     for (uint row = 0; row != 3; ++row)
         nk_conditional_negating_swap_f32_metal_(should_swap, axes[row * 3 + 0], axes[row * 3 + 1]);
-    nk_cond_swap_f32_metal_(should_swap, eigenvalue_0, eigenvalue_1);
+    nk_conditional_swap_f32_metal_(should_swap, eigenvalue_0, eigenvalue_1);
     should_swap = eigenvalue_0 < eigenvalue_2;
     for (uint row = 0; row != 3; ++row)
         nk_conditional_negating_swap_f32_metal_(should_swap, axes[row * 3 + 0], axes[row * 3 + 2]);
-    nk_cond_swap_f32_metal_(should_swap, eigenvalue_0, eigenvalue_2);
+    nk_conditional_swap_f32_metal_(should_swap, eigenvalue_0, eigenvalue_2);
     should_swap = eigenvalue_1 < eigenvalue_2;
     for (uint row = 0; row != 3; ++row)
         nk_conditional_negating_swap_f32_metal_(should_swap, axes[row * 3 + 1], axes[row * 3 + 2]);
-    nk_cond_swap_f32_metal_(should_swap, eigenvalue_1, eigenvalue_2);
+    nk_conditional_swap_f32_metal_(should_swap, eigenvalue_1, eigenvalue_2);
     float const tie = tie_tolerance * eigenvalue_0;
     upper_tied = eigenvalue_0 - eigenvalue_1 <= tie, lower_tied = eigenvalue_1 - eigenvalue_2 <= tie;
     uint const first = upper_tied ? 0 : 1;
@@ -2315,12 +2315,13 @@ inline void nk_shapes_pick_axis_f16_metal_(device half const *points, uint count
     nk_shapes_turn_plane_f16_metal_(points, count, centroid, basis);
 }
 
-/** The header from the stored points' moments, as @c nk_shapes_close_pack_f32_serial_ closes it. */
-inline void nk_shapes_close_pack_f32_metal_(device nk_shapes_packed_header_f32_metal_t *header, uint count,
-                                            thread float const *centroid, thread float *moments, float max_radius) {
-    nk_cond_swap_f32_metal_(moments[0] < moments[2], moments[0], moments[2]);
-    nk_cond_swap_f32_metal_(moments[0] < moments[5], moments[0], moments[5]);
-    nk_cond_swap_f32_metal_(moments[2] < moments[5], moments[2], moments[5]);
+/** The header from the stored points' moments, as @c nk_shapes_finalize_pack_f32_serial_ makes
+ *  it. */
+inline void nk_shapes_finalize_pack_f32_metal_(device nk_shapes_packed_header_f32_metal_t *header, uint count,
+                                               thread float const *centroid, thread float *moments, float max_radius) {
+    nk_conditional_swap_f32_metal_(moments[0] < moments[2], moments[0], moments[2]);
+    nk_conditional_swap_f32_metal_(moments[0] < moments[5], moments[0], moments[5]);
+    nk_conditional_swap_f32_metal_(moments[2] < moments[5], moments[2], moments[5]);
     header->points = count;
     header->centroid[0] = centroid[0], header->centroid[1] = centroid[1], header->centroid[2] = centroid[2];
     header->spreads[0] = moments[0], header->spreads[1] = moments[2], header->spreads[2] = moments[5];
@@ -2432,7 +2433,7 @@ inline void nk_shapes_pack_f16_metal_(device half const *points, uint count, dev
     for (uint entry = 0; entry != 6; ++entry) moments[entry] = precise::divide(moments[entry], points_count);
     nk_shapes_eigenanalysis_f32_metal_(moments, quaternion);
     for (uint component = 0; component != 4; ++component) header->frame[component] = frame[component];
-    nk_shapes_close_pack_f32_metal_(header, count, centroid, moments, sqrt(max_norm_squared));
+    nk_shapes_finalize_pack_f32_metal_(header, count, centroid, moments, sqrt(max_norm_squared));
 }
 
 /** The slot of @p cloud in a device block of @p clouds , with its first point and count. */

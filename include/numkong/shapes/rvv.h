@@ -1457,7 +1457,7 @@ NUMKONG_INLINE void nk_shapes_pack_f16_rvv_(nk_f16_t const *points, nk_size_t co
     nk_f32_t const largest = __riscv_vfmv_f_s_f32m1_f32(
         __riscv_vfredmax_vs_f32m2_f32m1(largest_f32m2, __riscv_vfmv_s_f_f32m1(0, 1), max_vector_length));
     nk_jacobi_eigenanalysis_f32_rvv_(moments, quaternion);
-    nk_shapes_close_pack_f32_serial_(header, count, centroid, moments, nk_sqrt_f32_rvv_(largest));
+    nk_shapes_finalize_pack_f32_serial_(header, count, centroid, moments, nk_sqrt_f32_rvv_(largest));
 }
 
 /** The next @p vector_length interleaved @c f32 points, each axis widened to f32 lanes. */
@@ -1607,7 +1607,7 @@ NUMKONG_INLINE void nk_shapes_pack_f32_rvv_(nk_f32_t const *points, nk_size_t co
     nk_f64_t const largest = __riscv_vfmv_f_s_f64m1_f64(
         __riscv_vfredmax_vs_f64m2_f64m1(largest_f64m2, __riscv_vfmv_s_f_f64m1(0, 1), max_vector_length));
     nk_jacobi_eigenanalysis_f64_rvv_(moments, quaternion);
-    nk_shapes_close_pack_f64_serial_(header, count, centroid, moments, nk_sqrt_f64_rvv_(largest));
+    nk_shapes_finalize_pack_f64_serial_(header, count, centroid, moments, nk_sqrt_f64_rvv_(largest));
 }
 
 NUMKONG_INLINE nk_status_t nk_shapes_pack_cloud_f16_rvv_(nk_f16_t const *points, nk_size_t count, void *packed) {
@@ -2671,7 +2671,7 @@ NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f64_rvv(void const *a_host, 
                                                             results_row + column, rotation, &pair))
                 continue;
             nk_warpingprocrustes_search_f64_rvv_(&views, &pair);
-            nk_warpingprocrustes_pair_close_f64_serial_(&pair, results_row + column, rotation);
+            nk_warpingprocrustes_pair_finalize_f64_serial_(&pair, results_row + column, rotation);
         }
     }
     return nk_success_k;
@@ -2709,7 +2709,7 @@ NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f32_rvv(void const *a_host, 
                                                             results_row + column, rotation, &pair))
                 continue;
             nk_warpingprocrustes_search_f64_rvv_(&views, &pair);
-            nk_warpingprocrustes_pair_close_f64_serial_(&pair, results_row + column, rotation);
+            nk_warpingprocrustes_pair_finalize_f64_serial_(&pair, results_row + column, rotation);
         }
     }
     return nk_success_k;
@@ -2747,7 +2747,7 @@ NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f16_rvv(void const *a_host, 
                                                             results_row + column, rotation, &pair))
                 continue;
             nk_warpingprocrustes_search_f32_rvv_(&views, &pair);
-            nk_warpingprocrustes_pair_close_f32_serial_(&pair, results_row + column, rotation);
+            nk_warpingprocrustes_pair_finalize_f32_serial_(&pair, results_row + column, rotation);
         }
     }
     return nk_success_k;

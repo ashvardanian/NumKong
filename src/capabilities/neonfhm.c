@@ -14,5 +14,5 @@
 #include "numkong/spatial/neonfhm.h"   // `nk_angular_mxfp8e4m3_neonfhm`
 #include "numkong/shapes/neonfhm.h"    // `nk_rmsds_packed_f16_neonfhm`
 #include "numkong/dots/neonfhm.h"      // `nk_dots_pack_transposed_f16_neonfhm`
-#include "numkong/spatials/neonfhm.h"  // `nk_define_cross_normalized_packed_`
+#include "numkong/spatials/neonfhm.h"  // `nk_define_dots_normalized_entries_`
 #include "numkong/attention/neonfhm.h" // `nk_attention_pack_f16_neonfhm`

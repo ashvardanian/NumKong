@@ -172,7 +172,7 @@ NUMKONG_DEVICE void nk_attention_block_bf16_cdna4_(nk_attention_width_t width, n
         nk_f32_t correction[2] = {1.0f, 1.0f};
 #pragma unroll 2
         for (unsigned tile = 0; tile != 2; ++tile) {
-            nk_attention_scale_cdna3_(nk_cross_epilogue_f32_k, tile_scores[tile], scale2);
+            nk_attention_scale_cdna3_(nk_dots_epilogue_f32_k, tile_scores[tile], scale2);
             if (masked[tile]) nk_attention_mask_cdna3_(tile_scores[tile], visible[tile], 2);
             nk_f32_t const subtrahend = nk_attention_statistics_cdna3_(tile_scores[tile], &row_max[tile],
                                                                        &row_sum[tile], &correction[tile]);
@@ -312,7 +312,7 @@ NUMKONG_DEVICE void nk_attention_block_e4m3_cdna4_(nk_attention_width_t width, n
         nk_f32_t correction[2] = {1.0f, 1.0f};
 #pragma unroll 2
         for (unsigned tile = 0; tile != 2; ++tile) {
-            nk_attention_scale_cdna3_(nk_cross_epilogue_f32_k, tile_scores[tile], scale2);
+            nk_attention_scale_cdna3_(nk_dots_epilogue_f32_k, tile_scores[tile], scale2);
             if (masked[tile]) nk_attention_mask_cdna3_(tile_scores[tile], visible[tile], 2);
             nk_f32_t const subtrahend = nk_attention_statistics_cdna3_(tile_scores[tile], &row_max[tile],
                                                                        &row_sum[tile], &correction[tile]);
@@ -558,7 +558,7 @@ NUMKONG_DEVICE void nk_attention_chunk_scores_nvfp4_cdna4_(nk_attention_frame_cd
             nk_attention_step_scores_nvfp4_cdna4_(frame, active, step, queries, tile_scores);
 #pragma unroll 2
     for (unsigned tile = 0; tile != 2; ++tile) {
-        nk_attention_scale_cdna3_(nk_cross_epilogue_f32_k, tile_scores[tile], score_multiplier);
+        nk_attention_scale_cdna3_(nk_dots_epilogue_f32_k, tile_scores[tile], score_multiplier);
 #pragma unroll 4
         for (unsigned position_tile = 0; position_tile != 4; ++position_tile)
 #pragma unroll 4
@@ -697,42 +697,24 @@ NUMKONG_DEVICE void nk_attention_tile_nvfp4_cdna4_(nk_attention_width_t width, n
 }
 
 /** The launch for BF16. */
-NUMKONG_INLINE nk_status_t nk_attention_launch_bf16_cdna4_(
-    void const *narrow_kernel, void const *wide_kernel, void const *fallback_kernel, void const *queries,
-    void const *packed, nk_f32_t *output, nk_f32_t *log_sum_exp, nk_size_t head_count, nk_size_t key_value_head_count,
-    nk_size_t depth, nk_u32_t const *query_offsets, nk_size_t query_token_count, nk_size_t query_stride,
-    nk_size_t output_stride, nk_f32_t scale, nk_size_t keys_before, nk_size_t keys_after, nk_size_t tasks_begin,
-    nk_size_t tasks_end, nk_stream_t stream) {
-    return nk_attention_launch_cdna3_(narrow_kernel, wide_kernel, fallback_kernel, 2, queries, packed, output,
-                                      log_sum_exp, head_count, key_value_head_count, depth, query_offsets,
-                                      query_token_count, query_stride, output_stride, scale, 1.0f, 1.0f, keys_before,
-                                      keys_after, tasks_begin, tasks_end, stream);
+NUMKONG_INLINE nk_status_t nk_attention_launch_bf16_cdna4_(void const *narrow_kernel, void const *wide_kernel,
+                                                           void const *fallback_kernel,
+                                                           nk_attention_arguments_t arguments, nk_stream_t stream) {
+    return nk_attention_launch_cdna3_(narrow_kernel, wide_kernel, fallback_kernel, 2, 1.0f, 1.0f, arguments, stream);
 }
 
 /** The launch for E4M3, whose V casts to F16 over 256. */
-NUMKONG_INLINE nk_status_t nk_attention_launch_e4m3_cdna4_(
-    void const *narrow_kernel, void const *wide_kernel, void const *fallback_kernel, void const *queries,
-    void const *packed, nk_f32_t *output, nk_f32_t *log_sum_exp, nk_size_t head_count, nk_size_t key_value_head_count,
-    nk_size_t depth, nk_u32_t const *query_offsets, nk_size_t query_token_count, nk_size_t query_stride,
-    nk_size_t output_stride, nk_f32_t scale, nk_size_t keys_before, nk_size_t keys_after, nk_size_t tasks_begin,
-    nk_size_t tasks_end, nk_stream_t stream) {
-    return nk_attention_launch_cdna3_(narrow_kernel, wide_kernel, fallback_kernel, 1, queries, packed, output,
-                                      log_sum_exp, head_count, key_value_head_count, depth, query_offsets,
-                                      query_token_count, query_stride, output_stride, scale, 1.0f, 256.0f, keys_before,
-                                      keys_after, tasks_begin, tasks_end, stream);
+NUMKONG_INLINE nk_status_t nk_attention_launch_e4m3_cdna4_(void const *narrow_kernel, void const *wide_kernel,
+                                                           void const *fallback_kernel,
+                                                           nk_attention_arguments_t arguments, nk_stream_t stream) {
+    return nk_attention_launch_cdna3_(narrow_kernel, wide_kernel, fallback_kernel, 1, 1.0f, 256.0f, arguments, stream);
 }
 
 /** The launch for I8. */
-NUMKONG_INLINE nk_status_t nk_attention_launch_i8_cdna4_(
-    void const *narrow_kernel, void const *wide_kernel, void const *fallback_kernel, void const *queries,
-    void const *packed, nk_f32_t *output, nk_f32_t *log_sum_exp, nk_size_t head_count, nk_size_t key_value_head_count,
-    nk_size_t depth, nk_u32_t const *query_offsets, nk_size_t query_token_count, nk_size_t query_stride,
-    nk_size_t output_stride, nk_f32_t scale, nk_size_t keys_before, nk_size_t keys_after, nk_size_t tasks_begin,
-    nk_size_t tasks_end, nk_stream_t stream) {
-    return nk_attention_launch_cdna3_(narrow_kernel, wide_kernel, fallback_kernel, 1, queries, packed, output,
-                                      log_sum_exp, head_count, key_value_head_count, depth, query_offsets,
-                                      query_token_count, query_stride, output_stride, scale, 1.0f, 1.0f, keys_before,
-                                      keys_after, tasks_begin, tasks_end, stream);
+NUMKONG_INLINE nk_status_t nk_attention_launch_i8_cdna4_(void const *narrow_kernel, void const *wide_kernel,
+                                                         void const *fallback_kernel,
+                                                         nk_attention_arguments_t arguments, nk_stream_t stream) {
+    return nk_attention_launch_cdna3_(narrow_kernel, wide_kernel, fallback_kernel, 1, 1.0f, 1.0f, arguments, stream);
 }
 
 #pragma endregion Tile
@@ -752,35 +734,39 @@ static __global__ void __launch_bounds__(nk_attention_threads_k, 1)
 #pragma region Instantiations
 
 #if NUMKONG_DTYPE_BF16
-nk_define_attention_pack_size_simt_(bf16, cdna4)
-nk_define_attention_packed_shape_rocm_(bf16, cdna4)
-nk_define_attention_pack_rocm_(bf16, cdna4, bf16)
-nk_define_attention_append_rocm_(bf16, cdna4, bf16)
-nk_define_attention_packed_simt_(bf16, cdna4, rocm)
-nk_define_attention_backward_rocm_(bf16, cdna4, bf16)
+nk_define_attention_packed_entries_simt_(bf16, cdna4, rocm, nk_attention_tile_bf16_cdna4_,
+                                         nk_attention_fallback_bf16_rocm_, nk_attention_launch_bf16_cdna4_,
+                                         nk_attention_pack_directory_cdna4_kernel_)
+
+/** The two backward kernels of BF16 on CDNA4, keys and values first. */
+static __global__ void __launch_bounds__(nk_attention_threads_k, 1)
+    nk_attention_backward_keys_bf16_cdna4_kernel_(nk_attention_backward_arguments_t arguments) {
+    nk_attention_backward_keys_bf16_rocm_(&arguments);
+}
+static __global__ void __launch_bounds__(nk_attention_threads_k, 1)
+    nk_attention_backward_queries_bf16_cdna4_kernel_(nk_attention_backward_arguments_t arguments) {
+    nk_attention_backward_queries_bf16_rocm_(&arguments);
+}
+nk_define_attention_gradients_entries_simt_(cdna4, rocm, nk_attention_backward_launch_rocm_,
+                                            nk_attention_backward_workspace_size_rocm_,
+                                            nk_attention_backward_keys_bf16_cdna4_kernel_,
+                                            nk_attention_backward_queries_bf16_cdna4_kernel_)
 #endif
 
 #if NUMKONG_DTYPE_E4M3
-nk_define_attention_pack_size_simt_(e4m3, cdna4)
-nk_define_attention_packed_shape_rocm_(e4m3, cdna4)
-nk_define_attention_pack_rocm_(e4m3, cdna4, e4m3)
-nk_define_attention_append_rocm_(e4m3, cdna4, e4m3)
-nk_define_attention_packed_simt_(e4m3, cdna4, rocm)
+nk_define_attention_packed_entries_simt_(e4m3, cdna4, rocm, nk_attention_tile_e4m3_cdna4_,
+                                         nk_attention_fallback_e4m3_rocm_, nk_attention_launch_e4m3_cdna4_,
+                                         nk_attention_pack_directory_cdna4_kernel_)
 #endif
 #if NUMKONG_DTYPE_NVFP4
-nk_define_attention_pack_size_simt_(nvfp4, cdna4)
-nk_define_attention_packed_shape_rocm_(nvfp4, cdna4)
-nk_define_attention_pack_rocm_(nvfp4, cdna4, nvfp4)
-nk_define_attention_append_rocm_(nvfp4, cdna4, nvfp4)
-nk_define_attention_packed_scaled_simt_(nvfp4, cdna4, rocm, nk_attention_launch_nvfp4_cdna3_)
+nk_define_attention_packed_entries_simt_(nvfp4, cdna4, rocm, nk_attention_tile_nvfp4_cdna4_,
+                                         nk_attention_fallback_nvfp4_rocm_, nk_attention_launch_nvfp4_cdna3_,
+                                         nk_attention_pack_directory_cdna4_kernel_)
 #endif
 
 #if NUMKONG_DTYPE_I8
-nk_define_attention_pack_size_simt_(i8, cdna4)
-nk_define_attention_packed_shape_rocm_(i8, cdna4)
-nk_define_attention_pack_rocm_(i8, cdna4, i8)
-nk_define_attention_append_rocm_(i8, cdna4, i8)
-nk_define_attention_packed_simt_(i8, cdna4, rocm)
+nk_define_attention_packed_entries_simt_(i8, cdna4, rocm, nk_attention_tile_i8_cdna4_, nk_attention_fallback_i8_rocm_,
+                                         nk_attention_launch_i8_cdna4_, nk_attention_pack_directory_cdna4_kernel_)
 #endif
 
 #pragma endregion Instantiations

@@ -13,7 +13,7 @@
 #if NUMKONG_ARCH_WASM_V128_
 
 #include "numkong/types.h"         // `nk_i64_t`
-#include "numkong/reduce/serial.h" // `nk_reduce_bf16_fixed_moments_t`
+#include "numkong/reduce/serial.h" // `nk_reduce_fixed_moments_bf16_t`
 #include "numkong/cast/serial.h" // `nk_bf16_to_f32_serial_`
 #include "numkong/cast/v128.h"   // `nk_bf16x4_to_f32x4_v128_`
 
@@ -200,7 +200,7 @@ NUMKONG_INLINE void nk_reduce_moments_contiguous_bf16_v128_( //
 /** Adds @p count BF16 values @p stride apart to the fixed-point @p moments, halving them until the
  *  F32 accumulators hold each half. */
 NUMKONG_CONSTEXPR void nk_reduce_moments_recursive_bf16_v128_(                       //
-    nk_reduce_bf16_fixed_moments_t *moments, nk_bf16_t const *data, nk_size_t count, //
+    nk_reduce_fixed_moments_bf16_t *moments, nk_bf16_t const *data, nk_size_t count, //
     nk_size_t stride) {
     if (count > (nk_size_t)(NUMKONG_U16_MAX + 1) * 4) {
         // An even split keeps the second half's start aligned for odd byte strides
@@ -554,9 +554,9 @@ NUMKONG_API nk_status_t nk_reduce_moments_bf16_v128(          //
         nk_reduce_moments_recompute_bf16_serial_(data, count, stride, sum, sumsq);
     }
     else {
-        nk_reduce_bf16_fixed_moments_t moments = {{0}, {0}, 0, 0, 0};
+        nk_reduce_fixed_moments_bf16_t moments = {{0}, {0}, 0, 0, 0};
         nk_reduce_moments_recursive_bf16_v128_(&moments, data, count, stride);
-        nk_reduce_moments_finish_bf16_serial_(&moments, data, count, stride, sum, sumsq);
+        nk_reduce_moments_finalize_bf16_serial_(&moments, data, count, stride, sum, sumsq);
     }
     return nk_success_k;
 }

@@ -45,7 +45,7 @@ NUMKONG_DEVICE nk_f32_t nk_sum_three_products_f32_simt_(nk_f32_t left_0, nk_f32_
 #pragma region SVD
 
 /** Generates the @p math_type swaps of the singular value and eigenvalue sorts, the second
- *  negating the value it moves, as @c nk_define_cond_swap_ and its negating twin do. */
+ *  negating the value it moves, as @c nk_define_alignments_swaps_ does. */
 #define nk_define_alignments_swaps_simt_(math_type)                                                            \
     NUMKONG_DEVICE void nk_conditional_swap_##math_type##_simt_(int condition, nk_##math_type##_t *x,          \
                                                                 nk_##math_type##_t *y) {                       \
@@ -253,8 +253,8 @@ nk_define_alignments_swaps_simt_(f32)
         q[8] = (-1 + 2 * sin_half_2_squared) * (-1 + 2 * sin_half_3_squared);                                        \
     }                                                                                                                \
                                                                                                                      \
-    /* The McAdams SVD of @c nk_define_svd3x3_ : left factor, singular values on the diagonal                        \
-     *  positions, and right factor of the row-major @p a . */                                                       \
+    /* The McAdams SVD of @c nk_define_alignments_svd3x3_ : left factor, singular values on the                      \
+     *  diagonal positions, and right factor of the row-major @p a . */                                              \
     NUMKONG_DEVICE void nk_svd3x3_##math_type##_##suffix##_(                                                         \
         nk_##math_type##_t const *input, nk_##math_type##_t *svd_left, nk_##math_type##_t *svd_diagonal,             \
         nk_##math_type##_t *svd_right) {                                                                             \

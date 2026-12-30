@@ -630,7 +630,7 @@ NUMKONG_INLINE nk_size_t nk_maxsim_pack_bytes_f32_sme_(nk_size_t columns, nk_siz
 }
 
 /** Streaming-compatible f32 dot product with f64 accumulation, following the svcntd() stride and
- *  svcvt_f64_f32_x widening of @c nk_dots_reduce_sumsq_f32_smef64_streaming_. */
+ *  svcvt_f64_f32_x widening of @c nk_dots_sumsq_f32_smef64_streaming_. */
 NUMKONG_INLINE nk_f64_t nk_maxsim_reduce_dot_f32_sme_streaming_(                //
     nk_f32_t const *a, nk_f32_t const *b, nk_size_t count) NUMKONG_STREAMING_ { //
     svfloat64_t accumulator_even_f64x = svdup_f64(0.0);
@@ -674,7 +674,7 @@ typedef struct {
 } nk_maxsim_row_tile_f32_sme_t;
 
 /** Raises each query's lower bound with a column, like @c nk_maxsim_screen_lower_bound_serial_. */
-NUMKONG_INLINE svfloat32_t nk_maxsim_fold_column_sme_(                          //
+NUMKONG_INLINE svfloat32_t nk_maxsim_update_column_sme_(                        //
     svfloat32_t lower_bounds_f32x, svint32_t dots_i32x, nk_f32_t screen_weight, //
     svfloat32_t error_bases_f32x, svfloat32_t error_per_weights_f32x) NUMKONG_STREAMING_ {
     svbool_t const predicate_all_b32x = svptrue_b32();
@@ -863,25 +863,24 @@ __arm_new("za") NUMKONG_OUTLINED void nk_maxsim_packed_f32_streaming_( //
                                                          : (document_count - last_col_start);
             for (nk_size_t column_within_tile = 0; column_within_tile < tile_dimension; column_within_tile++) {
                 nk_size_t const document_index = first_column + column_within_tile;
-                lower_bounds_f32x = nk_maxsim_fold_column_sme_(
+                lower_bounds_f32x = nk_maxsim_update_column_sme_(
                     lower_bounds_f32x, svread_ver_za32_s32_m(svdup_s32(0), predicate_all_b32x, 0, column_within_tile),
                     document_screen_weights[document_index + 0 * tile_dimension], error_bases_f32x,
                     error_per_weights_f32x);
-                lower_bounds_f32x = nk_maxsim_fold_column_sme_(
+                lower_bounds_f32x = nk_maxsim_update_column_sme_(
                     lower_bounds_f32x, svread_ver_za32_s32_m(svdup_s32(0), predicate_all_b32x, 1, column_within_tile),
                     document_screen_weights[document_index + 1 * tile_dimension], error_bases_f32x,
                     error_per_weights_f32x);
-                lower_bounds_f32x = nk_maxsim_fold_column_sme_(
+                lower_bounds_f32x = nk_maxsim_update_column_sme_(
                     lower_bounds_f32x, svread_ver_za32_s32_m(svdup_s32(0), predicate_all_b32x, 2, column_within_tile),
                     document_screen_weights[document_index + 2 * tile_dimension], error_bases_f32x,
                     error_per_weights_f32x);
                 // Tile 3 may end in zero-padded columns
-                if (column_within_tile < last_columns_remaining)
-                    lower_bounds_f32x = nk_maxsim_fold_column_sme_(
-                        lower_bounds_f32x,
-                        svread_ver_za32_s32_m(svdup_s32(0), predicate_all_b32x, 3, column_within_tile),
-                        document_screen_weights[document_index + 3 * tile_dimension], error_bases_f32x,
-                        error_per_weights_f32x);
+                if (column_within_tile >= last_columns_remaining) continue;
+                lower_bounds_f32x = nk_maxsim_update_column_sme_(
+                    lower_bounds_f32x, svread_ver_za32_s32_m(svdup_s32(0), predicate_all_b32x, 3, column_within_tile),
+                    document_screen_weights[document_index + 3 * tile_dimension], error_bases_f32x,
+                    error_per_weights_f32x);
             }
             // ... then refining every pair they cannot rule out
             for (nk_size_t column_within_tile = 0; column_within_tile < tile_dimension; column_within_tile++) {
@@ -936,7 +935,7 @@ __arm_new("za") NUMKONG_OUTLINED void nk_maxsim_packed_f32_streaming_( //
             }
 
             for (nk_size_t column_within_tile = 0; column_within_tile < columns_remaining; column_within_tile++)
-                lower_bounds_f32x = nk_maxsim_fold_column_sme_(
+                lower_bounds_f32x = nk_maxsim_update_column_sme_(
                     lower_bounds_f32x, svread_ver_za32_s32_m(svdup_s32(0), predicate_all_b32x, 0, column_within_tile),
                     document_screen_weights[col_start + column_within_tile], error_bases_f32x, error_per_weights_f32x);
             for (nk_size_t column_within_tile = 0; column_within_tile < columns_remaining; column_within_tile++)

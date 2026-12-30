@@ -8088,6 +8088,16 @@ NUMKONG_API nk_status_t nk_dots_pack_bf16_cuda(nk_bf16_t const *b, nk_size_t col
 NUMKONG_API nk_status_t nk_dots_pack_transposed_bf16_cuda(nk_bf16_t const *b, nk_size_t columns, nk_size_t depth,
                                                           nk_size_t b_stride, void *b_packed, nk_size_t columns_begin,
                                                           nk_size_t columns_end, nk_stream_t stream);
+/** @copydoc nk_dots_packed_gradients_workspace_bf16_best */
+NUMKONG_API nk_status_t nk_dots_packed_gradients_workspace_bf16_cuda(nk_size_t rows, nk_size_t columns, nk_size_t depth,
+                                                                     nk_workspace_t *workspace, nk_stream_t stream);
+/** @copydoc nk_dots_packed_gradients_bf16_best */
+NUMKONG_API nk_status_t nk_dots_packed_gradients_bf16_cuda(nk_f32_t const *c_gradient, nk_bf16_t const *a,
+                                                           nk_f32_t *b_gradient, nk_size_t rows, nk_size_t columns,
+                                                           nk_size_t depth, nk_size_t c_gradient_stride,
+                                                           nk_size_t a_stride, nk_size_t b_gradient_stride,
+                                                           void *workspace, nk_size_t workspace_bytes,
+                                                           nk_stream_t stream);
 /** @copydoc nk_dots_packed_workspace_bf16_best */
 NUMKONG_API nk_status_t nk_dots_packed_workspace_bf16_cuda(nk_size_t rows, nk_size_t columns, nk_size_t depth,
                                                            nk_workspace_t *workspace, nk_stream_t stream);
@@ -8118,6 +8128,16 @@ NUMKONG_API nk_status_t nk_dots_pack_f16_cuda(nk_f16_t const *b, nk_size_t colum
 NUMKONG_API nk_status_t nk_dots_pack_transposed_f16_cuda(nk_f16_t const *b, nk_size_t columns, nk_size_t depth,
                                                          nk_size_t b_stride, void *b_packed, nk_size_t columns_begin,
                                                          nk_size_t columns_end, nk_stream_t stream);
+/** @copydoc nk_dots_packed_gradients_workspace_bf16_best */
+NUMKONG_API nk_status_t nk_dots_packed_gradients_workspace_f16_cuda(nk_size_t rows, nk_size_t columns, nk_size_t depth,
+                                                                    nk_workspace_t *workspace, nk_stream_t stream);
+/** @copydoc nk_dots_packed_gradients_bf16_best */
+NUMKONG_API nk_status_t nk_dots_packed_gradients_f16_cuda(nk_f32_t const *c_gradient, nk_f16_t const *a,
+                                                          nk_f32_t *b_gradient, nk_size_t rows, nk_size_t columns,
+                                                          nk_size_t depth, nk_size_t c_gradient_stride,
+                                                          nk_size_t a_stride, nk_size_t b_gradient_stride,
+                                                          void *workspace, nk_size_t workspace_bytes,
+                                                          nk_stream_t stream);
 /** @copydoc nk_dots_packed_workspace_bf16_best */
 NUMKONG_API nk_status_t nk_dots_packed_workspace_f16_cuda(nk_size_t rows, nk_size_t columns, nk_size_t depth,
                                                           nk_workspace_t *workspace, nk_stream_t stream);
@@ -10411,6 +10431,16 @@ NUMKONG_API nk_status_t nk_dots_pack_bf16_rocm(nk_bf16_t const *b, nk_size_t col
 NUMKONG_API nk_status_t nk_dots_pack_transposed_bf16_rocm(nk_bf16_t const *b, nk_size_t columns, nk_size_t depth,
                                                           nk_size_t b_stride, void *b_packed, nk_size_t columns_begin,
                                                           nk_size_t columns_end, nk_stream_t stream);
+/** @copydoc nk_dots_packed_gradients_workspace_bf16_best */
+NUMKONG_API nk_status_t nk_dots_packed_gradients_workspace_bf16_rocm(nk_size_t rows, nk_size_t columns, nk_size_t depth,
+                                                                     nk_workspace_t *workspace, nk_stream_t stream);
+/** @copydoc nk_dots_packed_gradients_bf16_best */
+NUMKONG_API nk_status_t nk_dots_packed_gradients_bf16_rocm(nk_f32_t const *c_gradient, nk_bf16_t const *a,
+                                                           nk_f32_t *b_gradient, nk_size_t rows, nk_size_t columns,
+                                                           nk_size_t depth, nk_size_t c_gradient_stride,
+                                                           nk_size_t a_stride, nk_size_t b_gradient_stride,
+                                                           void *workspace, nk_size_t workspace_bytes,
+                                                           nk_stream_t stream);
 /** @copydoc nk_dots_packed_workspace_bf16_best */
 NUMKONG_API nk_status_t nk_dots_packed_workspace_bf16_rocm(nk_size_t rows, nk_size_t columns, nk_size_t depth,
                                                            nk_workspace_t *workspace, nk_stream_t stream);
@@ -10441,6 +10471,16 @@ NUMKONG_API nk_status_t nk_dots_pack_f16_rocm(nk_f16_t const *b, nk_size_t colum
 NUMKONG_API nk_status_t nk_dots_pack_transposed_f16_rocm(nk_f16_t const *b, nk_size_t columns, nk_size_t depth,
                                                          nk_size_t b_stride, void *b_packed, nk_size_t columns_begin,
                                                          nk_size_t columns_end, nk_stream_t stream);
+/** @copydoc nk_dots_packed_gradients_workspace_bf16_best */
+NUMKONG_API nk_status_t nk_dots_packed_gradients_workspace_f16_rocm(nk_size_t rows, nk_size_t columns, nk_size_t depth,
+                                                                    nk_workspace_t *workspace, nk_stream_t stream);
+/** @copydoc nk_dots_packed_gradients_bf16_best */
+NUMKONG_API nk_status_t nk_dots_packed_gradients_f16_rocm(nk_f32_t const *c_gradient, nk_f16_t const *a,
+                                                          nk_f32_t *b_gradient, nk_size_t rows, nk_size_t columns,
+                                                          nk_size_t depth, nk_size_t c_gradient_stride,
+                                                          nk_size_t a_stride, nk_size_t b_gradient_stride,
+                                                          void *workspace, nk_size_t workspace_bytes,
+                                                          nk_stream_t stream);
 /** @copydoc nk_dots_packed_workspace_bf16_best */
 NUMKONG_API nk_status_t nk_dots_packed_workspace_f16_rocm(nk_size_t rows, nk_size_t columns, nk_size_t depth,
                                                           nk_workspace_t *workspace, nk_stream_t stream);
@@ -12088,6 +12128,21 @@ NUMKONG_API nk_status_t nk_dots_packed_shape_bf16_metal(void const *b_packed, nk
 NUMKONG_API nk_status_t nk_dots_pack_bf16_metal(nk_bf16_t const *b, nk_size_t columns, nk_size_t depth,
                                                 nk_size_t b_stride, void *b_packed, nk_size_t columns_begin,
                                                 nk_size_t columns_end, nk_stream_t stream);
+/** @copydoc nk_dots_pack_transposed_bf16_best */
+NUMKONG_API nk_status_t nk_dots_pack_transposed_bf16_metal(nk_bf16_t const *b, nk_size_t columns, nk_size_t depth,
+                                                           nk_size_t b_stride, void *b_packed, nk_size_t columns_begin,
+                                                           nk_size_t columns_end, nk_stream_t stream);
+/** @copydoc nk_dots_packed_gradients_workspace_bf16_best */
+NUMKONG_API nk_status_t nk_dots_packed_gradients_workspace_bf16_metal(nk_size_t rows, nk_size_t columns,
+                                                                      nk_size_t depth, nk_workspace_t *workspace,
+                                                                      nk_stream_t stream);
+/** @copydoc nk_dots_packed_gradients_bf16_best */
+NUMKONG_API nk_status_t nk_dots_packed_gradients_bf16_metal(nk_f32_t const *c_gradient, nk_bf16_t const *a,
+                                                            nk_f32_t *b_gradient, nk_size_t rows, nk_size_t columns,
+                                                            nk_size_t depth, nk_size_t c_gradient_stride,
+                                                            nk_size_t a_stride, nk_size_t b_gradient_stride,
+                                                            void *workspace, nk_size_t workspace_bytes,
+                                                            nk_stream_t stream);
 /** @copydoc nk_dots_packed_workspace_bf16_best */
 NUMKONG_API nk_status_t nk_dots_packed_workspace_bf16_metal(nk_size_t rows, nk_size_t columns, nk_size_t depth,
                                                             nk_workspace_t *workspace, nk_stream_t stream);
@@ -12114,6 +12169,20 @@ NUMKONG_API nk_status_t nk_dots_packed_shape_f16_metal(void const *b_packed, nk_
 NUMKONG_API nk_status_t nk_dots_pack_f16_metal(nk_f16_t const *b, nk_size_t columns, nk_size_t depth,
                                                nk_size_t b_stride, void *b_packed, nk_size_t columns_begin,
                                                nk_size_t columns_end, nk_stream_t stream);
+/** @copydoc nk_dots_pack_transposed_bf16_best */
+NUMKONG_API nk_status_t nk_dots_pack_transposed_f16_metal(nk_f16_t const *b, nk_size_t columns, nk_size_t depth,
+                                                          nk_size_t b_stride, void *b_packed, nk_size_t columns_begin,
+                                                          nk_size_t columns_end, nk_stream_t stream);
+/** @copydoc nk_dots_packed_gradients_workspace_bf16_best */
+NUMKONG_API nk_status_t nk_dots_packed_gradients_workspace_f16_metal(nk_size_t rows, nk_size_t columns, nk_size_t depth,
+                                                                     nk_workspace_t *workspace, nk_stream_t stream);
+/** @copydoc nk_dots_packed_gradients_bf16_best */
+NUMKONG_API nk_status_t nk_dots_packed_gradients_f16_metal(nk_f32_t const *c_gradient, nk_f16_t const *a,
+                                                           nk_f32_t *b_gradient, nk_size_t rows, nk_size_t columns,
+                                                           nk_size_t depth, nk_size_t c_gradient_stride,
+                                                           nk_size_t a_stride, nk_size_t b_gradient_stride,
+                                                           void *workspace, nk_size_t workspace_bytes,
+                                                           nk_stream_t stream);
 /** @copydoc nk_dots_packed_workspace_bf16_best */
 NUMKONG_API nk_status_t nk_dots_packed_workspace_f16_metal(nk_size_t rows, nk_size_t columns, nk_size_t depth,
                                                            nk_workspace_t *workspace, nk_stream_t stream);
@@ -12545,6 +12614,10 @@ NUMKONG_API nk_status_t nk_dots_packed_shape_bf16_apple9(void const *b_packed, n
 NUMKONG_API nk_status_t nk_dots_pack_bf16_apple9(nk_bf16_t const *b, nk_size_t columns, nk_size_t depth,
                                                  nk_size_t b_stride, void *b_packed, nk_size_t columns_begin,
                                                  nk_size_t columns_end, nk_stream_t stream);
+/** @copydoc nk_dots_pack_transposed_bf16_best */
+NUMKONG_API nk_status_t nk_dots_pack_transposed_bf16_apple9(nk_bf16_t const *b, nk_size_t columns, nk_size_t depth,
+                                                            nk_size_t b_stride, void *b_packed, nk_size_t columns_begin,
+                                                            nk_size_t columns_end, nk_stream_t stream);
 /** @copydoc nk_dots_packed_workspace_bf16_best */
 NUMKONG_API nk_status_t nk_dots_packed_workspace_bf16_apple9(nk_size_t rows, nk_size_t columns, nk_size_t depth,
                                                              nk_workspace_t *workspace, nk_stream_t stream);
@@ -12571,6 +12644,10 @@ NUMKONG_API nk_status_t nk_dots_packed_shape_f16_apple9(void const *b_packed, nk
 NUMKONG_API nk_status_t nk_dots_pack_f16_apple9(nk_f16_t const *b, nk_size_t columns, nk_size_t depth,
                                                 nk_size_t b_stride, void *b_packed, nk_size_t columns_begin,
                                                 nk_size_t columns_end, nk_stream_t stream);
+/** @copydoc nk_dots_pack_transposed_bf16_best */
+NUMKONG_API nk_status_t nk_dots_pack_transposed_f16_apple9(nk_f16_t const *b, nk_size_t columns, nk_size_t depth,
+                                                           nk_size_t b_stride, void *b_packed, nk_size_t columns_begin,
+                                                           nk_size_t columns_end, nk_stream_t stream);
 /** @copydoc nk_dots_packed_workspace_bf16_best */
 NUMKONG_API nk_status_t nk_dots_packed_workspace_f16_apple9(nk_size_t rows, nk_size_t columns, nk_size_t depth,
                                                             nk_workspace_t *workspace, nk_stream_t stream);
@@ -12901,6 +12978,11 @@ NUMKONG_API nk_status_t nk_dots_packed_shape_bf16_apple10(void const *b_packed, 
 NUMKONG_API nk_status_t nk_dots_pack_bf16_apple10(nk_bf16_t const *b, nk_size_t columns, nk_size_t depth,
                                                   nk_size_t b_stride, void *b_packed, nk_size_t columns_begin,
                                                   nk_size_t columns_end, nk_stream_t stream);
+/** @copydoc nk_dots_pack_transposed_bf16_best */
+NUMKONG_API nk_status_t nk_dots_pack_transposed_bf16_apple10(nk_bf16_t const *b, nk_size_t columns, nk_size_t depth,
+                                                             nk_size_t b_stride, void *b_packed,
+                                                             nk_size_t columns_begin, nk_size_t columns_end,
+                                                             nk_stream_t stream);
 /** @copydoc nk_dots_packed_workspace_bf16_best */
 NUMKONG_API nk_status_t nk_dots_packed_workspace_bf16_apple10(nk_size_t rows, nk_size_t columns, nk_size_t depth,
                                                               nk_workspace_t *workspace, nk_stream_t stream);
@@ -12928,6 +13010,10 @@ NUMKONG_API nk_status_t nk_dots_packed_shape_f16_apple10(void const *b_packed, n
 NUMKONG_API nk_status_t nk_dots_pack_f16_apple10(nk_f16_t const *b, nk_size_t columns, nk_size_t depth,
                                                  nk_size_t b_stride, void *b_packed, nk_size_t columns_begin,
                                                  nk_size_t columns_end, nk_stream_t stream);
+/** @copydoc nk_dots_pack_transposed_bf16_best */
+NUMKONG_API nk_status_t nk_dots_pack_transposed_f16_apple10(nk_f16_t const *b, nk_size_t columns, nk_size_t depth,
+                                                            nk_size_t b_stride, void *b_packed, nk_size_t columns_begin,
+                                                            nk_size_t columns_end, nk_stream_t stream);
 /** @copydoc nk_dots_packed_workspace_bf16_best */
 NUMKONG_API nk_status_t nk_dots_packed_workspace_f16_apple10(nk_size_t rows, nk_size_t columns, nk_size_t depth,
                                                              nk_workspace_t *workspace, nk_stream_t stream);
@@ -13382,17 +13468,17 @@ NUMKONG_API nk_status_t nk_dots_find_kernel(nk_kernel_kind_t kind, nk_dtype_t dt
 #include "numkong/dots/serial.h"         // `nk_dots_pack_transposed_bf16_serial`
 #include "numkong/dots/haswell.h"        // `nk_dots_pack_transposed_f32_haswell`
 #include "numkong/dots/skylake.h"        // `nk_dots_pack_transposed_f32_skylake`
-#include "numkong/dots/icelake.h"        // `nk_define_cross_packed_shape_`
-#include "numkong/dots/alder.h"          // `nk_define_cross_packed_shape_`
-#include "numkong/dots/sierra.h"         // `nk_define_cross_pack_size_`
+#include "numkong/dots/icelake.h"        // `nk_define_dots_pack_entries_`
+#include "numkong/dots/alder.h"          // `nk_define_dots_pack_entries_`
+#include "numkong/dots/sierra.h"         // `nk_define_dots_pack_entries_`
 #include "numkong/dots/genoa.h"          // `nk_dots_pack_transposed_bf16_genoa`
-#include "numkong/dots/diamond.h"        // `nk_define_cross_pack_size_`
+#include "numkong/dots/diamond.h"        // `nk_define_dots_pack_entries_`
 #include "numkong/dots/sapphireamx.h"    // `nk_dots_pack_size_bf16_sapphireamx`
 #include "numkong/dots/graniteamx.h"     // `nk_dots_pack_size_f16_graniteamx`
 #include "numkong/dots/neon.h"           // `nk_dots_pack_transposed_bf16_neon`
-#include "numkong/dots/neonsdot.h"       // `nk_define_cross_pack_size_`
+#include "numkong/dots/neonsdot.h"       // `nk_define_dots_pack_entries_`
 #include "numkong/dots/neonfhm.h"        // `nk_dots_pack_transposed_f16_neonfhm`
-#include "numkong/dots/neonfp8.h"        // `nk_define_cross_pack_size_`
+#include "numkong/dots/neonfp8.h"        // `nk_define_dots_pack_entries_`
 #include "numkong/dots/neonbfdot.h"      // `nk_dots_packed_workspace_bf16_neonbfdot`
 #include "numkong/dots/sme.h"            // `nk_dots_pack_size_f16_sme`
 #include "numkong/dots/smef64.h"         // `nk_dots_pack_size_f32_smef64`
@@ -13403,18 +13489,18 @@ NUMKONG_API nk_status_t nk_dots_find_kernel(nk_kernel_kind_t kind, nk_dtype_t dt
 #include "numkong/dots/v128relaxed.h"    // `nk_dots_pack_transposed_bf16_v128relaxed`
 #include "numkong/dots/loongsonasx.h"    // `nk_dots_pack_transposed_f32_loongsonasx`
 #include "numkong/dots/powermma.h"       // `nk_dots_pack_size_bf16_powermma`
-#include "numkong/dots/cuda.cuh"         // `nk_define_cross_cuda_`
-#include "numkong/dots/rocm.cuh"         // `nk_define_cross_pack_rocm_`
+#include "numkong/dots/cuda.cuh"         // `nk_define_dots_entries_cuda_`
+#include "numkong/dots/rocm.cuh"         // `nk_define_dots_entries_rocm_`
 #include "numkong/dots/ampere.cuh"       // `nk_dots_packed_workspace_f64_ampere`
-#include "numkong/dots/hopper.cuh"       // `nk_define_cross_cuda_`
+#include "numkong/dots/hopper.cuh"       // `nk_define_dots_entries_cuda_`
 #include "numkong/dots/blackwell.cuh"    // `nk_dots_pack_i8_blackwell`
-#include "numkong/dots/blackwellrtx.cuh" // `nk_define_cross_cuda_`
-#include "numkong/dots/cdna3.cuh"        // `nk_define_cross_pack_rocm_`
-#include "numkong/dots/cdna4.cuh"        // `nk_define_cross_pack_rocm_`
-#include "numkong/dots/cdna5.cuh"        // `nk_define_cross_pack_rocm_`
-#include "numkong/dots/metal.h"          // `nk_define_cross_metal_`
-#include "numkong/dots/apple9.h"         // `nk_define_cross_metal_`
-#include "numkong/dots/apple10.h"        // `nk_define_cross_metal_`
+#include "numkong/dots/blackwellrtx.cuh" // `nk_define_dots_entries_cuda_`
+#include "numkong/dots/cdna3.cuh"        // `nk_define_dots_entries_rocm_`
+#include "numkong/dots/cdna4.cuh"        // `nk_define_dots_entries_rocm_`
+#include "numkong/dots/cdna5.cuh"        // `nk_define_dots_entries_rocm_`
+#include "numkong/dots/metal.h"          // `nk_define_dots_entries_metal_`
+#include "numkong/dots/apple9.h"         // `nk_define_dots_entries_metal_`
+#include "numkong/dots/apple10.h"        // `nk_define_dots_entries_metal_`
 
 #if defined(__cplusplus)
 extern "C" {

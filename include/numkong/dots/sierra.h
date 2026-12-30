@@ -18,7 +18,7 @@
 
 #include "numkong/dot/sierra.h"     // `nk_dot_state_i8x32_sierra_t`
 #include "numkong/dot/haswell.h"    // `nk_dot_operand_nvfp4x128_haswell_t`
-#include "numkong/dots/serial.h"    // `nk_dots_pack_scales_bytes_serial_`, `nk_define_cross_pack_size_`
+#include "numkong/dots/serial.h"    // `nk_dots_pack_scales_bytes_serial_`, `nk_define_dots_pack_`
 #include "numkong/dots/haswell.h"   // `nk_load_e2m1x64_to_i8x64_haswell_`, `nk_load_scaled_nvfp4x128_haswell_`
 #include "numkong/cast/haswell.h"   // `nk_partial_load_b8x16_haswell_`
 #include "numkong/reduce/haswell.h" // `nk_reduce_add_i32x8_haswell_`
@@ -115,104 +115,169 @@ NUMKONG_INLINE void nk_dot_update_scaled_e2m3x32_sierra_(nk_dot_state_through_f3
 
 #if NUMKONG_FAMILY_DOTS || NUMKONG_FAMILY_SPATIALS
 #if NUMKONG_DTYPE_I8
-nk_define_cross_pack_rows_(dots, i8, sierra, i8, i8, nk_b128_vec_t, nk_load_b128_haswell_,
-                           nk_partial_load_b8x16_haswell_, nk_store_b128_haswell_, nk_partial_store_b8x16_haswell_,
-                           /*simd_width=*/16, /*dimensions_per_value=*/1, nk_dots_pack_scales_bytes_serial_)
+nk_define_dots_pack_(nk_dots_pack_i8_sierra_, nk_i8_k, nk_i8_t, nk_i8_t, nk_u32_t, nk_b128_vec_t, nk_load_b128_haswell_,
+                     nk_partial_load_b8x16_haswell_, nk_store_b128_haswell_, nk_partial_store_b8x16_haswell_,
+                     nk_dots_pack_scales_bytes_serial_, nk_dots_sumsq_i8_sierra_, /*simd_width=*/16,
+                     /*dimensions_per_value=*/1)
 
-nk_define_cross_packed_tile_(dots, i8, sierra, i8, i8, i32, nk_b256_vec_t, nk_dot_state_i8x32_sierra_t, nk_b128_vec_t,
-                             nk_dot_init_i8x32_sierra, nk_load_b256_haswell_, nk_partial_load_b8x32_haswell_,
-                             nk_load_b256_haswell_, nk_partial_load_b8x32_haswell_, nk_dot_update_i8x32_sierra,
-                             nk_dot_finalize_i8x32_sierra, nk_store_b128_haswell_, nk_partial_store_b32x4_haswell_,
-                             /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1)
+nk_define_dots_tile_(nk_dots_tile_i8_sierra_, nk_i8_t, nk_i8_t, nk_i32_t, nk_b256_vec_t, nk_dot_state_i8x32_sierra_t,
+                     nk_b128_vec_t, nk_dot_init_i8x32_sierra, nk_load_b256_haswell_, nk_partial_load_b8x32_haswell_,
+                     nk_load_b256_haswell_, nk_partial_load_b8x32_haswell_, nk_dot_update_i8x32_sierra,
+                     nk_dot_finalize_i8x32_sierra, nk_store_b128_haswell_, /*depth_simd_dimensions=*/32,
+                     /*dimensions_per_value=*/1)
+nk_define_dots_packed_(nk_dots_packed_i8_sierra_, nk_dots_tile_i8_sierra_, nk_i8_t, nk_i8_t, nk_i32_t,
+                       /*register_rows=*/3)
+nk_define_dots_symmetric_(nk_dots_symmetric_i8_sierra_, nk_dots_tile_i8_sierra_, nk_dots_sums_none_serial_, nk_i8_t,
+                          nk_i32_t, /*dimensions_per_value=*/1, /*register_rows=*/3)
 #endif
 
 #if NUMKONG_DTYPE_U8
-nk_define_cross_pack_rows_(dots, u8, sierra, u8, u8, nk_b128_vec_t, nk_load_b128_haswell_,
-                           nk_partial_load_b8x16_haswell_, nk_store_b128_haswell_, nk_partial_store_b8x16_haswell_,
-                           /*simd_width=*/16, /*dimensions_per_value=*/1, nk_dots_pack_scales_bytes_serial_)
+nk_define_dots_pack_(nk_dots_pack_u8_sierra_, nk_u8_k, nk_u8_t, nk_u8_t, nk_u32_t, nk_b128_vec_t, nk_load_b128_haswell_,
+                     nk_partial_load_b8x16_haswell_, nk_store_b128_haswell_, nk_partial_store_b8x16_haswell_,
+                     nk_dots_pack_scales_bytes_serial_, nk_dots_sumsq_u8_sierra_, /*simd_width=*/16,
+                     /*dimensions_per_value=*/1)
 
-nk_define_cross_packed_tile_(dots, u8, sierra, u8, u8, u32, nk_b256_vec_t, nk_dot_state_u8x32_sierra_t, nk_b128_vec_t,
-                             nk_dot_init_u8x32_sierra, nk_load_b256_haswell_, nk_partial_load_b8x32_haswell_,
-                             nk_load_b256_haswell_, nk_partial_load_b8x32_haswell_, nk_dot_update_u8x32_sierra,
-                             nk_dot_finalize_u8x32_sierra, nk_store_b128_haswell_, nk_partial_store_b32x4_haswell_,
-                             /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1)
+nk_define_dots_tile_(nk_dots_tile_u8_sierra_, nk_u8_t, nk_u8_t, nk_u32_t, nk_b256_vec_t, nk_dot_state_u8x32_sierra_t,
+                     nk_b128_vec_t, nk_dot_init_u8x32_sierra, nk_load_b256_haswell_, nk_partial_load_b8x32_haswell_,
+                     nk_load_b256_haswell_, nk_partial_load_b8x32_haswell_, nk_dot_update_u8x32_sierra,
+                     nk_dot_finalize_u8x32_sierra, nk_store_b128_haswell_, /*depth_simd_dimensions=*/32,
+                     /*dimensions_per_value=*/1)
+nk_define_dots_packed_(nk_dots_packed_u8_sierra_, nk_dots_tile_u8_sierra_, nk_u8_t, nk_u8_t, nk_u32_t,
+                       /*register_rows=*/3)
+nk_define_dots_symmetric_(nk_dots_symmetric_u8_sierra_, nk_dots_tile_u8_sierra_, nk_dots_sums_none_serial_, nk_u8_t,
+                          nk_u32_t, /*dimensions_per_value=*/1, /*register_rows=*/3)
 #endif
 
 #if NUMKONG_DTYPE_E2M3
-nk_define_cross_pack_rows_(dots, e2m3, sierra, e2m3, e2m3, nk_b128_vec_t, nk_load_b128_haswell_,
-                           nk_partial_load_b8x16_haswell_, nk_store_b128_haswell_, nk_partial_store_b8x16_haswell_,
-                           /*simd_width=*/16, /*dimensions_per_value=*/1, nk_dots_pack_scales_bytes_serial_)
+nk_define_dots_pack_(nk_dots_pack_e2m3_sierra_, nk_e2m3_k, nk_e2m3_t, nk_e2m3_t, nk_f32_t, nk_b128_vec_t,
+                     nk_load_b128_haswell_, nk_partial_load_b8x16_haswell_, nk_store_b128_haswell_,
+                     nk_partial_store_b8x16_haswell_, nk_dots_pack_scales_bytes_serial_, nk_dots_sumsq_e2m3_sierra_,
+                     /*simd_width=*/16, /*dimensions_per_value=*/1)
 
-nk_define_cross_packed_tile_(dots, e2m3, sierra, e2m3, e2m3, f32, nk_b256_vec_t, nk_dot_state_e2m3x32_sierra_t,
-                             nk_b128_vec_t, nk_dot_init_e2m3x32_sierra, nk_load_b256_haswell_,
-                             nk_partial_load_b8x32_haswell_, nk_load_b256_haswell_, nk_partial_load_b8x32_haswell_,
-                             nk_dot_update_e2m3x32_sierra, nk_dot_finalize_e2m3x32_sierra, nk_store_b128_haswell_,
-                             nk_partial_store_b32x4_haswell_,
-                             /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1)
+nk_define_dots_tile_(nk_dots_tile_e2m3_sierra_, nk_e2m3_t, nk_e2m3_t, nk_f32_t, nk_b256_vec_t,
+                     nk_dot_state_e2m3x32_sierra_t, nk_b128_vec_t, nk_dot_init_e2m3x32_sierra, nk_load_b256_haswell_,
+                     nk_partial_load_b8x32_haswell_, nk_load_b256_haswell_, nk_partial_load_b8x32_haswell_,
+                     nk_dot_update_e2m3x32_sierra, nk_dot_finalize_e2m3x32_sierra, nk_store_b128_haswell_,
+                     /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1)
+nk_define_dots_packed_(nk_dots_packed_e2m3_sierra_, nk_dots_tile_e2m3_sierra_, nk_e2m3_t, nk_e2m3_t, nk_f32_t,
+                       /*register_rows=*/4)
+nk_define_dots_symmetric_(nk_dots_symmetric_e2m3_sierra_, nk_dots_tile_e2m3_sierra_, nk_dots_sums_none_serial_,
+                          nk_e2m3_t, nk_f32_t, /*dimensions_per_value=*/1, /*register_rows=*/4)
 #endif
 
 #if NUMKONG_DTYPE_E2M1
-nk_define_cross_pack_rows_(dots, e2m1, sierra, e2m1x2, e2m1x2, nk_b256_vec_t, nk_load_b256_haswell_,
-                           nk_partial_load_b8x32_haswell_, nk_store_b256_haswell_, nk_partial_store_b8x32_haswell_,
-                           /*simd_width=*/32, /*dimensions_per_value=*/2, nk_dots_pack_scales_bytes_serial_)
+nk_define_dots_pack_(nk_dots_pack_e2m1_sierra_, nk_e2m1_k, nk_e2m1x2_t, nk_e2m1x2_t, nk_f32_t, nk_b256_vec_t,
+                     nk_load_b256_haswell_, nk_partial_load_b8x32_haswell_, nk_store_b256_haswell_,
+                     nk_partial_store_b8x32_haswell_, nk_dots_pack_scales_bytes_serial_, nk_dots_sumsq_e2m1_sierra_,
+                     /*simd_width=*/32, /*dimensions_per_value=*/2)
 
-nk_define_cross_packed_tile_(dots, e2m1, sierra, e2m1x2, e2m1x2, f32, nk_b256_vec_t, nk_dot_state_e2m1x64_sierra_t,
-                             nk_b128_vec_t, nk_dot_init_e2m1x64_sierra, nk_load_b256_haswell_,
-                             nk_partial_load_b4x64_haswell_, nk_load_b256_haswell_, nk_partial_load_b4x64_haswell_,
-                             nk_dot_update_e2m1x64_sierra, nk_dot_finalize_e2m1x64_sierra, nk_store_b128_haswell_,
-                             nk_partial_store_b32x4_haswell_,
-                             /*depth_simd_dimensions=*/64, /*dimensions_per_value=*/2)
+nk_define_dots_tile_(nk_dots_tile_e2m1_sierra_, nk_e2m1x2_t, nk_e2m1x2_t, nk_f32_t, nk_b256_vec_t,
+                     nk_dot_state_e2m1x64_sierra_t, nk_b128_vec_t, nk_dot_init_e2m1x64_sierra, nk_load_b256_haswell_,
+                     nk_partial_load_b4x64_haswell_, nk_load_b256_haswell_, nk_partial_load_b4x64_haswell_,
+                     nk_dot_update_e2m1x64_sierra, nk_dot_finalize_e2m1x64_sierra, nk_store_b128_haswell_,
+                     /*depth_simd_dimensions=*/64, /*dimensions_per_value=*/2)
+nk_define_dots_packed_(nk_dots_packed_e2m1_sierra_, nk_dots_tile_e2m1_sierra_, nk_e2m1x2_t, nk_e2m1x2_t, nk_f32_t,
+                       /*register_rows=*/4)
+nk_define_dots_symmetric_(nk_dots_symmetric_e2m1_sierra_, nk_dots_tile_e2m1_sierra_, nk_dots_sums_none_serial_,
+                          nk_e2m1x2_t, nk_f32_t, /*dimensions_per_value=*/2, /*register_rows=*/4)
 #endif
 
 #if NUMKONG_DTYPE_NVFP4
-nk_define_cross_pack_rows_(dots, nvfp4, sierra, e2m1x2, u16, nk_b512_vec_t, nk_load_e2m1x64_to_i8x64_haswell_,
-                           nk_partial_load_e2m1x64_to_i8x64_haswell_, nk_store_b512_haswell_,
-                           nk_partial_store_i8x64_haswell_, /*simd_width=*/32, /*dimensions_per_value=*/2,
-                           nk_dots_pack_scales_bytes_serial_)
+nk_define_dots_pack_(nk_dots_pack_nvfp4_sierra_, nk_nvfp4_k, nk_e2m1x2_t, nk_u16_t, nk_f32_t, nk_b512_vec_t,
+                     nk_load_e2m1x64_to_i8x64_haswell_, nk_partial_load_e2m1x64_to_i8x64_haswell_,
+                     nk_store_b512_haswell_, nk_partial_store_i8x64_haswell_, nk_dots_pack_scales_bytes_serial_,
+                     nk_dots_sumsq_e2m1_sierra_, /*simd_width=*/32, /*dimensions_per_value=*/2)
 
-nk_define_cross_scaled_packed_tile_(dots, nvfp4, sierra, u16, nk_dot_operand_nvfp4x128_haswell_t,
-                                    nk_dot_state_nvfp4x128_haswell_t, nk_dot_init_scaled_nvfp4x128_haswell_,
-                                    nk_load_scaled_nvfp4x128_haswell_, nk_dot_update_scaled_nvfp4x128_sierra_,
-                                    nk_dot_reduce_scaled_nvfp4x128_haswell_, nk_dot_f32x4_from_relative_haswell_,
-                                    nk_cross_scaled_exact_wide_nvfp4_haswell_, nk_dot_from_wide_f32_serial_,
-                                    nk_dots_scales_to_f32_serial_,
-                                    /*normalized=*/0, /*prepare_norms=*/0, /*depth_simd_dimensions=*/128,
-                                    /*dimensions_per_value=*/2, /*scale_bytes=*/1, /*register_rows=*/1,
+nk_define_dots_tile_block_scaled_(nk_dots_tile_nvfp4_sierra_, nk_u16_t, nk_dot_operand_nvfp4x128_haswell_t,
+                                  nk_dot_state_nvfp4x128_haswell_t, nk_dot_init_scaled_nvfp4x128_haswell_,
+                                  nk_load_scaled_nvfp4x128_haswell_, nk_dot_update_scaled_nvfp4x128_sierra_,
+                                  nk_dot_reduce_scaled_nvfp4x128_haswell_, /*depth_simd_dimensions=*/128,
+                                  /*register_rows=*/1, /*register_columns=*/4)
+nk_define_dots_sumsq_block_scaled_(nk_dots_sumsq_nvfp4_sierra_, nk_u16_t, nk_dot_operand_nvfp4x128_haswell_t,
+                                   nk_dot_state_nvfp4x128_haswell_t, nk_dot_init_scaled_nvfp4x128_haswell_,
+                                   nk_load_scaled_nvfp4x128_haswell_, nk_dot_update_scaled_nvfp4x128_sierra_,
+                                   nk_dot_reduce_scaled_nvfp4x128_haswell_, /*depth_simd_dimensions=*/128)
+nk_define_dots_packed_block_scaled_(nk_dots_packed_nvfp4_sierra_, nk_dots_pack_nvfp4_sierra_,
+                                    nk_dots_tile_nvfp4_sierra_, nk_dots_sumsq_nvfp4_sierra_,
+                                    nk_dots_recompute_nvfp4_haswell_, nk_dots_scales_stage_serial_,
+                                    nk_dot_f32x4_from_relative_haswell_, nk_dot_from_wide_f32_serial_, nk_nvfp4_k,
+                                    nk_nvfp4_cref_t, nk_u16_t, /*normalized=*/0, /*prepare_norms=*/0,
+                                    /*depth_simd_dimensions=*/128, /*dimensions_per_value=*/2, /*register_rows=*/1,
                                     /*register_columns=*/4)
+nk_define_dots_symmetric_block_scaled_(nk_dots_symmetric_nvfp4_sierra_, nk_dots_pack_nvfp4_sierra_,
+                                       nk_dots_tile_nvfp4_sierra_, nk_dots_sumsq_nvfp4_sierra_,
+                                       nk_dots_recompute_nvfp4_serial_, nk_dots_scales_stage_serial_,
+                                       nk_dots_scales_table_serial_, nk_dot_f32x4_from_relative_haswell_,
+                                       nk_dot_from_wide_f32_serial_, nk_nvfp4_k, nk_nvfp4_cref_t, nk_u16_t,
+                                       /*normalized=*/0, /*prepare_norms=*/0,
+                                       /*depth_simd_dimensions=*/128, /*dimensions_per_value=*/2, /*register_rows=*/1,
+                                       /*register_columns=*/4)
 #endif
 
 #if NUMKONG_DTYPE_MXFP4
-nk_define_cross_pack_rows_(dots, mxfp4, sierra, e2m1x2, u16, nk_b512_vec_t, nk_load_e2m1x64_to_i8x64_haswell_,
-                           nk_partial_load_e2m1x64_to_i8x64_haswell_, nk_store_b512_haswell_,
-                           nk_partial_store_i8x64_haswell_, /*simd_width=*/32, /*dimensions_per_value=*/2,
-                           nk_dots_pack_scales_rebased_ue8m0_serial_)
+nk_define_dots_pack_(nk_dots_pack_mxfp4_sierra_, nk_mxfp4_k, nk_e2m1x2_t, nk_u16_t, nk_f32_t, nk_b512_vec_t,
+                     nk_load_e2m1x64_to_i8x64_haswell_, nk_partial_load_e2m1x64_to_i8x64_haswell_,
+                     nk_store_b512_haswell_, nk_partial_store_i8x64_haswell_, nk_dots_pack_scales_rebased_ue8m0_serial_,
+                     nk_dots_sumsq_e2m1_haswell_, /*simd_width=*/32,
+                     /*dimensions_per_value=*/2)
 
-nk_define_cross_scaled_packed_tile_(dots, mxfp4, sierra, u16, nk_dot_operand_nvfp4x128_haswell_t,
-                                    nk_dot_state_nvfp4x128_haswell_t, nk_dot_init_scaled_mxfp4x128_haswell_,
-                                    nk_load_scaled_mxfp4x128_haswell_, nk_dot_update_scaled_nvfp4x128_sierra_,
-                                    nk_dot_reduce_scaled_mxfp4x128_haswell_, nk_dot_f32x4_from_relative_haswell_,
-                                    nk_cross_scaled_exact_wide_mxfp4_haswell_, nk_dot_from_wide_f32_serial_,
-                                    nk_dots_scales_to_f32_serial_,
-                                    /*normalized=*/0, /*prepare_norms=*/0, /*depth_simd_dimensions=*/128,
-                                    /*dimensions_per_value=*/2, /*scale_bytes=*/1, /*register_rows=*/1,
+nk_define_dots_tile_block_scaled_(nk_dots_tile_mxfp4_sierra_, nk_u16_t, nk_dot_operand_nvfp4x128_haswell_t,
+                                  nk_dot_state_nvfp4x128_haswell_t, nk_dot_init_scaled_mxfp4x128_haswell_,
+                                  nk_load_scaled_mxfp4x128_haswell_, nk_dot_update_scaled_nvfp4x128_sierra_,
+                                  nk_dot_reduce_scaled_mxfp4x128_haswell_, /*depth_simd_dimensions=*/128,
+                                  /*register_rows=*/1, /*register_columns=*/4)
+nk_define_dots_sumsq_block_scaled_(nk_dots_sumsq_mxfp4_sierra_, nk_u16_t, nk_dot_operand_nvfp4x128_haswell_t,
+                                   nk_dot_state_nvfp4x128_haswell_t, nk_dot_init_scaled_mxfp4x128_haswell_,
+                                   nk_load_scaled_mxfp4x128_haswell_, nk_dot_update_scaled_nvfp4x128_sierra_,
+                                   nk_dot_reduce_scaled_mxfp4x128_haswell_, /*depth_simd_dimensions=*/128)
+nk_define_dots_packed_block_scaled_(nk_dots_packed_mxfp4_sierra_, nk_dots_pack_mxfp4_sierra_,
+                                    nk_dots_tile_mxfp4_sierra_, nk_dots_sumsq_mxfp4_sierra_,
+                                    nk_dots_recompute_mxfp4_haswell_, nk_dots_scales_stage_serial_,
+                                    nk_dot_f32x4_from_relative_haswell_, nk_dot_from_wide_f32_serial_, nk_mxfp4_k,
+                                    nk_mxfp4_cref_t, nk_u16_t, /*normalized=*/0, /*prepare_norms=*/0,
+                                    /*depth_simd_dimensions=*/128, /*dimensions_per_value=*/2, /*register_rows=*/1,
                                     /*register_columns=*/4)
+nk_define_dots_symmetric_block_scaled_(nk_dots_symmetric_mxfp4_sierra_, nk_dots_pack_mxfp4_sierra_,
+                                       nk_dots_tile_mxfp4_sierra_, nk_dots_sumsq_mxfp4_sierra_,
+                                       nk_dots_recompute_mxfp4_serial_, nk_dots_scales_stage_serial_,
+                                       nk_dots_scales_table_serial_, nk_dot_f32x4_from_relative_haswell_,
+                                       nk_dot_from_wide_f32_serial_, nk_mxfp4_k, nk_mxfp4_cref_t, nk_u16_t,
+                                       /*normalized=*/0, /*prepare_norms=*/0,
+                                       /*depth_simd_dimensions=*/128, /*dimensions_per_value=*/2, /*register_rows=*/1,
+                                       /*register_columns=*/4)
 #endif
 
 #if NUMKONG_DTYPE_MXFP6E2M3
-nk_define_cross_pack_rows_(dots, mxfp6e2m3, sierra, e2m3, i8, nk_b256_vec_t, nk_load_e2m3x32_to_i8x32_haswell_,
-                           nk_partial_load_e2m3x32_to_i8x32_haswell_, nk_store_b256_haswell_,
-                           nk_partial_store_b8x32_haswell_, /*simd_width=*/32, /*dimensions_per_value=*/1,
-                           nk_dots_pack_scales_rebased_ue8m0_serial_)
+nk_define_dots_pack_(nk_dots_pack_mxfp6e2m3_sierra_, nk_mxfp6e2m3_k, nk_e2m3_t, nk_i8_t, nk_f32_t, nk_b256_vec_t,
+                     nk_load_e2m3x32_to_i8x32_haswell_, nk_partial_load_e2m3x32_to_i8x32_haswell_,
+                     nk_store_b256_haswell_, nk_partial_store_b8x32_haswell_, nk_dots_pack_scales_rebased_ue8m0_serial_,
+                     nk_dots_sumsq_e2m3_haswell_, /*simd_width=*/32,
+                     /*dimensions_per_value=*/1)
 
-nk_define_cross_scaled_packed_tile_(dots, mxfp6e2m3, sierra, i8, nk_dot_operand_scaled_e2m3x32_haswell_t,
-                                    nk_dot_state_through_f32_haswell_t_, nk_dot_init_scaled_f32_haswell_,
-                                    nk_load_scaled_mxfp6e2m3x32_haswell_, nk_dot_update_scaled_e2m3x32_sierra_,
-                                    nk_dot_reduce_scaled_f32_haswell_, nk_dot_f32x4_from_relative_haswell_,
-                                    nk_cross_scaled_exact_wide_mxfp6e2m3_haswell_, nk_dot_from_wide_f32_serial_,
-                                    nk_dots_scales_to_f32_serial_,
-                                    /*normalized=*/0, /*prepare_norms=*/0, /*depth_simd_dimensions=*/32,
-                                    /*dimensions_per_value=*/1, /*scale_bytes=*/1, /*register_rows=*/1,
+nk_define_dots_tile_block_scaled_(nk_dots_tile_mxfp6e2m3_sierra_, nk_i8_t, nk_dot_operand_scaled_e2m3x32_haswell_t,
+                                  nk_dot_state_through_f32_haswell_t_, nk_dot_init_scaled_f32_haswell_,
+                                  nk_load_scaled_mxfp6e2m3x32_haswell_, nk_dot_update_scaled_e2m3x32_sierra_,
+                                  nk_dot_reduce_scaled_f32_haswell_, /*depth_simd_dimensions=*/32, /*register_rows=*/1,
+                                  /*register_columns=*/4)
+nk_define_dots_sumsq_block_scaled_(nk_dots_sumsq_mxfp6e2m3_sierra_, nk_i8_t, nk_dot_operand_scaled_e2m3x32_haswell_t,
+                                   nk_dot_state_through_f32_haswell_t_, nk_dot_init_scaled_f32_haswell_,
+                                   nk_load_scaled_mxfp6e2m3x32_haswell_, nk_dot_update_scaled_e2m3x32_sierra_,
+                                   nk_dot_reduce_scaled_f32_haswell_, /*depth_simd_dimensions=*/32)
+nk_define_dots_packed_block_scaled_(nk_dots_packed_mxfp6e2m3_sierra_, nk_dots_pack_mxfp6e2m3_sierra_,
+                                    nk_dots_tile_mxfp6e2m3_sierra_, nk_dots_sumsq_mxfp6e2m3_sierra_,
+                                    nk_dots_recompute_mxfp6e2m3_haswell_, nk_dots_scales_stage_serial_,
+                                    nk_dot_f32x4_from_relative_haswell_, nk_dot_from_wide_f32_serial_, nk_mxfp6e2m3_k,
+                                    nk_mxfp6e2m3_cref_t, nk_i8_t, /*normalized=*/0, /*prepare_norms=*/0,
+                                    /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1, /*register_rows=*/1,
                                     /*register_columns=*/4)
+nk_define_dots_symmetric_block_scaled_(nk_dots_symmetric_mxfp6e2m3_sierra_, nk_dots_pack_mxfp6e2m3_sierra_,
+                                       nk_dots_tile_mxfp6e2m3_sierra_, nk_dots_sumsq_mxfp6e2m3_sierra_,
+                                       nk_dots_recompute_mxfp6e2m3_serial_, nk_dots_scales_stage_serial_,
+                                       nk_dots_scales_table_serial_, nk_dot_f32x4_from_relative_haswell_,
+                                       nk_dot_from_wide_f32_serial_, nk_mxfp6e2m3_k, nk_mxfp6e2m3_cref_t, nk_i8_t,
+                                       /*normalized=*/0,
+                                       /*prepare_norms=*/0, /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1,
+                                       /*register_rows=*/1, /*register_columns=*/4)
 #endif
 #endif // NUMKONG_FAMILY_DOTS || NUMKONG_FAMILY_SPATIALS
 
@@ -223,105 +288,55 @@ nk_define_cross_scaled_packed_tile_(dots, mxfp6e2m3, sierra, i8, nk_dot_operand_
 #if NUMKONG_FAMILY_DOTS
 #if NUMKONG_DTYPE_I8
 /* I8 GEMM: depth_simd_dimensions=32 (32 i8s = 32 bytes = AVX2 register width) */
-nk_define_cross_pack_size_(dots, i8, sierra, i8, i8, /*norm_value_type=*/u32, /*depth_simd_dimensions=*/32,
-                           /*dimensions_per_value=*/1, /*scale_bytes=*/1)
-nk_define_cross_packed_shape_(dots, i8, sierra)
-nk_define_cross_pack_(dots, i8, sierra, i8, i8, /*norm_value_type=*/u32, nk_dots_sumsq_i8_sierra_,
-                      /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1, /*scale_bytes=*/1)
-nk_define_cross_symmetric_(dots, i8, sierra, i8, i32, nk_b256_vec_t, nk_dot_state_i8x32_sierra_t, nk_b128_vec_t,
-                           nk_dot_init_i8x32_sierra, nk_load_b256_haswell_, nk_partial_load_b8x32_haswell_,
-                           nk_dot_update_i8x32_sierra, nk_dot_finalize_i8x32_sierra, nk_store_b128_haswell_,
-                           nk_partial_store_b32x4_haswell_,
-                           /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1)
-nk_define_cross_packed_(dots, i8, sierra, i8, i32, /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1)
+nk_define_dots_pack_entries_(i8, sierra, nk_i8_t, nk_u32_t, nk_dots_pack_i8_sierra_, /*depth_simd_dimensions=*/32,
+                             /*dimensions_per_value=*/1, /*sum_bytes=*/0)
+nk_define_dots_entries_(dots, i8, sierra, nk_i32_t, nk_dots_packed_i8_sierra_, nk_dots_symmetric_i8_sierra_)
 #endif
 
 #if NUMKONG_DTYPE_U8
 /* U8 GEMM: depth_simd_dimensions=32 (32 u8s = 32 bytes = AVX2 register width) */
-nk_define_cross_pack_size_(dots, u8, sierra, u8, u8, /*norm_value_type=*/u32, /*depth_simd_dimensions=*/32,
-                           /*dimensions_per_value=*/1, /*scale_bytes=*/1)
-nk_define_cross_packed_shape_(dots, u8, sierra)
-nk_define_cross_pack_(dots, u8, sierra, u8, u8, /*norm_value_type=*/u32, nk_dots_sumsq_u8_sierra_,
-                      /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1, /*scale_bytes=*/1)
-nk_define_cross_symmetric_(dots, u8, sierra, u8, u32, nk_b256_vec_t, nk_dot_state_u8x32_sierra_t, nk_b128_vec_t,
-                           nk_dot_init_u8x32_sierra, nk_load_b256_haswell_, nk_partial_load_b8x32_haswell_,
-                           nk_dot_update_u8x32_sierra, nk_dot_finalize_u8x32_sierra, nk_store_b128_haswell_,
-                           nk_partial_store_b32x4_haswell_,
-                           /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1)
-nk_define_cross_packed_(dots, u8, sierra, u8, u32, /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1)
+nk_define_dots_pack_entries_(u8, sierra, nk_u8_t, nk_u32_t, nk_dots_pack_u8_sierra_, /*depth_simd_dimensions=*/32,
+                             /*dimensions_per_value=*/1, /*sum_bytes=*/0)
+nk_define_dots_entries_(dots, u8, sierra, nk_u32_t, nk_dots_packed_u8_sierra_, nk_dots_symmetric_u8_sierra_)
 #endif
 
 #if NUMKONG_DTYPE_E2M3
 /*  E2M3 GEMM via the DPBUSD integer path: depth_simd_dimensions = 32, as 32 e2m3s span the 32 bytes
  *  of an AVX2 register. */
-nk_define_cross_pack_size_(dots, e2m3, sierra, e2m3, e2m3, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/32,
-                           /*dimensions_per_value=*/1, /*scale_bytes=*/1)
-nk_define_cross_packed_shape_(dots, e2m3, sierra)
-nk_define_cross_pack_(dots, e2m3, sierra, e2m3, e2m3, /*norm_value_type=*/f32, nk_dots_sumsq_e2m3_sierra_,
-                      /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1, /*scale_bytes=*/1)
-nk_define_cross_symmetric_(dots, e2m3, sierra, e2m3, f32, nk_b256_vec_t, nk_dot_state_e2m3x32_sierra_t, nk_b128_vec_t,
-                           nk_dot_init_e2m3x32_sierra, nk_load_b256_haswell_, nk_partial_load_b8x32_haswell_,
-                           nk_dot_update_e2m3x32_sierra, nk_dot_finalize_e2m3x32_sierra, nk_store_b128_haswell_,
-                           nk_partial_store_b32x4_haswell_,
-                           /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1)
-nk_define_cross_packed_(dots, e2m3, sierra, e2m3, f32, /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1)
+nk_define_dots_pack_entries_(e2m3, sierra, nk_e2m3_t, nk_f32_t, nk_dots_pack_e2m3_sierra_, /*depth_simd_dimensions=*/32,
+                             /*dimensions_per_value=*/1, /*sum_bytes=*/0)
+nk_define_dots_entries_(dots, e2m3, sierra, nk_f32_t, nk_dots_packed_e2m3_sierra_, nk_dots_symmetric_e2m3_sierra_)
 #endif
 
 #if NUMKONG_DTYPE_E2M1
 /*  E2M1 GEMM via the DPBSSD integer path: depth_simd_dimensions = 64, as 64 nibbles span the 32
  *  bytes of an AVX2 register. */
-nk_define_cross_pack_size_(dots, e2m1, sierra, e2m1x2, e2m1x2, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/64,
-                           /*dimensions_per_value=*/2, /*scale_bytes=*/1)
-nk_define_cross_packed_shape_(dots, e2m1, sierra)
-nk_define_cross_pack_(dots, e2m1, sierra, e2m1x2, e2m1x2, /*norm_value_type=*/f32, nk_dots_sumsq_e2m1_sierra_,
-                      /*depth_simd_dimensions=*/64, /*dimensions_per_value=*/2, /*scale_bytes=*/1)
-nk_define_cross_symmetric_(dots, e2m1, sierra, e2m1x2, f32, nk_b256_vec_t, nk_dot_state_e2m1x64_sierra_t, nk_b128_vec_t,
-                           nk_dot_init_e2m1x64_sierra, nk_load_b256_haswell_, nk_partial_load_b4x64_haswell_,
-                           nk_dot_update_e2m1x64_sierra, nk_dot_finalize_e2m1x64_sierra, nk_store_b128_haswell_,
-                           nk_partial_store_b32x4_haswell_,
-                           /*depth_simd_dimensions=*/64,
-                           /*dimensions_per_value=*/2)
-nk_define_cross_packed_(dots, e2m1, sierra, e2m1x2, f32, /*depth_simd_dimensions=*/64, /*dimensions_per_value=*/2)
+nk_define_dots_pack_entries_(e2m1, sierra, nk_e2m1x2_t, nk_f32_t, nk_dots_pack_e2m1_sierra_,
+                             /*depth_simd_dimensions=*/64, /*dimensions_per_value=*/2, /*sum_bytes=*/0)
+nk_define_dots_entries_(dots, e2m1, sierra, nk_f32_t, nk_dots_packed_e2m1_sierra_, nk_dots_symmetric_e2m1_sierra_)
 #endif
 
 /*  NVFP4 GEMM on the streaming kit over Haswell's packs, DPBSSD block partials, one row per
  *  register tile */
 #if NUMKONG_DTYPE_NVFP4
-nk_define_cross_pack_size_(dots, nvfp4, sierra, e2m1x2, u16, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/128,
-                           /*dimensions_per_value=*/2, /*scale_bytes=*/1)
-nk_define_cross_packed_shape_(dots, nvfp4, sierra)
-nk_define_cross_pack_(dots, nvfp4, sierra, e2m1x2, u16, /*norm_value_type=*/f32, nk_dots_sumsq_e2m1_sierra_,
-                      /*depth_simd_dimensions=*/128, /*dimensions_per_value=*/2, /*scale_bytes=*/1)
-nk_define_cross_scaled_packed_(dots, nvfp4, sierra, u16, /*scale_bytes=*/1)
-nk_define_cross_scaled_symmetric_(dots, nvfp4, sierra, u16, nk_dot_from_wide_f32_serial_, /*normalized=*/0,
-                                  /*prepare_norms=*/0, /*depth_simd_dimensions=*/128, /*dimensions_per_value=*/2,
-                                  /*scale_bytes=*/1, /*register_rows=*/1, /*register_columns=*/4)
+nk_define_dots_pack_entries_(nvfp4, sierra, nk_u16_t, nk_f32_t, nk_dots_pack_nvfp4_sierra_,
+                             /*depth_simd_dimensions=*/128, /*dimensions_per_value=*/2, /*sum_bytes=*/0)
+nk_define_dots_entries_(dots, nvfp4, sierra, nk_f32_t, nk_dots_packed_nvfp4_sierra_, nk_dots_symmetric_nvfp4_sierra_)
 #endif
 
 /*  MX GEMMs: one rebased scale byte per block, staged per call, block partials exact in integers,
  *  one flush per block */
 #if NUMKONG_DTYPE_MXFP4
-nk_define_cross_pack_size_(dots, mxfp4, sierra, e2m1x2, u16, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/128,
-                           /*dimensions_per_value=*/2, /*scale_bytes=*/1)
-nk_define_cross_packed_shape_(dots, mxfp4, sierra)
-nk_define_cross_pack_(dots, mxfp4, sierra, e2m1x2, u16, /*norm_value_type=*/f32, nk_dots_sumsq_e2m1_haswell_,
-                      /*depth_simd_dimensions=*/128, /*dimensions_per_value=*/2, /*scale_bytes=*/1)
-nk_define_cross_scaled_packed_(dots, mxfp4, sierra, u16, /*scale_bytes=*/1)
-nk_define_cross_scaled_symmetric_(dots, mxfp4, sierra, u16, nk_dot_from_wide_f32_serial_, /*normalized=*/0,
-                                  /*prepare_norms=*/0, /*depth_simd_dimensions=*/128, /*dimensions_per_value=*/2,
-                                  /*scale_bytes=*/1, /*register_rows=*/1, /*register_columns=*/4)
+nk_define_dots_pack_entries_(mxfp4, sierra, nk_u16_t, nk_f32_t, nk_dots_pack_mxfp4_sierra_,
+                             /*depth_simd_dimensions=*/128, /*dimensions_per_value=*/2, /*sum_bytes=*/0)
+nk_define_dots_entries_(dots, mxfp4, sierra, nk_f32_t, nk_dots_packed_mxfp4_sierra_, nk_dots_symmetric_mxfp4_sierra_)
 #endif
 
 #if NUMKONG_DTYPE_MXFP6E2M3
-nk_define_cross_pack_size_(dots, mxfp6e2m3, sierra, e2m3, i8, /*norm_value_type=*/f32, /*depth_simd_dimensions=*/32,
-                           /*dimensions_per_value=*/1, /*scale_bytes=*/1)
-nk_define_cross_packed_shape_(dots, mxfp6e2m3, sierra)
-nk_define_cross_pack_(dots, mxfp6e2m3, sierra, e2m3, i8, /*norm_value_type=*/f32, nk_dots_sumsq_e2m3_haswell_,
-                      /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1, /*scale_bytes=*/1)
-nk_define_cross_scaled_packed_(dots, mxfp6e2m3, sierra, i8, /*scale_bytes=*/1)
-nk_define_cross_scaled_symmetric_(dots, mxfp6e2m3, sierra, i8, nk_dot_from_wide_f32_serial_, /*normalized=*/0,
-                                  /*prepare_norms=*/0, /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1,
-                                  /*scale_bytes=*/1, /*register_rows=*/1, /*register_columns=*/4)
+nk_define_dots_pack_entries_(mxfp6e2m3, sierra, nk_i8_t, nk_f32_t, nk_dots_pack_mxfp6e2m3_sierra_,
+                             /*depth_simd_dimensions=*/32, /*dimensions_per_value=*/1, /*sum_bytes=*/0)
+nk_define_dots_entries_(dots, mxfp6e2m3, sierra, nk_f32_t, nk_dots_packed_mxfp6e2m3_sierra_,
+                        nk_dots_symmetric_mxfp6e2m3_sierra_)
 #endif
 #endif // NUMKONG_FAMILY_DOTS
 

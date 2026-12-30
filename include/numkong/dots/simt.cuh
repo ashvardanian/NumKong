@@ -44,28 +44,29 @@ extern "C" {
 #pragma region Configuration
 
 enum {
-    nk_cross_threads_simt_k = 256,
-    nk_cross_tile_simt_k = 64,
-    nk_cross_thread_tile_simt_k = 4,
-    nk_cross_slab_simt_k = 16,
-    nk_cross_slab_log2_simt_k = 4,
-    nk_cross_loads_simt_k = nk_cross_tile_simt_k * nk_cross_slab_simt_k / nk_cross_threads_simt_k,
-    nk_cross_grid_side_simt_k = nk_cross_tile_simt_k / nk_cross_thread_tile_simt_k,
+    nk_dots_threads_simt_k = 256,
+    nk_dots_tile_simt_k = 64,
+    nk_dots_shared_bytes_simt_k = 0,
+    nk_dots_slab_bytes_simt_k = 64,
+    nk_dots_thread_tile_simt_k = 4,
+    nk_dots_slab_simt_k = 16,
+    nk_dots_slab_log2_simt_k = 4,
+    nk_dots_loads_simt_k = nk_dots_tile_simt_k * nk_dots_slab_simt_k / nk_dots_threads_simt_k,
+    nk_dots_grid_side_simt_k = nk_dots_tile_simt_k / nk_dots_thread_tile_simt_k,
     nk_dots_pack_groups_k = 8,
-    nk_cross_pack_threads_simt_k = nk_dots_pack_groups_k * 32,
+    nk_dots_pack_threads_simt_k = nk_dots_pack_groups_k * 32,
     nk_dots_pack_transpose_depth_k = 128,
 };
 
-nk_static_assert_(nk_cross_grid_side_simt_k *nk_cross_grid_side_simt_k == nk_cross_threads_simt_k,
-                  nk_dots_grid_is_square);
-nk_static_assert_(nk_cross_threads_simt_k % 64 == 0, nk_dots_blocks_hold_whole_wavefronts);
-nk_static_assert_(nk_cross_threads_simt_k % nk_cross_slab_simt_k == 0 && nk_cross_slab_simt_k <= 32,
+nk_static_assert_(nk_dots_grid_side_simt_k *nk_dots_grid_side_simt_k == nk_dots_threads_simt_k, nk_dots_grid_is_square);
+nk_static_assert_(nk_dots_threads_simt_k % 64 == 0, nk_dots_blocks_hold_whole_wavefronts);
+nk_static_assert_(nk_dots_threads_simt_k % nk_dots_slab_simt_k == 0 && nk_dots_slab_simt_k <= 32,
                   nk_dots_slab_fits_a_warp);
 
 /** Elements of depth one staged 32-bit word holds, by the shape of the word. */
 enum {
     nk_dots_dimensions_f32x1_simt_k = 1,
-    nk_cross_dimensions_f16x2_simt_k = 2,
+    nk_dots_dimensions_f16x2_simt_k = 2,
     nk_dots_dimensions_b8x4_simt_k = 4,
     nk_dots_dimensions_b4x8_simt_k = 8,
 };
@@ -74,23 +75,23 @@ enum {
 typedef enum {
 
     /** The dot product itself. */
-    nk_cross_metric_dot_k,
+    nk_dots_metric_dot_k,
 
     /** 1 − dot / (‖a‖ ‖b‖), clamped at 0. */
-    nk_cross_metric_angular_k,
+    nk_dots_metric_angular_k,
 
     /** √(‖a‖² + ‖b‖² − 2 · dot), clamped at 0. */
-    nk_cross_metric_euclidean_k,
-} nk_cross_metric_t;
+    nk_dots_metric_euclidean_k,
+} nk_dots_metric_t;
 
 /** Everything one launch shares, passed by value as the kernels' only argument. */
 typedef struct {
 
     /** Row-major A, or the vectors for @c symmetric. */
-    unsigned char const *a;
+    nk_byte_t const *a;
 
     /** Packed B rows past the header, or the vectors again for @c symmetric. */
-    unsigned char const *b;
+    nk_byte_t const *b;
 
     /** Row-major output, indexed by absolute row. */
     void *c;
@@ -120,11 +121,11 @@ typedef struct {
     nk_size_t c_stride;
 
     /** One scale byte per block of each A row, or NULL for plain dtypes. */
-    unsigned char const *a_scales;
+    nk_byte_t const *a_scales;
 
     /** One scale byte per block of each B row: the pack's scale rows, or the vectors' for
      *  @c symmetric. */
-    unsigned char const *b_scales;
+    nk_byte_t const *b_scales;
 
     /** Bytes between scale rows of A and of B. */
     nk_size_t a_scales_stride, b_scales_stride;
@@ -157,29 +158,29 @@ typedef struct {
 
     /** Column norms past the packed rows, which only a @c packed metric reads. */
     void const *b_norms;
-} nk_cross_tile_arguments_t;
+} nk_dots_tile_arguments_t;
 
 /** What the accumulators hold and how they reach the output. */
 typedef enum {
 
     /** F32 sums, stored times the output scale. */
-    nk_cross_epilogue_f32_k,
+    nk_dots_epilogue_f32_k,
 
     /** Integer sums, stored as they are. */
-    nk_cross_epilogue_i32_k,
+    nk_dots_epilogue_i32_k,
 
     /** Integer sums of scaled codes, converted and stored times the output scale. */
     nk_dots_epilogue_i32_to_f32_k,
 
     /** Integer sums of U8 codes offset by −128, restored from the byte sums. */
     nk_dots_epilogue_offset_u32_k,
-} nk_cross_epilogue_t;
+} nk_dots_epilogue_t;
 
 /** How squared norms are stored, which also fixes the precision a metric is computed in. */
 typedef enum {
 
     /** F32 in true units. */
-    nk_cross_norm_f32_k,
+    nk_dots_norm_f32_k,
 
     /** F64. */
     nk_dots_norm_f64_k,
@@ -189,7 +190,7 @@ typedef enum {
 
     /** Wrapping U32 sums of an unsigned integer type, whose dots are U32. */
     nk_dots_norm_u32_k,
-} nk_cross_norm_t;
+} nk_dots_norm_t;
 
 #pragma endregion Configuration
 
@@ -197,10 +198,40 @@ typedef enum {
 
 /** Storage values in one packed GPU row: @c nk_dots_padded_values_serial_ without its power-of-two
  *  break, since the GPU loaders never read the padding and only lose bandwidth to it. */
-NUMKONG_INLINE nk_size_t nk_cross_padded_values_simt_(nk_size_t depth, nk_size_t depth_simd_dimensions,
-                                                      nk_size_t dimensions_per_value, nk_size_t packed_value_bytes) {
+NUMKONG_INLINE nk_size_t nk_dots_padded_values_simt_(nk_size_t depth, nk_size_t depth_simd_dimensions,
+                                                     nk_size_t dimensions_per_value, nk_size_t packed_value_bytes) {
     nk_unused_(packed_value_bytes);
     return nk_size_round_up_to_multiple_(depth, depth_simd_dimensions) / dimensions_per_value;
+}
+
+/** Bits of one dimension's code in @p dtype , whose block scales sit apart. */
+NUMKONG_CONSTEXPR nk_size_t nk_dots_code_bits_simt_(nk_dtype_t dtype) {
+    nk_block_scaled_format_t const format = nk_block_scaled_format_of_dtype(dtype);
+    return format.block_size ? format.block_bytes * 8 / format.block_size : nk_dtype_bits(dtype);
+}
+
+/** The bytes of one stored value of @p dtype , a byte for the codes that share one. */
+NUMKONG_CONSTEXPR nk_size_t nk_dots_value_bytes_simt_(nk_dtype_t dtype) {
+    return nk_size_divide_round_up_(nk_dots_code_bits_simt_(dtype), 8);
+}
+
+/** The bytes of @p depth codes of @p dtype , or @c NUMKONG_SIZE_MAX past what a size holds. */
+NUMKONG_CONSTEXPR nk_size_t nk_dots_depth_bytes_simt_(nk_dtype_t dtype, nk_size_t depth) {
+    nk_size_t const value_bytes = nk_dots_value_bytes_simt_(dtype);
+    if (depth > NUMKONG_SIZE_MAX / value_bytes) return NUMKONG_SIZE_MAX;
+    return depth / (8 / nk_min_of_two(nk_dots_code_bits_simt_(dtype), 8)) * value_bytes;
+}
+
+/** The bytes of a device pack: its header, then rows of @p row_bytes , their scales, and a norm per
+ *  column: F64 for F64 sums, a rebased wide sum for block-scaled ones, and 32 bits for the rest. */
+NUMKONG_CONSTEXPR nk_size_t nk_dots_packed_bytes_simt_(nk_dtype_t dtype, nk_size_t column_count, nk_size_t depth,
+                                                       nk_size_t row_bytes) {
+    nk_size_t const norm_bytes = nk_block_scaled_format_of_dtype(dtype).block_size ? sizeof(nk_dot_wide_sum_t)
+                                 : dtype == nk_f64_k || dtype == nk_f32_k          ? sizeof(nk_f64_t)
+                                                                                   : sizeof(nk_u32_t);
+    nk_assert_(depth * nk_dots_code_bits_simt_(dtype) % 8 == 0);
+    return sizeof(nk_dots_packed_buffer_header_t) +
+           column_count * (row_bytes + nk_dots_scales_stride_serial_(dtype, depth) + norm_bytes);
 }
 
 #pragma endregion Pack Layout
@@ -276,41 +307,41 @@ NUMKONG_DEVICE nk_f32_t nk_e3m2_to_scaled_f32_simt_(nk_u32_t code) {
 /** Keeps a packed byte as it is. */
 NUMKONG_DEVICE unsigned char nk_load_b8_simt_(unsigned char value) { return value; }
 
-NUMKONG_DEVICE nk_f64_t nk_f64_load_f64_simt_(unsigned char const *row, nk_size_t index) {
+NUMKONG_DEVICE nk_f64_t nk_f64_load_f64_simt_(nk_byte_t const *row, nk_size_t index) {
     nk_f64_t const *elements = (nk_f64_t const *)row;
     return elements[index];
 }
 
-NUMKONG_DEVICE nk_f64_t nk_f32_load_f64_simt_(unsigned char const *row, nk_size_t index) {
+NUMKONG_DEVICE nk_f64_t nk_f32_load_f64_simt_(nk_byte_t const *row, nk_size_t index) {
     nk_f32_t const *elements = (nk_f32_t const *)row;
     return (nk_f64_t)elements[index];
 }
 
-NUMKONG_DEVICE nk_f32_t nk_bf16_load_f32_simt_(unsigned char const *row, nk_size_t index) {
+NUMKONG_DEVICE nk_f32_t nk_bf16_load_f32_simt_(nk_byte_t const *row, nk_size_t index) {
     return __uint_as_float(((nk_u32_t)row[index * 2] | ((nk_u32_t)row[index * 2 + 1] << 8)) << 16);
 }
 
-NUMKONG_DEVICE nk_f32_t nk_f16_load_f32_simt_(unsigned char const *row, nk_size_t index) {
+NUMKONG_DEVICE nk_f32_t nk_f16_load_f32_simt_(nk_byte_t const *row, nk_size_t index) {
     return __half2float(__ushort_as_half((unsigned short)(row[index * 2] | (row[index * 2 + 1] << 8))));
 }
 
-NUMKONG_DEVICE nk_f32_t nk_e5m2_load_f32_simt_(unsigned char const *row, nk_size_t index) {
+NUMKONG_DEVICE nk_f32_t nk_e5m2_load_f32_simt_(nk_byte_t const *row, nk_size_t index) {
     nk_f32_t value;
     nk_e5m2_to_f32_simt_(row + index, &value);
     return value;
 }
 
-NUMKONG_DEVICE nk_f32_t nk_e4m3_load_f32_simt_(unsigned char const *row, nk_size_t index) {
+NUMKONG_DEVICE nk_f32_t nk_e4m3_load_f32_simt_(nk_byte_t const *row, nk_size_t index) {
     nk_f32_t value;
     nk_e4m3_to_f32_simt_(row + index, &value);
     return value;
 }
 
-NUMKONG_DEVICE nk_f32_t nk_e3m2_load_f32_simt_(unsigned char const *row, nk_size_t index) {
+NUMKONG_DEVICE nk_f32_t nk_e3m2_load_f32_simt_(nk_byte_t const *row, nk_size_t index) {
     return nk_e3m2_to_scaled_f32_simt_(row[index]) * 4096.0f;
 }
 
-NUMKONG_DEVICE nk_f32_t nk_e2m3_load_f32_simt_(unsigned char const *row, nk_size_t index) {
+NUMKONG_DEVICE nk_f32_t nk_e2m3_load_f32_simt_(nk_byte_t const *row, nk_size_t index) {
     unsigned const code = row[index];
     nk_f32_t const magnitude = (nk_f32_t)nk_e2m3x4_to_u8x4_magnitudes_simt_(code) * 0.125f;
     return code & 0x20u ? -magnitude : magnitude;
@@ -334,20 +365,19 @@ NUMKONG_DEVICE nk_u32_t nk_e5m2x4_zero_scaled_simt_(nk_u32_t codes) {
 
 #pragma endregion Conversions
 
-/*  Each lane share returns a lane's part of a column's sum of squares, which the pack merges across
- *  the 32 lanes: F32 for the narrow floats, over the 16-byte chunks lane + 32 × k of the row, and
- *  exact 64-bit sums over the indices lane + 32 × k for integers, while block-scaled columns store
- *  `nk_cross_scaled_pack_norm_<dtype>_<vendor>_` in F32 rebased form. The Dot2-compensated shares
- *  of F64 and F32 inputs, and the merges, round through each vendor's primitives in its own header.
- *  A chunk loads whole when the row is 16-byte aligned and bytewise otherwise, since the source's
- *  stride need not be element-aligned; bytes past the depth read as zero, which every float format
- *  decodes as +0. */
+/*  Each pack norm sums a lane's share of a column's squares and merges the 32 lanes: F32 for the
+ *  narrow floats, over the 16-byte chunks lane + 32 × k of the row, and exact 64-bit sums over the
+ *  indices lane + 32 × k for integers, while block-scaled columns come whole in F32 rebased form.
+ *  The Dot2-compensated norms of F64 and F32 inputs, and the merges, round through each vendor's
+ *  primitives in its own header. A chunk loads whole when the row is 16-byte aligned and bytewise
+ *  otherwise, since the source's stride need not be element-aligned; bytes past the depth read as
+ *  zero, which every float format decodes as +0. */
 #pragma region Norms
 
-/** Generates the lane share of @p input_type_name , @p chunk_dimensions values to a 16-byte chunk,
- *  its squares summed through the F32 FMA of @p vendor . */
-#define nk_define_lane_sumsq_simt_(input_type_name, chunk_dimensions, vendor)                                       \
-    NUMKONG_DEVICE nk_f32_t nk_##input_type_name##_lane_sumsq_##vendor##_(                                          \
+/** Generates the squared norm of a row of @p input_type_name , @p chunk_dimensions values to a
+ *  16-byte chunk, each of 32 lanes summing its share through the F32 FMA of @p vendor . */
+#define nk_define_dots_sumsq_lane_simt_(input_type_name, chunk_dimensions, vendor)                                  \
+    NUMKONG_DEVICE nk_f32_t nk_dots_sumsq_lane_##input_type_name##_##vendor##_(                                     \
         nk_byte_t const *row, nk_size_t depth, unsigned lane, nk_byte_t const *, nk_f32_t) {                        \
         nk_size_t const depth_bytes = nk_size_divide_round_up_(depth * 16, chunk_dimensions);                       \
         int const aligned = ((nk_size_t)row & 15) == 0;                                                             \
@@ -366,13 +396,13 @@ NUMKONG_DEVICE nk_u32_t nk_e5m2x4_zero_scaled_simt_(nk_u32_t codes) {
                 sum = nk_f32_fma_rn_##vendor##_(value, value, sum);                                                 \
             }                                                                                                       \
         }                                                                                                           \
-        return sum;                                                                                                 \
+        return nk_dots_pack_merge_f32_##vendor##_(sum);                                                             \
     }
 
 /** The squares of the @p depth BF16 values of @p row summed in fixed point on one thread and
  *  rounded once to F32. Outlined, as only columns near F32's range reach it. */
 static __device__ __noinline__ nk_f32_t nk_dots_sumsq_fixed_bf16_simt_(nk_byte_t const *row, nk_size_t depth) {
-    nk_reduce_bf16_fixed_moments_t moments = {{0}, {0}, 0, 0, 0};
+    nk_reduce_fixed_moments_bf16_t moments = {{0}, {0}, 0, 0, 0};
     for (nk_size_t index = 0; index < depth; ++index) {
         nk_reduce_fixed_moments_add_bf16_serial_(&moments, (nk_u16_t)(row[2 * index] | row[2 * index + 1] << 8));
         if ((index & 0x3FFFFFFFu) == 0x3FFFFFFFu) nk_reduce_fixed_moments_carry_bf16_serial_(&moments);
@@ -385,10 +415,10 @@ static __device__ __noinline__ nk_f32_t nk_dots_sumsq_fixed_bf16_simt_(nk_byte_t
 /** Rescans in fixed point the norms of a BF16 pack's columns @p columns_begin to @p columns_end,
  *  one thread a column, whose F32 sums of squares near F32's range, as the CPU packs rescan theirs.
  *  The norms follow the @p column_count packed rows of @p depth_values_padded values. */
-NUMKONG_DEVICE void nk_cross_pack_finish_bf16_simt_(nk_byte_t const *b, nk_size_t column_count, nk_size_t depth,
-                                                    nk_size_t b_stride, nk_byte_t *b_packed, nk_size_t columns_begin,
-                                                    nk_size_t columns_end, nk_size_t depth_values_padded) {
-    nk_f32_t *norms = (nk_f32_t *)(b_packed + sizeof(nk_cross_packed_buffer_header_t) +
+NUMKONG_DEVICE void nk_dots_pack_finalize_bf16_simt_(nk_byte_t const *b, nk_size_t column_count, nk_size_t depth,
+                                                     nk_size_t b_stride, nk_byte_t *b_packed, nk_size_t columns_begin,
+                                                     nk_size_t columns_end, nk_size_t depth_values_padded) {
+    nk_f32_t *norms = (nk_f32_t *)(b_packed + sizeof(nk_dots_packed_buffer_header_t) +
                                    column_count * depth_values_padded * sizeof(nk_bf16_t));
     for (nk_size_t column = columns_begin + (nk_size_t)blockIdx.x * blockDim.x + threadIdx.x; column < columns_end;
          column += (nk_size_t)gridDim.x * blockDim.x)
@@ -403,6 +433,22 @@ NUMKONG_DEVICE nk_u32_t nk_dots_pack_word_simt_(nk_byte_t const *source, nk_size
     nk_u32_t word = 0;
     for (unsigned byte = 0; byte < bytes; ++byte) word |= (nk_u32_t)source[byte] << (8 * byte);
     return word;
+}
+
+/** Writes the header of a device pack of @p column_count rows of @p row_bytes , each with
+ *  @p scales_stride bytes of scales. */
+NUMKONG_DEVICE void nk_dots_pack_header_simt_(nk_byte_t *b_packed, nk_size_t column_count, nk_size_t depth,
+                                              nk_size_t depth_values_padded, nk_size_t row_bytes,
+                                              nk_size_t scales_stride, nk_f32_t tensor_scale) {
+    nk_dots_packed_buffer_header_t *header = (nk_dots_packed_buffer_header_t *)b_packed;
+    header->column_count = (nk_u32_t)column_count;
+    header->depth_dimensions = (nk_u32_t)depth;
+    header->depth_padded_values = (nk_u32_t)depth_values_padded;
+    header->scales_stride = (nk_u32_t)scales_stride;
+    header->tensor_scale = tensor_scale;
+    header->norms_offset = (nk_u32_t)(sizeof(nk_dots_packed_buffer_header_t) +
+                                      column_count * (row_bytes + scales_stride));
+    for (unsigned reserved_index = 0; reserved_index < 10; ++reserved_index) header->reserved[reserved_index] = 0;
 }
 
 /** Copies columns @p columns_begin to @p columns_end of the @p depth rows of @p b, values of
@@ -453,13 +499,13 @@ NUMKONG_DEVICE void nk_dots_pack_transpose_simt_(nk_byte_t const *b, nk_size_t v
 /** Generates the lane shares of the narrow floats and integers, the rescaled BF16 distances and
  *  the tensor tiles' norm updates over the F32 arithmetic of @p vendor . */
 #define nk_define_dots_norms_simt_(vendor)                                                                             \
-    nk_define_lane_sumsq_simt_(bf16, 8, vendor)                                                                        \
-    nk_define_lane_sumsq_simt_(f16, 8, vendor)                                                                         \
-    nk_define_lane_sumsq_simt_(e5m2, 16, vendor)                                                                       \
-    nk_define_lane_sumsq_simt_(e4m3, 16, vendor)                                                                       \
-    nk_define_lane_sumsq_simt_(e3m2, 16, vendor)                                                                       \
-    nk_define_lane_sumsq_simt_(e2m3, 16, vendor)                                                                       \
-    nk_define_lane_sumsq_simt_(e2m1, 32, vendor)                                                                       \
+    nk_define_dots_sumsq_lane_simt_(bf16, 8, vendor)                                                                   \
+    nk_define_dots_sumsq_lane_simt_(f16, 8, vendor)                                                                    \
+    nk_define_dots_sumsq_lane_simt_(e5m2, 16, vendor)                                                                  \
+    nk_define_dots_sumsq_lane_simt_(e4m3, 16, vendor)                                                                  \
+    nk_define_dots_sumsq_lane_simt_(e3m2, 16, vendor)                                                                  \
+    nk_define_dots_sumsq_lane_simt_(e2m3, 16, vendor)                                                                  \
+    nk_define_dots_sumsq_lane_simt_(e2m1, 32, vendor)                                                                  \
                                                                                                                        \
     /* Angular distance between the @p depth BF16 values of @p a and @p b, as                                          \
      *  @c nk_angular_rescaled_bf16_serial_ recounts it: each row divided by its largest value's                       \
@@ -557,41 +603,41 @@ NUMKONG_DEVICE void nk_dots_pack_transpose_simt_(nk_byte_t const *b, nk_size_t v
         return isinf(distance) ? 0x1.fffffep127f : distance;                                                           \
     }                                                                                                                  \
                                                                                                                        \
-    NUMKONG_DEVICE nk_u64_t nk_i8_lane_sumsq_##vendor##_(nk_byte_t const *row, nk_size_t depth, unsigned lane,         \
-                                                         nk_byte_t const *, nk_f32_t) {                                \
+    NUMKONG_DEVICE nk_u32_t nk_dots_sumsq_lane_i8_##vendor##_(nk_byte_t const *row, nk_size_t depth, unsigned lane,    \
+                                                              nk_byte_t const *, nk_f32_t) {                           \
         nk_u64_t sum = 0;                                                                                              \
         for (nk_size_t index = lane; index < depth; index += 32) {                                                     \
             nk_i32_t const value = (signed char)row[index];                                                            \
             sum += (nk_u64_t)(value * value);                                                                          \
         }                                                                                                              \
-        return sum;                                                                                                    \
+        return nk_dots_pack_merge_u32_##vendor##_(sum);                                                                \
     }                                                                                                                  \
                                                                                                                        \
-    NUMKONG_DEVICE nk_u64_t nk_u8_lane_sumsq_##vendor##_(nk_byte_t const *row, nk_size_t depth, unsigned lane,         \
-                                                         nk_byte_t const *, nk_f32_t) {                                \
+    NUMKONG_DEVICE nk_u32_t nk_dots_sumsq_lane_u8_##vendor##_(nk_byte_t const *row, nk_size_t depth, unsigned lane,    \
+                                                              nk_byte_t const *, nk_f32_t) {                           \
         nk_u64_t sum = 0;                                                                                              \
         for (nk_size_t index = lane; index < depth; index += 32) sum += (nk_u64_t)row[index] * row[index];             \
-        return sum;                                                                                                    \
+        return nk_dots_pack_merge_u32_##vendor##_(sum);                                                                \
     }                                                                                                                  \
                                                                                                                        \
-    NUMKONG_DEVICE nk_u64_t nk_i4_lane_sumsq_##vendor##_(nk_byte_t const *row, nk_size_t depth, unsigned lane,         \
-                                                         nk_byte_t const *, nk_f32_t) {                                \
+    NUMKONG_DEVICE nk_u32_t nk_dots_sumsq_lane_i4_##vendor##_(nk_byte_t const *row, nk_size_t depth, unsigned lane,    \
+                                                              nk_byte_t const *, nk_f32_t) {                           \
         nk_u64_t sum = 0;                                                                                              \
         for (nk_size_t index = lane; index < depth; index += 32) {                                                     \
             nk_i32_t const value = (nk_i32_t)(nk_cast_nibble_simt_(row, index) ^ 8u) - 8;                              \
             sum += (nk_u64_t)(value * value);                                                                          \
         }                                                                                                              \
-        return sum;                                                                                                    \
+        return nk_dots_pack_merge_u32_##vendor##_(sum);                                                                \
     }                                                                                                                  \
                                                                                                                        \
-    NUMKONG_DEVICE nk_u64_t nk_u4_lane_sumsq_##vendor##_(nk_byte_t const *row, nk_size_t depth, unsigned lane,         \
-                                                         nk_byte_t const *, nk_f32_t) {                                \
+    NUMKONG_DEVICE nk_u32_t nk_dots_sumsq_lane_u4_##vendor##_(nk_byte_t const *row, nk_size_t depth, unsigned lane,    \
+                                                              nk_byte_t const *, nk_f32_t) {                           \
         nk_u64_t sum = 0;                                                                                              \
         for (nk_size_t index = lane; index < depth; index += 32) {                                                     \
             nk_u64_t const value = nk_cast_nibble_simt_(row, index);                                                   \
             sum += value * value;                                                                                      \
         }                                                                                                              \
-        return sum;                                                                                                    \
+        return nk_dots_pack_merge_u32_##vendor##_(sum);                                                                \
     }                                                                                                                  \
                                                                                                                        \
     /*  The tensor tiles' row norms: each update adds the squares of one 16-byte chunk of a staged                     \
@@ -622,10 +668,10 @@ NUMKONG_DEVICE void nk_dots_pack_transpose_simt_(nk_byte_t const *b, nk_size_t v
 
 /** A thread's accumulated squared norm in the 32 bits the epilogue reads: integers as summed,
  *  floats in true units. */
-NUMKONG_DEVICE nk_fui32_t nk_dots_norm_finalize_simt_(nk_cross_norm_t norm, nk_u32_t integer_sum, nk_f32_t real_sum,
+NUMKONG_DEVICE nk_fui32_t nk_dots_norm_finalize_simt_(nk_dots_norm_t norm, nk_u32_t integer_sum, nk_f32_t real_sum,
                                                       nk_f32_t norm_scale) {
     nk_fui32_t result;
-    if (norm == nk_cross_norm_f32_k) result.f = ((nk_f32_t)integer_sum + real_sum) * norm_scale;
+    if (norm == nk_dots_norm_f32_k) result.f = ((nk_f32_t)integer_sum + real_sum) * norm_scale;
     else result.u = integer_sum;
     return result;
 }
@@ -669,10 +715,10 @@ NUMKONG_DEVICE nk_f32_t nk_f32_euclidean_simt_(nk_f32_t dot, nk_f32_t row_norm, 
 /** The angular or euclidean distance of an integer pair from its exact @p dot bits, I32 or U32 as
  *  @p norm says, and wrapping U32 norms, as the serial backends finish it: ab − d² and a + b − 2d
  *  stay exact in 64 bits, so equal rows are exactly 0 apart, and each rounds once into F32. */
-NUMKONG_DEVICE nk_f32_t nk_cross_integer_metric_simt_(nk_cross_metric_t metric, nk_cross_norm_t norm, nk_u32_t dot_bits,
-                                                      nk_u32_t row_norm, nk_u32_t column_norm) {
+NUMKONG_DEVICE nk_f32_t nk_dots_integer_metric_simt_(nk_dots_metric_t metric, nk_dots_norm_t norm, nk_u32_t dot_bits,
+                                                     nk_u32_t row_norm, nk_u32_t column_norm) {
     nk_i64_t const dot = norm == nk_dots_norm_u32_k ? (nk_i64_t)dot_bits : (nk_i64_t)(nk_i32_t)dot_bits;
-    if (metric == nk_cross_metric_euclidean_k) {
+    if (metric == nk_dots_metric_euclidean_k) {
         nk_i64_t const distance_sq = (nk_i64_t)row_norm + column_norm - 2 * dot;
         return distance_sq > 0 ? sqrtf((nk_f32_t)distance_sq) : 0.0f;
     }
@@ -686,8 +732,27 @@ NUMKONG_DEVICE nk_f32_t nk_cross_integer_metric_simt_(nk_cross_metric_t metric, 
 
 /** A tensor-core dot product of a floating type as F32: F32 sums, or integer sums of its scaled
  *  codes, times @p output_scale. */
-NUMKONG_DEVICE nk_f32_t nk_cross_dot_to_f32_simt_(nk_fui32_t sum, nk_cross_epilogue_t epilogue, nk_f32_t output_scale) {
-    return epilogue == nk_cross_epilogue_f32_k ? sum.f * output_scale : (nk_f32_t)sum.i * output_scale;
+NUMKONG_DEVICE nk_f32_t nk_dots_dot_to_f32_simt_(nk_fui32_t sum, nk_dots_epilogue_t epilogue, nk_f32_t output_scale) {
+    return epilogue == nk_dots_epilogue_f32_k ? sum.f * output_scale : (nk_f32_t)sum.i * output_scale;
+}
+
+/** The output of a tensor-core tile's @p sum : its dot product as @p epilogue stores it, or the
+ *  @p metric from it and both squared norms, zero on a Gram matrix's @p diagonal . */
+NUMKONG_DEVICE nk_fui32_t nk_dots_tile_output_simt_(nk_dots_metric_t metric, nk_dots_norm_t norm,
+                                                    nk_dots_epilogue_t epilogue, nk_f32_t output_scale, int diagonal,
+                                                    nk_fui32_t sum, nk_fui32_t row_norm, nk_fui32_t column_norm) {
+    nk_fui32_t output = sum;
+    if (metric == nk_dots_metric_dot_k) {
+        if (epilogue != nk_dots_epilogue_i32_k) output.f = nk_dots_dot_to_f32_simt_(sum, epilogue, output_scale);
+        return output;
+    }
+    nk_f32_t const dot = nk_dots_dot_to_f32_simt_(sum, epilogue, output_scale);
+    if (diagonal) output.f = 0;
+    else if (norm != nk_dots_norm_f32_k)
+        output.f = nk_dots_integer_metric_simt_(metric, norm, sum.u, row_norm.u, column_norm.u);
+    else if (metric == nk_dots_metric_angular_k) output.f = nk_f32_angular_simt_(dot, row_norm.f, column_norm.f);
+    else output.f = nk_f32_euclidean_simt_(dot, row_norm.f, column_norm.f);
+    return output;
 }
 
 #pragma endregion Metrics
@@ -702,10 +767,10 @@ NUMKONG_DEVICE nk_f32_t nk_cross_dot_to_f32_simt_(nk_fui32_t sum, nk_cross_epilo
 #pragma region Baseline Tile
 
 /** Whether @p band asks for a Gram matrix: the diagonal and above, whose lower half is mirrored. */
-NUMKONG_DEVICE int nk_cross_symmetric_simt_(nk_diagonal_band_t band) { return band.subdiagonals == 0; }
+NUMKONG_DEVICE int nk_dots_symmetric_simt_(nk_diagonal_band_t band) { return band.subdiagonals == 0; }
 
 /** Where tile @p tile of square tiles @p side wide starts, or zero when @p band hides all of it. */
-NUMKONG_DEVICE int nk_dots_tile_origin_simt_(nk_diagonal_band_t band, nk_cross_tile_arguments_t const *arguments,
+NUMKONG_DEVICE int nk_dots_tile_origin_simt_(nk_diagonal_band_t band, nk_dots_tile_arguments_t const *arguments,
                                              nk_size_t tile, nk_size_t side, nk_size_t *first_row,
                                              nk_size_t *first_column) {
     *first_row = arguments->rows_begin + tile / arguments->column_tiles * side;
@@ -719,15 +784,15 @@ NUMKONG_DEVICE int nk_dots_tile_origin_simt_(nk_diagonal_band_t band, nk_cross_t
 typedef struct {
     unsigned tile_row, offset;
     nk_size_t word;
-    unsigned char const *a_row, *b_row;
+    nk_byte_t const *a_row, *b_row;
 } nk_dots_cell_simt_t;
 
-NUMKONG_DEVICE nk_dots_cell_simt_t nk_dots_cell_simt_(nk_cross_tile_arguments_t const *arguments, nk_size_t first_row,
+NUMKONG_DEVICE nk_dots_cell_simt_t nk_dots_cell_simt_(nk_dots_tile_arguments_t const *arguments, nk_size_t first_row,
                                                       nk_size_t first_column, nk_size_t slab, nk_size_t words,
                                                       unsigned step) {
-    unsigned const element = threadIdx.x + step * nk_cross_threads_simt_k;
+    unsigned const element = threadIdx.x + step * nk_dots_threads_simt_k;
     nk_dots_cell_simt_t cell;
-    cell.tile_row = element / nk_cross_slab_simt_k, cell.offset = element % nk_cross_slab_simt_k;
+    cell.tile_row = element / nk_dots_slab_simt_k, cell.offset = element % nk_dots_slab_simt_k;
     cell.word = slab + cell.offset;
     nk_size_t const row = first_row + cell.tile_row, column = first_column + cell.tile_row;
     cell.a_row = row < arguments->rows_end && cell.word < words ? arguments->a + row * arguments->a_stride
@@ -739,14 +804,14 @@ NUMKONG_DEVICE nk_dots_cell_simt_t nk_dots_cell_simt_(nk_cross_tile_arguments_t 
 
 /** Stages one slab of F64 values of an F64 row for the tile at @p first_row and @p first_column,
  *  returning the values this thread staged in @p a_values and @p b_values for a metric's norms. */
-NUMKONG_DEVICE void nk_dots_stage_slab_f64_simt_(nk_cross_tile_arguments_t const *arguments, nk_size_t first_row,
+NUMKONG_DEVICE void nk_dots_stage_slab_f64_simt_(nk_dots_tile_arguments_t const *arguments, nk_size_t first_row,
                                                  nk_size_t first_column, nk_size_t slab,
-                                                 nk_f64_t a_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
-                                                 nk_f64_t b_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
-                                                 nk_f64_t a_values[nk_cross_loads_simt_k],
-                                                 nk_f64_t b_values[nk_cross_loads_simt_k]) {
-#pragma unroll nk_cross_loads_simt_k
-    for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step) {
+                                                 nk_f64_t a_slab[nk_dots_slab_simt_k][nk_dots_tile_simt_k + 1],
+                                                 nk_f64_t b_slab[nk_dots_slab_simt_k][nk_dots_tile_simt_k + 1],
+                                                 nk_f64_t a_values[nk_dots_loads_simt_k],
+                                                 nk_f64_t b_values[nk_dots_loads_simt_k]) {
+#pragma unroll nk_dots_loads_simt_k
+    for (unsigned step = 0; step != nk_dots_loads_simt_k; ++step) {
         nk_dots_cell_simt_t const cell = nk_dots_cell_simt_(arguments, first_row, first_column, slab, arguments->depth,
                                                             step);
         nk_f64_t const a_value = cell.a_row ? nk_f64_load_f64_simt_(cell.a_row, cell.word) : 0;
@@ -776,7 +841,7 @@ enum {
 typedef struct {
     nk_i32_t mantissa;
     nk_i32_t exponent;
-} nk_cross_f32_parts_simt_t;
+} nk_dots_parts_f32_simt_t;
 
 /** A running sum of exact F32 products as @c sum times 2^(anchor − 2 · bias − 53), where
  *  @c anchor is the largest product exponent since the last flush; zeroed, it holds nothing. */
@@ -787,12 +852,12 @@ typedef struct {
 
 /** Splits the F32 @p bits into its parts, the mantissa shifted left by @p shift, and flags Inf and
  *  NaN in @p nonfinite, whose parts read as zero. */
-NUMKONG_DEVICE nk_cross_f32_parts_simt_t nk_dots_parts_f32_simt_(nk_u32_t bits, unsigned shift, int *nonfinite) {
+NUMKONG_DEVICE nk_dots_parts_f32_simt_t nk_dots_parts_f32_simt_(nk_u32_t bits, unsigned shift, int *nonfinite) {
     nk_u32_t const field = (bits >> 23) & 0xFF;
     nk_u32_t const mantissa = field == 0xFF ? 0 : (bits & 0x7FFFFF) | (field ? 0x800000u : 0);
     int const normalization = nk_u32_clz_simt_(mantissa) - 8;
     nk_i32_t const magnitude = (nk_i32_t)((mantissa << normalization) << shift);
-    nk_cross_f32_parts_simt_t parts;
+    nk_dots_parts_f32_simt_t parts;
     parts.mantissa = bits >> 31 ? -magnitude : magnitude;
     parts.exponent = mantissa ? (nk_i32_t)(field ? field : 1) - 127 - normalization + nk_dots_anchored_bias_simt_k
                               : nk_dots_anchored_zero_exponent_simt_k;
@@ -803,7 +868,7 @@ NUMKONG_DEVICE nk_cross_f32_parts_simt_t nk_dots_parts_f32_simt_(nk_u32_t bits, 
 /** Adds the exact product a × b into @p anchored, raising its anchor to a larger product exponent,
  *  and drops the sum or the product to zero once it falls 64 binades or more below the anchor.
  *  Each shift floors by under one unit, 2⁻⁵³ of the anchor product, which the n/4 term absorbs. */
-NUMKONG_DEVICE void nk_dots_step_anchored_f32_simt_(nk_cross_f32_parts_simt_t a, nk_cross_f32_parts_simt_t b,
+NUMKONG_DEVICE void nk_dots_step_anchored_f32_simt_(nk_dots_parts_f32_simt_t a, nk_dots_parts_f32_simt_t b,
                                                     nk_dots_anchored_i64_simt_t *anchored) {
     nk_i32_t const exponent = a.exponent + b.exponent;
     nk_i32_t const anchor = anchored->anchor > exponent ? anchored->anchor : exponent;
@@ -826,13 +891,13 @@ NUMKONG_DEVICE void nk_dots_flush_anchored_i64_simt_(nk_dots_anchored_i64_simt_t
  *  mantissas shifted by @c nk_dots_anchored_shift_simt_k , returning the parts this thread staged
  *  for a metric's norms and flagging Inf and NaN in @p nonfinite. */
 NUMKONG_DEVICE void nk_dots_stage_slab_parts_f32_simt_(
-    nk_cross_tile_arguments_t const *arguments, nk_size_t first_row, nk_size_t first_column, nk_size_t slab,
-    nk_cross_f32_parts_simt_t a_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
-    nk_cross_f32_parts_simt_t b_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
-    nk_cross_f32_parts_simt_t a_parts[nk_cross_loads_simt_k], nk_cross_f32_parts_simt_t b_parts[nk_cross_loads_simt_k],
+    nk_dots_tile_arguments_t const *arguments, nk_size_t first_row, nk_size_t first_column, nk_size_t slab,
+    nk_dots_parts_f32_simt_t a_slab[nk_dots_slab_simt_k][nk_dots_tile_simt_k + 1],
+    nk_dots_parts_f32_simt_t b_slab[nk_dots_slab_simt_k][nk_dots_tile_simt_k + 1],
+    nk_dots_parts_f32_simt_t a_parts[nk_dots_loads_simt_k], nk_dots_parts_f32_simt_t b_parts[nk_dots_loads_simt_k],
     int *nonfinite) {
-#pragma unroll nk_cross_loads_simt_k
-    for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step) {
+#pragma unroll nk_dots_loads_simt_k
+    for (unsigned step = 0; step != nk_dots_loads_simt_k; ++step) {
         nk_dots_cell_simt_t const cell = nk_dots_cell_simt_(arguments, first_row, first_column, slab, arguments->depth,
                                                             step);
         nk_u32_t const *a_words = (nk_u32_t const *)cell.a_row, *b_words = (nk_u32_t const *)cell.b_row;
@@ -845,23 +910,23 @@ NUMKONG_DEVICE void nk_dots_stage_slab_parts_f32_simt_(
 
 /** Folds one staged slab of F32 parts into this thread's grid of anchored I64 sums, one exact
  *  integer product each. */
-NUMKONG_DEVICE void nk_cross_fold_slab_anchored_f32_simt_(
-    nk_cross_f32_parts_simt_t a_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
-    nk_cross_f32_parts_simt_t b_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
-    nk_dots_anchored_i64_simt_t anchored[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k]) {
-    unsigned const thread_column = threadIdx.x % nk_cross_grid_side_simt_k;
-    unsigned const thread_row = threadIdx.x / nk_cross_grid_side_simt_k;
-#pragma unroll nk_cross_slab_simt_k
-    for (unsigned offset = 0; offset != nk_cross_slab_simt_k; ++offset) {
-        nk_cross_f32_parts_simt_t a_values[nk_cross_thread_tile_simt_k], b_values[nk_cross_thread_tile_simt_k];
-#pragma unroll nk_cross_thread_tile_simt_k
-        for (unsigned step = 0; step != nk_cross_thread_tile_simt_k; ++step)
-            a_values[step] = a_slab[offset][thread_row + nk_cross_grid_side_simt_k * step],
-            b_values[step] = b_slab[offset][thread_column + nk_cross_grid_side_simt_k * step];
-#pragma unroll nk_cross_thread_tile_simt_k
-        for (unsigned row_step = 0; row_step != nk_cross_thread_tile_simt_k; ++row_step)
-#pragma unroll nk_cross_thread_tile_simt_k
-            for (unsigned column_step = 0; column_step != nk_cross_thread_tile_simt_k; ++column_step)
+NUMKONG_DEVICE void nk_dots_update_slab_anchored_f32_simt_(
+    nk_dots_parts_f32_simt_t a_slab[nk_dots_slab_simt_k][nk_dots_tile_simt_k + 1],
+    nk_dots_parts_f32_simt_t b_slab[nk_dots_slab_simt_k][nk_dots_tile_simt_k + 1],
+    nk_dots_anchored_i64_simt_t anchored[nk_dots_thread_tile_simt_k][nk_dots_thread_tile_simt_k]) {
+    unsigned const thread_column = threadIdx.x % nk_dots_grid_side_simt_k;
+    unsigned const thread_row = threadIdx.x / nk_dots_grid_side_simt_k;
+#pragma unroll nk_dots_slab_simt_k
+    for (unsigned offset = 0; offset != nk_dots_slab_simt_k; ++offset) {
+        nk_dots_parts_f32_simt_t a_values[nk_dots_thread_tile_simt_k], b_values[nk_dots_thread_tile_simt_k];
+#pragma unroll nk_dots_thread_tile_simt_k
+        for (unsigned step = 0; step != nk_dots_thread_tile_simt_k; ++step)
+            a_values[step] = a_slab[offset][thread_row + nk_dots_grid_side_simt_k * step],
+            b_values[step] = b_slab[offset][thread_column + nk_dots_grid_side_simt_k * step];
+#pragma unroll nk_dots_thread_tile_simt_k
+        for (unsigned row_step = 0; row_step != nk_dots_thread_tile_simt_k; ++row_step)
+#pragma unroll nk_dots_thread_tile_simt_k
+            for (unsigned column_step = 0; column_step != nk_dots_thread_tile_simt_k; ++column_step)
                 nk_dots_step_anchored_f32_simt_(a_values[row_step], b_values[column_step],
                                                 &anchored[row_step][column_step]);
     }
@@ -870,65 +935,66 @@ NUMKONG_DEVICE void nk_cross_fold_slab_anchored_f32_simt_(
 /** Squares the parts this thread staged into the anchored norms of its rows, and for a Gram matrix
  *  of its columns too. */
 NUMKONG_DEVICE void nk_dots_update_norms_anchored_f32_simt_(
-    nk_diagonal_band_t band, nk_cross_f32_parts_simt_t const a_parts[nk_cross_loads_simt_k],
-    nk_cross_f32_parts_simt_t const b_parts[nk_cross_loads_simt_k],
-    nk_dots_anchored_i64_simt_t a_norms[nk_cross_loads_simt_k],
-    nk_dots_anchored_i64_simt_t b_norms[nk_cross_loads_simt_k]) {
-#pragma unroll nk_cross_loads_simt_k
-    for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step) {
-        nk_cross_f32_parts_simt_t a_unshifted = a_parts[step], b_shifted = b_parts[step];
+    nk_diagonal_band_t band, nk_dots_parts_f32_simt_t const a_parts[nk_dots_loads_simt_k],
+    nk_dots_parts_f32_simt_t const b_parts[nk_dots_loads_simt_k],
+    nk_dots_anchored_i64_simt_t a_norms[nk_dots_loads_simt_k],
+    nk_dots_anchored_i64_simt_t b_norms[nk_dots_loads_simt_k]) {
+#pragma unroll nk_dots_loads_simt_k
+    for (unsigned step = 0; step != nk_dots_loads_simt_k; ++step) {
+        nk_dots_parts_f32_simt_t a_unshifted = a_parts[step], b_shifted = b_parts[step];
         a_unshifted.mantissa >>= nk_dots_anchored_shift_simt_k;
         b_shifted.mantissa = (nk_i32_t)((nk_u32_t)b_shifted.mantissa << nk_dots_anchored_shift_simt_k);
         nk_dots_step_anchored_f32_simt_(a_parts[step], a_unshifted, &a_norms[step]);
-        if (nk_cross_symmetric_simt_(band)) nk_dots_step_anchored_f32_simt_(b_shifted, b_parts[step], &b_norms[step]);
+        if (nk_dots_symmetric_simt_(band)) nk_dots_step_anchored_f32_simt_(b_shifted, b_parts[step], &b_norms[step]);
     }
 }
 
 /** Flushes this thread's anchored dots and norms into their F64 sums. */
 NUMKONG_DEVICE void nk_dots_flush_tile_anchored_i64_simt_(
-    nk_dots_anchored_i64_simt_t anchored[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k],
-    nk_f64_t sums[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k],
-    nk_dots_anchored_i64_simt_t a_anchored_norms[nk_cross_loads_simt_k],
-    nk_dots_anchored_i64_simt_t b_anchored_norms[nk_cross_loads_simt_k], nk_f64_t a_norms[nk_cross_loads_simt_k],
-    nk_f64_t b_norms[nk_cross_loads_simt_k]) {
-#pragma unroll nk_cross_thread_tile_simt_k
-    for (unsigned row_step = 0; row_step != nk_cross_thread_tile_simt_k; ++row_step)
-#pragma unroll nk_cross_thread_tile_simt_k
-        for (unsigned column_step = 0; column_step != nk_cross_thread_tile_simt_k; ++column_step)
+    nk_dots_anchored_i64_simt_t anchored[nk_dots_thread_tile_simt_k][nk_dots_thread_tile_simt_k],
+    nk_f64_t sums[nk_dots_thread_tile_simt_k][nk_dots_thread_tile_simt_k],
+    nk_dots_anchored_i64_simt_t a_anchored_norms[nk_dots_loads_simt_k],
+    nk_dots_anchored_i64_simt_t b_anchored_norms[nk_dots_loads_simt_k], nk_f64_t a_norms[nk_dots_loads_simt_k],
+    nk_f64_t b_norms[nk_dots_loads_simt_k]) {
+#pragma unroll nk_dots_thread_tile_simt_k
+    for (unsigned row_step = 0; row_step != nk_dots_thread_tile_simt_k; ++row_step)
+#pragma unroll nk_dots_thread_tile_simt_k
+        for (unsigned column_step = 0; column_step != nk_dots_thread_tile_simt_k; ++column_step)
             nk_dots_flush_anchored_i64_simt_(&anchored[row_step][column_step], &sums[row_step][column_step]);
-#pragma unroll nk_cross_loads_simt_k
-    for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step)
+#pragma unroll nk_dots_loads_simt_k
+    for (unsigned step = 0; step != nk_dots_loads_simt_k; ++step)
         nk_dots_flush_anchored_i64_simt_(&a_anchored_norms[step], &a_norms[step]),
             nk_dots_flush_anchored_i64_simt_(&b_anchored_norms[step], &b_norms[step]);
 }
 
 /** Recomputes in plain F64, straight from the rows, this thread's dots of a tile holding Inf or
  *  NaN, where IEEE rules decide the specials, and the full norms of the rows it publishes. */
-NUMKONG_DEVICE void nk_cross_refold_tile_f32_simt_(
-    nk_diagonal_band_t band, nk_cross_tile_arguments_t const *arguments, nk_size_t first_row, nk_size_t first_column,
-    nk_f64_t sums[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k], nk_f64_t a_norms[nk_cross_loads_simt_k],
-    nk_f64_t b_norms[nk_cross_loads_simt_k]) {
-    unsigned const thread_column = threadIdx.x % nk_cross_grid_side_simt_k;
-    unsigned const thread_row = threadIdx.x / nk_cross_grid_side_simt_k;
-#pragma unroll nk_cross_thread_tile_simt_k
-    for (unsigned row_step = 0; row_step != nk_cross_thread_tile_simt_k; ++row_step)
-#pragma unroll nk_cross_thread_tile_simt_k
-        for (unsigned column_step = 0; column_step != nk_cross_thread_tile_simt_k; ++column_step) {
-            nk_size_t const row = first_row + thread_row + nk_cross_grid_side_simt_k * row_step;
-            nk_size_t const column = first_column + thread_column + nk_cross_grid_side_simt_k * column_step;
+NUMKONG_DEVICE void nk_dots_refold_tile_f32_simt_(nk_diagonal_band_t band, nk_dots_tile_arguments_t const *arguments,
+                                                  nk_size_t first_row, nk_size_t first_column,
+                                                  nk_f64_t sums[nk_dots_thread_tile_simt_k][nk_dots_thread_tile_simt_k],
+                                                  nk_f64_t a_norms[nk_dots_loads_simt_k],
+                                                  nk_f64_t b_norms[nk_dots_loads_simt_k]) {
+    unsigned const thread_column = threadIdx.x % nk_dots_grid_side_simt_k;
+    unsigned const thread_row = threadIdx.x / nk_dots_grid_side_simt_k;
+#pragma unroll nk_dots_thread_tile_simt_k
+    for (unsigned row_step = 0; row_step != nk_dots_thread_tile_simt_k; ++row_step)
+#pragma unroll nk_dots_thread_tile_simt_k
+        for (unsigned column_step = 0; column_step != nk_dots_thread_tile_simt_k; ++column_step) {
+            nk_size_t const row = first_row + thread_row + nk_dots_grid_side_simt_k * row_step;
+            nk_size_t const column = first_column + thread_column + nk_dots_grid_side_simt_k * column_step;
             if (row >= arguments->rows_end || column >= arguments->column_count) continue;
-            unsigned char const *a_row = arguments->a + row * arguments->a_stride;
-            unsigned char const *b_row = arguments->b + column * arguments->b_stride;
+            nk_byte_t const *a_row = arguments->a + row * arguments->a_stride;
+            nk_byte_t const *b_row = arguments->b + column * arguments->b_stride;
             nk_f64_t sum = 0;
             for (nk_size_t index = 0; index < arguments->depth; ++index)
                 sum = fma(nk_f32_load_f64_simt_(a_row, index), nk_f32_load_f64_simt_(b_row, index), sum);
             sums[row_step][column_step] = sum;
         }
-    if (threadIdx.x % nk_cross_slab_simt_k) return;
-#pragma unroll nk_cross_loads_simt_k
-    for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step) {
-        nk_size_t const tile_row = threadIdx.x / nk_cross_slab_simt_k +
-                                   step * (nk_cross_threads_simt_k / nk_cross_slab_simt_k);
+    if (threadIdx.x % nk_dots_slab_simt_k) return;
+#pragma unroll nk_dots_loads_simt_k
+    for (unsigned step = 0; step != nk_dots_loads_simt_k; ++step) {
+        nk_size_t const tile_row = threadIdx.x / nk_dots_slab_simt_k +
+                                   step * (nk_dots_threads_simt_k / nk_dots_slab_simt_k);
         nk_size_t const row = first_row + tile_row, column = first_column + tile_row;
         nk_f64_t a_sum = 0, b_sum = 0;
         for (nk_size_t index = 0; row < arguments->rows_end && index < arguments->depth; ++index) {
@@ -936,7 +1002,7 @@ NUMKONG_DEVICE void nk_cross_refold_tile_f32_simt_(
             a_sum = fma(value, value, a_sum);
         }
         for (nk_size_t index = 0;
-             nk_cross_symmetric_simt_(band) && column < arguments->column_count && index < arguments->depth; ++index) {
+             nk_dots_symmetric_simt_(band) && column < arguments->column_count && index < arguments->depth; ++index) {
             nk_f64_t const value = nk_f32_load_f64_simt_(arguments->b + column * arguments->b_stride, index);
             b_sum = fma(value, value, b_sum);
         }
@@ -946,22 +1012,22 @@ NUMKONG_DEVICE void nk_cross_refold_tile_f32_simt_(
 
 /** Publishes the tile's row norms, which the threads staging each row merged and rounded, and its
  *  column norms, merged likewise for a Gram matrix and read from @p b_norms for a packed one. */
-NUMKONG_DEVICE void nk_dots_publish_norms_f64_simt_(nk_diagonal_band_t band, nk_cross_tile_arguments_t const *arguments,
+NUMKONG_DEVICE void nk_dots_publish_norms_f64_simt_(nk_diagonal_band_t band, nk_dots_tile_arguments_t const *arguments,
                                                     nk_size_t first_column,
-                                                    nk_f64_t const a_norms[nk_cross_loads_simt_k],
-                                                    nk_f64_t const b_norms[nk_cross_loads_simt_k],
-                                                    nk_f64_t norms[2][nk_cross_tile_simt_k]) {
+                                                    nk_f64_t const a_norms[nk_dots_loads_simt_k],
+                                                    nk_f64_t const b_norms[nk_dots_loads_simt_k],
+                                                    nk_f64_t norms[2][nk_dots_tile_simt_k]) {
     // Zero-depth tiles skip the slab loop's barriers, so this one retires the last epilogue reads.
     __syncthreads();
-    if (threadIdx.x % nk_cross_slab_simt_k == 0)
-#pragma unroll nk_cross_loads_simt_k
-        for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step) {
-            unsigned const tile_row = threadIdx.x / nk_cross_slab_simt_k +
-                                      step * (nk_cross_threads_simt_k / nk_cross_slab_simt_k);
+    if (threadIdx.x % nk_dots_slab_simt_k == 0)
+#pragma unroll nk_dots_loads_simt_k
+        for (unsigned step = 0; step != nk_dots_loads_simt_k; ++step) {
+            unsigned const tile_row = threadIdx.x / nk_dots_slab_simt_k +
+                                      step * (nk_dots_threads_simt_k / nk_dots_slab_simt_k);
             norms[0][tile_row] = a_norms[step];
-            if (nk_cross_symmetric_simt_(band)) norms[1][tile_row] = b_norms[step];
+            if (nk_dots_symmetric_simt_(band)) norms[1][tile_row] = b_norms[step];
         }
-    if (!nk_cross_symmetric_simt_(band) && threadIdx.x < nk_cross_tile_simt_k) {
+    if (!nk_dots_symmetric_simt_(band) && threadIdx.x < nk_dots_tile_simt_k) {
         nk_size_t const column = first_column + threadIdx.x;
         nk_f64_t const *column_norms = (nk_f64_t const *)arguments->b_norms;
         norms[1][threadIdx.x] = column < arguments->column_count ? column_norms[column] : 0;
@@ -971,29 +1037,30 @@ NUMKONG_DEVICE void nk_dots_publish_norms_f64_simt_(nk_diagonal_band_t band, nk_
 
 /** Writes this thread's outputs of the tile as F64: its rounded @p dots, or metrics with zeros on
  *  the diagonal of a Gram matrix. */
-NUMKONG_DEVICE void nk_cross_store_tile_f64_simt_(
-    nk_diagonal_band_t band, nk_cross_metric_t metric, nk_cross_tile_arguments_t const *arguments, nk_size_t first_row,
-    nk_size_t first_column, nk_f64_t dots[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k],
-    nk_f64_t norms[2][nk_cross_tile_simt_k]) {
-    unsigned const thread_column = threadIdx.x % nk_cross_grid_side_simt_k;
-    unsigned const thread_row = threadIdx.x / nk_cross_grid_side_simt_k;
-#pragma unroll nk_cross_thread_tile_simt_k
-    for (unsigned row_step = 0; row_step != nk_cross_thread_tile_simt_k; ++row_step) {
-        unsigned const tile_row = thread_row + nk_cross_grid_side_simt_k * row_step;
+NUMKONG_DEVICE void nk_dots_store_tile_f64_simt_(nk_diagonal_band_t band, nk_dots_metric_t metric,
+                                                 nk_dots_tile_arguments_t const *arguments, nk_size_t first_row,
+                                                 nk_size_t first_column,
+                                                 nk_f64_t dots[nk_dots_thread_tile_simt_k][nk_dots_thread_tile_simt_k],
+                                                 nk_f64_t norms[2][nk_dots_tile_simt_k]) {
+    unsigned const thread_column = threadIdx.x % nk_dots_grid_side_simt_k;
+    unsigned const thread_row = threadIdx.x / nk_dots_grid_side_simt_k;
+#pragma unroll nk_dots_thread_tile_simt_k
+    for (unsigned row_step = 0; row_step != nk_dots_thread_tile_simt_k; ++row_step) {
+        unsigned const tile_row = thread_row + nk_dots_grid_side_simt_k * row_step;
         nk_size_t const row = first_row + tile_row;
         if (row >= arguments->rows_end) continue;
         nk_size_t column_begin, column_end;
         nk_diagonal_band_row_range_simt_(band, (nk_i64_t)row, arguments->column_count, &column_begin, &column_end);
         nk_f64_t *output = (nk_f64_t *)nk_advance_bytes_(arguments->c, row * arguments->c_stride);
-#pragma unroll nk_cross_thread_tile_simt_k
-        for (unsigned column_step = 0; column_step != nk_cross_thread_tile_simt_k; ++column_step) {
-            unsigned const tile_column = thread_column + nk_cross_grid_side_simt_k * column_step;
+#pragma unroll nk_dots_thread_tile_simt_k
+        for (unsigned column_step = 0; column_step != nk_dots_thread_tile_simt_k; ++column_step) {
+            unsigned const tile_column = thread_column + nk_dots_grid_side_simt_k * column_step;
             nk_size_t const column = first_column + tile_column;
             if (column < column_begin || column >= column_end) continue;
             nk_f64_t const dot = dots[row_step][column_step];
-            if (metric == nk_cross_metric_dot_k) output[column] = dot;
-            else if (nk_cross_symmetric_simt_(band) && column == row) output[column] = 0;
-            else if (metric == nk_cross_metric_angular_k)
+            if (metric == nk_dots_metric_dot_k) output[column] = dot;
+            else if (nk_dots_symmetric_simt_(band) && column == row) output[column] = 0;
+            else if (metric == nk_dots_metric_angular_k)
                 output[column] = nk_f64_angular_simt_(dot, norms[0][tile_row], norms[1][tile_column]);
             else output[column] = nk_f64_euclidean_simt_(dot, norms[0][tile_row], norms[1][tile_column]);
         }
@@ -1002,8 +1069,8 @@ NUMKONG_DEVICE void nk_cross_store_tile_f64_simt_(
 
 /** Stores the staged words of a cell, and returns them for the metric's norms. */
 NUMKONG_DEVICE void nk_dots_store_cell_simt_(nk_dots_cell_simt_t const *cell, nk_u32_t a_word, nk_u32_t b_word,
-                                             nk_u32_t a_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
-                                             nk_u32_t b_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
+                                             nk_u32_t a_slab[nk_dots_slab_simt_k][nk_dots_tile_simt_k + 1],
+                                             nk_u32_t b_slab[nk_dots_slab_simt_k][nk_dots_tile_simt_k + 1],
                                              nk_u32_t *a_staged, nk_u32_t *b_staged) {
     a_slab[cell->offset][cell->tile_row] = a_word, b_slab[cell->offset][cell->tile_row] = b_word;
     *a_staged = a_word, *b_staged = b_word;
@@ -1011,7 +1078,7 @@ NUMKONG_DEVICE void nk_dots_store_cell_simt_(nk_dots_cell_simt_t const *cell, nk
 
 /** The word of a row of bytes: 4 consecutive ones, zeros past @p depth. Rows start on 16 bytes, so
  *  whole words load aligned. */
-NUMKONG_DEVICE nk_u32_t nk_cross_word_b8x4_simt_(unsigned char const *row, nk_size_t word, nk_size_t depth) {
+NUMKONG_DEVICE nk_u32_t nk_dots_word_b8x4_simt_(nk_byte_t const *row, nk_size_t word, nk_size_t depth) {
     nk_size_t const first = word * 4;
     if (first + 4 <= depth) return *(nk_u32_t const *)(row + first);
     nk_u32_t bits = 0;
@@ -1021,7 +1088,7 @@ NUMKONG_DEVICE nk_u32_t nk_cross_word_b8x4_simt_(unsigned char const *row, nk_si
 }
 
 /** The word of a row of nibbles as packed: 8 consecutive ones, zeros past @p depth. */
-NUMKONG_DEVICE nk_u32_t nk_cross_word_b4x8_simt_(unsigned char const *row, nk_size_t word, nk_size_t depth) {
+NUMKONG_DEVICE nk_u32_t nk_dots_word_b4x8_simt_(nk_byte_t const *row, nk_size_t word, nk_size_t depth) {
     nk_size_t const first = word * 8;
     if (first + 8 <= depth) return *(nk_u32_t const *)(row + first / 2);
     nk_u32_t bits = 0;
@@ -1031,7 +1098,7 @@ NUMKONG_DEVICE nk_u32_t nk_cross_word_b4x8_simt_(unsigned char const *row, nk_si
 }
 
 /** The word of a row of signed nibbles, each sign-extended into its own byte for byte-wise dots. */
-NUMKONG_DEVICE nk_u32_t nk_cross_word_i4x4_simt_(unsigned char const *row, nk_size_t word, nk_size_t depth) {
+NUMKONG_DEVICE nk_u32_t nk_dots_word_i4x4_simt_(nk_byte_t const *row, nk_size_t word, nk_size_t depth) {
     nk_size_t const first = word * 4;
     nk_u32_t bits = 0;
     for (unsigned nibble = 0; nibble < 4; ++nibble) {
@@ -1043,7 +1110,7 @@ NUMKONG_DEVICE nk_u32_t nk_cross_word_i4x4_simt_(unsigned char const *row, nk_si
 }
 
 /** The word of a row of unsigned nibbles, each zero-extended into its own byte. */
-NUMKONG_DEVICE nk_u32_t nk_cross_word_u4x4_simt_(unsigned char const *row, nk_size_t word, nk_size_t depth) {
+NUMKONG_DEVICE nk_u32_t nk_dots_word_u4x4_simt_(nk_byte_t const *row, nk_size_t word, nk_size_t depth) {
     nk_size_t const first = word * 4;
     nk_u32_t bits = 0;
     for (unsigned nibble = 0; nibble < 4; ++nibble)
@@ -1053,7 +1120,7 @@ NUMKONG_DEVICE nk_u32_t nk_cross_word_u4x4_simt_(unsigned char const *row, nk_si
 
 /** The word of a row of F16: 2 consecutive elements as F16 pairs, low first, a second one past
  *  @p depth as zero. */
-NUMKONG_DEVICE nk_u32_t nk_cross_word_f16_f16x2_simt_(unsigned char const *row, nk_size_t word, nk_size_t depth) {
+NUMKONG_DEVICE nk_u32_t nk_dots_word_f16_f16x2_simt_(nk_byte_t const *row, nk_size_t word, nk_size_t depth) {
     nk_size_t const first = word * 2;
     unsigned short halves[2] = {0, 0};
     nk_f32_t value = nk_f16_load_f32_simt_(row, first);
@@ -1067,7 +1134,7 @@ NUMKONG_DEVICE nk_u32_t nk_cross_word_f16_f16x2_simt_(unsigned char const *row, 
 
 /** The word of a row of E5M2: 2 consecutive elements as F16 pairs, low first, a second one past
  *  @p depth as zero. */
-NUMKONG_DEVICE nk_u32_t nk_cross_word_e5m2_f16x2_simt_(unsigned char const *row, nk_size_t word, nk_size_t depth) {
+NUMKONG_DEVICE nk_u32_t nk_dots_word_e5m2_f16x2_simt_(nk_byte_t const *row, nk_size_t word, nk_size_t depth) {
     nk_size_t const first = word * 2;
     unsigned short halves[2] = {0, 0};
     nk_f32_t value = nk_e5m2_load_f32_simt_(row, first);
@@ -1081,7 +1148,7 @@ NUMKONG_DEVICE nk_u32_t nk_cross_word_e5m2_f16x2_simt_(unsigned char const *row,
 
 /** The word of a row of E4M3: 2 consecutive elements as F16 pairs, low first, a second one past
  *  @p depth as zero. */
-NUMKONG_DEVICE nk_u32_t nk_cross_word_e4m3_f16x2_simt_(unsigned char const *row, nk_size_t word, nk_size_t depth) {
+NUMKONG_DEVICE nk_u32_t nk_dots_word_e4m3_f16x2_simt_(nk_byte_t const *row, nk_size_t word, nk_size_t depth) {
     nk_size_t const first = word * 2;
     unsigned short halves[2] = {0, 0};
     nk_f32_t value = nk_e4m3_load_f32_simt_(row, first);
@@ -1095,7 +1162,7 @@ NUMKONG_DEVICE nk_u32_t nk_cross_word_e4m3_f16x2_simt_(unsigned char const *row,
 
 /** The word of a row of E3M2: 2 consecutive elements as F16 pairs, low first, a second one past
  *  @p depth as zero. */
-NUMKONG_DEVICE nk_u32_t nk_cross_word_e3m2_f16x2_simt_(unsigned char const *row, nk_size_t word, nk_size_t depth) {
+NUMKONG_DEVICE nk_u32_t nk_dots_word_e3m2_f16x2_simt_(nk_byte_t const *row, nk_size_t word, nk_size_t depth) {
     nk_size_t const first = word * 2;
     unsigned short halves[2] = {0, 0};
     nk_f32_t value = nk_e3m2_load_f32_simt_(row, first);
@@ -1109,7 +1176,7 @@ NUMKONG_DEVICE nk_u32_t nk_cross_word_e3m2_f16x2_simt_(unsigned char const *row,
 
 /** The word of a row of E2M3: 2 consecutive elements as F16 pairs, low first, a second one past
  *  @p depth as zero. */
-NUMKONG_DEVICE nk_u32_t nk_cross_word_e2m3_f16x2_simt_(unsigned char const *row, nk_size_t word, nk_size_t depth) {
+NUMKONG_DEVICE nk_u32_t nk_dots_word_e2m3_f16x2_simt_(nk_byte_t const *row, nk_size_t word, nk_size_t depth) {
     nk_size_t const first = word * 2;
     unsigned short halves[2] = {0, 0};
     nk_f32_t value = nk_e2m3_load_f32_simt_(row, first);
@@ -1123,7 +1190,7 @@ NUMKONG_DEVICE nk_u32_t nk_cross_word_e2m3_f16x2_simt_(unsigned char const *row,
 
 /** The word of a row of E2M1: 2 consecutive elements as F16 pairs, low first, a second one past
  *  @p depth as zero. */
-NUMKONG_DEVICE nk_u32_t nk_cross_word_e2m1_f16x2_simt_(unsigned char const *row, nk_size_t word, nk_size_t depth) {
+NUMKONG_DEVICE nk_u32_t nk_dots_word_e2m1_f16x2_simt_(nk_byte_t const *row, nk_size_t word, nk_size_t depth) {
     nk_size_t const first = word * 2;
     unsigned short halves[2] = {0, 0};
     nk_f32_t value = nk_e2m1_load_f32_simt_(row, first);
@@ -1137,14 +1204,14 @@ NUMKONG_DEVICE nk_u32_t nk_cross_word_e2m1_f16x2_simt_(unsigned char const *row,
 
 /** Stages one slab of BF16 words for the tile at @p first_row and @p first_column, returning the
  *  words this thread staged in @p a_words and @p b_words for a metric's norms. */
-NUMKONG_DEVICE void nk_dots_stage_slab_bf16_f32x1_simt_(nk_cross_tile_arguments_t const *arguments, nk_size_t first_row,
+NUMKONG_DEVICE void nk_dots_stage_slab_bf16_f32x1_simt_(nk_dots_tile_arguments_t const *arguments, nk_size_t first_row,
                                                         nk_size_t first_column, nk_size_t slab, nk_size_t words,
-                                                        nk_u32_t a_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
-                                                        nk_u32_t b_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
-                                                        nk_u32_t a_words[nk_cross_loads_simt_k],
-                                                        nk_u32_t b_words[nk_cross_loads_simt_k]) {
-#pragma unroll nk_cross_loads_simt_k
-    for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step) {
+                                                        nk_u32_t a_slab[nk_dots_slab_simt_k][nk_dots_tile_simt_k + 1],
+                                                        nk_u32_t b_slab[nk_dots_slab_simt_k][nk_dots_tile_simt_k + 1],
+                                                        nk_u32_t a_words[nk_dots_loads_simt_k],
+                                                        nk_u32_t b_words[nk_dots_loads_simt_k]) {
+#pragma unroll nk_dots_loads_simt_k
+    for (unsigned step = 0; step != nk_dots_loads_simt_k; ++step) {
         nk_dots_cell_simt_t const cell = nk_dots_cell_simt_(arguments, first_row, first_column, slab, words, step);
         nk_u32_t const a_word = cell.a_row ? __float_as_uint(nk_bf16_load_f32_simt_(cell.a_row, cell.word)) : 0;
         nk_u32_t const b_word = cell.b_row ? __float_as_uint(nk_bf16_load_f32_simt_(cell.b_row, cell.word)) : 0;
@@ -1154,14 +1221,14 @@ NUMKONG_DEVICE void nk_dots_stage_slab_bf16_f32x1_simt_(nk_cross_tile_arguments_
 
 /** Stages one slab of F16 words for the tile at @p first_row and @p first_column, returning the
  *  words this thread staged in @p a_words and @p b_words for a metric's norms. */
-NUMKONG_DEVICE void nk_dots_stage_slab_f16_f32x1_simt_(nk_cross_tile_arguments_t const *arguments, nk_size_t first_row,
+NUMKONG_DEVICE void nk_dots_stage_slab_f16_f32x1_simt_(nk_dots_tile_arguments_t const *arguments, nk_size_t first_row,
                                                        nk_size_t first_column, nk_size_t slab, nk_size_t words,
-                                                       nk_u32_t a_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
-                                                       nk_u32_t b_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
-                                                       nk_u32_t a_words[nk_cross_loads_simt_k],
-                                                       nk_u32_t b_words[nk_cross_loads_simt_k]) {
-#pragma unroll nk_cross_loads_simt_k
-    for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step) {
+                                                       nk_u32_t a_slab[nk_dots_slab_simt_k][nk_dots_tile_simt_k + 1],
+                                                       nk_u32_t b_slab[nk_dots_slab_simt_k][nk_dots_tile_simt_k + 1],
+                                                       nk_u32_t a_words[nk_dots_loads_simt_k],
+                                                       nk_u32_t b_words[nk_dots_loads_simt_k]) {
+#pragma unroll nk_dots_loads_simt_k
+    for (unsigned step = 0; step != nk_dots_loads_simt_k; ++step) {
         nk_dots_cell_simt_t const cell = nk_dots_cell_simt_(arguments, first_row, first_column, slab, words, step);
         nk_u32_t const a_word = cell.a_row ? __float_as_uint(nk_f16_load_f32_simt_(cell.a_row, cell.word)) : 0;
         nk_u32_t const b_word = cell.b_row ? __float_as_uint(nk_f16_load_f32_simt_(cell.b_row, cell.word)) : 0;
@@ -1171,14 +1238,14 @@ NUMKONG_DEVICE void nk_dots_stage_slab_f16_f32x1_simt_(nk_cross_tile_arguments_t
 
 /** Stages one slab of E5M2 words for the tile at @p first_row and @p first_column, returning the
  *  words this thread staged in @p a_words and @p b_words for a metric's norms. */
-NUMKONG_DEVICE void nk_dots_stage_slab_e5m2_f32x1_simt_(nk_cross_tile_arguments_t const *arguments, nk_size_t first_row,
+NUMKONG_DEVICE void nk_dots_stage_slab_e5m2_f32x1_simt_(nk_dots_tile_arguments_t const *arguments, nk_size_t first_row,
                                                         nk_size_t first_column, nk_size_t slab, nk_size_t words,
-                                                        nk_u32_t a_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
-                                                        nk_u32_t b_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
-                                                        nk_u32_t a_words[nk_cross_loads_simt_k],
-                                                        nk_u32_t b_words[nk_cross_loads_simt_k]) {
-#pragma unroll nk_cross_loads_simt_k
-    for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step) {
+                                                        nk_u32_t a_slab[nk_dots_slab_simt_k][nk_dots_tile_simt_k + 1],
+                                                        nk_u32_t b_slab[nk_dots_slab_simt_k][nk_dots_tile_simt_k + 1],
+                                                        nk_u32_t a_words[nk_dots_loads_simt_k],
+                                                        nk_u32_t b_words[nk_dots_loads_simt_k]) {
+#pragma unroll nk_dots_loads_simt_k
+    for (unsigned step = 0; step != nk_dots_loads_simt_k; ++step) {
         nk_dots_cell_simt_t const cell = nk_dots_cell_simt_(arguments, first_row, first_column, slab, words, step);
         nk_u32_t const a_word = cell.a_row ? __float_as_uint(nk_e5m2_load_f32_simt_(cell.a_row, cell.word)) : 0;
         nk_u32_t const b_word = cell.b_row ? __float_as_uint(nk_e5m2_load_f32_simt_(cell.b_row, cell.word)) : 0;
@@ -1188,14 +1255,14 @@ NUMKONG_DEVICE void nk_dots_stage_slab_e5m2_f32x1_simt_(nk_cross_tile_arguments_
 
 /** Stages one slab of E4M3 words for the tile at @p first_row and @p first_column, returning the
  *  words this thread staged in @p a_words and @p b_words for a metric's norms. */
-NUMKONG_DEVICE void nk_dots_stage_slab_e4m3_f32x1_simt_(nk_cross_tile_arguments_t const *arguments, nk_size_t first_row,
+NUMKONG_DEVICE void nk_dots_stage_slab_e4m3_f32x1_simt_(nk_dots_tile_arguments_t const *arguments, nk_size_t first_row,
                                                         nk_size_t first_column, nk_size_t slab, nk_size_t words,
-                                                        nk_u32_t a_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
-                                                        nk_u32_t b_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
-                                                        nk_u32_t a_words[nk_cross_loads_simt_k],
-                                                        nk_u32_t b_words[nk_cross_loads_simt_k]) {
-#pragma unroll nk_cross_loads_simt_k
-    for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step) {
+                                                        nk_u32_t a_slab[nk_dots_slab_simt_k][nk_dots_tile_simt_k + 1],
+                                                        nk_u32_t b_slab[nk_dots_slab_simt_k][nk_dots_tile_simt_k + 1],
+                                                        nk_u32_t a_words[nk_dots_loads_simt_k],
+                                                        nk_u32_t b_words[nk_dots_loads_simt_k]) {
+#pragma unroll nk_dots_loads_simt_k
+    for (unsigned step = 0; step != nk_dots_loads_simt_k; ++step) {
         nk_dots_cell_simt_t const cell = nk_dots_cell_simt_(arguments, first_row, first_column, slab, words, step);
         nk_u32_t const a_word = cell.a_row ? __float_as_uint(nk_e4m3_load_f32_simt_(cell.a_row, cell.word)) : 0;
         nk_u32_t const b_word = cell.b_row ? __float_as_uint(nk_e4m3_load_f32_simt_(cell.b_row, cell.word)) : 0;
@@ -1205,14 +1272,14 @@ NUMKONG_DEVICE void nk_dots_stage_slab_e4m3_f32x1_simt_(nk_cross_tile_arguments_
 
 /** Stages one slab of E3M2 words for the tile at @p first_row and @p first_column, returning the
  *  words this thread staged in @p a_words and @p b_words for a metric's norms. */
-NUMKONG_DEVICE void nk_dots_stage_slab_e3m2_f32x1_simt_(nk_cross_tile_arguments_t const *arguments, nk_size_t first_row,
+NUMKONG_DEVICE void nk_dots_stage_slab_e3m2_f32x1_simt_(nk_dots_tile_arguments_t const *arguments, nk_size_t first_row,
                                                         nk_size_t first_column, nk_size_t slab, nk_size_t words,
-                                                        nk_u32_t a_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
-                                                        nk_u32_t b_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
-                                                        nk_u32_t a_words[nk_cross_loads_simt_k],
-                                                        nk_u32_t b_words[nk_cross_loads_simt_k]) {
-#pragma unroll nk_cross_loads_simt_k
-    for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step) {
+                                                        nk_u32_t a_slab[nk_dots_slab_simt_k][nk_dots_tile_simt_k + 1],
+                                                        nk_u32_t b_slab[nk_dots_slab_simt_k][nk_dots_tile_simt_k + 1],
+                                                        nk_u32_t a_words[nk_dots_loads_simt_k],
+                                                        nk_u32_t b_words[nk_dots_loads_simt_k]) {
+#pragma unroll nk_dots_loads_simt_k
+    for (unsigned step = 0; step != nk_dots_loads_simt_k; ++step) {
         nk_dots_cell_simt_t const cell = nk_dots_cell_simt_(arguments, first_row, first_column, slab, words, step);
         nk_u32_t const a_word = cell.a_row ? __float_as_uint(nk_e3m2_load_f32_simt_(cell.a_row, cell.word)) : 0;
         nk_u32_t const b_word = cell.b_row ? __float_as_uint(nk_e3m2_load_f32_simt_(cell.b_row, cell.word)) : 0;
@@ -1222,14 +1289,14 @@ NUMKONG_DEVICE void nk_dots_stage_slab_e3m2_f32x1_simt_(nk_cross_tile_arguments_
 
 /** Stages one slab of E2M3 words for the tile at @p first_row and @p first_column, returning the
  *  words this thread staged in @p a_words and @p b_words for a metric's norms. */
-NUMKONG_DEVICE void nk_dots_stage_slab_e2m3_f32x1_simt_(nk_cross_tile_arguments_t const *arguments, nk_size_t first_row,
+NUMKONG_DEVICE void nk_dots_stage_slab_e2m3_f32x1_simt_(nk_dots_tile_arguments_t const *arguments, nk_size_t first_row,
                                                         nk_size_t first_column, nk_size_t slab, nk_size_t words,
-                                                        nk_u32_t a_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
-                                                        nk_u32_t b_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
-                                                        nk_u32_t a_words[nk_cross_loads_simt_k],
-                                                        nk_u32_t b_words[nk_cross_loads_simt_k]) {
-#pragma unroll nk_cross_loads_simt_k
-    for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step) {
+                                                        nk_u32_t a_slab[nk_dots_slab_simt_k][nk_dots_tile_simt_k + 1],
+                                                        nk_u32_t b_slab[nk_dots_slab_simt_k][nk_dots_tile_simt_k + 1],
+                                                        nk_u32_t a_words[nk_dots_loads_simt_k],
+                                                        nk_u32_t b_words[nk_dots_loads_simt_k]) {
+#pragma unroll nk_dots_loads_simt_k
+    for (unsigned step = 0; step != nk_dots_loads_simt_k; ++step) {
         nk_dots_cell_simt_t const cell = nk_dots_cell_simt_(arguments, first_row, first_column, slab, words, step);
         nk_u32_t const a_word = cell.a_row ? __float_as_uint(nk_e2m3_load_f32_simt_(cell.a_row, cell.word)) : 0;
         nk_u32_t const b_word = cell.b_row ? __float_as_uint(nk_e2m3_load_f32_simt_(cell.b_row, cell.word)) : 0;
@@ -1239,14 +1306,14 @@ NUMKONG_DEVICE void nk_dots_stage_slab_e2m3_f32x1_simt_(nk_cross_tile_arguments_
 
 /** Stages one slab of E2M1 words for the tile at @p first_row and @p first_column, returning the
  *  words this thread staged in @p a_words and @p b_words for a metric's norms. */
-NUMKONG_DEVICE void nk_dots_stage_slab_e2m1_f32x1_simt_(nk_cross_tile_arguments_t const *arguments, nk_size_t first_row,
+NUMKONG_DEVICE void nk_dots_stage_slab_e2m1_f32x1_simt_(nk_dots_tile_arguments_t const *arguments, nk_size_t first_row,
                                                         nk_size_t first_column, nk_size_t slab, nk_size_t words,
-                                                        nk_u32_t a_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
-                                                        nk_u32_t b_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
-                                                        nk_u32_t a_words[nk_cross_loads_simt_k],
-                                                        nk_u32_t b_words[nk_cross_loads_simt_k]) {
-#pragma unroll nk_cross_loads_simt_k
-    for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step) {
+                                                        nk_u32_t a_slab[nk_dots_slab_simt_k][nk_dots_tile_simt_k + 1],
+                                                        nk_u32_t b_slab[nk_dots_slab_simt_k][nk_dots_tile_simt_k + 1],
+                                                        nk_u32_t a_words[nk_dots_loads_simt_k],
+                                                        nk_u32_t b_words[nk_dots_loads_simt_k]) {
+#pragma unroll nk_dots_loads_simt_k
+    for (unsigned step = 0; step != nk_dots_loads_simt_k; ++step) {
         nk_dots_cell_simt_t const cell = nk_dots_cell_simt_(arguments, first_row, first_column, slab, words, step);
         nk_u32_t const a_word = cell.a_row ? __float_as_uint(nk_e2m1_load_f32_simt_(cell.a_row, cell.word)) : 0;
         nk_u32_t const b_word = cell.b_row ? __float_as_uint(nk_e2m1_load_f32_simt_(cell.b_row, cell.word)) : 0;
@@ -1256,211 +1323,204 @@ NUMKONG_DEVICE void nk_dots_stage_slab_e2m1_f32x1_simt_(nk_cross_tile_arguments_
 
 /** Stages one slab of F16 words as F16 pairs for the tile at @p first_row and @p first_column,
  *  returning the words this thread staged in @p a_words and @p b_words for a metric's norms. */
-NUMKONG_DEVICE void nk_dots_stage_slab_f16_f16x2_simt_(nk_cross_tile_arguments_t const *arguments, nk_size_t first_row,
+NUMKONG_DEVICE void nk_dots_stage_slab_f16_f16x2_simt_(nk_dots_tile_arguments_t const *arguments, nk_size_t first_row,
                                                        nk_size_t first_column, nk_size_t slab, nk_size_t words,
-                                                       nk_u32_t a_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
-                                                       nk_u32_t b_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
-                                                       nk_u32_t a_words[nk_cross_loads_simt_k],
-                                                       nk_u32_t b_words[nk_cross_loads_simt_k]) {
-#pragma unroll nk_cross_loads_simt_k
-    for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step) {
+                                                       nk_u32_t a_slab[nk_dots_slab_simt_k][nk_dots_tile_simt_k + 1],
+                                                       nk_u32_t b_slab[nk_dots_slab_simt_k][nk_dots_tile_simt_k + 1],
+                                                       nk_u32_t a_words[nk_dots_loads_simt_k],
+                                                       nk_u32_t b_words[nk_dots_loads_simt_k]) {
+#pragma unroll nk_dots_loads_simt_k
+    for (unsigned step = 0; step != nk_dots_loads_simt_k; ++step) {
         nk_dots_cell_simt_t const cell = nk_dots_cell_simt_(arguments, first_row, first_column, slab, words, step);
-        nk_u32_t const a_word = cell.a_row ? nk_cross_word_f16_f16x2_simt_(cell.a_row, cell.word, arguments->depth) : 0;
-        nk_u32_t const b_word = cell.b_row ? nk_cross_word_f16_f16x2_simt_(cell.b_row, cell.word, arguments->depth) : 0;
+        nk_u32_t const a_word = cell.a_row ? nk_dots_word_f16_f16x2_simt_(cell.a_row, cell.word, arguments->depth) : 0;
+        nk_u32_t const b_word = cell.b_row ? nk_dots_word_f16_f16x2_simt_(cell.b_row, cell.word, arguments->depth) : 0;
         nk_dots_store_cell_simt_(&cell, a_word, b_word, a_slab, b_slab, &a_words[step], &b_words[step]);
     }
 }
 
 /** Stages one slab of E5M2 words as F16 pairs for the tile at @p first_row and @p first_column,
  *  returning the words this thread staged in @p a_words and @p b_words for a metric's norms. */
-NUMKONG_DEVICE void nk_dots_stage_slab_e5m2_f16x2_simt_(nk_cross_tile_arguments_t const *arguments, nk_size_t first_row,
+NUMKONG_DEVICE void nk_dots_stage_slab_e5m2_f16x2_simt_(nk_dots_tile_arguments_t const *arguments, nk_size_t first_row,
                                                         nk_size_t first_column, nk_size_t slab, nk_size_t words,
-                                                        nk_u32_t a_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
-                                                        nk_u32_t b_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
-                                                        nk_u32_t a_words[nk_cross_loads_simt_k],
-                                                        nk_u32_t b_words[nk_cross_loads_simt_k]) {
-#pragma unroll nk_cross_loads_simt_k
-    for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step) {
+                                                        nk_u32_t a_slab[nk_dots_slab_simt_k][nk_dots_tile_simt_k + 1],
+                                                        nk_u32_t b_slab[nk_dots_slab_simt_k][nk_dots_tile_simt_k + 1],
+                                                        nk_u32_t a_words[nk_dots_loads_simt_k],
+                                                        nk_u32_t b_words[nk_dots_loads_simt_k]) {
+#pragma unroll nk_dots_loads_simt_k
+    for (unsigned step = 0; step != nk_dots_loads_simt_k; ++step) {
         nk_dots_cell_simt_t const cell = nk_dots_cell_simt_(arguments, first_row, first_column, slab, words, step);
-        nk_u32_t const a_word = cell.a_row ? nk_cross_word_e5m2_f16x2_simt_(cell.a_row, cell.word, arguments->depth)
-                                           : 0;
-        nk_u32_t const b_word = cell.b_row ? nk_cross_word_e5m2_f16x2_simt_(cell.b_row, cell.word, arguments->depth)
-                                           : 0;
+        nk_u32_t const a_word = cell.a_row ? nk_dots_word_e5m2_f16x2_simt_(cell.a_row, cell.word, arguments->depth) : 0;
+        nk_u32_t const b_word = cell.b_row ? nk_dots_word_e5m2_f16x2_simt_(cell.b_row, cell.word, arguments->depth) : 0;
         nk_dots_store_cell_simt_(&cell, a_word, b_word, a_slab, b_slab, &a_words[step], &b_words[step]);
     }
 }
 
 /** Stages one slab of E4M3 words as F16 pairs for the tile at @p first_row and @p first_column,
  *  returning the words this thread staged in @p a_words and @p b_words for a metric's norms. */
-NUMKONG_DEVICE void nk_cross_stage_slab_e4m3_f16x2_simt_(
-    nk_cross_tile_arguments_t const *arguments, nk_size_t first_row, nk_size_t first_column, nk_size_t slab,
-    nk_size_t words, nk_u32_t a_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
-    nk_u32_t b_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1], nk_u32_t a_words[nk_cross_loads_simt_k],
-    nk_u32_t b_words[nk_cross_loads_simt_k]) {
-#pragma unroll nk_cross_loads_simt_k
-    for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step) {
+NUMKONG_DEVICE void nk_dots_stage_slab_e4m3_f16x2_simt_(nk_dots_tile_arguments_t const *arguments, nk_size_t first_row,
+                                                        nk_size_t first_column, nk_size_t slab, nk_size_t words,
+                                                        nk_u32_t a_slab[nk_dots_slab_simt_k][nk_dots_tile_simt_k + 1],
+                                                        nk_u32_t b_slab[nk_dots_slab_simt_k][nk_dots_tile_simt_k + 1],
+                                                        nk_u32_t a_words[nk_dots_loads_simt_k],
+                                                        nk_u32_t b_words[nk_dots_loads_simt_k]) {
+#pragma unroll nk_dots_loads_simt_k
+    for (unsigned step = 0; step != nk_dots_loads_simt_k; ++step) {
         nk_dots_cell_simt_t const cell = nk_dots_cell_simt_(arguments, first_row, first_column, slab, words, step);
-        nk_u32_t const a_word = cell.a_row ? nk_cross_word_e4m3_f16x2_simt_(cell.a_row, cell.word, arguments->depth)
-                                           : 0;
-        nk_u32_t const b_word = cell.b_row ? nk_cross_word_e4m3_f16x2_simt_(cell.b_row, cell.word, arguments->depth)
-                                           : 0;
+        nk_u32_t const a_word = cell.a_row ? nk_dots_word_e4m3_f16x2_simt_(cell.a_row, cell.word, arguments->depth) : 0;
+        nk_u32_t const b_word = cell.b_row ? nk_dots_word_e4m3_f16x2_simt_(cell.b_row, cell.word, arguments->depth) : 0;
         nk_dots_store_cell_simt_(&cell, a_word, b_word, a_slab, b_slab, &a_words[step], &b_words[step]);
     }
 }
 
 /** Stages one slab of E3M2 words as F16 pairs for the tile at @p first_row and @p first_column,
  *  returning the words this thread staged in @p a_words and @p b_words for a metric's norms. */
-NUMKONG_DEVICE void nk_cross_stage_slab_e3m2_f16x2_simt_(
-    nk_cross_tile_arguments_t const *arguments, nk_size_t first_row, nk_size_t first_column, nk_size_t slab,
-    nk_size_t words, nk_u32_t a_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
-    nk_u32_t b_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1], nk_u32_t a_words[nk_cross_loads_simt_k],
-    nk_u32_t b_words[nk_cross_loads_simt_k]) {
-#pragma unroll nk_cross_loads_simt_k
-    for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step) {
+NUMKONG_DEVICE void nk_dots_stage_slab_e3m2_f16x2_simt_(nk_dots_tile_arguments_t const *arguments, nk_size_t first_row,
+                                                        nk_size_t first_column, nk_size_t slab, nk_size_t words,
+                                                        nk_u32_t a_slab[nk_dots_slab_simt_k][nk_dots_tile_simt_k + 1],
+                                                        nk_u32_t b_slab[nk_dots_slab_simt_k][nk_dots_tile_simt_k + 1],
+                                                        nk_u32_t a_words[nk_dots_loads_simt_k],
+                                                        nk_u32_t b_words[nk_dots_loads_simt_k]) {
+#pragma unroll nk_dots_loads_simt_k
+    for (unsigned step = 0; step != nk_dots_loads_simt_k; ++step) {
         nk_dots_cell_simt_t const cell = nk_dots_cell_simt_(arguments, first_row, first_column, slab, words, step);
-        nk_u32_t const a_word = cell.a_row ? nk_cross_word_e3m2_f16x2_simt_(cell.a_row, cell.word, arguments->depth)
-                                           : 0;
-        nk_u32_t const b_word = cell.b_row ? nk_cross_word_e3m2_f16x2_simt_(cell.b_row, cell.word, arguments->depth)
-                                           : 0;
+        nk_u32_t const a_word = cell.a_row ? nk_dots_word_e3m2_f16x2_simt_(cell.a_row, cell.word, arguments->depth) : 0;
+        nk_u32_t const b_word = cell.b_row ? nk_dots_word_e3m2_f16x2_simt_(cell.b_row, cell.word, arguments->depth) : 0;
         nk_dots_store_cell_simt_(&cell, a_word, b_word, a_slab, b_slab, &a_words[step], &b_words[step]);
     }
 }
 
 /** Stages one slab of E2M3 words as F16 pairs for the tile at @p first_row and @p first_column,
  *  returning the words this thread staged in @p a_words and @p b_words for a metric's norms. */
-NUMKONG_DEVICE void nk_dots_stage_slab_e2m3_f16x2_simt_(nk_cross_tile_arguments_t const *arguments, nk_size_t first_row,
+NUMKONG_DEVICE void nk_dots_stage_slab_e2m3_f16x2_simt_(nk_dots_tile_arguments_t const *arguments, nk_size_t first_row,
                                                         nk_size_t first_column, nk_size_t slab, nk_size_t words,
-                                                        nk_u32_t a_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
-                                                        nk_u32_t b_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
-                                                        nk_u32_t a_words[nk_cross_loads_simt_k],
-                                                        nk_u32_t b_words[nk_cross_loads_simt_k]) {
-#pragma unroll nk_cross_loads_simt_k
-    for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step) {
+                                                        nk_u32_t a_slab[nk_dots_slab_simt_k][nk_dots_tile_simt_k + 1],
+                                                        nk_u32_t b_slab[nk_dots_slab_simt_k][nk_dots_tile_simt_k + 1],
+                                                        nk_u32_t a_words[nk_dots_loads_simt_k],
+                                                        nk_u32_t b_words[nk_dots_loads_simt_k]) {
+#pragma unroll nk_dots_loads_simt_k
+    for (unsigned step = 0; step != nk_dots_loads_simt_k; ++step) {
         nk_dots_cell_simt_t const cell = nk_dots_cell_simt_(arguments, first_row, first_column, slab, words, step);
-        nk_u32_t const a_word = cell.a_row ? nk_cross_word_e2m3_f16x2_simt_(cell.a_row, cell.word, arguments->depth)
-                                           : 0;
-        nk_u32_t const b_word = cell.b_row ? nk_cross_word_e2m3_f16x2_simt_(cell.b_row, cell.word, arguments->depth)
-                                           : 0;
+        nk_u32_t const a_word = cell.a_row ? nk_dots_word_e2m3_f16x2_simt_(cell.a_row, cell.word, arguments->depth) : 0;
+        nk_u32_t const b_word = cell.b_row ? nk_dots_word_e2m3_f16x2_simt_(cell.b_row, cell.word, arguments->depth) : 0;
         nk_dots_store_cell_simt_(&cell, a_word, b_word, a_slab, b_slab, &a_words[step], &b_words[step]);
     }
 }
 
 /** Stages one slab of E2M1 words as F16 pairs for the tile at @p first_row and @p first_column,
  *  returning the words this thread staged in @p a_words and @p b_words for a metric's norms. */
-NUMKONG_DEVICE void nk_cross_stage_slab_e2m1_f16x2_simt_(
-    nk_cross_tile_arguments_t const *arguments, nk_size_t first_row, nk_size_t first_column, nk_size_t slab,
-    nk_size_t words, nk_u32_t a_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
-    nk_u32_t b_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1], nk_u32_t a_words[nk_cross_loads_simt_k],
-    nk_u32_t b_words[nk_cross_loads_simt_k]) {
-#pragma unroll nk_cross_loads_simt_k
-    for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step) {
+NUMKONG_DEVICE void nk_dots_stage_slab_e2m1_f16x2_simt_(nk_dots_tile_arguments_t const *arguments, nk_size_t first_row,
+                                                        nk_size_t first_column, nk_size_t slab, nk_size_t words,
+                                                        nk_u32_t a_slab[nk_dots_slab_simt_k][nk_dots_tile_simt_k + 1],
+                                                        nk_u32_t b_slab[nk_dots_slab_simt_k][nk_dots_tile_simt_k + 1],
+                                                        nk_u32_t a_words[nk_dots_loads_simt_k],
+                                                        nk_u32_t b_words[nk_dots_loads_simt_k]) {
+#pragma unroll nk_dots_loads_simt_k
+    for (unsigned step = 0; step != nk_dots_loads_simt_k; ++step) {
         nk_dots_cell_simt_t const cell = nk_dots_cell_simt_(arguments, first_row, first_column, slab, words, step);
-        nk_u32_t const a_word = cell.a_row ? nk_cross_word_e2m1_f16x2_simt_(cell.a_row, cell.word, arguments->depth)
-                                           : 0;
-        nk_u32_t const b_word = cell.b_row ? nk_cross_word_e2m1_f16x2_simt_(cell.b_row, cell.word, arguments->depth)
-                                           : 0;
+        nk_u32_t const a_word = cell.a_row ? nk_dots_word_e2m1_f16x2_simt_(cell.a_row, cell.word, arguments->depth) : 0;
+        nk_u32_t const b_word = cell.b_row ? nk_dots_word_e2m1_f16x2_simt_(cell.b_row, cell.word, arguments->depth) : 0;
         nk_dots_store_cell_simt_(&cell, a_word, b_word, a_slab, b_slab, &a_words[step], &b_words[step]);
     }
 }
 
 /** Stages one slab of I8 words for the tile at @p first_row and @p first_column, returning the
  *  words this thread staged in @p a_words and @p b_words for a metric's norms. */
-NUMKONG_DEVICE void nk_dots_stage_slab_i8_b8x4_simt_(nk_cross_tile_arguments_t const *arguments, nk_size_t first_row,
+NUMKONG_DEVICE void nk_dots_stage_slab_i8_b8x4_simt_(nk_dots_tile_arguments_t const *arguments, nk_size_t first_row,
                                                      nk_size_t first_column, nk_size_t slab, nk_size_t words,
-                                                     nk_u32_t a_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
-                                                     nk_u32_t b_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
-                                                     nk_u32_t a_words[nk_cross_loads_simt_k],
-                                                     nk_u32_t b_words[nk_cross_loads_simt_k]) {
-#pragma unroll nk_cross_loads_simt_k
-    for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step) {
+                                                     nk_u32_t a_slab[nk_dots_slab_simt_k][nk_dots_tile_simt_k + 1],
+                                                     nk_u32_t b_slab[nk_dots_slab_simt_k][nk_dots_tile_simt_k + 1],
+                                                     nk_u32_t a_words[nk_dots_loads_simt_k],
+                                                     nk_u32_t b_words[nk_dots_loads_simt_k]) {
+#pragma unroll nk_dots_loads_simt_k
+    for (unsigned step = 0; step != nk_dots_loads_simt_k; ++step) {
         nk_dots_cell_simt_t const cell = nk_dots_cell_simt_(arguments, first_row, first_column, slab, words, step);
-        nk_u32_t const a_word = cell.a_row ? nk_cross_word_b8x4_simt_(cell.a_row, cell.word, arguments->depth) : 0;
-        nk_u32_t const b_word = cell.b_row ? nk_cross_word_b8x4_simt_(cell.b_row, cell.word, arguments->depth) : 0;
+        nk_u32_t const a_word = cell.a_row ? nk_dots_word_b8x4_simt_(cell.a_row, cell.word, arguments->depth) : 0;
+        nk_u32_t const b_word = cell.b_row ? nk_dots_word_b8x4_simt_(cell.b_row, cell.word, arguments->depth) : 0;
         nk_dots_store_cell_simt_(&cell, a_word, b_word, a_slab, b_slab, &a_words[step], &b_words[step]);
     }
 }
 
 /** Stages one slab of U8 words for the tile at @p first_row and @p first_column, returning the
  *  words this thread staged in @p a_words and @p b_words for a metric's norms. */
-NUMKONG_DEVICE void nk_cross_stage_slab_u8_b8x4_simt_(nk_cross_tile_arguments_t const *arguments, nk_size_t first_row,
-                                                      nk_size_t first_column, nk_size_t slab, nk_size_t words,
-                                                      nk_u32_t a_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
-                                                      nk_u32_t b_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
-                                                      nk_u32_t a_words[nk_cross_loads_simt_k],
-                                                      nk_u32_t b_words[nk_cross_loads_simt_k]) {
-#pragma unroll nk_cross_loads_simt_k
-    for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step) {
+NUMKONG_DEVICE void nk_dots_stage_slab_u8_b8x4_simt_(nk_dots_tile_arguments_t const *arguments, nk_size_t first_row,
+                                                     nk_size_t first_column, nk_size_t slab, nk_size_t words,
+                                                     nk_u32_t a_slab[nk_dots_slab_simt_k][nk_dots_tile_simt_k + 1],
+                                                     nk_u32_t b_slab[nk_dots_slab_simt_k][nk_dots_tile_simt_k + 1],
+                                                     nk_u32_t a_words[nk_dots_loads_simt_k],
+                                                     nk_u32_t b_words[nk_dots_loads_simt_k]) {
+#pragma unroll nk_dots_loads_simt_k
+    for (unsigned step = 0; step != nk_dots_loads_simt_k; ++step) {
         nk_dots_cell_simt_t const cell = nk_dots_cell_simt_(arguments, first_row, first_column, slab, words, step);
-        nk_u32_t const a_word = cell.a_row ? nk_cross_word_b8x4_simt_(cell.a_row, cell.word, arguments->depth) : 0;
-        nk_u32_t const b_word = cell.b_row ? nk_cross_word_b8x4_simt_(cell.b_row, cell.word, arguments->depth) : 0;
+        nk_u32_t const a_word = cell.a_row ? nk_dots_word_b8x4_simt_(cell.a_row, cell.word, arguments->depth) : 0;
+        nk_u32_t const b_word = cell.b_row ? nk_dots_word_b8x4_simt_(cell.b_row, cell.word, arguments->depth) : 0;
         nk_dots_store_cell_simt_(&cell, a_word, b_word, a_slab, b_slab, &a_words[step], &b_words[step]);
     }
 }
 
 /** Stages one slab of I4 words for the tile at @p first_row and @p first_column, returning the
  *  words this thread staged in @p a_words and @p b_words for a metric's norms. */
-NUMKONG_DEVICE void nk_dots_stage_slab_i4_i4x4_simt_(nk_cross_tile_arguments_t const *arguments, nk_size_t first_row,
+NUMKONG_DEVICE void nk_dots_stage_slab_i4_i4x4_simt_(nk_dots_tile_arguments_t const *arguments, nk_size_t first_row,
                                                      nk_size_t first_column, nk_size_t slab, nk_size_t words,
-                                                     nk_u32_t a_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
-                                                     nk_u32_t b_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
-                                                     nk_u32_t a_words[nk_cross_loads_simt_k],
-                                                     nk_u32_t b_words[nk_cross_loads_simt_k]) {
-#pragma unroll nk_cross_loads_simt_k
-    for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step) {
+                                                     nk_u32_t a_slab[nk_dots_slab_simt_k][nk_dots_tile_simt_k + 1],
+                                                     nk_u32_t b_slab[nk_dots_slab_simt_k][nk_dots_tile_simt_k + 1],
+                                                     nk_u32_t a_words[nk_dots_loads_simt_k],
+                                                     nk_u32_t b_words[nk_dots_loads_simt_k]) {
+#pragma unroll nk_dots_loads_simt_k
+    for (unsigned step = 0; step != nk_dots_loads_simt_k; ++step) {
         nk_dots_cell_simt_t const cell = nk_dots_cell_simt_(arguments, first_row, first_column, slab, words, step);
-        nk_u32_t const a_word = cell.a_row ? nk_cross_word_i4x4_simt_(cell.a_row, cell.word, arguments->depth) : 0;
-        nk_u32_t const b_word = cell.b_row ? nk_cross_word_i4x4_simt_(cell.b_row, cell.word, arguments->depth) : 0;
+        nk_u32_t const a_word = cell.a_row ? nk_dots_word_i4x4_simt_(cell.a_row, cell.word, arguments->depth) : 0;
+        nk_u32_t const b_word = cell.b_row ? nk_dots_word_i4x4_simt_(cell.b_row, cell.word, arguments->depth) : 0;
         nk_dots_store_cell_simt_(&cell, a_word, b_word, a_slab, b_slab, &a_words[step], &b_words[step]);
     }
 }
 
 /** Stages one slab of U4 words for the tile at @p first_row and @p first_column, returning the
  *  words this thread staged in @p a_words and @p b_words for a metric's norms. */
-NUMKONG_DEVICE void nk_dots_stage_slab_u4_u4x4_simt_(nk_cross_tile_arguments_t const *arguments, nk_size_t first_row,
+NUMKONG_DEVICE void nk_dots_stage_slab_u4_u4x4_simt_(nk_dots_tile_arguments_t const *arguments, nk_size_t first_row,
                                                      nk_size_t first_column, nk_size_t slab, nk_size_t words,
-                                                     nk_u32_t a_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
-                                                     nk_u32_t b_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
-                                                     nk_u32_t a_words[nk_cross_loads_simt_k],
-                                                     nk_u32_t b_words[nk_cross_loads_simt_k]) {
-#pragma unroll nk_cross_loads_simt_k
-    for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step) {
+                                                     nk_u32_t a_slab[nk_dots_slab_simt_k][nk_dots_tile_simt_k + 1],
+                                                     nk_u32_t b_slab[nk_dots_slab_simt_k][nk_dots_tile_simt_k + 1],
+                                                     nk_u32_t a_words[nk_dots_loads_simt_k],
+                                                     nk_u32_t b_words[nk_dots_loads_simt_k]) {
+#pragma unroll nk_dots_loads_simt_k
+    for (unsigned step = 0; step != nk_dots_loads_simt_k; ++step) {
         nk_dots_cell_simt_t const cell = nk_dots_cell_simt_(arguments, first_row, first_column, slab, words, step);
-        nk_u32_t const a_word = cell.a_row ? nk_cross_word_u4x4_simt_(cell.a_row, cell.word, arguments->depth) : 0;
-        nk_u32_t const b_word = cell.b_row ? nk_cross_word_u4x4_simt_(cell.b_row, cell.word, arguments->depth) : 0;
+        nk_u32_t const a_word = cell.a_row ? nk_dots_word_u4x4_simt_(cell.a_row, cell.word, arguments->depth) : 0;
+        nk_u32_t const b_word = cell.b_row ? nk_dots_word_u4x4_simt_(cell.b_row, cell.word, arguments->depth) : 0;
         nk_dots_store_cell_simt_(&cell, a_word, b_word, a_slab, b_slab, &a_words[step], &b_words[step]);
     }
 }
 
 /** Stages one slab of I4 words as packed nibbles for the tile at @p first_row and @p first_column,
  *  returning the words this thread staged in @p a_words and @p b_words for a metric's norms. */
-NUMKONG_DEVICE void nk_cross_stage_slab_i4_b4x8_simt_(nk_cross_tile_arguments_t const *arguments, nk_size_t first_row,
-                                                      nk_size_t first_column, nk_size_t slab, nk_size_t words,
-                                                      nk_u32_t a_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
-                                                      nk_u32_t b_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
-                                                      nk_u32_t a_words[nk_cross_loads_simt_k],
-                                                      nk_u32_t b_words[nk_cross_loads_simt_k]) {
-#pragma unroll nk_cross_loads_simt_k
-    for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step) {
+NUMKONG_DEVICE void nk_dots_stage_slab_i4_b4x8_simt_(nk_dots_tile_arguments_t const *arguments, nk_size_t first_row,
+                                                     nk_size_t first_column, nk_size_t slab, nk_size_t words,
+                                                     nk_u32_t a_slab[nk_dots_slab_simt_k][nk_dots_tile_simt_k + 1],
+                                                     nk_u32_t b_slab[nk_dots_slab_simt_k][nk_dots_tile_simt_k + 1],
+                                                     nk_u32_t a_words[nk_dots_loads_simt_k],
+                                                     nk_u32_t b_words[nk_dots_loads_simt_k]) {
+#pragma unroll nk_dots_loads_simt_k
+    for (unsigned step = 0; step != nk_dots_loads_simt_k; ++step) {
         nk_dots_cell_simt_t const cell = nk_dots_cell_simt_(arguments, first_row, first_column, slab, words, step);
-        nk_u32_t const a_word = cell.a_row ? nk_cross_word_b4x8_simt_(cell.a_row, cell.word, arguments->depth) : 0;
-        nk_u32_t const b_word = cell.b_row ? nk_cross_word_b4x8_simt_(cell.b_row, cell.word, arguments->depth) : 0;
+        nk_u32_t const a_word = cell.a_row ? nk_dots_word_b4x8_simt_(cell.a_row, cell.word, arguments->depth) : 0;
+        nk_u32_t const b_word = cell.b_row ? nk_dots_word_b4x8_simt_(cell.b_row, cell.word, arguments->depth) : 0;
         nk_dots_store_cell_simt_(&cell, a_word, b_word, a_slab, b_slab, &a_words[step], &b_words[step]);
     }
 }
 
 /** Stages one slab of U4 words as packed nibbles for the tile at @p first_row and @p first_column,
  *  returning the words this thread staged in @p a_words and @p b_words for a metric's norms. */
-NUMKONG_DEVICE void nk_dots_stage_slab_u4_b4x8_simt_(nk_cross_tile_arguments_t const *arguments, nk_size_t first_row,
+NUMKONG_DEVICE void nk_dots_stage_slab_u4_b4x8_simt_(nk_dots_tile_arguments_t const *arguments, nk_size_t first_row,
                                                      nk_size_t first_column, nk_size_t slab, nk_size_t words,
-                                                     nk_u32_t a_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
-                                                     nk_u32_t b_slab[nk_cross_slab_simt_k][nk_cross_tile_simt_k + 1],
-                                                     nk_u32_t a_words[nk_cross_loads_simt_k],
-                                                     nk_u32_t b_words[nk_cross_loads_simt_k]) {
-#pragma unroll nk_cross_loads_simt_k
-    for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step) {
+                                                     nk_u32_t a_slab[nk_dots_slab_simt_k][nk_dots_tile_simt_k + 1],
+                                                     nk_u32_t b_slab[nk_dots_slab_simt_k][nk_dots_tile_simt_k + 1],
+                                                     nk_u32_t a_words[nk_dots_loads_simt_k],
+                                                     nk_u32_t b_words[nk_dots_loads_simt_k]) {
+#pragma unroll nk_dots_loads_simt_k
+    for (unsigned step = 0; step != nk_dots_loads_simt_k; ++step) {
         nk_dots_cell_simt_t const cell = nk_dots_cell_simt_(arguments, first_row, first_column, slab, words, step);
-        nk_u32_t const a_word = cell.a_row ? nk_cross_word_b4x8_simt_(cell.a_row, cell.word, arguments->depth) : 0;
-        nk_u32_t const b_word = cell.b_row ? nk_cross_word_b4x8_simt_(cell.b_row, cell.word, arguments->depth) : 0;
+        nk_u32_t const a_word = cell.a_row ? nk_dots_word_b4x8_simt_(cell.a_row, cell.word, arguments->depth) : 0;
+        nk_u32_t const b_word = cell.b_row ? nk_dots_word_b4x8_simt_(cell.b_row, cell.word, arguments->depth) : 0;
         nk_dots_store_cell_simt_(&cell, a_word, b_word, a_slab, b_slab, &a_words[step], &b_words[step]);
     }
 }
@@ -1476,18 +1536,17 @@ NUMKONG_DEVICE nk_f32_t nk_dots_line_norm_bf16_simt_(nk_byte_t const *lines, nk_
 /** Rescans the merged F32 norms of the BF16 rows this thread publishes, and of its columns for a
  *  Gram matrix, as @c nk_dots_line_norm_bf16_simt_ does, before the tile uses them. */
 NUMKONG_DEVICE void nk_dots_recompute_norms_bf16_simt_(nk_diagonal_band_t band,
-                                                       nk_cross_tile_arguments_t const *arguments, nk_size_t first_row,
-                                                       nk_size_t first_column,
-                                                       nk_fui32_t a_norms[nk_cross_loads_simt_k],
-                                                       nk_fui32_t b_norms[nk_cross_loads_simt_k]) {
-    if (threadIdx.x % nk_cross_slab_simt_k) return;
-#pragma unroll nk_cross_loads_simt_k
-    for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step) {
-        unsigned const tile_row = threadIdx.x / nk_cross_slab_simt_k +
-                                  step * (nk_cross_threads_simt_k / nk_cross_slab_simt_k);
+                                                       nk_dots_tile_arguments_t const *arguments, nk_size_t first_row,
+                                                       nk_size_t first_column, nk_fui32_t a_norms[nk_dots_loads_simt_k],
+                                                       nk_fui32_t b_norms[nk_dots_loads_simt_k]) {
+    if (threadIdx.x % nk_dots_slab_simt_k) return;
+#pragma unroll nk_dots_loads_simt_k
+    for (unsigned step = 0; step != nk_dots_loads_simt_k; ++step) {
+        unsigned const tile_row = threadIdx.x / nk_dots_slab_simt_k +
+                                  step * (nk_dots_threads_simt_k / nk_dots_slab_simt_k);
         a_norms[step].f = nk_dots_line_norm_bf16_simt_(arguments->a, arguments->a_stride, first_row + tile_row,
                                                        arguments->rows_end, arguments->depth, a_norms[step].f);
-        if (nk_cross_symmetric_simt_(band))
+        if (nk_dots_symmetric_simt_(band))
             b_norms[step].f = nk_dots_line_norm_bf16_simt_(arguments->b, arguments->b_stride, first_column + tile_row,
                                                            arguments->column_count, arguments->depth, b_norms[step].f);
     }
@@ -1495,22 +1554,22 @@ NUMKONG_DEVICE void nk_dots_recompute_norms_bf16_simt_(nk_diagonal_band_t band,
 
 /** Publishes the tile's row norms, which the threads staging each row merged, and its column norms,
  *  merged likewise for a Gram matrix and read from the pack for a packed one. */
-NUMKONG_DEVICE void nk_dots_publish_norms_b32_simt_(nk_diagonal_band_t band, nk_cross_tile_arguments_t const *arguments,
+NUMKONG_DEVICE void nk_dots_publish_norms_b32_simt_(nk_diagonal_band_t band, nk_dots_tile_arguments_t const *arguments,
                                                     nk_size_t first_column,
-                                                    nk_fui32_t const a_norms[nk_cross_loads_simt_k],
-                                                    nk_fui32_t const b_norms[nk_cross_loads_simt_k],
-                                                    nk_fui32_t norms[2][nk_cross_tile_simt_k]) {
+                                                    nk_fui32_t const a_norms[nk_dots_loads_simt_k],
+                                                    nk_fui32_t const b_norms[nk_dots_loads_simt_k],
+                                                    nk_fui32_t norms[2][nk_dots_tile_simt_k]) {
     // Zero-depth tiles skip the slab loop's barriers, so this one retires the last epilogue reads.
     __syncthreads();
-    if (threadIdx.x % nk_cross_slab_simt_k == 0)
-#pragma unroll nk_cross_loads_simt_k
-        for (unsigned step = 0; step != nk_cross_loads_simt_k; ++step) {
-            unsigned const tile_row = threadIdx.x / nk_cross_slab_simt_k +
-                                      step * (nk_cross_threads_simt_k / nk_cross_slab_simt_k);
+    if (threadIdx.x % nk_dots_slab_simt_k == 0)
+#pragma unroll nk_dots_loads_simt_k
+        for (unsigned step = 0; step != nk_dots_loads_simt_k; ++step) {
+            unsigned const tile_row = threadIdx.x / nk_dots_slab_simt_k +
+                                      step * (nk_dots_threads_simt_k / nk_dots_slab_simt_k);
             norms[0][tile_row] = a_norms[step];
-            if (nk_cross_symmetric_simt_(band)) norms[1][tile_row] = b_norms[step];
+            if (nk_dots_symmetric_simt_(band)) norms[1][tile_row] = b_norms[step];
         }
-    if (!nk_cross_symmetric_simt_(band) && threadIdx.x < nk_cross_tile_simt_k) {
+    if (!nk_dots_symmetric_simt_(band) && threadIdx.x < nk_dots_tile_simt_k) {
         nk_size_t const column = first_column + threadIdx.x;
         nk_u32_t const *column_norms = (nk_u32_t const *)arguments->b_norms;
         norms[1][threadIdx.x].u = column < arguments->column_count ? column_norms[column] : 0;
@@ -1521,29 +1580,29 @@ NUMKONG_DEVICE void nk_dots_publish_norms_b32_simt_(nk_diagonal_band_t band, nk_
 /** Writes this thread's outputs of a tile of F32 sums: dots as their 32 bits, or metrics in F32
  *  with zeros on the diagonal of a Gram matrix. */
 NUMKONG_DEVICE void nk_dots_store_tile_f32_simt_(
-    nk_diagonal_band_t band, nk_cross_metric_t metric, nk_cross_tile_arguments_t const *arguments, nk_size_t first_row,
-    nk_size_t first_column, nk_fui32_t sums[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k],
-    nk_fui32_t norms[2][nk_cross_tile_simt_k]) {
-    unsigned const thread_column = threadIdx.x % nk_cross_grid_side_simt_k;
-    unsigned const thread_row = threadIdx.x / nk_cross_grid_side_simt_k;
-#pragma unroll nk_cross_thread_tile_simt_k
-    for (unsigned row_step = 0; row_step != nk_cross_thread_tile_simt_k; ++row_step) {
-        unsigned const tile_row = thread_row + nk_cross_grid_side_simt_k * row_step;
+    nk_diagonal_band_t band, nk_dots_metric_t metric, nk_dots_tile_arguments_t const *arguments, nk_size_t first_row,
+    nk_size_t first_column, nk_fui32_t sums[nk_dots_thread_tile_simt_k][nk_dots_thread_tile_simt_k],
+    nk_fui32_t norms[2][nk_dots_tile_simt_k]) {
+    unsigned const thread_column = threadIdx.x % nk_dots_grid_side_simt_k;
+    unsigned const thread_row = threadIdx.x / nk_dots_grid_side_simt_k;
+#pragma unroll nk_dots_thread_tile_simt_k
+    for (unsigned row_step = 0; row_step != nk_dots_thread_tile_simt_k; ++row_step) {
+        unsigned const tile_row = thread_row + nk_dots_grid_side_simt_k * row_step;
         nk_size_t const row = first_row + tile_row;
         if (row >= arguments->rows_end) continue;
         nk_size_t column_begin, column_end;
         nk_diagonal_band_row_range_simt_(band, (nk_i64_t)row, arguments->column_count, &column_begin, &column_end);
         nk_fui32_t *output = (nk_fui32_t *)nk_advance_bytes_(arguments->c, row * arguments->c_stride);
-#pragma unroll nk_cross_thread_tile_simt_k
-        for (unsigned column_step = 0; column_step != nk_cross_thread_tile_simt_k; ++column_step) {
-            unsigned const tile_column = thread_column + nk_cross_grid_side_simt_k * column_step;
+#pragma unroll nk_dots_thread_tile_simt_k
+        for (unsigned column_step = 0; column_step != nk_dots_thread_tile_simt_k; ++column_step) {
+            unsigned const tile_column = thread_column + nk_dots_grid_side_simt_k * column_step;
             nk_size_t const column = first_column + tile_column;
             if (column < column_begin || column >= column_end) continue;
             nk_fui32_t const sum = sums[row_step][column_step];
             nk_fui32_t const row_norm = norms[0][tile_row], column_norm = norms[1][tile_column];
-            if (metric == nk_cross_metric_dot_k) output[column] = sum;
-            else if (nk_cross_symmetric_simt_(band) && column == row) output[column].f = 0;
-            else if (metric == nk_cross_metric_angular_k)
+            if (metric == nk_dots_metric_dot_k) output[column] = sum;
+            else if (nk_dots_symmetric_simt_(band) && column == row) output[column].f = 0;
+            else if (metric == nk_dots_metric_angular_k)
                 output[column].f = nk_f32_angular_simt_(sum.f, row_norm.f, column_norm.f);
             else output[column].f = nk_f32_euclidean_simt_(sum.f, row_norm.f, column_norm.f);
         }
@@ -1551,13 +1610,13 @@ NUMKONG_DEVICE void nk_dots_store_tile_f32_simt_(
 }
 
 /** Generates the BF16 cell recounts over the rescaled distances of @p vendor . */
-#define nk_define_dots_baseline_tile_simt_(vendor)                                                                     \
+#define nk_define_dots_tile_baseline_simt_(vendor)                                                                     \
     /* Recounts from their rows the cells of a BF16 tile's @p side × @p side outputs at                               \
      *  @p first_row, @p first_column whose row or column norm leaves                                                  \
      *  @c nk_dots_norms_in_range_bf16_serial_, once a barrier ordered the store's writes before                       \
      *  them. */                                                                                                       \
-    NUMKONG_DEVICE void nk_cross_recount_cells_bf16_##vendor##_(                                                       \
-        nk_diagonal_band_t band, nk_cross_metric_t metric, nk_cross_tile_arguments_t const *arguments,                 \
+    NUMKONG_DEVICE void nk_dots_recompute_cells_bf16_##vendor##_(                                                      \
+        nk_diagonal_band_t band, nk_dots_metric_t metric, nk_dots_tile_arguments_t const *arguments,                   \
         nk_size_t first_row, nk_size_t first_column, unsigned side, nk_fui32_t const *row_norms,                       \
         nk_fui32_t const *column_norms) {                                                                              \
         for (unsigned cell = threadIdx.x; cell < side * side; cell += blockDim.x) {                                    \
@@ -1570,22 +1629,22 @@ NUMKONG_DEVICE void nk_dots_store_tile_f32_simt_(
             nk_size_t column_begin, column_end;                                                                        \
             nk_diagonal_band_row_range_simt_(band, (nk_i64_t)row, arguments->column_count, &column_begin,              \
                                              &column_end);                                                             \
-            if (column < column_begin || column >= column_end || (nk_cross_symmetric_simt_(band) && column == row))    \
+            if (column < column_begin || column >= column_end || (nk_dots_symmetric_simt_(band) && column == row))     \
                 continue;                                                                                              \
             nk_byte_t const *a_row = arguments->a + row * arguments->a_stride;                                         \
             nk_byte_t const *b_row = arguments->b + column * arguments->b_stride;                                      \
             nk_f32_t *output = (nk_f32_t *)nk_advance_bytes_(arguments->c, row * arguments->c_stride);                 \
-            output[column] = metric == nk_cross_metric_angular_k                                                       \
+            output[column] = metric == nk_dots_metric_angular_k                                                        \
                                  ? nk_angular_rescaled_bf16_##vendor##_(a_row, b_row, arguments->depth)                \
                                  : nk_euclidean_rescaled_bf16_##vendor##_(a_row, b_row, arguments->depth);             \
         }                                                                                                              \
     }                                                                                                                  \
                                                                                                                        \
-    /* Recounts, as @c nk_cross_recount_cells_bf16_<vendor>_ does, a BF16 tile's cells once its                        \
+    /* Recounts, as @c nk_dots_recompute_cells_bf16_<vendor>_ does, a BF16 tile's cells once its                       \
      *  store wrote them, when any of its @p side rows or columns has a norm outside the window.                       \
      *  Every thread must reach it, as its barrier decides for the block. */                                           \
-    NUMKONG_DEVICE void nk_cross_rescan_cells_bf16_##vendor##_(                                                        \
-        nk_diagonal_band_t band, nk_cross_metric_t metric, nk_cross_tile_arguments_t const *arguments,                 \
+    NUMKONG_DEVICE void nk_dots_recompute_tile_bf16_##vendor##_(                                                       \
+        nk_diagonal_band_t band, nk_dots_metric_t metric, nk_dots_tile_arguments_t const *arguments,                   \
         nk_size_t first_row, nk_size_t first_column, unsigned side, nk_fui32_t const *row_norms,                       \
         nk_fui32_t const *column_norms) {                                                                              \
         int outside = 0;                                                                                               \
@@ -1594,26 +1653,26 @@ NUMKONG_DEVICE void nk_dots_store_tile_f32_simt_(
                                                             arguments->depth);                                         \
         /* The barrier also orders the store's writes before any recount overwrites them */                            \
         if (__syncthreads_or(outside))                                                                                 \
-            nk_cross_recount_cells_bf16_##vendor##_(band, metric, arguments, first_row, first_column, side, row_norms, \
-                                                    column_norms);                                                     \
+            nk_dots_recompute_cells_bf16_##vendor##_(band, metric, arguments, first_row, first_column, side,           \
+                                                     row_norms, column_norms);                                         \
     }                                                                                                                  \
                                                                                                                        \
     /* Adds part after part the partial dots and squared norms inside @p band that a launch of the                     \
-     *  @p metric left over tiles of @p tile_rows , norms stored as @p norm says, then writes the                      \
-     *  metric into the F32 output @p c , zero on the diagonal of a Gram matrix. BF16 rows whose                       \
-     *  norms near F32's range rescan as @c nk_cross_rescan_cells_bf16_<vendor>_ does for a tile. */                   \
-    NUMKONG_DEVICE void nk_cross_fold_slices_metric_##vendor##_(                                                       \
-        nk_cross_metric_t metric, nk_cross_norm_t norm, int bf16, nk_diagonal_band_t band,                             \
-        nk_cross_tile_arguments_t const *arguments, nk_size_t tile_rows, nk_f32_t *c, nk_size_t c_stride) {            \
-        int const symmetric = nk_cross_symmetric_simt_(band), real = norm == nk_cross_norm_f32_k;                      \
-        nk_size_t const outputs = nk_cross_fold_units_simt_(arguments, sizeof(nk_u32_t)), depth = arguments->depth;    \
+     *  @p metric left in its workspace, norms stored as @p norm says, then writes the metric into                     \
+     *  its F32 output, zero on the diagonal of a Gram matrix. BF16 rows whose norms near F32's                        \
+     *  range rescan as @c nk_dots_recompute_tile_bf16_<vendor>_ does for a tile. */                                   \
+    NUMKONG_DEVICE void nk_dots_join_metric_##vendor##_(nk_dots_metric_t metric, nk_dots_norm_t norm, int bf16,        \
+                                                        nk_diagonal_band_t band,                                       \
+                                                        nk_dots_tile_arguments_t const *arguments) {                   \
+        int const symmetric = nk_dots_symmetric_simt_(band), real = norm == nk_dots_norm_f32_k;                        \
+        nk_size_t const outputs = nk_dots_join_units_simt_(arguments, sizeof(nk_u32_t)), depth = arguments->depth;     \
         nk_u32_t const *packed_norms = (nk_u32_t const *)arguments->b_norms;                                           \
         for (nk_size_t index = blockIdx.x * (nk_size_t)blockDim.x + threadIdx.x; index < outputs;                      \
              index += gridDim.x * (nk_size_t)blockDim.x) {                                                             \
             nk_size_t row, column, cell, column_begin, column_end, first_part, last_part;                              \
             unsigned lanes;                                                                                            \
-            if (!nk_cross_fold_unit_simt_(band, arguments, sizeof(nk_u32_t), index, &row, &column, &lanes, &cell,      \
-                                          &column_begin, &column_end, &first_part, &last_part))                        \
+            if (!nk_dots_join_unit_simt_(band, arguments, sizeof(nk_u32_t), index, &row, &column, &lanes, &cell,       \
+                                         &column_begin, &column_end, &first_part, &last_part))                         \
                 continue;                                                                                              \
             nk_fui32_t dots[4], column_norms[4], row_norm;                                                             \
             row_norm.u = 0;                                                                                            \
@@ -1621,23 +1680,23 @@ NUMKONG_DEVICE void nk_dots_store_tile_f32_simt_(
                 dots[lane].u = 0, column_norms[lane].u = symmetric || lane >= lanes ? 0 : packed_norms[column + lane]; \
             for (nk_size_t part = first_part; part <= last_part; ++part) {                                             \
                 nk_fui32_t partials[4];                                                                                \
-                nk_cross_fold_load_simt_(                                                                              \
-                    nk_cross_fold_partials_simt_(arguments, sizeof(nk_u32_t), part, last_part, cell), partials);       \
-                nk_cross_fold_add_simt_(                                                                               \
-                    &row_norm,                                                                                         \
-                    nk_cross_fold_norm_simt_(arguments, part, last_part, 0, cell / arguments->tile_columns), real);    \
-                for (unsigned lane = 0; lane != 4; ++lane) nk_cross_fold_add_simt_(&dots[lane], partials[lane], real); \
+                nk_dots_join_load_simt_(                                                                               \
+                    nk_dots_join_partials_simt_(arguments, sizeof(nk_u32_t), part, last_part, cell), partials);        \
+                nk_dots_join_add_simt_(                                                                                \
+                    &row_norm, nk_dots_join_norm_simt_(arguments, part, last_part, 0, cell / arguments->tile_columns), \
+                    real);                                                                                             \
+                for (unsigned lane = 0; lane != 4; ++lane) nk_dots_join_add_simt_(&dots[lane], partials[lane], real);  \
                 /* Packed column norms stay as loaded, as adding zero may flush a subnormal one */                     \
                 for (unsigned lane = 0; symmetric && lane < lanes; ++lane)                                             \
-                    nk_cross_fold_add_simt_(&column_norms[lane],                                                       \
-                                            nk_cross_fold_norm_simt_(arguments, part, last_part, 1,                    \
-                                                                     (cell + lane) % arguments->tile_columns),         \
-                                            real);                                                                     \
+                    nk_dots_join_add_simt_(&column_norms[lane],                                                        \
+                                           nk_dots_join_norm_simt_(arguments, part, last_part, 1,                      \
+                                                                   (cell + lane) % arguments->tile_columns),           \
+                                           real);                                                                      \
             }                                                                                                          \
             row_norm.f = bf16 ? nk_dots_line_norm_bf16_simt_(arguments->a, arguments->a_stride, row,                   \
                                                              arguments->rows_end, depth, row_norm.f)                   \
                               : row_norm.f;                                                                            \
-            nk_f32_t *results = (nk_f32_t *)nk_advance_bytes_(c, row * c_stride);                                      \
+            nk_f32_t *results = (nk_f32_t *)nk_advance_bytes_(arguments->c, row * arguments->c_stride);                \
             for (unsigned lane = 0; lane != 4; ++lane) {                                                               \
                 nk_size_t const lane_column = column + lane;                                                           \
                 int const in_band = lane < lanes && lane_column >= column_begin && lane_column < column_end;           \
@@ -1650,9 +1709,9 @@ NUMKONG_DEVICE void nk_dots_store_tile_f32_simt_(
                 nk_byte_t const *b_row = arguments->b + lane_column * arguments->b_stride;                             \
                 int const rescans = in_band && (!symmetric || lane_column != row) && bf16 &&                           \
                                     !nk_dots_norms_in_range_bf16_serial_(row_norm.f, column_norm.f, depth);            \
-                nk_f32_t const value = !rescans ? nk_cross_fold_metric_simt_(metric, norm, dots[lane], row_norm,       \
-                                                                             column_norm)                              \
-                                       : metric == nk_cross_metric_angular_k                                           \
+                nk_f32_t const value = !rescans ? nk_dots_join_finalize_simt_(metric, norm, dots[lane], row_norm,      \
+                                                                              column_norm)                             \
+                                       : metric == nk_dots_metric_angular_k                                            \
                                            ? nk_angular_rescaled_bf16_##vendor##_(a_row, b_row, depth)                 \
                                            : nk_euclidean_rescaled_bf16_##vendor##_(a_row, b_row, depth);              \
                 if (in_band) results[lane_column] = symmetric && lane_column == row ? 0 : value;                       \
@@ -1663,31 +1722,30 @@ NUMKONG_DEVICE void nk_dots_store_tile_f32_simt_(
 /** Writes this thread's outputs of a tile of wrapping integer sums, signed or unsigned as @p norm
  *  says: dots as their 32 bits, or metrics in F32 with zeros on the diagonal of a Gram matrix. */
 NUMKONG_DEVICE void nk_dots_store_tile_integer_simt_(
-    nk_cross_norm_t norm, nk_diagonal_band_t band, nk_cross_metric_t metric, nk_cross_tile_arguments_t const *arguments,
+    nk_dots_norm_t norm, nk_diagonal_band_t band, nk_dots_metric_t metric, nk_dots_tile_arguments_t const *arguments,
     nk_size_t first_row, nk_size_t first_column,
-    nk_fui32_t sums[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k],
-    nk_fui32_t norms[2][nk_cross_tile_simt_k]) {
-    unsigned const thread_column = threadIdx.x % nk_cross_grid_side_simt_k;
-    unsigned const thread_row = threadIdx.x / nk_cross_grid_side_simt_k;
-#pragma unroll nk_cross_thread_tile_simt_k
-    for (unsigned row_step = 0; row_step != nk_cross_thread_tile_simt_k; ++row_step) {
-        unsigned const tile_row = thread_row + nk_cross_grid_side_simt_k * row_step;
+    nk_fui32_t sums[nk_dots_thread_tile_simt_k][nk_dots_thread_tile_simt_k], nk_fui32_t norms[2][nk_dots_tile_simt_k]) {
+    unsigned const thread_column = threadIdx.x % nk_dots_grid_side_simt_k;
+    unsigned const thread_row = threadIdx.x / nk_dots_grid_side_simt_k;
+#pragma unroll nk_dots_thread_tile_simt_k
+    for (unsigned row_step = 0; row_step != nk_dots_thread_tile_simt_k; ++row_step) {
+        unsigned const tile_row = thread_row + nk_dots_grid_side_simt_k * row_step;
         nk_size_t const row = first_row + tile_row;
         if (row >= arguments->rows_end) continue;
         nk_size_t column_begin, column_end;
         nk_diagonal_band_row_range_simt_(band, (nk_i64_t)row, arguments->column_count, &column_begin, &column_end);
         nk_fui32_t *output = (nk_fui32_t *)nk_advance_bytes_(arguments->c, row * arguments->c_stride);
-#pragma unroll nk_cross_thread_tile_simt_k
-        for (unsigned column_step = 0; column_step != nk_cross_thread_tile_simt_k; ++column_step) {
-            unsigned const tile_column = thread_column + nk_cross_grid_side_simt_k * column_step;
+#pragma unroll nk_dots_thread_tile_simt_k
+        for (unsigned column_step = 0; column_step != nk_dots_thread_tile_simt_k; ++column_step) {
+            unsigned const tile_column = thread_column + nk_dots_grid_side_simt_k * column_step;
             nk_size_t const column = first_column + tile_column;
             if (column < column_begin || column >= column_end) continue;
             nk_fui32_t const sum = sums[row_step][column_step];
-            if (metric == nk_cross_metric_dot_k) output[column] = sum;
-            else if (nk_cross_symmetric_simt_(band) && column == row) output[column].f = 0;
+            if (metric == nk_dots_metric_dot_k) output[column] = sum;
+            else if (nk_dots_symmetric_simt_(band) && column == row) output[column].f = 0;
             else
-                output[column].f = nk_cross_integer_metric_simt_(metric, norm, sum.u, norms[0][tile_row].u,
-                                                                 norms[1][tile_column].u);
+                output[column].f = nk_dots_integer_metric_simt_(metric, norm, sum.u, norms[0][tile_row].u,
+                                                                norms[1][tile_column].u);
         }
     }
 }
@@ -1757,14 +1815,14 @@ NUMKONG_DEVICE int nk_dots_scaled_exceeds_simt_(nk_i32_t row_spread, nk_i32_t co
 /** The tensor scales' products as mantissas and powers of two: A with B, A with A, and B with B. */
 typedef struct {
     nk_dots_tensor_factor_t dot, a_squares, b_squares;
-} nk_cross_scaled_factors_simt_t;
+} nk_dots_scaled_factors_simt_t;
 
 /** Packs row, column and tensor-factor products into the wide dot and squared norms of one output
  *  from its F32 @p total, rebased by both bases. */
 NUMKONG_DEVICE void nk_dots_scaled_wide_simt_(nk_f32_t total, nk_i32_t row_base, nk_i32_t column_base,
                                               nk_f32_t row_norm, nk_f32_t column_norm,
-                                              nk_cross_scaled_factors_simt_t const *factors, nk_cross_wide_sum_t *dot,
-                                              nk_cross_wide_sum_t *a_sumsq, nk_cross_wide_sum_t *b_sumsq) {
+                                              nk_dots_scaled_factors_simt_t const *factors, nk_dot_wide_sum_t *dot,
+                                              nk_dot_wide_sum_t *a_sumsq, nk_dot_wide_sum_t *b_sumsq) {
     dot->sum = total * factors->dot.mantissa, dot->exponent = row_base + column_base + factors->dot.exponent;
     a_sumsq->sum = row_norm * factors->a_squares.mantissa,
     a_sumsq->exponent = 2 * row_base + factors->a_squares.exponent;
@@ -1775,21 +1833,21 @@ NUMKONG_DEVICE void nk_dots_scaled_wide_simt_(nk_f32_t total, nk_i32_t row_base,
 /** Adds the F32 partial sums of a block into the totals, times both relative scales, once the
  *  block ends or the depth does. */
 NUMKONG_DEVICE void nk_dots_update_scaled_simt_(
-    nk_size_t slab, nk_size_t depth, nk_size_t block_size, nk_f32_t const a_scales[nk_cross_tile_simt_k],
-    nk_f32_t const b_scales[nk_cross_tile_simt_k],
-    nk_fui32_t partials[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k],
-    nk_f32_t totals[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k]) {
-    unsigned const thread_column = threadIdx.x % nk_cross_grid_side_simt_k;
-    unsigned const thread_row = threadIdx.x / nk_cross_grid_side_simt_k;
-    if ((slab + nk_cross_slab_simt_k) % block_size != 0 && slab + nk_cross_slab_simt_k < depth) return;
-#pragma unroll nk_cross_thread_tile_simt_k
-    for (unsigned row_step = 0; row_step != nk_cross_thread_tile_simt_k; ++row_step)
-#pragma unroll nk_cross_thread_tile_simt_k
-        for (unsigned column_step = 0; column_step != nk_cross_thread_tile_simt_k; ++column_step) {
+    nk_size_t slab, nk_size_t depth, nk_size_t block_size, nk_f32_t const a_scales[nk_dots_tile_simt_k],
+    nk_f32_t const b_scales[nk_dots_tile_simt_k],
+    nk_fui32_t partials[nk_dots_thread_tile_simt_k][nk_dots_thread_tile_simt_k],
+    nk_f32_t totals[nk_dots_thread_tile_simt_k][nk_dots_thread_tile_simt_k]) {
+    unsigned const thread_column = threadIdx.x % nk_dots_grid_side_simt_k;
+    unsigned const thread_row = threadIdx.x / nk_dots_grid_side_simt_k;
+    if ((slab + nk_dots_slab_simt_k) % block_size != 0 && slab + nk_dots_slab_simt_k < depth) return;
+#pragma unroll nk_dots_thread_tile_simt_k
+    for (unsigned row_step = 0; row_step != nk_dots_thread_tile_simt_k; ++row_step)
+#pragma unroll nk_dots_thread_tile_simt_k
+        for (unsigned column_step = 0; column_step != nk_dots_thread_tile_simt_k; ++column_step) {
             // Scales multiply first: a partial times one edge scale alone can underflow
             totals[row_step][column_step] += partials[row_step][column_step].f *
-                                             (a_scales[thread_row + nk_cross_grid_side_simt_k * row_step] *
-                                              b_scales[thread_column + nk_cross_grid_side_simt_k * column_step]);
+                                             (a_scales[thread_row + nk_dots_grid_side_simt_k * row_step] *
+                                              b_scales[thread_column + nk_dots_grid_side_simt_k * column_step]);
             partials[row_step][column_step].f = 0;
         }
 }
@@ -1797,44 +1855,44 @@ NUMKONG_DEVICE void nk_dots_update_scaled_simt_(
 /** The row and column of this thread's output @p cell, numbered as the rebased store's bits. */
 NUMKONG_DEVICE void nk_dots_exact_cell_simt_(nk_size_t first_row, nk_size_t first_column, unsigned cell, nk_size_t *row,
                                              nk_size_t *column) {
-    *row = first_row + threadIdx.x / nk_cross_grid_side_simt_k +
-           nk_cross_grid_side_simt_k * (cell / nk_cross_thread_tile_simt_k);
-    *column = first_column + threadIdx.x % nk_cross_grid_side_simt_k +
-              nk_cross_grid_side_simt_k * (cell % nk_cross_thread_tile_simt_k);
+    *row = first_row + threadIdx.x / nk_dots_grid_side_simt_k +
+           nk_dots_grid_side_simt_k * (cell / nk_dots_thread_tile_simt_k);
+    *column = first_column + threadIdx.x % nk_dots_grid_side_simt_k +
+              nk_dots_grid_side_simt_k * (cell % nk_dots_thread_tile_simt_k);
 }
 
 /** Writes this thread's wide dots of a cut block-scaled tile into its @p slot , in rows of the
- *  tile, both bases applied and the tensor factors left to the fold, and answers the cells whose
+ *  tile, both bases applied and the tensor factors left to the join, and answers the cells whose
  *  spreads leave the rebased window, numbered as @c nk_dots_exact_cell_simt_ reads them, for an
  *  @p exact_piece to sum exactly; every piece leaves those cells zero. */
 NUMKONG_DEVICE unsigned nk_dots_store_slot_rebased_simt_(
-    nk_byte_t *slot, int exact_piece, nk_cross_tile_arguments_t const *arguments, nk_size_t first_row,
-    nk_size_t first_column, nk_f32_t const totals[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k],
-    nk_i32_t const bases[2][nk_cross_tile_simt_k], nk_i32_t const spreads[2][nk_cross_tile_simt_k]) {
-    unsigned const thread_column = threadIdx.x % nk_cross_grid_side_simt_k;
-    unsigned const thread_row = threadIdx.x / nk_cross_grid_side_simt_k;
-    nk_cross_wide_sum_t *partials = (nk_cross_wide_sum_t *)slot;
+    nk_byte_t *slot, int exact_piece, nk_dots_tile_arguments_t const *arguments, nk_size_t first_row,
+    nk_size_t first_column, nk_f32_t const totals[nk_dots_thread_tile_simt_k][nk_dots_thread_tile_simt_k],
+    nk_i32_t const bases[2][nk_dots_tile_simt_k], nk_i32_t const spreads[2][nk_dots_tile_simt_k]) {
+    unsigned const thread_column = threadIdx.x % nk_dots_grid_side_simt_k;
+    unsigned const thread_row = threadIdx.x / nk_dots_grid_side_simt_k;
+    nk_dot_wide_sum_t *partials = (nk_dot_wide_sum_t *)slot;
     unsigned exact = 0;
-#pragma unroll nk_cross_thread_tile_simt_k
-    for (unsigned row_step = 0; row_step != nk_cross_thread_tile_simt_k; ++row_step)
-#pragma unroll nk_cross_thread_tile_simt_k
-        for (unsigned column_step = 0; column_step != nk_cross_thread_tile_simt_k; ++column_step) {
-            unsigned const tile_row = thread_row + nk_cross_grid_side_simt_k * row_step;
-            unsigned const tile_column = thread_column + nk_cross_grid_side_simt_k * column_step;
-            nk_cross_wide_sum_t dot = {0, 0};
+#pragma unroll nk_dots_thread_tile_simt_k
+    for (unsigned row_step = 0; row_step != nk_dots_thread_tile_simt_k; ++row_step)
+#pragma unroll nk_dots_thread_tile_simt_k
+        for (unsigned column_step = 0; column_step != nk_dots_thread_tile_simt_k; ++column_step) {
+            unsigned const tile_row = thread_row + nk_dots_grid_side_simt_k * row_step;
+            unsigned const tile_column = thread_column + nk_dots_grid_side_simt_k * column_step;
+            nk_dot_wide_sum_t dot = {0, 0};
             if (!nk_dots_scaled_exceeds_simt_(spreads[0][tile_row], spreads[1][tile_column], 0))
                 dot.sum = totals[row_step][column_step], dot.exponent = bases[0][tile_row] + bases[1][tile_column];
             else if (exact_piece && first_row + tile_row < arguments->rows_end &&
                      first_column + tile_column < arguments->column_count)
-                exact |= 1u << (row_step * nk_cross_thread_tile_simt_k + column_step);
-            partials[tile_row * nk_cross_tile_simt_k + tile_column] = dot;
+                exact |= 1u << (row_step * nk_dots_thread_tile_simt_k + column_step);
+            partials[tile_row * nk_dots_tile_simt_k + tile_column] = dot;
         }
     return exact;
 }
 
 /** Generates the block-scaled norms, exact sums, metrics and tile stores over the F32
  *  arithmetic of @p vendor . */
-#define nk_define_dots_block_scales_simt_(vendor)                                                                      \
+#define nk_define_dots_block_scaled_simt_(vendor)                                                                      \
     /* The product of two F32 tensor scales as a mantissa product and a power of two. */                               \
     NUMKONG_DEVICE nk_dots_tensor_factor_t nk_dots_tensor_factor_##vendor##_(nk_f32_t first, nk_f32_t second) {        \
         nk_dots_tensor_factor_t factor;                                                                                \
@@ -1845,7 +1903,7 @@ NUMKONG_DEVICE unsigned nk_dots_store_slot_rebased_simt_(
         return factor;                                                                                                 \
     }                                                                                                                  \
                                                                                                                        \
-    NUMKONG_DEVICE void nk_cross_wide_add_##vendor##_(nk_cross_wide_sum_t *state, nk_f32_t value, nk_i32_t exponent) { \
+    NUMKONG_DEVICE void nk_dots_wide_add_##vendor##_(nk_dot_wide_sum_t *state, nk_f32_t value, nk_i32_t exponent) {    \
         if (value == 0) return;                                                                                        \
         if (state->sum == 0 || exponent > state->exponent)                                                             \
             state->sum = nk_f32_scale_simt_(state->sum, state->exponent - exponent), state->exponent = exponent;       \
@@ -1855,8 +1913,8 @@ NUMKONG_DEVICE unsigned nk_dots_store_slot_rebased_simt_(
                                                                                                                        \
     /* @p value times a tensor @p factor, its mantissa into the sum and its power into the                             \
      *  exponent. */                                                                                                   \
-    NUMKONG_DEVICE nk_cross_wide_sum_t nk_dots_wide_times_##vendor##_(nk_cross_wide_sum_t value,                       \
-                                                                      nk_dots_tensor_factor_t factor) {                \
+    NUMKONG_DEVICE nk_dot_wide_sum_t nk_dots_wide_times_##vendor##_(nk_dot_wide_sum_t value,                           \
+                                                                    nk_dots_tensor_factor_t factor) {                  \
         value.sum = nk_f32_mul_rn_##vendor##_(value.sum, factor.mantissa), value.exponent += factor.exponent;          \
         return value;                                                                                                  \
     }                                                                                                                  \
@@ -1879,8 +1937,8 @@ NUMKONG_DEVICE unsigned nk_dots_store_slot_rebased_simt_(
                                                                                                                        \
     /* The squared norm of a nvfp4 row of codes relative to its @p base: each block's squares summed                   \
      *  in F32 times its relative scale squared. */                                                                    \
-    NUMKONG_DEVICE nk_f32_t nk_dots_sumsq_lane_nvfp4_##vendor##_(nk_byte_t const *row, nk_byte_t const *scales,        \
-                                                                 nk_size_t depth, nk_i32_t base) {                     \
+    NUMKONG_DEVICE nk_f32_t nk_dots_sumsq_nvfp4_##vendor##_(nk_byte_t const *row, nk_byte_t const *scales,             \
+                                                            nk_size_t depth, nk_i32_t base) {                          \
         nk_f32_t sum = 0;                                                                                              \
         for (nk_size_t block = 0; block * 16 < depth; ++block) {                                                       \
             nk_f32_t block_sum = 0;                                                                                    \
@@ -1897,8 +1955,8 @@ NUMKONG_DEVICE unsigned nk_dots_store_slot_rebased_simt_(
                                                                                                                        \
     /* The squared norm of a mxfp4 row of codes relative to its @p base: each block's squares summed                   \
      *  in F32 times its relative scale squared. */                                                                    \
-    NUMKONG_DEVICE nk_f32_t nk_cross_scaled_norm_mxfp4_##vendor##_(nk_byte_t const *row, nk_byte_t const *scales,      \
-                                                                   nk_size_t depth, nk_i32_t base) {                   \
+    NUMKONG_DEVICE nk_f32_t nk_dots_sumsq_mxfp4_##vendor##_(nk_byte_t const *row, nk_byte_t const *scales,             \
+                                                            nk_size_t depth, nk_i32_t base) {                          \
         nk_f32_t sum = 0;                                                                                              \
         for (nk_size_t block = 0; block * 32 < depth; ++block) {                                                       \
             nk_f32_t block_sum = 0;                                                                                    \
@@ -1915,8 +1973,8 @@ NUMKONG_DEVICE unsigned nk_dots_store_slot_rebased_simt_(
                                                                                                                        \
     /* The squared norm of a mxfp8e4m3 row of codes relative to its @p base: each block's squares                      \
      *  summed in F32 times its relative scale squared. */                                                             \
-    NUMKONG_DEVICE nk_f32_t nk_cross_scaled_norm_mxfp8e4m3_##vendor##_(nk_byte_t const *row, nk_byte_t const *scales,  \
-                                                                       nk_size_t depth, nk_i32_t base) {               \
+    NUMKONG_DEVICE nk_f32_t nk_dots_sumsq_mxfp8e4m3_##vendor##_(nk_byte_t const *row, nk_byte_t const *scales,         \
+                                                                nk_size_t depth, nk_i32_t base) {                      \
         nk_f32_t sum = 0;                                                                                              \
         for (nk_size_t block = 0; block * 32 < depth; ++block) {                                                       \
             nk_f32_t block_sum = 0;                                                                                    \
@@ -1933,8 +1991,8 @@ NUMKONG_DEVICE unsigned nk_dots_store_slot_rebased_simt_(
                                                                                                                        \
     /* The squared norm of a mxfp8e5m2 row of codes relative to its @p base: each block's squares                      \
      *  summed in F32 times its relative scale squared. */                                                             \
-    NUMKONG_DEVICE nk_f32_t nk_cross_scaled_norm_mxfp8e5m2_##vendor##_(nk_byte_t const *row, nk_byte_t const *scales,  \
-                                                                       nk_size_t depth, nk_i32_t base) {               \
+    NUMKONG_DEVICE nk_f32_t nk_dots_sumsq_mxfp8e5m2_##vendor##_(nk_byte_t const *row, nk_byte_t const *scales,         \
+                                                                nk_size_t depth, nk_i32_t base) {                      \
         nk_f32_t sum = 0;                                                                                              \
         for (nk_size_t block = 0; block * 32 < depth; ++block) {                                                       \
             nk_f32_t block_sum = 0;                                                                                    \
@@ -1951,8 +2009,8 @@ NUMKONG_DEVICE unsigned nk_dots_store_slot_rebased_simt_(
                                                                                                                        \
     /* The squared norm of a mxfp6e2m3 row of codes relative to its @p base: each block's squares                      \
      *  summed in F32 times its relative scale squared. */                                                             \
-    NUMKONG_DEVICE nk_f32_t nk_cross_scaled_norm_mxfp6e2m3_##vendor##_(nk_byte_t const *row, nk_byte_t const *scales,  \
-                                                                       nk_size_t depth, nk_i32_t base) {               \
+    NUMKONG_DEVICE nk_f32_t nk_dots_sumsq_mxfp6e2m3_##vendor##_(nk_byte_t const *row, nk_byte_t const *scales,         \
+                                                                nk_size_t depth, nk_i32_t base) {                      \
         nk_f32_t sum = 0;                                                                                              \
         for (nk_size_t block = 0; block * 32 < depth; ++block) {                                                       \
             nk_f32_t block_sum = 0;                                                                                    \
@@ -1969,8 +2027,8 @@ NUMKONG_DEVICE unsigned nk_dots_store_slot_rebased_simt_(
                                                                                                                        \
     /* The squared norm of a mxfp6e3m2 row of codes relative to its @p base: each block's squares                      \
      *  summed in F32 times its relative scale squared. */                                                             \
-    NUMKONG_DEVICE nk_f32_t nk_cross_scaled_norm_mxfp6e3m2_##vendor##_(nk_byte_t const *row, nk_byte_t const *scales,  \
-                                                                       nk_size_t depth, nk_i32_t base) {               \
+    NUMKONG_DEVICE nk_f32_t nk_dots_sumsq_mxfp6e3m2_##vendor##_(nk_byte_t const *row, nk_byte_t const *scales,         \
+                                                                nk_size_t depth, nk_i32_t base) {                      \
         nk_f32_t sum = 0;                                                                                              \
         for (nk_size_t block = 0; block * 32 < depth; ++block) {                                                       \
             nk_f32_t block_sum = 0;                                                                                    \
@@ -1987,96 +2045,96 @@ NUMKONG_DEVICE unsigned nk_dots_store_slot_rebased_simt_(
                                                                                                                        \
     /* A packed nvfp4 column's squared norm at base 0, without the tensor scale; lane 0 sums it                        \
      *  whole, as the tiles do. */                                                                                     \
-    NUMKONG_DEVICE nk_cross_wide_sum_t nk_cross_scaled_pack_norm_nvfp4_##vendor##_(                                    \
+    NUMKONG_DEVICE nk_dot_wide_sum_t nk_dots_sumsq_lane_nvfp4_##vendor##_(                                             \
         nk_byte_t const *row, nk_size_t depth, unsigned lane, nk_byte_t const *scales, nk_f32_t) {                     \
-        nk_cross_wide_sum_t norm = {0, 0};                                                                             \
+        nk_dot_wide_sum_t norm = {0, 0};                                                                               \
         if (lane != 0) return norm;                                                                                    \
-        norm.sum = nk_dots_sumsq_lane_nvfp4_##vendor##_(row, scales, depth, 0);                                        \
+        norm.sum = nk_dots_sumsq_nvfp4_##vendor##_(row, scales, depth, 0);                                             \
         return norm;                                                                                                   \
     }                                                                                                                  \
                                                                                                                        \
     /* A packed mxfp4 column's squared norm relative to four to the power of its base, at twice the                    \
      *  base as the exponent and without the tensor scale; lane 0 sums it whole, as the tiles do. */                   \
-    NUMKONG_DEVICE nk_cross_wide_sum_t nk_cross_scaled_pack_norm_mxfp4_##vendor##_(                                    \
+    NUMKONG_DEVICE nk_dot_wide_sum_t nk_dots_sumsq_lane_mxfp4_##vendor##_(                                             \
         nk_byte_t const *row, nk_size_t depth, unsigned lane, nk_byte_t const *scales, nk_f32_t) {                     \
-        nk_cross_wide_sum_t norm = {0, 0};                                                                             \
+        nk_dot_wide_sum_t norm = {0, 0};                                                                               \
         if (lane != 0) return norm;                                                                                    \
         nk_i32_t spread;                                                                                               \
         nk_i32_t const base = nk_dots_scaled_base_ue8m0_simt_(scales, depth / 32, &spread);                            \
-        norm.sum = nk_cross_scaled_norm_mxfp4_##vendor##_(row, scales, depth, base), norm.exponent = 2 * base;         \
+        norm.sum = nk_dots_sumsq_mxfp4_##vendor##_(row, scales, depth, base), norm.exponent = 2 * base;                \
         return norm;                                                                                                   \
     }                                                                                                                  \
                                                                                                                        \
     /* A packed mxfp8e4m3 column's squared norm relative to four to the power of its base, at twice                    \
      *  the base as the exponent and without the tensor scale; lane 0 sums it whole, as the tiles                      \
      *  do. */                                                                                                         \
-    NUMKONG_DEVICE nk_cross_wide_sum_t nk_cross_scaled_pack_norm_mxfp8e4m3_##vendor##_(                                \
+    NUMKONG_DEVICE nk_dot_wide_sum_t nk_dots_sumsq_lane_mxfp8e4m3_##vendor##_(                                         \
         nk_byte_t const *row, nk_size_t depth, unsigned lane, nk_byte_t const *scales, nk_f32_t) {                     \
-        nk_cross_wide_sum_t norm = {0, 0};                                                                             \
+        nk_dot_wide_sum_t norm = {0, 0};                                                                               \
         if (lane != 0) return norm;                                                                                    \
         nk_i32_t spread;                                                                                               \
         nk_i32_t const base = nk_dots_scaled_base_ue8m0_simt_(scales, depth / 32, &spread);                            \
-        norm.sum = nk_cross_scaled_norm_mxfp8e4m3_##vendor##_(row, scales, depth, base), norm.exponent = 2 * base;     \
+        norm.sum = nk_dots_sumsq_mxfp8e4m3_##vendor##_(row, scales, depth, base), norm.exponent = 2 * base;            \
         return norm;                                                                                                   \
     }                                                                                                                  \
                                                                                                                        \
     /* A packed mxfp8e5m2 column's squared norm relative to four to the power of its base, at twice                    \
      *  the base as the exponent and without the tensor scale; lane 0 sums it whole, as the tiles                      \
      *  do. */                                                                                                         \
-    NUMKONG_DEVICE nk_cross_wide_sum_t nk_cross_scaled_pack_norm_mxfp8e5m2_##vendor##_(                                \
+    NUMKONG_DEVICE nk_dot_wide_sum_t nk_dots_sumsq_lane_mxfp8e5m2_##vendor##_(                                         \
         nk_byte_t const *row, nk_size_t depth, unsigned lane, nk_byte_t const *scales, nk_f32_t) {                     \
-        nk_cross_wide_sum_t norm = {0, 0};                                                                             \
+        nk_dot_wide_sum_t norm = {0, 0};                                                                               \
         if (lane != 0) return norm;                                                                                    \
         nk_i32_t spread;                                                                                               \
         nk_i32_t const base = nk_dots_scaled_base_ue8m0_simt_(scales, depth / 32, &spread);                            \
-        norm.sum = nk_cross_scaled_norm_mxfp8e5m2_##vendor##_(row, scales, depth, base), norm.exponent = 2 * base;     \
+        norm.sum = nk_dots_sumsq_mxfp8e5m2_##vendor##_(row, scales, depth, base), norm.exponent = 2 * base;            \
         return norm;                                                                                                   \
     }                                                                                                                  \
                                                                                                                        \
     /* A packed mxfp6e2m3 column's squared norm relative to four to the power of its base, at twice                    \
      *  the base as the exponent and without the tensor scale; lane 0 sums it whole, as the tiles                      \
      *  do. */                                                                                                         \
-    NUMKONG_DEVICE nk_cross_wide_sum_t nk_cross_scaled_pack_norm_mxfp6e2m3_##vendor##_(                                \
+    NUMKONG_DEVICE nk_dot_wide_sum_t nk_dots_sumsq_lane_mxfp6e2m3_##vendor##_(                                         \
         nk_byte_t const *row, nk_size_t depth, unsigned lane, nk_byte_t const *scales, nk_f32_t) {                     \
-        nk_cross_wide_sum_t norm = {0, 0};                                                                             \
+        nk_dot_wide_sum_t norm = {0, 0};                                                                               \
         if (lane != 0) return norm;                                                                                    \
         nk_i32_t spread;                                                                                               \
         nk_i32_t const base = nk_dots_scaled_base_ue8m0_simt_(scales, depth / 32, &spread);                            \
-        norm.sum = nk_cross_scaled_norm_mxfp6e2m3_##vendor##_(row, scales, depth, base), norm.exponent = 2 * base;     \
+        norm.sum = nk_dots_sumsq_mxfp6e2m3_##vendor##_(row, scales, depth, base), norm.exponent = 2 * base;            \
         return norm;                                                                                                   \
     }                                                                                                                  \
                                                                                                                        \
     /* A packed mxfp6e3m2 column's squared norm relative to four to the power of its base, at twice                    \
      *  the base as the exponent and without the tensor scale; lane 0 sums it whole, as the tiles                      \
      *  do. */                                                                                                         \
-    NUMKONG_DEVICE nk_cross_wide_sum_t nk_cross_scaled_pack_norm_mxfp6e3m2_##vendor##_(                                \
+    NUMKONG_DEVICE nk_dot_wide_sum_t nk_dots_sumsq_lane_mxfp6e3m2_##vendor##_(                                         \
         nk_byte_t const *row, nk_size_t depth, unsigned lane, nk_byte_t const *scales, nk_f32_t) {                     \
-        nk_cross_wide_sum_t norm = {0, 0};                                                                             \
+        nk_dot_wide_sum_t norm = {0, 0};                                                                               \
         if (lane != 0) return norm;                                                                                    \
         nk_i32_t spread;                                                                                               \
         nk_i32_t const base = nk_dots_scaled_base_ue8m0_simt_(scales, depth / 32, &spread);                            \
-        norm.sum = nk_cross_scaled_norm_mxfp6e3m2_##vendor##_(row, scales, depth, base), norm.exponent = 2 * base;     \
+        norm.sum = nk_dots_sumsq_mxfp6e3m2_##vendor##_(row, scales, depth, base), norm.exponent = 2 * base;            \
         return norm;                                                                                                   \
     }                                                                                                                  \
                                                                                                                        \
     /* Adds one block's exact sums and TwoSum errors of the dot and of both squared norms into the                     \
      *  wide sums, at the exponents of the block's two scale mantissas. */                                             \
     NUMKONG_DEVICE void nk_dots_wide_block_##vendor##_(                                                                \
-        nk_cross_wide_sum_t *dot, nk_cross_wide_sum_t *a_squares, nk_cross_wide_sum_t *b_squares,                      \
-        nk_f32_t const sums[3], nk_f32_t const errors[3], nk_f32_t a_mantissa, nk_i32_t a_exponent,                    \
-        nk_f32_t b_mantissa, nk_i32_t b_exponent) {                                                                    \
-        nk_cross_wide_add_##vendor##_(dot,                                                                             \
-                                      nk_f32_mul_rn_##vendor##_(nk_f32_add_rn_##vendor##_(sums[0], errors[0]),         \
-                                                                nk_f32_mul_rn_##vendor##_(a_mantissa, b_mantissa)),    \
-                                      a_exponent + b_exponent);                                                        \
-        nk_cross_wide_add_##vendor##_(a_squares,                                                                       \
-                                      nk_f32_mul_rn_##vendor##_(nk_f32_add_rn_##vendor##_(sums[1], errors[1]),         \
-                                                                nk_f32_mul_rn_##vendor##_(a_mantissa, a_mantissa)),    \
-                                      2 * a_exponent);                                                                 \
-        nk_cross_wide_add_##vendor##_(b_squares,                                                                       \
-                                      nk_f32_mul_rn_##vendor##_(nk_f32_add_rn_##vendor##_(sums[2], errors[2]),         \
-                                                                nk_f32_mul_rn_##vendor##_(b_mantissa, b_mantissa)),    \
-                                      2 * b_exponent);                                                                 \
+        nk_dot_wide_sum_t *dot, nk_dot_wide_sum_t *a_squares, nk_dot_wide_sum_t *b_squares, nk_f32_t const sums[3],    \
+        nk_f32_t const errors[3], nk_f32_t a_mantissa, nk_i32_t a_exponent, nk_f32_t b_mantissa,                       \
+        nk_i32_t b_exponent) {                                                                                         \
+        nk_dots_wide_add_##vendor##_(dot,                                                                              \
+                                     nk_f32_mul_rn_##vendor##_(nk_f32_add_rn_##vendor##_(sums[0], errors[0]),          \
+                                                               nk_f32_mul_rn_##vendor##_(a_mantissa, b_mantissa)),     \
+                                     a_exponent + b_exponent);                                                         \
+        nk_dots_wide_add_##vendor##_(a_squares,                                                                        \
+                                     nk_f32_mul_rn_##vendor##_(nk_f32_add_rn_##vendor##_(sums[1], errors[1]),          \
+                                                               nk_f32_mul_rn_##vendor##_(a_mantissa, a_mantissa)),     \
+                                     2 * a_exponent);                                                                  \
+        nk_dots_wide_add_##vendor##_(b_squares,                                                                        \
+                                     nk_f32_mul_rn_##vendor##_(nk_f32_add_rn_##vendor##_(sums[2], errors[2]),          \
+                                                               nk_f32_mul_rn_##vendor##_(b_mantissa, b_mantissa)),     \
+                                     2 * b_exponent);                                                                  \
     }                                                                                                                  \
                                                                                                                        \
     /* TwoSum of the three products of one element pair into the running sums and their errors, so                     \
@@ -2099,10 +2157,10 @@ NUMKONG_DEVICE unsigned nk_dots_store_slot_rebased_simt_(
                                                                                                                        \
     /* The dot of an A row and a B row of mxfp4 codes as an unrounded wide sum of exact block sums,                    \
      *  summing both rows' squared norms the same way into @p a_sumsq and @p b_sumsq. */                               \
-    NUMKONG_DEVICE nk_cross_wide_sum_t nk_cross_scaled_exact_wide_mxfp4_##vendor##_(                                   \
+    NUMKONG_DEVICE nk_dot_wide_sum_t nk_dots_recompute_mxfp4_##vendor##_(                                              \
         nk_byte_t const *a_row, nk_byte_t const *a_scales, nk_byte_t const *b_row, nk_byte_t const *b_scales,          \
-        nk_size_t depth, nk_cross_wide_sum_t *a_sumsq, nk_cross_wide_sum_t *b_sumsq) {                                 \
-        nk_cross_wide_sum_t dot = {0, 0}, a_squares = {0, 0}, b_squares = {0, 0};                                      \
+        nk_size_t depth, nk_dot_wide_sum_t *a_sumsq, nk_dot_wide_sum_t *b_sumsq) {                                     \
+        nk_dot_wide_sum_t dot = {0, 0}, a_squares = {0, 0}, b_squares = {0, 0};                                        \
         for (nk_size_t block = 0; block * 32 < depth; ++block) {                                                       \
             nk_f32_t sums[3] = {0, 0, 0}, errors[3] = {0, 0, 0};                                                       \
             for (nk_size_t index = block * 32; index != (block + 1) * 32; ++index)                                     \
@@ -2120,10 +2178,10 @@ NUMKONG_DEVICE unsigned nk_dots_store_slot_rebased_simt_(
                                                                                                                        \
     /* The dot of an A row and a B row of mxfp8e4m3 codes as an unrounded wide sum of exact block                      \
      *  sums, summing both rows' squared norms the same way into @p a_sumsq and @p b_sumsq. */                         \
-    NUMKONG_DEVICE nk_cross_wide_sum_t nk_cross_scaled_exact_wide_mxfp8e4m3_##vendor##_(                               \
+    NUMKONG_DEVICE nk_dot_wide_sum_t nk_dots_recompute_mxfp8e4m3_##vendor##_(                                          \
         nk_byte_t const *a_row, nk_byte_t const *a_scales, nk_byte_t const *b_row, nk_byte_t const *b_scales,          \
-        nk_size_t depth, nk_cross_wide_sum_t *a_sumsq, nk_cross_wide_sum_t *b_sumsq) {                                 \
-        nk_cross_wide_sum_t dot = {0, 0}, a_squares = {0, 0}, b_squares = {0, 0};                                      \
+        nk_size_t depth, nk_dot_wide_sum_t *a_sumsq, nk_dot_wide_sum_t *b_sumsq) {                                     \
+        nk_dot_wide_sum_t dot = {0, 0}, a_squares = {0, 0}, b_squares = {0, 0};                                        \
         for (nk_size_t block = 0; block * 32 < depth; ++block) {                                                       \
             nk_f32_t sums[3] = {0, 0, 0}, errors[3] = {0, 0, 0};                                                       \
             for (nk_size_t index = block * 32; index != (block + 1) * 32; ++index)                                     \
@@ -2141,10 +2199,10 @@ NUMKONG_DEVICE unsigned nk_dots_store_slot_rebased_simt_(
                                                                                                                        \
     /* The dot of an A row and a B row of mxfp8e5m2 codes as an unrounded wide sum of exact block                      \
      *  sums, summing both rows' squared norms the same way into @p a_sumsq and @p b_sumsq. */                         \
-    NUMKONG_DEVICE nk_cross_wide_sum_t nk_cross_scaled_exact_wide_mxfp8e5m2_##vendor##_(                               \
+    NUMKONG_DEVICE nk_dot_wide_sum_t nk_dots_recompute_mxfp8e5m2_##vendor##_(                                          \
         nk_byte_t const *a_row, nk_byte_t const *a_scales, nk_byte_t const *b_row, nk_byte_t const *b_scales,          \
-        nk_size_t depth, nk_cross_wide_sum_t *a_sumsq, nk_cross_wide_sum_t *b_sumsq) {                                 \
-        nk_cross_wide_sum_t dot = {0, 0}, a_squares = {0, 0}, b_squares = {0, 0};                                      \
+        nk_size_t depth, nk_dot_wide_sum_t *a_sumsq, nk_dot_wide_sum_t *b_sumsq) {                                     \
+        nk_dot_wide_sum_t dot = {0, 0}, a_squares = {0, 0}, b_squares = {0, 0};                                        \
         for (nk_size_t block = 0; block * 32 < depth; ++block) {                                                       \
             nk_f32_t sums[3] = {0, 0, 0}, errors[3] = {0, 0, 0};                                                       \
             for (nk_size_t index = block * 32; index != (block + 1) * 32; ++index)                                     \
@@ -2162,10 +2220,10 @@ NUMKONG_DEVICE unsigned nk_dots_store_slot_rebased_simt_(
                                                                                                                        \
     /* The dot of an A row and a B row of mxfp6e2m3 codes as an unrounded wide sum of exact block                      \
      *  sums, summing both rows' squared norms the same way into @p a_sumsq and @p b_sumsq. */                         \
-    NUMKONG_DEVICE nk_cross_wide_sum_t nk_cross_scaled_exact_wide_mxfp6e2m3_##vendor##_(                               \
+    NUMKONG_DEVICE nk_dot_wide_sum_t nk_dots_recompute_mxfp6e2m3_##vendor##_(                                          \
         nk_byte_t const *a_row, nk_byte_t const *a_scales, nk_byte_t const *b_row, nk_byte_t const *b_scales,          \
-        nk_size_t depth, nk_cross_wide_sum_t *a_sumsq, nk_cross_wide_sum_t *b_sumsq) {                                 \
-        nk_cross_wide_sum_t dot = {0, 0}, a_squares = {0, 0}, b_squares = {0, 0};                                      \
+        nk_size_t depth, nk_dot_wide_sum_t *a_sumsq, nk_dot_wide_sum_t *b_sumsq) {                                     \
+        nk_dot_wide_sum_t dot = {0, 0}, a_squares = {0, 0}, b_squares = {0, 0};                                        \
         for (nk_size_t block = 0; block * 32 < depth; ++block) {                                                       \
             nk_f32_t sums[3] = {0, 0, 0}, errors[3] = {0, 0, 0};                                                       \
             for (nk_size_t index = block * 32; index != (block + 1) * 32; ++index)                                     \
@@ -2183,10 +2241,10 @@ NUMKONG_DEVICE unsigned nk_dots_store_slot_rebased_simt_(
                                                                                                                        \
     /* The dot of an A row and a B row of mxfp6e3m2 codes as an unrounded wide sum of exact block                      \
      *  sums, summing both rows' squared norms the same way into @p a_sumsq and @p b_sumsq. */                         \
-    NUMKONG_DEVICE nk_cross_wide_sum_t nk_cross_scaled_exact_wide_mxfp6e3m2_##vendor##_(                               \
+    NUMKONG_DEVICE nk_dot_wide_sum_t nk_dots_recompute_mxfp6e3m2_##vendor##_(                                          \
         nk_byte_t const *a_row, nk_byte_t const *a_scales, nk_byte_t const *b_row, nk_byte_t const *b_scales,          \
-        nk_size_t depth, nk_cross_wide_sum_t *a_sumsq, nk_cross_wide_sum_t *b_sumsq) {                                 \
-        nk_cross_wide_sum_t dot = {0, 0}, a_squares = {0, 0}, b_squares = {0, 0};                                      \
+        nk_size_t depth, nk_dot_wide_sum_t *a_sumsq, nk_dot_wide_sum_t *b_sumsq) {                                     \
+        nk_dot_wide_sum_t dot = {0, 0}, a_squares = {0, 0}, b_squares = {0, 0};                                        \
         for (nk_size_t block = 0; block * 32 < depth; ++block) {                                                       \
             nk_f32_t sums[3] = {0, 0, 0}, errors[3] = {0, 0, 0};                                                       \
             for (nk_size_t index = block * 32; index != (block + 1) * 32; ++index)                                     \
@@ -2204,8 +2262,8 @@ NUMKONG_DEVICE unsigned nk_dots_store_slot_rebased_simt_(
                                                                                                                        \
     /* The angular distance of wide sums: 0 for two zero vectors, else 1 for a zero dot, else                          \
      *  max(0, 1 − cosine), the norms' product halved through an even exponent; NaNs propagate. */                   \
-    NUMKONG_DEVICE nk_f32_t nk_angular_f32_from_wide_##vendor##_(nk_cross_wide_sum_t dot, nk_cross_wide_sum_t a_sumsq, \
-                                                                 nk_cross_wide_sum_t b_sumsq) {                        \
+    NUMKONG_DEVICE nk_f32_t nk_angular_f32_from_wide_##vendor##_(nk_dot_wide_sum_t dot, nk_dot_wide_sum_t a_sumsq,     \
+                                                                 nk_dot_wide_sum_t b_sumsq) {                          \
         if (a_sumsq.sum == 0 && b_sumsq.sum == 0) return 0;                                                            \
         if (dot.sum == 0) return 1;                                                                                    \
         nk_i32_t dot_exponent, a_exponent, b_exponent;                                                                 \
@@ -2222,16 +2280,16 @@ NUMKONG_DEVICE unsigned nk_dots_store_slot_rebased_simt_(
                                                                                                                        \
     /* The euclidean distance of wide sums: the squared norms of a and b less twice their dot,                         \
      *  summed wide, clamped at zero, its root taken through an even exponent; NaNs propagate. */                      \
-    NUMKONG_DEVICE nk_f32_t nk_euclidean_f32_from_wide_##vendor##_(                                                    \
-        nk_cross_wide_sum_t dot, nk_cross_wide_sum_t a_sumsq, nk_cross_wide_sum_t b_sumsq) {                           \
-        nk_cross_wide_sum_t squares = {0, 0};                                                                          \
+    NUMKONG_DEVICE nk_f32_t nk_euclidean_f32_from_wide_##vendor##_(nk_dot_wide_sum_t dot, nk_dot_wide_sum_t a_sumsq,   \
+                                                                   nk_dot_wide_sum_t b_sumsq) {                        \
+        nk_dot_wide_sum_t squares = {0, 0};                                                                            \
         nk_i32_t exponent;                                                                                             \
         nk_f32_t mantissa = nk_f32_split_simt_(a_sumsq.sum, &exponent);                                                \
-        nk_cross_wide_add_##vendor##_(&squares, mantissa, exponent + a_sumsq.exponent);                                \
+        nk_dots_wide_add_##vendor##_(&squares, mantissa, exponent + a_sumsq.exponent);                                 \
         mantissa = nk_f32_split_simt_(b_sumsq.sum, &exponent);                                                         \
-        nk_cross_wide_add_##vendor##_(&squares, mantissa, exponent + b_sumsq.exponent);                                \
+        nk_dots_wide_add_##vendor##_(&squares, mantissa, exponent + b_sumsq.exponent);                                 \
         mantissa = nk_f32_split_simt_(dot.sum, &exponent);                                                             \
-        nk_cross_wide_add_##vendor##_(&squares, -mantissa, exponent + dot.exponent + 1);                               \
+        nk_dots_wide_add_##vendor##_(&squares, -mantissa, exponent + dot.exponent + 1);                                \
         if (squares.sum != squares.sum) return squares.sum;                                                            \
         if (squares.sum <= 0) return 0;                                                                                \
         if (squares.exponent & 1) squares.sum = nk_f32_mul_rn_##vendor##_(squares.sum, 2.0f), squares.exponent -= 1;   \
@@ -2240,31 +2298,29 @@ NUMKONG_DEVICE unsigned nk_dots_store_slot_rebased_simt_(
                                                                                                                        \
     /* The @p metric of one pair from its wide dot and wide squared norms, tensor factors applied,                     \
      *  rounding once. */                                                                                              \
-    NUMKONG_DEVICE nk_f32_t nk_cross_scaled_metric_##vendor##_(                                                        \
-        nk_cross_metric_t metric, nk_cross_wide_sum_t dot, nk_cross_wide_sum_t a_sumsq, nk_cross_wide_sum_t b_sumsq) { \
+    NUMKONG_DEVICE nk_f32_t nk_dots_wide_metric_##vendor##_(nk_dots_metric_t metric, nk_dot_wide_sum_t dot,            \
+                                                            nk_dot_wide_sum_t a_sumsq, nk_dot_wide_sum_t b_sumsq) {    \
         switch (metric) {                                                                                              \
-        case nk_cross_metric_dot_k: return nk_f32_scale_simt_(dot.sum, dot.exponent);                                  \
-        case nk_cross_metric_angular_k: return nk_angular_f32_from_wide_##vendor##_(dot, a_sumsq, b_sumsq);            \
+        case nk_dots_metric_dot_k: return nk_f32_scale_simt_(dot.sum, dot.exponent);                                   \
+        case nk_dots_metric_angular_k: return nk_angular_f32_from_wide_##vendor##_(dot, a_sumsq, b_sumsq);             \
         default: return nk_euclidean_f32_from_wide_##vendor##_(dot, a_sumsq, b_sumsq);                                 \
         }                                                                                                              \
     }                                                                                                                  \
                                                                                                                        \
     /* Stores at @p column of the F32 row @p output the @p metric of the wide sums, rounded                            \
      *  once. */                                                                                                       \
-    NUMKONG_DEVICE void nk_dots_store_scaled_##vendor##_(nk_byte_t *output, nk_size_t column,                          \
-                                                         nk_cross_metric_t metric, nk_cross_wide_sum_t dot,            \
-                                                         nk_cross_wide_sum_t a_sumsq, nk_cross_wide_sum_t b_sumsq) {   \
+    NUMKONG_DEVICE void nk_dots_store_scaled_##vendor##_(nk_byte_t *output, nk_size_t column, nk_dots_metric_t metric, \
+                                                         nk_dot_wide_sum_t dot, nk_dot_wide_sum_t a_sumsq,             \
+                                                         nk_dot_wide_sum_t b_sumsq) {                                  \
         nk_f32_t *results = (nk_f32_t *)output;                                                                        \
-        results[column] = nk_cross_scaled_metric_##vendor##_(metric, dot, a_sumsq, b_sumsq);                           \
+        results[column] = nk_dots_wide_metric_##vendor##_(metric, dot, a_sumsq, b_sumsq);                              \
     }                                                                                                                  \
                                                                                                                        \
-    /* Adds part after part the wide partials inside @p band that a launch of @p arguments , over                      \
-     *  tiles of @p tile_rows , left in its workspace, and rounds each sum once into the F32 output                    \
-     *  @p c . */                                                                                                      \
-    NUMKONG_DEVICE void nk_cross_fold_slices_wide_##vendor##_(nk_diagonal_band_t band,                                 \
-                                                              nk_cross_tile_arguments_t const *arguments,              \
-                                                              nk_size_t tile_rows, nk_f32_t *c, nk_size_t c_stride) {  \
-        nk_size_t const outputs = nk_cross_fold_units_simt_(arguments, sizeof(nk_cross_wide_sum_t));                   \
+    /* Adds part after part the wide partials inside @p band that a launch of @p arguments left in                     \
+     *  its workspace, and rounds each sum once into its F32 output. */                                                \
+    NUMKONG_DEVICE void nk_dots_join_wide_##vendor##_(nk_diagonal_band_t band,                                         \
+                                                      nk_dots_tile_arguments_t const *arguments) {                     \
+        nk_size_t const outputs = nk_dots_join_units_simt_(arguments, sizeof(nk_dot_wide_sum_t));                      \
         nk_f32_t const a_tensor_scale = arguments->a_tensor_scale ? *arguments->a_tensor_scale : 1;                    \
         nk_f32_t const b_tensor_scale = arguments->b_tensor_scale ? *arguments->b_tensor_scale : 1;                    \
         nk_dots_tensor_factor_t const factor = nk_dots_tensor_factor_##vendor##_(a_tensor_scale, b_tensor_scale);      \
@@ -2272,20 +2328,20 @@ NUMKONG_DEVICE unsigned nk_dots_store_slot_rebased_simt_(
              index += gridDim.x * (nk_size_t)blockDim.x) {                                                             \
             nk_size_t row, column, cell, column_begin, column_end, first_part, last_part;                              \
             unsigned lanes;                                                                                            \
-            if (!nk_cross_fold_unit_simt_(band, arguments, sizeof(nk_cross_wide_sum_t), index, &row, &column, &lanes,  \
-                                          &cell, &column_begin, &column_end, &first_part, &last_part))                 \
+            if (!nk_dots_join_unit_simt_(band, arguments, sizeof(nk_dot_wide_sum_t), index, &row, &column, &lanes,     \
+                                         &cell, &column_begin, &column_end, &first_part, &last_part))                  \
                 continue;                                                                                              \
-            nk_cross_wide_sum_t totals[2] = {{0, 0}, {0, 0}};                                                          \
+            nk_dot_wide_sum_t totals[2] = {{0, 0}, {0, 0}};                                                            \
             for (nk_size_t part = first_part; part <= last_part; ++part) {                                             \
-                nk_cross_wide_sum_t const *partials = (nk_cross_wide_sum_t const *)nk_cross_fold_partials_simt_(       \
-                    arguments, sizeof(nk_cross_wide_sum_t), part, last_part, cell);                                    \
+                nk_dot_wide_sum_t const *partials = (nk_dot_wide_sum_t const *)nk_dots_join_partials_simt_(            \
+                    arguments, sizeof(nk_dot_wide_sum_t), part, last_part, cell);                                      \
                 for (unsigned lane = 0; lane < lanes; ++lane)                                                          \
-                    nk_cross_wide_add_##vendor##_(&totals[lane], partials[lane].sum, partials[lane].exponent);         \
+                    nk_dots_wide_add_##vendor##_(&totals[lane], partials[lane].sum, partials[lane].exponent);          \
             }                                                                                                          \
-            nk_f32_t *results = (nk_f32_t *)nk_advance_bytes_(c, row * c_stride);                                      \
+            nk_f32_t *results = (nk_f32_t *)nk_advance_bytes_(arguments->c, row * arguments->c_stride);                \
             for (unsigned lane = 0; lane < lanes; ++lane)                                                              \
                 if (column + lane >= column_begin && column + lane < column_end) {                                     \
-                    nk_cross_wide_sum_t const scaled = nk_dots_wide_times_##vendor##_(totals[lane], factor);           \
+                    nk_dot_wide_sum_t const scaled = nk_dots_wide_times_##vendor##_(totals[lane], factor);             \
                     results[column + lane] = nk_f32_scale_simt_(scaled.sum, scaled.exponent);                          \
                 }                                                                                                      \
         }                                                                                                              \
@@ -2293,11 +2349,11 @@ NUMKONG_DEVICE unsigned nk_dots_store_slot_rebased_simt_(
                                                                                                                        \
     /* Stages the UE8M0 scales of block @p block of the first 64 rows and columns relative to their                    \
      *  bases, zeros past the rows. */                                                                                 \
-    NUMKONG_DEVICE void nk_cross_stage_scales_ue8m0_##vendor##_(                                                       \
-        nk_cross_tile_arguments_t const *arguments, nk_size_t first_row, nk_size_t first_column, nk_size_t block,      \
-        nk_i32_t const bases[2][nk_cross_tile_simt_k], nk_f32_t a_scales[nk_cross_tile_simt_k],                        \
-        nk_f32_t b_scales[nk_cross_tile_simt_k]) {                                                                     \
-        if (threadIdx.x >= nk_cross_tile_simt_k) return;                                                               \
+    NUMKONG_DEVICE void nk_dots_stage_scales_ue8m0_##vendor##_(                                                        \
+        nk_dots_tile_arguments_t const *arguments, nk_size_t first_row, nk_size_t first_column, nk_size_t block,       \
+        nk_i32_t const bases[2][nk_dots_tile_simt_k], nk_f32_t a_scales[nk_dots_tile_simt_k],                          \
+        nk_f32_t b_scales[nk_dots_tile_simt_k]) {                                                                      \
+        if (threadIdx.x >= nk_dots_tile_simt_k) return;                                                                \
         nk_size_t const row = first_row + threadIdx.x, column = first_column + threadIdx.x;                            \
         a_scales[threadIdx.x] = row < arguments->rows_end                                                              \
                                     ? nk_dots_relative_scale_ue8m0_##vendor##_(                                        \
@@ -2314,10 +2370,10 @@ NUMKONG_DEVICE unsigned nk_dots_store_slot_rebased_simt_(
     /* Stages the UE4M3 scales of block @p block of the first 64 rows and columns relative to their                    \
      *  bases, zeros past the rows. */                                                                                 \
     NUMKONG_DEVICE void nk_dots_stage_scales_ue4m3_##vendor##_(                                                        \
-        nk_cross_tile_arguments_t const *arguments, nk_size_t first_row, nk_size_t first_column, nk_size_t block,      \
-        nk_i32_t const bases[2][nk_cross_tile_simt_k], nk_f32_t a_scales[nk_cross_tile_simt_k],                        \
-        nk_f32_t b_scales[nk_cross_tile_simt_k]) {                                                                     \
-        if (threadIdx.x >= nk_cross_tile_simt_k) return;                                                               \
+        nk_dots_tile_arguments_t const *arguments, nk_size_t first_row, nk_size_t first_column, nk_size_t block,       \
+        nk_i32_t const bases[2][nk_dots_tile_simt_k], nk_f32_t a_scales[nk_dots_tile_simt_k],                          \
+        nk_f32_t b_scales[nk_dots_tile_simt_k]) {                                                                      \
+        if (threadIdx.x >= nk_dots_tile_simt_k) return;                                                                \
         nk_size_t const row = first_row + threadIdx.x, column = first_column + threadIdx.x;                            \
         a_scales[threadIdx.x] = row < arguments->rows_end                                                              \
                                     ? nk_dots_relative_scale_ue4m3_##vendor##_(                                        \
@@ -2336,9 +2392,9 @@ NUMKONG_DEVICE unsigned nk_dots_store_slot_rebased_simt_(
      *  @p norms, read from @p packed_norms unless null; zeros past the rows. */                                       \
     NUMKONG_DEVICE void nk_dots_rebase_rows_nvfp4_##vendor##_(                                                         \
         nk_byte_t const *rows, nk_size_t stride, nk_u8_t const *scales, nk_size_t scales_stride, nk_size_t first,      \
-        nk_size_t count, nk_size_t depth, int normalized, nk_cross_wide_sum_t const *packed_norms, nk_i32_t *bases,    \
+        nk_size_t count, nk_size_t depth, int normalized, nk_dot_wide_sum_t const *packed_norms, nk_i32_t *bases,      \
         nk_i32_t *spreads, nk_f32_t *norms) {                                                                          \
-        unsigned const slot = threadIdx.x % nk_cross_tile_simt_k;                                                      \
+        unsigned const slot = threadIdx.x % nk_dots_tile_simt_k;                                                       \
         nk_size_t const row = first + slot;                                                                            \
         if (row >= count) {                                                                                            \
             bases[slot] = 0, spreads[slot] = 0, norms[slot] = 0;                                                       \
@@ -2349,8 +2405,8 @@ NUMKONG_DEVICE unsigned nk_dots_store_slot_rebased_simt_(
         if (!normalized) norms[slot] = 0;                                                                              \
         else if (packed_norms) norms[slot] = packed_norms[row].sum;                                                    \
         else                                                                                                           \
-            norms[slot] = nk_dots_sumsq_lane_nvfp4_##vendor##_(rows + row * stride, scales + row * scales_stride,      \
-                                                               depth, 0);                                              \
+            norms[slot] = nk_dots_sumsq_nvfp4_##vendor##_(rows + row * stride, scales + row * scales_stride, depth,    \
+                                                          0);                                                          \
     }                                                                                                                  \
                                                                                                                        \
     /* Rebases row <tt>first + threadIdx.x</tt> of @p count mxfp4 rows into a slot of @p bases and                     \
@@ -2359,8 +2415,8 @@ NUMKONG_DEVICE unsigned nk_dots_store_slot_rebased_simt_(
     NUMKONG_DEVICE void nk_dots_rebase_rows_mxfp4_##vendor##_(                                                         \
         nk_byte_t const *rows, nk_size_t stride, nk_u8_t const *scales, nk_size_t scales_stride, nk_size_t first,      \
         nk_size_t count, nk_size_t depth, nk_size_t first_block, nk_size_t end_block, int normalized,                  \
-        nk_cross_wide_sum_t const *packed_norms, nk_i32_t *bases, nk_i32_t *spreads, nk_f32_t *norms) {                \
-        unsigned const slot = threadIdx.x % nk_cross_tile_simt_k;                                                      \
+        nk_dot_wide_sum_t const *packed_norms, nk_i32_t *bases, nk_i32_t *spreads, nk_f32_t *norms) {                  \
+        unsigned const slot = threadIdx.x % nk_dots_tile_simt_k;                                                       \
         nk_size_t const row = first + slot;                                                                            \
         if (row >= count) {                                                                                            \
             bases[slot] = 0, spreads[slot] = 0, norms[slot] = 0;                                                       \
@@ -2372,8 +2428,8 @@ NUMKONG_DEVICE unsigned nk_dots_store_slot_rebased_simt_(
         if (!normalized) norms[slot] = 0;                                                                              \
         else if (packed_norms) norms[slot] = packed_norms[row].sum;                                                    \
         else                                                                                                           \
-            norms[slot] = nk_cross_scaled_norm_mxfp4_##vendor##_(rows + row * stride, scales + row * scales_stride,    \
-                                                                 depth, base);                                         \
+            norms[slot] = nk_dots_sumsq_mxfp4_##vendor##_(rows + row * stride, scales + row * scales_stride, depth,    \
+                                                          base);                                                       \
     }                                                                                                                  \
                                                                                                                        \
     /* Rebases row <tt>first + threadIdx.x</tt> of @p count mxfp8e4m3 rows into a slot of @p bases                     \
@@ -2382,8 +2438,8 @@ NUMKONG_DEVICE unsigned nk_dots_store_slot_rebased_simt_(
     NUMKONG_DEVICE void nk_dots_rebase_rows_mxfp8e4m3_##vendor##_(                                                     \
         nk_byte_t const *rows, nk_size_t stride, nk_u8_t const *scales, nk_size_t scales_stride, nk_size_t first,      \
         nk_size_t count, nk_size_t depth, nk_size_t first_block, nk_size_t end_block, int normalized,                  \
-        nk_cross_wide_sum_t const *packed_norms, nk_i32_t *bases, nk_i32_t *spreads, nk_f32_t *norms) {                \
-        unsigned const slot = threadIdx.x % nk_cross_tile_simt_k;                                                      \
+        nk_dot_wide_sum_t const *packed_norms, nk_i32_t *bases, nk_i32_t *spreads, nk_f32_t *norms) {                  \
+        unsigned const slot = threadIdx.x % nk_dots_tile_simt_k;                                                       \
         nk_size_t const row = first + slot;                                                                            \
         if (row >= count) {                                                                                            \
             bases[slot] = 0, spreads[slot] = 0, norms[slot] = 0;                                                       \
@@ -2395,8 +2451,8 @@ NUMKONG_DEVICE unsigned nk_dots_store_slot_rebased_simt_(
         if (!normalized) norms[slot] = 0;                                                                              \
         else if (packed_norms) norms[slot] = packed_norms[row].sum;                                                    \
         else                                                                                                           \
-            norms[slot] = nk_cross_scaled_norm_mxfp8e4m3_##vendor##_(rows + row * stride,                              \
-                                                                     scales + row * scales_stride, depth, base);       \
+            norms[slot] = nk_dots_sumsq_mxfp8e4m3_##vendor##_(rows + row * stride, scales + row * scales_stride,       \
+                                                              depth, base);                                            \
     }                                                                                                                  \
                                                                                                                        \
     /* Rebases row <tt>first + threadIdx.x</tt> of @p count mxfp8e5m2 rows into a slot of @p bases                     \
@@ -2405,8 +2461,8 @@ NUMKONG_DEVICE unsigned nk_dots_store_slot_rebased_simt_(
     NUMKONG_DEVICE void nk_dots_rebase_rows_mxfp8e5m2_##vendor##_(                                                     \
         nk_byte_t const *rows, nk_size_t stride, nk_u8_t const *scales, nk_size_t scales_stride, nk_size_t first,      \
         nk_size_t count, nk_size_t depth, nk_size_t first_block, nk_size_t end_block, int normalized,                  \
-        nk_cross_wide_sum_t const *packed_norms, nk_i32_t *bases, nk_i32_t *spreads, nk_f32_t *norms) {                \
-        unsigned const slot = threadIdx.x % nk_cross_tile_simt_k;                                                      \
+        nk_dot_wide_sum_t const *packed_norms, nk_i32_t *bases, nk_i32_t *spreads, nk_f32_t *norms) {                  \
+        unsigned const slot = threadIdx.x % nk_dots_tile_simt_k;                                                       \
         nk_size_t const row = first + slot;                                                                            \
         if (row >= count) {                                                                                            \
             bases[slot] = 0, spreads[slot] = 0, norms[slot] = 0;                                                       \
@@ -2418,8 +2474,8 @@ NUMKONG_DEVICE unsigned nk_dots_store_slot_rebased_simt_(
         if (!normalized) norms[slot] = 0;                                                                              \
         else if (packed_norms) norms[slot] = packed_norms[row].sum;                                                    \
         else                                                                                                           \
-            norms[slot] = nk_cross_scaled_norm_mxfp8e5m2_##vendor##_(rows + row * stride,                              \
-                                                                     scales + row * scales_stride, depth, base);       \
+            norms[slot] = nk_dots_sumsq_mxfp8e5m2_##vendor##_(rows + row * stride, scales + row * scales_stride,       \
+                                                              depth, base);                                            \
     }                                                                                                                  \
                                                                                                                        \
     /* Rebases row <tt>first + threadIdx.x</tt> of @p count mxfp6e2m3 rows into a slot of @p bases                     \
@@ -2428,8 +2484,8 @@ NUMKONG_DEVICE unsigned nk_dots_store_slot_rebased_simt_(
     NUMKONG_DEVICE void nk_dots_rebase_rows_mxfp6e2m3_##vendor##_(                                                     \
         nk_byte_t const *rows, nk_size_t stride, nk_u8_t const *scales, nk_size_t scales_stride, nk_size_t first,      \
         nk_size_t count, nk_size_t depth, nk_size_t first_block, nk_size_t end_block, int normalized,                  \
-        nk_cross_wide_sum_t const *packed_norms, nk_i32_t *bases, nk_i32_t *spreads, nk_f32_t *norms) {                \
-        unsigned const slot = threadIdx.x % nk_cross_tile_simt_k;                                                      \
+        nk_dot_wide_sum_t const *packed_norms, nk_i32_t *bases, nk_i32_t *spreads, nk_f32_t *norms) {                  \
+        unsigned const slot = threadIdx.x % nk_dots_tile_simt_k;                                                       \
         nk_size_t const row = first + slot;                                                                            \
         if (row >= count) {                                                                                            \
             bases[slot] = 0, spreads[slot] = 0, norms[slot] = 0;                                                       \
@@ -2441,8 +2497,8 @@ NUMKONG_DEVICE unsigned nk_dots_store_slot_rebased_simt_(
         if (!normalized) norms[slot] = 0;                                                                              \
         else if (packed_norms) norms[slot] = packed_norms[row].sum;                                                    \
         else                                                                                                           \
-            norms[slot] = nk_cross_scaled_norm_mxfp6e2m3_##vendor##_(rows + row * stride,                              \
-                                                                     scales + row * scales_stride, depth, base);       \
+            norms[slot] = nk_dots_sumsq_mxfp6e2m3_##vendor##_(rows + row * stride, scales + row * scales_stride,       \
+                                                              depth, base);                                            \
     }                                                                                                                  \
                                                                                                                        \
     /* Rebases row <tt>first + threadIdx.x</tt> of @p count mxfp6e3m2 rows into a slot of @p bases                     \
@@ -2451,8 +2507,8 @@ NUMKONG_DEVICE unsigned nk_dots_store_slot_rebased_simt_(
     NUMKONG_DEVICE void nk_dots_rebase_rows_mxfp6e3m2_##vendor##_(                                                     \
         nk_byte_t const *rows, nk_size_t stride, nk_u8_t const *scales, nk_size_t scales_stride, nk_size_t first,      \
         nk_size_t count, nk_size_t depth, nk_size_t first_block, nk_size_t end_block, int normalized,                  \
-        nk_cross_wide_sum_t const *packed_norms, nk_i32_t *bases, nk_i32_t *spreads, nk_f32_t *norms) {                \
-        unsigned const slot = threadIdx.x % nk_cross_tile_simt_k;                                                      \
+        nk_dot_wide_sum_t const *packed_norms, nk_i32_t *bases, nk_i32_t *spreads, nk_f32_t *norms) {                  \
+        unsigned const slot = threadIdx.x % nk_dots_tile_simt_k;                                                       \
         nk_size_t const row = first + slot;                                                                            \
         if (row >= count) {                                                                                            \
             bases[slot] = 0, spreads[slot] = 0, norms[slot] = 0;                                                       \
@@ -2464,15 +2520,15 @@ NUMKONG_DEVICE unsigned nk_dots_store_slot_rebased_simt_(
         if (!normalized) norms[slot] = 0;                                                                              \
         else if (packed_norms) norms[slot] = packed_norms[row].sum;                                                    \
         else                                                                                                           \
-            norms[slot] = nk_cross_scaled_norm_mxfp6e3m2_##vendor##_(rows + row * stride,                              \
-                                                                     scales + row * scales_stride, depth, base);       \
+            norms[slot] = nk_dots_sumsq_mxfp6e3m2_##vendor##_(rows + row * stride, scales + row * scales_stride,       \
+                                                              depth, base);                                            \
     }                                                                                                                  \
                                                                                                                        \
-    NUMKONG_DEVICE nk_cross_scaled_factors_simt_t nk_cross_scaled_factors_##vendor##_(                                 \
-        nk_cross_tile_arguments_t const *arguments) {                                                                  \
+    NUMKONG_DEVICE nk_dots_scaled_factors_simt_t nk_dots_tensor_factors_##vendor##_(                                   \
+        nk_dots_tile_arguments_t const *arguments) {                                                                   \
         nk_f32_t const a_tensor_scale = arguments->a_tensor_scale ? *arguments->a_tensor_scale : 1;                    \
         nk_f32_t const b_tensor_scale = arguments->b_tensor_scale ? *arguments->b_tensor_scale : 1;                    \
-        nk_cross_scaled_factors_simt_t factors;                                                                        \
+        nk_dots_scaled_factors_simt_t factors;                                                                         \
         factors.dot = nk_dots_tensor_factor_##vendor##_(a_tensor_scale, b_tensor_scale);                               \
         factors.a_squares = nk_dots_tensor_factor_##vendor##_(a_tensor_scale, a_tensor_scale);                         \
         factors.b_squares = nk_dots_tensor_factor_##vendor##_(b_tensor_scale, b_tensor_scale);                         \
@@ -2480,9 +2536,9 @@ NUMKONG_DEVICE unsigned nk_dots_store_slot_rebased_simt_(
     }                                                                                                                  \
                                                                                                                        \
     /* Applies the tensor factors to wide sums that were computed exactly. */                                          \
-    NUMKONG_DEVICE void nk_cross_scaled_apply_factors_##vendor##_(                                                     \
-        nk_cross_scaled_factors_simt_t const *factors, nk_cross_wide_sum_t *dot, nk_cross_wide_sum_t *a_sumsq,         \
-        nk_cross_wide_sum_t *b_sumsq) {                                                                                \
+    NUMKONG_DEVICE void nk_dots_apply_factors_##vendor##_(nk_dots_scaled_factors_simt_t const *factors,                \
+                                                          nk_dot_wide_sum_t *dot, nk_dot_wide_sum_t *a_sumsq,          \
+                                                          nk_dot_wide_sum_t *b_sumsq) {                                \
         *dot = nk_dots_wide_times_##vendor##_(*dot, factors->dot);                                                     \
         *a_sumsq = nk_dots_wide_times_##vendor##_(*a_sumsq, factors->a_squares);                                       \
         *b_sumsq = nk_dots_wide_times_##vendor##_(*b_sumsq, factors->b_squares);                                       \
@@ -2493,140 +2549,140 @@ NUMKONG_DEVICE unsigned nk_dots_store_slot_rebased_simt_(
      *  read from the pack when it has them. Its first barrier retires the previous tile's epilogue                    \
      *  reads, the second publishes these. */                                                                          \
     NUMKONG_DEVICE void nk_dots_rebase_tile_nvfp4_##vendor##_(                                                         \
-        nk_cross_metric_t metric, nk_cross_tile_arguments_t const *arguments, nk_size_t first_row,                     \
-        nk_size_t first_column, nk_i32_t bases[2][nk_cross_tile_simt_k], nk_i32_t spreads[2][nk_cross_tile_simt_k],    \
-        nk_f32_t norms[2][nk_cross_tile_simt_k]) {                                                                     \
-        int const normalized = metric != nk_cross_metric_dot_k;                                                        \
+        nk_dots_metric_t metric, nk_dots_tile_arguments_t const *arguments, nk_size_t first_row,                       \
+        nk_size_t first_column, nk_i32_t bases[2][nk_dots_tile_simt_k], nk_i32_t spreads[2][nk_dots_tile_simt_k],      \
+        nk_f32_t norms[2][nk_dots_tile_simt_k]) {                                                                      \
+        int const normalized = metric != nk_dots_metric_dot_k;                                                         \
         __syncthreads();                                                                                               \
-        if (threadIdx.x < nk_cross_tile_simt_k)                                                                        \
+        if (threadIdx.x < nk_dots_tile_simt_k)                                                                         \
             nk_dots_rebase_rows_nvfp4_##vendor##_(                                                                     \
                 arguments->a, arguments->a_stride, arguments->a_scales, arguments->a_scales_stride, first_row,         \
                 arguments->rows_end, arguments->depth, normalized, NUMKONG_NULL, bases[0], spreads[0], norms[0]);      \
-        else if (threadIdx.x < 2 * nk_cross_tile_simt_k)                                                               \
+        else if (threadIdx.x < 2 * nk_dots_tile_simt_k)                                                                \
             nk_dots_rebase_rows_nvfp4_##vendor##_(                                                                     \
                 arguments->b, arguments->b_stride, arguments->b_scales, arguments->b_scales_stride, first_column,      \
-                arguments->column_count, arguments->depth, normalized,                                                 \
-                (nk_cross_wide_sum_t const *)arguments->b_norms, bases[1], spreads[1], norms[1]);                      \
+                arguments->column_count, arguments->depth, normalized, (nk_dot_wide_sum_t const *)arguments->b_norms,  \
+                bases[1], spreads[1], norms[1]);                                                                       \
         __syncthreads();                                                                                               \
     }                                                                                                                  \
                                                                                                                        \
     /* Rebases the mxfp4 lines of the tile at @p first_row and @p first_column, A from the first 64                    \
      *  threads and B from the next, with their norms relative to the bases for a metric. */                           \
     NUMKONG_DEVICE void nk_dots_rebase_tile_mxfp4_##vendor##_(                                                         \
-        nk_cross_metric_t metric, nk_cross_tile_arguments_t const *arguments, nk_size_t first_row,                     \
-        nk_size_t first_column, nk_cross_piece_t const *piece, nk_size_t slab_blocks,                                  \
-        nk_i32_t bases[2][nk_cross_tile_simt_k], nk_i32_t spreads[2][nk_cross_tile_simt_k],                            \
-        nk_f32_t norms[2][nk_cross_tile_simt_k]) {                                                                     \
-        int const normalized = metric != nk_cross_metric_dot_k;                                                        \
+        nk_dots_metric_t metric, nk_dots_tile_arguments_t const *arguments, nk_size_t first_row,                       \
+        nk_size_t first_column, nk_dots_piece_t const *piece, nk_size_t slab_blocks,                                   \
+        nk_i32_t bases[2][nk_dots_tile_simt_k], nk_i32_t spreads[2][nk_dots_tile_simt_k],                              \
+        nk_f32_t norms[2][nk_dots_tile_simt_k]) {                                                                      \
+        int const normalized = metric != nk_dots_metric_dot_k;                                                         \
         nk_size_t const blocks = arguments->depth / 32, first_block = piece->first_slab * slab_blocks;                 \
         nk_size_t const end_block = piece->end_slab * slab_blocks < blocks ? piece->end_slab * slab_blocks : blocks;   \
         __syncthreads();                                                                                               \
-        if (threadIdx.x < nk_cross_tile_simt_k)                                                                        \
+        if (threadIdx.x < nk_dots_tile_simt_k)                                                                         \
             nk_dots_rebase_rows_mxfp4_##vendor##_(arguments->a, arguments->a_stride, arguments->a_scales,              \
                                                   arguments->a_scales_stride, first_row, arguments->rows_end,          \
                                                   arguments->depth, first_block, end_block, normalized, NUMKONG_NULL,  \
                                                   bases[0], spreads[0], norms[0]);                                     \
-        else if (threadIdx.x < 2 * nk_cross_tile_simt_k)                                                               \
+        else if (threadIdx.x < 2 * nk_dots_tile_simt_k)                                                                \
             nk_dots_rebase_rows_mxfp4_##vendor##_(                                                                     \
                 arguments->b, arguments->b_stride, arguments->b_scales, arguments->b_scales_stride, first_column,      \
                 arguments->column_count, arguments->depth, first_block, end_block, normalized,                         \
-                (nk_cross_wide_sum_t const *)arguments->b_norms, bases[1], spreads[1], norms[1]);                      \
+                (nk_dot_wide_sum_t const *)arguments->b_norms, bases[1], spreads[1], norms[1]);                        \
         __syncthreads();                                                                                               \
     }                                                                                                                  \
                                                                                                                        \
     /* Rebases the mxfp6e2m3 lines of the tile at @p first_row and @p first_column, A from the first                   \
      *  64 threads and B from the next, with their norms relative to the bases for a metric. */                        \
     NUMKONG_DEVICE void nk_dots_rebase_tile_mxfp6e2m3_##vendor##_(                                                     \
-        nk_cross_metric_t metric, nk_cross_tile_arguments_t const *arguments, nk_size_t first_row,                     \
-        nk_size_t first_column, nk_cross_piece_t const *piece, nk_size_t slab_blocks,                                  \
-        nk_i32_t bases[2][nk_cross_tile_simt_k], nk_i32_t spreads[2][nk_cross_tile_simt_k],                            \
-        nk_f32_t norms[2][nk_cross_tile_simt_k]) {                                                                     \
-        int const normalized = metric != nk_cross_metric_dot_k;                                                        \
+        nk_dots_metric_t metric, nk_dots_tile_arguments_t const *arguments, nk_size_t first_row,                       \
+        nk_size_t first_column, nk_dots_piece_t const *piece, nk_size_t slab_blocks,                                   \
+        nk_i32_t bases[2][nk_dots_tile_simt_k], nk_i32_t spreads[2][nk_dots_tile_simt_k],                              \
+        nk_f32_t norms[2][nk_dots_tile_simt_k]) {                                                                      \
+        int const normalized = metric != nk_dots_metric_dot_k;                                                         \
         nk_size_t const blocks = arguments->depth / 32, first_block = piece->first_slab * slab_blocks;                 \
         nk_size_t const end_block = piece->end_slab * slab_blocks < blocks ? piece->end_slab * slab_blocks : blocks;   \
         __syncthreads();                                                                                               \
-        if (threadIdx.x < nk_cross_tile_simt_k)                                                                        \
+        if (threadIdx.x < nk_dots_tile_simt_k)                                                                         \
             nk_dots_rebase_rows_mxfp6e2m3_##vendor##_(arguments->a, arguments->a_stride, arguments->a_scales,          \
                                                       arguments->a_scales_stride, first_row, arguments->rows_end,      \
                                                       arguments->depth, first_block, end_block, normalized,            \
                                                       NUMKONG_NULL, bases[0], spreads[0], norms[0]);                   \
-        else if (threadIdx.x < 2 * nk_cross_tile_simt_k)                                                               \
+        else if (threadIdx.x < 2 * nk_dots_tile_simt_k)                                                                \
             nk_dots_rebase_rows_mxfp6e2m3_##vendor##_(                                                                 \
                 arguments->b, arguments->b_stride, arguments->b_scales, arguments->b_scales_stride, first_column,      \
                 arguments->column_count, arguments->depth, first_block, end_block, normalized,                         \
-                (nk_cross_wide_sum_t const *)arguments->b_norms, bases[1], spreads[1], norms[1]);                      \
+                (nk_dot_wide_sum_t const *)arguments->b_norms, bases[1], spreads[1], norms[1]);                        \
         __syncthreads();                                                                                               \
     }                                                                                                                  \
                                                                                                                        \
     /* Rebases the mxfp6e3m2 lines of the tile at @p first_row and @p first_column, A from the first                   \
      *  64 threads and B from the next, with their norms relative to the bases for a metric. */                        \
     NUMKONG_DEVICE void nk_dots_rebase_tile_mxfp6e3m2_##vendor##_(                                                     \
-        nk_cross_metric_t metric, nk_cross_tile_arguments_t const *arguments, nk_size_t first_row,                     \
-        nk_size_t first_column, nk_cross_piece_t const *piece, nk_size_t slab_blocks,                                  \
-        nk_i32_t bases[2][nk_cross_tile_simt_k], nk_i32_t spreads[2][nk_cross_tile_simt_k],                            \
-        nk_f32_t norms[2][nk_cross_tile_simt_k]) {                                                                     \
-        int const normalized = metric != nk_cross_metric_dot_k;                                                        \
+        nk_dots_metric_t metric, nk_dots_tile_arguments_t const *arguments, nk_size_t first_row,                       \
+        nk_size_t first_column, nk_dots_piece_t const *piece, nk_size_t slab_blocks,                                   \
+        nk_i32_t bases[2][nk_dots_tile_simt_k], nk_i32_t spreads[2][nk_dots_tile_simt_k],                              \
+        nk_f32_t norms[2][nk_dots_tile_simt_k]) {                                                                      \
+        int const normalized = metric != nk_dots_metric_dot_k;                                                         \
         nk_size_t const blocks = arguments->depth / 32, first_block = piece->first_slab * slab_blocks;                 \
         nk_size_t const end_block = piece->end_slab * slab_blocks < blocks ? piece->end_slab * slab_blocks : blocks;   \
         __syncthreads();                                                                                               \
-        if (threadIdx.x < nk_cross_tile_simt_k)                                                                        \
+        if (threadIdx.x < nk_dots_tile_simt_k)                                                                         \
             nk_dots_rebase_rows_mxfp6e3m2_##vendor##_(arguments->a, arguments->a_stride, arguments->a_scales,          \
                                                       arguments->a_scales_stride, first_row, arguments->rows_end,      \
                                                       arguments->depth, first_block, end_block, normalized,            \
                                                       NUMKONG_NULL, bases[0], spreads[0], norms[0]);                   \
-        else if (threadIdx.x < 2 * nk_cross_tile_simt_k)                                                               \
+        else if (threadIdx.x < 2 * nk_dots_tile_simt_k)                                                                \
             nk_dots_rebase_rows_mxfp6e3m2_##vendor##_(                                                                 \
                 arguments->b, arguments->b_stride, arguments->b_scales, arguments->b_scales_stride, first_column,      \
                 arguments->column_count, arguments->depth, first_block, end_block, normalized,                         \
-                (nk_cross_wide_sum_t const *)arguments->b_norms, bases[1], spreads[1], norms[1]);                      \
+                (nk_dot_wide_sum_t const *)arguments->b_norms, bases[1], spreads[1], norms[1]);                        \
         __syncthreads();                                                                                               \
     }                                                                                                                  \
                                                                                                                        \
     /* Rebases the mxfp8e4m3 lines of the tile at @p first_row and @p first_column, A from the first                   \
      *  64 threads and B from the next, with their norms relative to the bases for a metric. */                        \
     NUMKONG_DEVICE void nk_dots_rebase_tile_mxfp8e4m3_##vendor##_(                                                     \
-        nk_cross_metric_t metric, nk_cross_tile_arguments_t const *arguments, nk_size_t first_row,                     \
-        nk_size_t first_column, nk_cross_piece_t const *piece, nk_size_t slab_blocks,                                  \
-        nk_i32_t bases[2][nk_cross_tile_simt_k], nk_i32_t spreads[2][nk_cross_tile_simt_k],                            \
-        nk_f32_t norms[2][nk_cross_tile_simt_k]) {                                                                     \
-        int const normalized = metric != nk_cross_metric_dot_k;                                                        \
+        nk_dots_metric_t metric, nk_dots_tile_arguments_t const *arguments, nk_size_t first_row,                       \
+        nk_size_t first_column, nk_dots_piece_t const *piece, nk_size_t slab_blocks,                                   \
+        nk_i32_t bases[2][nk_dots_tile_simt_k], nk_i32_t spreads[2][nk_dots_tile_simt_k],                              \
+        nk_f32_t norms[2][nk_dots_tile_simt_k]) {                                                                      \
+        int const normalized = metric != nk_dots_metric_dot_k;                                                         \
         nk_size_t const blocks = arguments->depth / 32, first_block = piece->first_slab * slab_blocks;                 \
         nk_size_t const end_block = piece->end_slab * slab_blocks < blocks ? piece->end_slab * slab_blocks : blocks;   \
         __syncthreads();                                                                                               \
-        if (threadIdx.x < nk_cross_tile_simt_k)                                                                        \
+        if (threadIdx.x < nk_dots_tile_simt_k)                                                                         \
             nk_dots_rebase_rows_mxfp8e4m3_##vendor##_(arguments->a, arguments->a_stride, arguments->a_scales,          \
                                                       arguments->a_scales_stride, first_row, arguments->rows_end,      \
                                                       arguments->depth, first_block, end_block, normalized,            \
                                                       NUMKONG_NULL, bases[0], spreads[0], norms[0]);                   \
-        else if (threadIdx.x < 2 * nk_cross_tile_simt_k)                                                               \
+        else if (threadIdx.x < 2 * nk_dots_tile_simt_k)                                                                \
             nk_dots_rebase_rows_mxfp8e4m3_##vendor##_(                                                                 \
                 arguments->b, arguments->b_stride, arguments->b_scales, arguments->b_scales_stride, first_column,      \
                 arguments->column_count, arguments->depth, first_block, end_block, normalized,                         \
-                (nk_cross_wide_sum_t const *)arguments->b_norms, bases[1], spreads[1], norms[1]);                      \
+                (nk_dot_wide_sum_t const *)arguments->b_norms, bases[1], spreads[1], norms[1]);                        \
         __syncthreads();                                                                                               \
     }                                                                                                                  \
                                                                                                                        \
     /* Rebases the mxfp8e5m2 lines of the tile at @p first_row and @p first_column, A from the first                   \
      *  64 threads and B from the next, with their norms relative to the bases for a metric. */                        \
     NUMKONG_DEVICE void nk_dots_rebase_tile_mxfp8e5m2_##vendor##_(                                                     \
-        nk_cross_metric_t metric, nk_cross_tile_arguments_t const *arguments, nk_size_t first_row,                     \
-        nk_size_t first_column, nk_cross_piece_t const *piece, nk_size_t slab_blocks,                                  \
-        nk_i32_t bases[2][nk_cross_tile_simt_k], nk_i32_t spreads[2][nk_cross_tile_simt_k],                            \
-        nk_f32_t norms[2][nk_cross_tile_simt_k]) {                                                                     \
-        int const normalized = metric != nk_cross_metric_dot_k;                                                        \
+        nk_dots_metric_t metric, nk_dots_tile_arguments_t const *arguments, nk_size_t first_row,                       \
+        nk_size_t first_column, nk_dots_piece_t const *piece, nk_size_t slab_blocks,                                   \
+        nk_i32_t bases[2][nk_dots_tile_simt_k], nk_i32_t spreads[2][nk_dots_tile_simt_k],                              \
+        nk_f32_t norms[2][nk_dots_tile_simt_k]) {                                                                      \
+        int const normalized = metric != nk_dots_metric_dot_k;                                                         \
         nk_size_t const blocks = arguments->depth / 32, first_block = piece->first_slab * slab_blocks;                 \
         nk_size_t const end_block = piece->end_slab * slab_blocks < blocks ? piece->end_slab * slab_blocks : blocks;   \
         __syncthreads();                                                                                               \
-        if (threadIdx.x < nk_cross_tile_simt_k)                                                                        \
+        if (threadIdx.x < nk_dots_tile_simt_k)                                                                         \
             nk_dots_rebase_rows_mxfp8e5m2_##vendor##_(arguments->a, arguments->a_stride, arguments->a_scales,          \
                                                       arguments->a_scales_stride, first_row, arguments->rows_end,      \
                                                       arguments->depth, first_block, end_block, normalized,            \
                                                       NUMKONG_NULL, bases[0], spreads[0], norms[0]);                   \
-        else if (threadIdx.x < 2 * nk_cross_tile_simt_k)                                                               \
+        else if (threadIdx.x < 2 * nk_dots_tile_simt_k)                                                                \
             nk_dots_rebase_rows_mxfp8e5m2_##vendor##_(                                                                 \
                 arguments->b, arguments->b_stride, arguments->b_scales, arguments->b_scales_stride, first_column,      \
                 arguments->column_count, arguments->depth, first_block, end_block, normalized,                         \
-                (nk_cross_wide_sum_t const *)arguments->b_norms, bases[1], spreads[1], norms[1]);                      \
+                (nk_dot_wide_sum_t const *)arguments->b_norms, bases[1], spreads[1], norms[1]);                        \
         __syncthreads();                                                                                               \
     }                                                                                                                  \
                                                                                                                        \
@@ -2634,28 +2690,28 @@ NUMKONG_DEVICE unsigned nk_dots_store_slot_rebased_simt_(
      *  bases and the tensor factors applied once, and answers the cells whose spreads leave the                       \
      *  rebased window, bit <tt>row_step × 4 + column_step</tt>, for the format's exact sums. */                      \
     NUMKONG_DEVICE unsigned nk_dots_store_tile_rebased_##vendor##_(                                                    \
-        nk_cross_metric_t metric, nk_diagonal_band_t band, nk_cross_tile_arguments_t const *arguments,                 \
-        nk_size_t first_row, nk_size_t first_column, nk_cross_scaled_factors_simt_t const *factors,                    \
-        nk_f32_t const totals[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k],                               \
-        nk_i32_t const bases[2][nk_cross_tile_simt_k], nk_i32_t const spreads[2][nk_cross_tile_simt_k],                \
-        nk_f32_t const norms[2][nk_cross_tile_simt_k]) {                                                               \
-        unsigned const thread_column = threadIdx.x % nk_cross_grid_side_simt_k;                                        \
-        unsigned const thread_row = threadIdx.x / nk_cross_grid_side_simt_k;                                           \
-        int const normalized = metric != nk_cross_metric_dot_k, packed = !nk_cross_symmetric_simt_(band);              \
+        nk_dots_metric_t metric, nk_diagonal_band_t band, nk_dots_tile_arguments_t const *arguments,                   \
+        nk_size_t first_row, nk_size_t first_column, nk_dots_scaled_factors_simt_t const *factors,                     \
+        nk_f32_t const totals[nk_dots_thread_tile_simt_k][nk_dots_thread_tile_simt_k],                                 \
+        nk_i32_t const bases[2][nk_dots_tile_simt_k], nk_i32_t const spreads[2][nk_dots_tile_simt_k],                  \
+        nk_f32_t const norms[2][nk_dots_tile_simt_k]) {                                                                \
+        unsigned const thread_column = threadIdx.x % nk_dots_grid_side_simt_k;                                         \
+        unsigned const thread_row = threadIdx.x / nk_dots_grid_side_simt_k;                                            \
+        int const normalized = metric != nk_dots_metric_dot_k, packed = !nk_dots_symmetric_simt_(band);                \
         unsigned exact = 0;                                                                                            \
-        _Pragma("unroll nk_cross_thread_tile_simt_k") for (unsigned row_step = 0;                                      \
-                                                           row_step != nk_cross_thread_tile_simt_k; ++row_step) {      \
-            unsigned const tile_row = thread_row + nk_cross_grid_side_simt_k * row_step;                               \
+        _Pragma("unroll nk_dots_thread_tile_simt_k") for (unsigned row_step = 0;                                       \
+                                                          row_step != nk_dots_thread_tile_simt_k; ++row_step) {        \
+            unsigned const tile_row = thread_row + nk_dots_grid_side_simt_k * row_step;                                \
             nk_size_t const row = first_row + tile_row;                                                                \
             if (row >= arguments->rows_end) continue;                                                                  \
             nk_size_t column_begin, column_end;                                                                        \
             nk_diagonal_band_row_range_simt_(band, (nk_i64_t)row, arguments->column_count, &column_begin,              \
                                              &column_end);                                                             \
             nk_f32_t *output = (nk_f32_t *)nk_advance_bytes_(arguments->c, row * arguments->c_stride);                 \
-            _Pragma("unroll nk_cross_thread_tile_simt_k") for (unsigned column_step = 0;                               \
-                                                               column_step != nk_cross_thread_tile_simt_k;             \
-                                                               ++column_step) {                                        \
-                unsigned const tile_column = thread_column + nk_cross_grid_side_simt_k * column_step;                  \
+            _Pragma("unroll nk_dots_thread_tile_simt_k") for (unsigned column_step = 0;                                \
+                                                              column_step != nk_dots_thread_tile_simt_k;               \
+                                                              ++column_step) {                                         \
+                unsigned const tile_column = thread_column + nk_dots_grid_side_simt_k * column_step;                   \
                 nk_size_t const column = first_column + tile_column;                                                   \
                 if (column < column_begin || column >= column_end) continue;                                           \
                 if (!packed && normalized && column == row) {                                                          \
@@ -2663,14 +2719,14 @@ NUMKONG_DEVICE unsigned nk_dots_store_slot_rebased_simt_(
                     continue;                                                                                          \
                 }                                                                                                      \
                 if (nk_dots_scaled_exceeds_simt_(spreads[0][tile_row], spreads[1][tile_column], normalized)) {         \
-                    exact |= 1u << (row_step * nk_cross_thread_tile_simt_k + column_step);                             \
+                    exact |= 1u << (row_step * nk_dots_thread_tile_simt_k + column_step);                              \
                     continue;                                                                                          \
                 }                                                                                                      \
-                nk_cross_wide_sum_t dot, a_sumsq, b_sumsq;                                                             \
+                nk_dot_wide_sum_t dot, a_sumsq, b_sumsq;                                                               \
                 nk_dots_scaled_wide_simt_(totals[row_step][column_step], bases[0][tile_row], bases[1][tile_column],    \
                                           norms[0][tile_row], norms[1][tile_column], factors, &dot, &a_sumsq,          \
                                           &b_sumsq);                                                                   \
-                output[column] = nk_cross_scaled_metric_##vendor##_(metric, dot, a_sumsq, b_sumsq);                    \
+                output[column] = nk_dots_wide_metric_##vendor##_(metric, dot, a_sumsq, b_sumsq);                       \
             }                                                                                                          \
         }                                                                                                              \
         return exact;                                                                                                  \
@@ -2678,11 +2734,11 @@ NUMKONG_DEVICE unsigned nk_dots_store_slot_rebased_simt_(
                                                                                                                        \
     /* Writes output @p row, @p column of the @p metric from exact wide sums and the tensor                            \
      *  factors. */                                                                                                    \
-    NUMKONG_DEVICE void nk_cross_store_exact_##vendor##_(                                                              \
-        nk_cross_metric_t metric, nk_cross_tile_arguments_t const *arguments,                                          \
-        nk_cross_scaled_factors_simt_t const *factors, nk_size_t row, nk_size_t column, nk_cross_wide_sum_t dot,       \
-        nk_cross_wide_sum_t a_sumsq, nk_cross_wide_sum_t b_sumsq) {                                                    \
-        nk_cross_scaled_apply_factors_##vendor##_(factors, &dot, &a_sumsq, &b_sumsq);                                  \
+    NUMKONG_DEVICE void nk_dots_store_recomputed_##vendor##_(                                                          \
+        nk_dots_metric_t metric, nk_dots_tile_arguments_t const *arguments,                                            \
+        nk_dots_scaled_factors_simt_t const *factors, nk_size_t row, nk_size_t column, nk_dot_wide_sum_t dot,          \
+        nk_dot_wide_sum_t a_sumsq, nk_dot_wide_sum_t b_sumsq) {                                                        \
+        nk_dots_apply_factors_##vendor##_(factors, &dot, &a_sumsq, &b_sumsq);                                          \
         nk_dots_store_scaled_##vendor##_((nk_byte_t *)arguments->c + row * arguments->c_stride, column, metric, dot,   \
                                          a_sumsq, b_sumsq);                                                            \
     }                                                                                                                  \
@@ -2690,238 +2746,238 @@ NUMKONG_DEVICE unsigned nk_dots_store_slot_rebased_simt_(
     /* Writes this thread's outputs of one mxfp4 tile through                                                          \
      *  @c nk_dots_store_tile_rebased_<vendor>_, and exact sums where spreads leave the rebased                        \
      *  window. */                                                                                                     \
-    NUMKONG_DEVICE void nk_cross_store_tile_mxfp4_##vendor##_(                                                         \
-        nk_cross_metric_t metric, nk_diagonal_band_t band, nk_cross_tile_arguments_t const *arguments,                 \
-        nk_size_t first_row, nk_size_t first_column, nk_cross_scaled_factors_simt_t const *factors,                    \
-        nk_f32_t const totals[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k],                               \
-        nk_i32_t const bases[2][nk_cross_tile_simt_k], nk_i32_t const spreads[2][nk_cross_tile_simt_k],                \
-        nk_f32_t const norms[2][nk_cross_tile_simt_k]) {                                                               \
+    NUMKONG_DEVICE void nk_dots_store_tile_mxfp4_##vendor##_(                                                          \
+        nk_dots_metric_t metric, nk_diagonal_band_t band, nk_dots_tile_arguments_t const *arguments,                   \
+        nk_size_t first_row, nk_size_t first_column, nk_dots_scaled_factors_simt_t const *factors,                     \
+        nk_f32_t const totals[nk_dots_thread_tile_simt_k][nk_dots_thread_tile_simt_k],                                 \
+        nk_i32_t const bases[2][nk_dots_tile_simt_k], nk_i32_t const spreads[2][nk_dots_tile_simt_k],                  \
+        nk_f32_t const norms[2][nk_dots_tile_simt_k]) {                                                                \
         unsigned const exact = nk_dots_store_tile_rebased_##vendor##_(                                                 \
             metric, band, arguments, first_row, first_column, factors, totals, bases, spreads, norms);                 \
         for (unsigned cell = 0; exact >> cell; ++cell) {                                                               \
             if (!(exact >> cell & 1u)) continue;                                                                       \
             nk_size_t row, column;                                                                                     \
             nk_dots_exact_cell_simt_(first_row, first_column, cell, &row, &column);                                    \
-            nk_cross_wide_sum_t a_sumsq, b_sumsq;                                                                      \
-            nk_cross_wide_sum_t const dot = nk_cross_scaled_exact_wide_mxfp4_##vendor##_(                              \
+            nk_dot_wide_sum_t a_sumsq, b_sumsq;                                                                        \
+            nk_dot_wide_sum_t const dot = nk_dots_recompute_mxfp4_##vendor##_(                                         \
                 arguments->a + row * arguments->a_stride, arguments->a_scales + row * arguments->a_scales_stride,      \
                 arguments->b + column * arguments->b_stride,                                                           \
                 arguments->b_scales + column * arguments->b_scales_stride, arguments->depth, &a_sumsq, &b_sumsq);      \
-            nk_cross_store_exact_##vendor##_(metric, arguments, factors, row, column, dot, a_sumsq, b_sumsq);          \
+            nk_dots_store_recomputed_##vendor##_(metric, arguments, factors, row, column, dot, a_sumsq, b_sumsq);      \
         }                                                                                                              \
     }                                                                                                                  \
                                                                                                                        \
     /* @copydoc nk_dots_store_tile_mxfp4_<vendor>_ */                                                                  \
     NUMKONG_DEVICE void nk_dots_store_tile_mxfp6e2m3_##vendor##_(                                                      \
-        nk_cross_metric_t metric, nk_diagonal_band_t band, nk_cross_tile_arguments_t const *arguments,                 \
-        nk_size_t first_row, nk_size_t first_column, nk_cross_scaled_factors_simt_t const *factors,                    \
-        nk_f32_t const totals[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k],                               \
-        nk_i32_t const bases[2][nk_cross_tile_simt_k], nk_i32_t const spreads[2][nk_cross_tile_simt_k],                \
-        nk_f32_t const norms[2][nk_cross_tile_simt_k]) {                                                               \
+        nk_dots_metric_t metric, nk_diagonal_band_t band, nk_dots_tile_arguments_t const *arguments,                   \
+        nk_size_t first_row, nk_size_t first_column, nk_dots_scaled_factors_simt_t const *factors,                     \
+        nk_f32_t const totals[nk_dots_thread_tile_simt_k][nk_dots_thread_tile_simt_k],                                 \
+        nk_i32_t const bases[2][nk_dots_tile_simt_k], nk_i32_t const spreads[2][nk_dots_tile_simt_k],                  \
+        nk_f32_t const norms[2][nk_dots_tile_simt_k]) {                                                                \
         unsigned const exact = nk_dots_store_tile_rebased_##vendor##_(                                                 \
             metric, band, arguments, first_row, first_column, factors, totals, bases, spreads, norms);                 \
         for (unsigned cell = 0; exact >> cell; ++cell) {                                                               \
             if (!(exact >> cell & 1u)) continue;                                                                       \
             nk_size_t row, column;                                                                                     \
             nk_dots_exact_cell_simt_(first_row, first_column, cell, &row, &column);                                    \
-            nk_cross_wide_sum_t a_sumsq, b_sumsq;                                                                      \
-            nk_cross_wide_sum_t const dot = nk_cross_scaled_exact_wide_mxfp6e2m3_##vendor##_(                          \
+            nk_dot_wide_sum_t a_sumsq, b_sumsq;                                                                        \
+            nk_dot_wide_sum_t const dot = nk_dots_recompute_mxfp6e2m3_##vendor##_(                                     \
                 arguments->a + row * arguments->a_stride, arguments->a_scales + row * arguments->a_scales_stride,      \
                 arguments->b + column * arguments->b_stride,                                                           \
                 arguments->b_scales + column * arguments->b_scales_stride, arguments->depth, &a_sumsq, &b_sumsq);      \
-            nk_cross_store_exact_##vendor##_(metric, arguments, factors, row, column, dot, a_sumsq, b_sumsq);          \
+            nk_dots_store_recomputed_##vendor##_(metric, arguments, factors, row, column, dot, a_sumsq, b_sumsq);      \
         }                                                                                                              \
     }                                                                                                                  \
                                                                                                                        \
     /* @copydoc nk_dots_store_tile_mxfp4_<vendor>_ */                                                                  \
     NUMKONG_DEVICE void nk_dots_store_tile_mxfp6e3m2_##vendor##_(                                                      \
-        nk_cross_metric_t metric, nk_diagonal_band_t band, nk_cross_tile_arguments_t const *arguments,                 \
-        nk_size_t first_row, nk_size_t first_column, nk_cross_scaled_factors_simt_t const *factors,                    \
-        nk_f32_t const totals[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k],                               \
-        nk_i32_t const bases[2][nk_cross_tile_simt_k], nk_i32_t const spreads[2][nk_cross_tile_simt_k],                \
-        nk_f32_t const norms[2][nk_cross_tile_simt_k]) {                                                               \
+        nk_dots_metric_t metric, nk_diagonal_band_t band, nk_dots_tile_arguments_t const *arguments,                   \
+        nk_size_t first_row, nk_size_t first_column, nk_dots_scaled_factors_simt_t const *factors,                     \
+        nk_f32_t const totals[nk_dots_thread_tile_simt_k][nk_dots_thread_tile_simt_k],                                 \
+        nk_i32_t const bases[2][nk_dots_tile_simt_k], nk_i32_t const spreads[2][nk_dots_tile_simt_k],                  \
+        nk_f32_t const norms[2][nk_dots_tile_simt_k]) {                                                                \
         unsigned const exact = nk_dots_store_tile_rebased_##vendor##_(                                                 \
             metric, band, arguments, first_row, first_column, factors, totals, bases, spreads, norms);                 \
         for (unsigned cell = 0; exact >> cell; ++cell) {                                                               \
             if (!(exact >> cell & 1u)) continue;                                                                       \
             nk_size_t row, column;                                                                                     \
             nk_dots_exact_cell_simt_(first_row, first_column, cell, &row, &column);                                    \
-            nk_cross_wide_sum_t a_sumsq, b_sumsq;                                                                      \
-            nk_cross_wide_sum_t const dot = nk_cross_scaled_exact_wide_mxfp6e3m2_##vendor##_(                          \
+            nk_dot_wide_sum_t a_sumsq, b_sumsq;                                                                        \
+            nk_dot_wide_sum_t const dot = nk_dots_recompute_mxfp6e3m2_##vendor##_(                                     \
                 arguments->a + row * arguments->a_stride, arguments->a_scales + row * arguments->a_scales_stride,      \
                 arguments->b + column * arguments->b_stride,                                                           \
                 arguments->b_scales + column * arguments->b_scales_stride, arguments->depth, &a_sumsq, &b_sumsq);      \
-            nk_cross_store_exact_##vendor##_(metric, arguments, factors, row, column, dot, a_sumsq, b_sumsq);          \
+            nk_dots_store_recomputed_##vendor##_(metric, arguments, factors, row, column, dot, a_sumsq, b_sumsq);      \
         }                                                                                                              \
     }                                                                                                                  \
                                                                                                                        \
     /* @copydoc nk_dots_store_tile_mxfp4_<vendor>_ */                                                                  \
     NUMKONG_DEVICE void nk_dots_store_tile_mxfp8e4m3_##vendor##_(                                                      \
-        nk_cross_metric_t metric, nk_diagonal_band_t band, nk_cross_tile_arguments_t const *arguments,                 \
-        nk_size_t first_row, nk_size_t first_column, nk_cross_scaled_factors_simt_t const *factors,                    \
-        nk_f32_t const totals[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k],                               \
-        nk_i32_t const bases[2][nk_cross_tile_simt_k], nk_i32_t const spreads[2][nk_cross_tile_simt_k],                \
-        nk_f32_t const norms[2][nk_cross_tile_simt_k]) {                                                               \
+        nk_dots_metric_t metric, nk_diagonal_band_t band, nk_dots_tile_arguments_t const *arguments,                   \
+        nk_size_t first_row, nk_size_t first_column, nk_dots_scaled_factors_simt_t const *factors,                     \
+        nk_f32_t const totals[nk_dots_thread_tile_simt_k][nk_dots_thread_tile_simt_k],                                 \
+        nk_i32_t const bases[2][nk_dots_tile_simt_k], nk_i32_t const spreads[2][nk_dots_tile_simt_k],                  \
+        nk_f32_t const norms[2][nk_dots_tile_simt_k]) {                                                                \
         unsigned const exact = nk_dots_store_tile_rebased_##vendor##_(                                                 \
             metric, band, arguments, first_row, first_column, factors, totals, bases, spreads, norms);                 \
         for (unsigned cell = 0; exact >> cell; ++cell) {                                                               \
             if (!(exact >> cell & 1u)) continue;                                                                       \
             nk_size_t row, column;                                                                                     \
             nk_dots_exact_cell_simt_(first_row, first_column, cell, &row, &column);                                    \
-            nk_cross_wide_sum_t a_sumsq, b_sumsq;                                                                      \
-            nk_cross_wide_sum_t const dot = nk_cross_scaled_exact_wide_mxfp8e4m3_##vendor##_(                          \
+            nk_dot_wide_sum_t a_sumsq, b_sumsq;                                                                        \
+            nk_dot_wide_sum_t const dot = nk_dots_recompute_mxfp8e4m3_##vendor##_(                                     \
                 arguments->a + row * arguments->a_stride, arguments->a_scales + row * arguments->a_scales_stride,      \
                 arguments->b + column * arguments->b_stride,                                                           \
                 arguments->b_scales + column * arguments->b_scales_stride, arguments->depth, &a_sumsq, &b_sumsq);      \
-            nk_cross_store_exact_##vendor##_(metric, arguments, factors, row, column, dot, a_sumsq, b_sumsq);          \
+            nk_dots_store_recomputed_##vendor##_(metric, arguments, factors, row, column, dot, a_sumsq, b_sumsq);      \
         }                                                                                                              \
     }                                                                                                                  \
                                                                                                                        \
     /* @copydoc nk_dots_store_tile_mxfp4_<vendor>_ */                                                                  \
     NUMKONG_DEVICE void nk_dots_store_tile_mxfp8e5m2_##vendor##_(                                                      \
-        nk_cross_metric_t metric, nk_diagonal_band_t band, nk_cross_tile_arguments_t const *arguments,                 \
-        nk_size_t first_row, nk_size_t first_column, nk_cross_scaled_factors_simt_t const *factors,                    \
-        nk_f32_t const totals[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k],                               \
-        nk_i32_t const bases[2][nk_cross_tile_simt_k], nk_i32_t const spreads[2][nk_cross_tile_simt_k],                \
-        nk_f32_t const norms[2][nk_cross_tile_simt_k]) {                                                               \
+        nk_dots_metric_t metric, nk_diagonal_band_t band, nk_dots_tile_arguments_t const *arguments,                   \
+        nk_size_t first_row, nk_size_t first_column, nk_dots_scaled_factors_simt_t const *factors,                     \
+        nk_f32_t const totals[nk_dots_thread_tile_simt_k][nk_dots_thread_tile_simt_k],                                 \
+        nk_i32_t const bases[2][nk_dots_tile_simt_k], nk_i32_t const spreads[2][nk_dots_tile_simt_k],                  \
+        nk_f32_t const norms[2][nk_dots_tile_simt_k]) {                                                                \
         unsigned const exact = nk_dots_store_tile_rebased_##vendor##_(                                                 \
             metric, band, arguments, first_row, first_column, factors, totals, bases, spreads, norms);                 \
         for (unsigned cell = 0; exact >> cell; ++cell) {                                                               \
             if (!(exact >> cell & 1u)) continue;                                                                       \
             nk_size_t row, column;                                                                                     \
             nk_dots_exact_cell_simt_(first_row, first_column, cell, &row, &column);                                    \
-            nk_cross_wide_sum_t a_sumsq, b_sumsq;                                                                      \
-            nk_cross_wide_sum_t const dot = nk_cross_scaled_exact_wide_mxfp8e5m2_##vendor##_(                          \
+            nk_dot_wide_sum_t a_sumsq, b_sumsq;                                                                        \
+            nk_dot_wide_sum_t const dot = nk_dots_recompute_mxfp8e5m2_##vendor##_(                                     \
                 arguments->a + row * arguments->a_stride, arguments->a_scales + row * arguments->a_scales_stride,      \
                 arguments->b + column * arguments->b_stride,                                                           \
                 arguments->b_scales + column * arguments->b_scales_stride, arguments->depth, &a_sumsq, &b_sumsq);      \
-            nk_cross_store_exact_##vendor##_(metric, arguments, factors, row, column, dot, a_sumsq, b_sumsq);          \
+            nk_dots_store_recomputed_##vendor##_(metric, arguments, factors, row, column, dot, a_sumsq, b_sumsq);      \
         }                                                                                                              \
     }                                                                                                                  \
     /* Writes this thread's wide dots of a cut mxfp4 piece into its @p slot through                                    \
      *  @c nk_dots_store_slot_rebased_simt_, then the exact dots over its blocks @p first_block to                     \
      *  @p end_block of the cells whose spreads leave the rebased window. */                                           \
     NUMKONG_DEVICE void nk_dots_store_slot_mxfp4_##vendor##_(                                                          \
-        nk_byte_t *slot, nk_size_t first_block, nk_size_t end_block, nk_cross_tile_arguments_t const *arguments,       \
-        nk_size_t first_row, nk_size_t first_column, nk_cross_scaled_factors_simt_t const *factors,                    \
-        nk_f32_t const totals[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k],                               \
-        nk_i32_t const bases[2][nk_cross_tile_simt_k], nk_i32_t const spreads[2][nk_cross_tile_simt_k]) {              \
-        nk_cross_wide_sum_t *partials = (nk_cross_wide_sum_t *)slot;                                                   \
+        nk_byte_t *slot, nk_size_t first_block, nk_size_t end_block, nk_dots_tile_arguments_t const *arguments,        \
+        nk_size_t first_row, nk_size_t first_column, nk_dots_scaled_factors_simt_t const *factors,                     \
+        nk_f32_t const totals[nk_dots_thread_tile_simt_k][nk_dots_thread_tile_simt_k],                                 \
+        nk_i32_t const bases[2][nk_dots_tile_simt_k], nk_i32_t const spreads[2][nk_dots_tile_simt_k]) {                \
+        nk_dot_wide_sum_t *partials = (nk_dot_wide_sum_t *)slot;                                                       \
         unsigned const exact = nk_dots_store_slot_rebased_simt_(slot, 1, arguments, first_row, first_column, totals,   \
                                                                 bases, spreads);                                       \
         for (unsigned cell = 0; exact >> cell; ++cell) {                                                               \
             if (!(exact >> cell & 1u)) continue;                                                                       \
             nk_size_t row, column;                                                                                     \
             nk_dots_exact_cell_simt_(first_row, first_column, cell, &row, &column);                                    \
-            nk_cross_wide_sum_t a_sumsq, b_sumsq;                                                                      \
-            nk_cross_wide_sum_t dot = nk_cross_scaled_exact_wide_mxfp4_##vendor##_(                                    \
+            nk_dot_wide_sum_t a_sumsq, b_sumsq;                                                                        \
+            nk_dot_wide_sum_t dot = nk_dots_recompute_mxfp4_##vendor##_(                                               \
                 arguments->a + row * arguments->a_stride + first_block * 16,                                           \
                 arguments->a_scales + row * arguments->a_scales_stride + first_block,                                  \
                 arguments->b + column * arguments->b_stride + first_block * 16,                                        \
                 arguments->b_scales + column * arguments->b_scales_stride + first_block,                               \
                 (end_block - first_block) * 32, &a_sumsq, &b_sumsq);                                                   \
-            nk_cross_scaled_apply_factors_##vendor##_(factors, &dot, &a_sumsq, &b_sumsq);                              \
-            partials[(row - first_row) * nk_cross_tile_simt_k + column - first_column] = dot;                          \
+            nk_dots_apply_factors_##vendor##_(factors, &dot, &a_sumsq, &b_sumsq);                                      \
+            partials[(row - first_row) * nk_dots_tile_simt_k + column - first_column] = dot;                           \
         }                                                                                                              \
     }                                                                                                                  \
                                                                                                                        \
     /* @copydoc nk_dots_store_slot_mxfp4_<vendor>_ */                                                                  \
     NUMKONG_DEVICE void nk_dots_store_slot_mxfp6e2m3_##vendor##_(                                                      \
-        nk_byte_t *slot, nk_size_t first_block, nk_size_t end_block, nk_cross_tile_arguments_t const *arguments,       \
-        nk_size_t first_row, nk_size_t first_column, nk_cross_scaled_factors_simt_t const *factors,                    \
-        nk_f32_t const totals[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k],                               \
-        nk_i32_t const bases[2][nk_cross_tile_simt_k], nk_i32_t const spreads[2][nk_cross_tile_simt_k]) {              \
-        nk_cross_wide_sum_t *partials = (nk_cross_wide_sum_t *)slot;                                                   \
+        nk_byte_t *slot, nk_size_t first_block, nk_size_t end_block, nk_dots_tile_arguments_t const *arguments,        \
+        nk_size_t first_row, nk_size_t first_column, nk_dots_scaled_factors_simt_t const *factors,                     \
+        nk_f32_t const totals[nk_dots_thread_tile_simt_k][nk_dots_thread_tile_simt_k],                                 \
+        nk_i32_t const bases[2][nk_dots_tile_simt_k], nk_i32_t const spreads[2][nk_dots_tile_simt_k]) {                \
+        nk_dot_wide_sum_t *partials = (nk_dot_wide_sum_t *)slot;                                                       \
         unsigned const exact = nk_dots_store_slot_rebased_simt_(slot, 1, arguments, first_row, first_column, totals,   \
                                                                 bases, spreads);                                       \
         for (unsigned cell = 0; exact >> cell; ++cell) {                                                               \
             if (!(exact >> cell & 1u)) continue;                                                                       \
             nk_size_t row, column;                                                                                     \
             nk_dots_exact_cell_simt_(first_row, first_column, cell, &row, &column);                                    \
-            nk_cross_wide_sum_t a_sumsq, b_sumsq;                                                                      \
-            nk_cross_wide_sum_t dot = nk_cross_scaled_exact_wide_mxfp6e2m3_##vendor##_(                                \
+            nk_dot_wide_sum_t a_sumsq, b_sumsq;                                                                        \
+            nk_dot_wide_sum_t dot = nk_dots_recompute_mxfp6e2m3_##vendor##_(                                           \
                 arguments->a + row * arguments->a_stride + first_block * 32,                                           \
                 arguments->a_scales + row * arguments->a_scales_stride + first_block,                                  \
                 arguments->b + column * arguments->b_stride + first_block * 32,                                        \
                 arguments->b_scales + column * arguments->b_scales_stride + first_block,                               \
                 (end_block - first_block) * 32, &a_sumsq, &b_sumsq);                                                   \
-            nk_cross_scaled_apply_factors_##vendor##_(factors, &dot, &a_sumsq, &b_sumsq);                              \
-            partials[(row - first_row) * nk_cross_tile_simt_k + column - first_column] = dot;                          \
+            nk_dots_apply_factors_##vendor##_(factors, &dot, &a_sumsq, &b_sumsq);                                      \
+            partials[(row - first_row) * nk_dots_tile_simt_k + column - first_column] = dot;                           \
         }                                                                                                              \
     }                                                                                                                  \
                                                                                                                        \
     /* @copydoc nk_dots_store_slot_mxfp4_<vendor>_ */                                                                  \
     NUMKONG_DEVICE void nk_dots_store_slot_mxfp6e3m2_##vendor##_(                                                      \
-        nk_byte_t *slot, nk_size_t first_block, nk_size_t end_block, nk_cross_tile_arguments_t const *arguments,       \
-        nk_size_t first_row, nk_size_t first_column, nk_cross_scaled_factors_simt_t const *factors,                    \
-        nk_f32_t const totals[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k],                               \
-        nk_i32_t const bases[2][nk_cross_tile_simt_k], nk_i32_t const spreads[2][nk_cross_tile_simt_k]) {              \
-        nk_cross_wide_sum_t *partials = (nk_cross_wide_sum_t *)slot;                                                   \
+        nk_byte_t *slot, nk_size_t first_block, nk_size_t end_block, nk_dots_tile_arguments_t const *arguments,        \
+        nk_size_t first_row, nk_size_t first_column, nk_dots_scaled_factors_simt_t const *factors,                     \
+        nk_f32_t const totals[nk_dots_thread_tile_simt_k][nk_dots_thread_tile_simt_k],                                 \
+        nk_i32_t const bases[2][nk_dots_tile_simt_k], nk_i32_t const spreads[2][nk_dots_tile_simt_k]) {                \
+        nk_dot_wide_sum_t *partials = (nk_dot_wide_sum_t *)slot;                                                       \
         unsigned const exact = nk_dots_store_slot_rebased_simt_(slot, 1, arguments, first_row, first_column, totals,   \
                                                                 bases, spreads);                                       \
         for (unsigned cell = 0; exact >> cell; ++cell) {                                                               \
             if (!(exact >> cell & 1u)) continue;                                                                       \
             nk_size_t row, column;                                                                                     \
             nk_dots_exact_cell_simt_(first_row, first_column, cell, &row, &column);                                    \
-            nk_cross_wide_sum_t a_sumsq, b_sumsq;                                                                      \
-            nk_cross_wide_sum_t dot = nk_cross_scaled_exact_wide_mxfp6e3m2_##vendor##_(                                \
+            nk_dot_wide_sum_t a_sumsq, b_sumsq;                                                                        \
+            nk_dot_wide_sum_t dot = nk_dots_recompute_mxfp6e3m2_##vendor##_(                                           \
                 arguments->a + row * arguments->a_stride + first_block * 32,                                           \
                 arguments->a_scales + row * arguments->a_scales_stride + first_block,                                  \
                 arguments->b + column * arguments->b_stride + first_block * 32,                                        \
                 arguments->b_scales + column * arguments->b_scales_stride + first_block,                               \
                 (end_block - first_block) * 32, &a_sumsq, &b_sumsq);                                                   \
-            nk_cross_scaled_apply_factors_##vendor##_(factors, &dot, &a_sumsq, &b_sumsq);                              \
-            partials[(row - first_row) * nk_cross_tile_simt_k + column - first_column] = dot;                          \
+            nk_dots_apply_factors_##vendor##_(factors, &dot, &a_sumsq, &b_sumsq);                                      \
+            partials[(row - first_row) * nk_dots_tile_simt_k + column - first_column] = dot;                           \
         }                                                                                                              \
     }                                                                                                                  \
                                                                                                                        \
     /* @copydoc nk_dots_store_slot_mxfp4_<vendor>_ */                                                                  \
     NUMKONG_DEVICE void nk_dots_store_slot_mxfp8e4m3_##vendor##_(                                                      \
-        nk_byte_t *slot, nk_size_t first_block, nk_size_t end_block, nk_cross_tile_arguments_t const *arguments,       \
-        nk_size_t first_row, nk_size_t first_column, nk_cross_scaled_factors_simt_t const *factors,                    \
-        nk_f32_t const totals[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k],                               \
-        nk_i32_t const bases[2][nk_cross_tile_simt_k], nk_i32_t const spreads[2][nk_cross_tile_simt_k]) {              \
-        nk_cross_wide_sum_t *partials = (nk_cross_wide_sum_t *)slot;                                                   \
+        nk_byte_t *slot, nk_size_t first_block, nk_size_t end_block, nk_dots_tile_arguments_t const *arguments,        \
+        nk_size_t first_row, nk_size_t first_column, nk_dots_scaled_factors_simt_t const *factors,                     \
+        nk_f32_t const totals[nk_dots_thread_tile_simt_k][nk_dots_thread_tile_simt_k],                                 \
+        nk_i32_t const bases[2][nk_dots_tile_simt_k], nk_i32_t const spreads[2][nk_dots_tile_simt_k]) {                \
+        nk_dot_wide_sum_t *partials = (nk_dot_wide_sum_t *)slot;                                                       \
         unsigned const exact = nk_dots_store_slot_rebased_simt_(slot, 1, arguments, first_row, first_column, totals,   \
                                                                 bases, spreads);                                       \
         for (unsigned cell = 0; exact >> cell; ++cell) {                                                               \
             if (!(exact >> cell & 1u)) continue;                                                                       \
             nk_size_t row, column;                                                                                     \
             nk_dots_exact_cell_simt_(first_row, first_column, cell, &row, &column);                                    \
-            nk_cross_wide_sum_t a_sumsq, b_sumsq;                                                                      \
-            nk_cross_wide_sum_t dot = nk_cross_scaled_exact_wide_mxfp8e4m3_##vendor##_(                                \
+            nk_dot_wide_sum_t a_sumsq, b_sumsq;                                                                        \
+            nk_dot_wide_sum_t dot = nk_dots_recompute_mxfp8e4m3_##vendor##_(                                           \
                 arguments->a + row * arguments->a_stride + first_block * 32,                                           \
                 arguments->a_scales + row * arguments->a_scales_stride + first_block,                                  \
                 arguments->b + column * arguments->b_stride + first_block * 32,                                        \
                 arguments->b_scales + column * arguments->b_scales_stride + first_block,                               \
                 (end_block - first_block) * 32, &a_sumsq, &b_sumsq);                                                   \
-            nk_cross_scaled_apply_factors_##vendor##_(factors, &dot, &a_sumsq, &b_sumsq);                              \
-            partials[(row - first_row) * nk_cross_tile_simt_k + column - first_column] = dot;                          \
+            nk_dots_apply_factors_##vendor##_(factors, &dot, &a_sumsq, &b_sumsq);                                      \
+            partials[(row - first_row) * nk_dots_tile_simt_k + column - first_column] = dot;                           \
         }                                                                                                              \
     }                                                                                                                  \
                                                                                                                        \
     /* @copydoc nk_dots_store_slot_mxfp4_<vendor>_ */                                                                  \
     NUMKONG_DEVICE void nk_dots_store_slot_mxfp8e5m2_##vendor##_(                                                      \
-        nk_byte_t *slot, nk_size_t first_block, nk_size_t end_block, nk_cross_tile_arguments_t const *arguments,       \
-        nk_size_t first_row, nk_size_t first_column, nk_cross_scaled_factors_simt_t const *factors,                    \
-        nk_f32_t const totals[nk_cross_thread_tile_simt_k][nk_cross_thread_tile_simt_k],                               \
-        nk_i32_t const bases[2][nk_cross_tile_simt_k], nk_i32_t const spreads[2][nk_cross_tile_simt_k]) {              \
-        nk_cross_wide_sum_t *partials = (nk_cross_wide_sum_t *)slot;                                                   \
+        nk_byte_t *slot, nk_size_t first_block, nk_size_t end_block, nk_dots_tile_arguments_t const *arguments,        \
+        nk_size_t first_row, nk_size_t first_column, nk_dots_scaled_factors_simt_t const *factors,                     \
+        nk_f32_t const totals[nk_dots_thread_tile_simt_k][nk_dots_thread_tile_simt_k],                                 \
+        nk_i32_t const bases[2][nk_dots_tile_simt_k], nk_i32_t const spreads[2][nk_dots_tile_simt_k]) {                \
+        nk_dot_wide_sum_t *partials = (nk_dot_wide_sum_t *)slot;                                                       \
         unsigned const exact = nk_dots_store_slot_rebased_simt_(slot, 1, arguments, first_row, first_column, totals,   \
                                                                 bases, spreads);                                       \
         for (unsigned cell = 0; exact >> cell; ++cell) {                                                               \
             if (!(exact >> cell & 1u)) continue;                                                                       \
             nk_size_t row, column;                                                                                     \
             nk_dots_exact_cell_simt_(first_row, first_column, cell, &row, &column);                                    \
-            nk_cross_wide_sum_t a_sumsq, b_sumsq;                                                                      \
-            nk_cross_wide_sum_t dot = nk_cross_scaled_exact_wide_mxfp8e5m2_##vendor##_(                                \
+            nk_dot_wide_sum_t a_sumsq, b_sumsq;                                                                        \
+            nk_dot_wide_sum_t dot = nk_dots_recompute_mxfp8e5m2_##vendor##_(                                           \
                 arguments->a + row * arguments->a_stride + first_block * 32,                                           \
                 arguments->a_scales + row * arguments->a_scales_stride + first_block,                                  \
                 arguments->b + column * arguments->b_stride + first_block * 32,                                        \
                 arguments->b_scales + column * arguments->b_scales_stride + first_block,                               \
                 (end_block - first_block) * 32, &a_sumsq, &b_sumsq);                                                   \
-            nk_cross_scaled_apply_factors_##vendor##_(factors, &dot, &a_sumsq, &b_sumsq);                              \
-            partials[(row - first_row) * nk_cross_tile_simt_k + column - first_column] = dot;                          \
+            nk_dots_apply_factors_##vendor##_(factors, &dot, &a_sumsq, &b_sumsq);                                      \
+            partials[(row - first_row) * nk_dots_tile_simt_k + column - first_column] = dot;                           \
         }                                                                                                              \
     }
 
@@ -2934,7 +2990,7 @@ NUMKONG_DEVICE unsigned nk_dots_store_slot_rebased_simt_(
 typedef struct {
     nk_size_t first_row, first_column, first_slab, end_slab, walk_first, walk_end;
     int opens, closes;
-} nk_cross_piece_t;
+} nk_dots_piece_t;
 
 /** What a tile's main loop hands its store: the tile's first row and column, the running squared
  *  norms of its rows and columns, as F32 or as wrapping integers, the factor that turns the
@@ -2944,7 +3000,7 @@ typedef struct {
     nk_size_t first_row, first_column;
     nk_fui32_t row_norm, column_norm;
     nk_f32_t output_scale, norm_scale;
-} nk_cross_tile_position_t;
+} nk_dots_tile_position_t;
 
 /** The rows of tiles before row tile @p row_tile of a Gram matrix from row @p rows_begin on: each
  *  starts at the column tile holding its first row, so it holds the @p column_tiles less those. */
@@ -2967,11 +3023,11 @@ NUMKONG_DEVICE nk_size_t nk_dots_band_tiles_before_simt_(nk_size_t row_tile, nk_
 /** The first row and column of tile @p index of the tiles inside @p band , each @c tile_rows by
  *  @c tile_columns : down groups of @c group_rows row tiles, then right, or for a Gram matrix row
  *  by row, each row of tiles starting at the column tile holding its first row. */
-NUMKONG_DEVICE void nk_dots_band_tile_simt_(nk_diagonal_band_t band, nk_cross_tile_arguments_t const *arguments,
-                                            nk_size_t index, nk_cross_piece_t *piece) {
+NUMKONG_DEVICE void nk_dots_band_tile_simt_(nk_diagonal_band_t band, nk_dots_tile_arguments_t const *arguments,
+                                            nk_size_t index, nk_dots_piece_t *piece) {
     nk_size_t const tile_rows = arguments->tile_rows, tile_columns = arguments->tile_columns;
     nk_size_t const rows_begin = arguments->rows_begin, column_tiles = arguments->column_tiles;
-    if (!nk_cross_symmetric_simt_(band)) {
+    if (!nk_dots_symmetric_simt_(band)) {
         nk_size_t const group_rows = arguments->group_rows, group_tiles = group_rows * column_tiles;
         nk_size_t const row_tiles = nk_size_divide_round_up_(arguments->rows_end - rows_begin, tile_rows);
         nk_size_t const group_first = index / group_tiles * group_rows, within = index % group_tiles;
@@ -3009,9 +3065,9 @@ NUMKONG_DEVICE void nk_dots_band_tile_simt_(nk_diagonal_band_t band, nk_cross_ti
  *  @p tile , setting @p piece to its run @p run when it has one. A piece starts at its first slab a
  *  whole number of shares into the tile, then wraps to its own start, so the pieces of the tiles
  *  sharing a row or column read each slab together. */
-NUMKONG_DEVICE nk_size_t nk_dots_spread_piece_simt_(nk_diagonal_band_t band, nk_cross_tile_arguments_t const *arguments,
+NUMKONG_DEVICE nk_size_t nk_dots_spread_piece_simt_(nk_diagonal_band_t band, nk_dots_tile_arguments_t const *arguments,
                                                     nk_size_t tile, nk_size_t first, nk_size_t end, nk_size_t run,
-                                                    nk_cross_piece_t *piece) {
+                                                    nk_dots_piece_t *piece) {
     nk_size_t const spread_blocks = arguments->spread_blocks, depth_slabs = arguments->depth_slabs;
     nk_size_t const spread_slabs = (arguments->tiles - arguments->whole_tiles) * depth_slabs;
     nk_size_t const tile_first = tile * depth_slabs, share = spread_slabs / spread_blocks;
@@ -3030,8 +3086,8 @@ NUMKONG_DEVICE nk_size_t nk_dots_spread_piece_simt_(nk_diagonal_band_t band, nk_
  *  past its last. Past the whole tiles, a grid stride apart, the rest lie on one line of slabs, cut
  *  into a share per spreading block, which reaches into at most two tiles: the later piece first,
  *  then the whole tiles, then the piece ending a tile. */
-NUMKONG_DEVICE int nk_cross_piece_simt_(nk_diagonal_band_t band, nk_cross_tile_arguments_t const *arguments,
-                                        nk_size_t block, nk_size_t blocks, nk_size_t step, nk_cross_piece_t *piece) {
+NUMKONG_DEVICE int nk_dots_piece_simt_(nk_diagonal_band_t band, nk_dots_tile_arguments_t const *arguments,
+                                       nk_size_t block, nk_size_t blocks, nk_size_t step, nk_dots_piece_t *piece) {
     nk_size_t const depth_slabs = arguments->depth_slabs, spread_blocks = arguments->spread_blocks;
     nk_size_t const spread_slabs = (arguments->tiles - arguments->whole_tiles) * depth_slabs;
     nk_size_t const low = block < spread_blocks ? block * spread_slabs / spread_blocks : 0;
@@ -3061,9 +3117,9 @@ NUMKONG_DEVICE int nk_cross_piece_simt_(nk_diagonal_band_t band, nk_cross_tile_a
 
 /** The slot block @p block leaves its cut @p piece in, its second for the piece ending the tile,
  *  in slots of @p slot_bytes ; or NULL for a whole tile, which stores into C. */
-NUMKONG_DEVICE nk_byte_t *nk_cross_piece_slot_simt_(nk_cross_tile_arguments_t const *arguments,
-                                                    nk_cross_piece_t const *piece, nk_size_t block,
-                                                    nk_size_t slot_bytes) {
+NUMKONG_DEVICE nk_byte_t *nk_dots_piece_slot_simt_(nk_dots_tile_arguments_t const *arguments,
+                                                   nk_dots_piece_t const *piece, nk_size_t block,
+                                                   nk_size_t slot_bytes) {
     int const ends = piece->end_slab == arguments->depth_slabs;
     if (ends && !piece->first_slab) return NUMKONG_NULL;
     return arguments->slots + (2 * block + ends) * slot_bytes;
@@ -3072,9 +3128,9 @@ NUMKONG_DEVICE nk_byte_t *nk_cross_piece_slot_simt_(nk_cross_tile_arguments_t co
 /** The output tiles of @p tile_rows by @p tile_columns that a launch over rows @p rows_begin to
  *  @p rows_end of @p column_count columns visits: all of them, or for a @p symmetric Gram matrix
  *  those reaching its upper triangle, as @c nk_dots_tile_origin_simt_ keeps them. */
-NUMKONG_INLINE nk_status_t nk_cross_output_tiles_simt_(nk_size_t rows_begin, nk_size_t rows_end, nk_size_t column_count,
-                                                       nk_size_t tile_rows, nk_size_t tile_columns, int symmetric,
-                                                       nk_size_t *tiles) {
+NUMKONG_INLINE nk_status_t nk_dots_output_tiles_simt_(nk_size_t rows_begin, nk_size_t rows_end, nk_size_t column_count,
+                                                      nk_size_t tile_rows, nk_size_t tile_columns, int symmetric,
+                                                      nk_size_t *tiles) {
     *tiles = 0;
     if (rows_end <= rows_begin || !column_count) return nk_success_k;
     if (rows_end > NUMKONG_SIZE_MAX - (tile_rows - 1) || column_count > NUMKONG_SIZE_MAX - (tile_columns - 1))
@@ -3105,31 +3161,31 @@ NUMKONG_INLINE nk_diagonal_band_t nk_diagonal_band_symmetric_simt_(void) {
 /** Whether a launch may split its depth: its tiles walk slabs of @p slab_bytes, its outputs take
  *  @p result_bytes of 32 bits, and a @p metric's norms are plain 32-bit sums, which those of a
  *  dtype of @p block_size, wide sums over the whole depth, are not. */
-NUMKONG_INLINE int nk_cross_splits_simt_(nk_cross_metric_t metric, nk_size_t block_size, nk_size_t slab_bytes,
-                                         nk_size_t result_bytes) {
-    return slab_bytes && result_bytes == sizeof(nk_f32_t) && (metric == nk_cross_metric_dot_k || !block_size);
+NUMKONG_INLINE int nk_dots_splits_simt_(nk_dots_metric_t metric, nk_size_t block_size, nk_size_t slab_bytes,
+                                        nk_size_t result_bytes) {
+    return slab_bytes && result_bytes == sizeof(nk_f32_t) && (metric == nk_dots_metric_dot_k || !block_size);
 }
 
 /** The bytes of a slot for a cut piece of a tile of @p tile_rows by @p tile_columns : its partial
  *  sums of @p partial_bytes each, in rows of the tile, then its partial norms of the rows and of
  *  the columns, 32 bits each. */
-NUMKONG_CONSTEXPR nk_size_t nk_cross_slot_bytes_simt_(nk_size_t tile_rows, nk_size_t tile_columns,
-                                                      nk_size_t partial_bytes) {
+NUMKONG_CONSTEXPR nk_size_t nk_dots_slot_bytes_simt_(nk_size_t tile_rows, nk_size_t tile_columns,
+                                                     nk_size_t partial_bytes) {
     return tile_rows * tile_columns * partial_bytes + (tile_rows + tile_columns) * sizeof(nk_u32_t);
 }
 
 /** The grid of a launch of @p tiles tiles of @p tile_rows by @p tile_columns and @p depth_slabs
  *  deep, at most the @p resident blocks, which walks @p whole_tiles whole, a whole number of grid
  *  strides, then spreads the rest over its first @p spread_blocks blocks, as
- *  @c nk_cross_piece_simt_ does. A piece must move at least as many operand bytes, a slab of
+ *  @c nk_dots_piece_simt_ does. A piece must move at least as many operand bytes, a slab of
  *  @p slab_bytes per row and column of its tile, as its partial sums of @p partial_bytes cost to
  *  write and fold back. So the grid spreads the rest over as many blocks as that leaves room for,
  *  every resident block at most, and walks them whole when each spread tile would get fewer than
  *  two pieces from it. */
-NUMKONG_INLINE nk_size_t nk_cross_spread_simt_(nk_size_t tiles, nk_size_t depth_slabs, nk_size_t resident,
-                                               nk_size_t tile_rows, nk_size_t tile_columns, nk_size_t slab_bytes,
-                                               nk_size_t partial_bytes, nk_size_t *whole_tiles,
-                                               nk_size_t *spread_blocks) {
+NUMKONG_INLINE nk_size_t nk_dots_spread_simt_(nk_size_t tiles, nk_size_t depth_slabs, nk_size_t resident,
+                                              nk_size_t tile_rows, nk_size_t tile_columns, nk_size_t slab_bytes,
+                                              nk_size_t partial_bytes, nk_size_t *whole_tiles,
+                                              nk_size_t *spread_blocks) {
     *whole_tiles = tiles, *spread_blocks = 0;
     if (!slab_bytes || !resident) return tiles < resident ? tiles : resident;
     nk_size_t const share_slabs_min = nk_size_divide_round_up_(2 * tile_rows * tile_columns * partial_bytes,
@@ -3144,19 +3200,19 @@ NUMKONG_INLINE nk_size_t nk_cross_spread_simt_(nk_size_t tiles, nk_size_t depth_
 
 /** The bytes of one partial output of a dtype of @p block_size, or zero: block-scaled dtypes keep
  *  wide sums, whose slices may cancel past F32's range, and others 32 bits. */
-NUMKONG_INLINE nk_size_t nk_cross_partial_bytes_simt_(nk_size_t block_size) {
-    return block_size ? sizeof(nk_cross_wide_sum_t) : sizeof(nk_f32_t);
+NUMKONG_INLINE nk_size_t nk_dots_partial_bytes_simt_(nk_size_t block_size) {
+    return block_size ? sizeof(nk_dot_wide_sum_t) : sizeof(nk_f32_t);
 }
 
-/** The outputs @p index of a fold of the launch of @p arguments walks at once, 16 bytes of partials
+/** The outputs @p index of a join of the launch of @p arguments walks at once, 16 bytes of partials
  *  of @p partial_bytes each: the @p row and first @p column , the @p lanes of them before the last
  *  column, the columns @p column_begin to @p column_end inside @p band , and the parts
  *  @p first_part to @p last_part holding their partials, the blocks whose pieces cut the tile,
  *  whose slot holds the first output at @p cell . Returns whether the row exists. */
-NUMKONG_DEVICE int nk_cross_fold_unit_simt_(nk_diagonal_band_t band, nk_cross_tile_arguments_t const *arguments,
-                                            nk_size_t partial_bytes, nk_size_t index, nk_size_t *row, nk_size_t *column,
-                                            unsigned *lanes, nk_size_t *cell, nk_size_t *column_begin,
-                                            nk_size_t *column_end, nk_size_t *first_part, nk_size_t *last_part) {
+NUMKONG_DEVICE int nk_dots_join_unit_simt_(nk_diagonal_band_t band, nk_dots_tile_arguments_t const *arguments,
+                                           nk_size_t partial_bytes, nk_size_t index, nk_size_t *row, nk_size_t *column,
+                                           unsigned *lanes, nk_size_t *cell, nk_size_t *column_begin,
+                                           nk_size_t *column_end, nk_size_t *first_part, nk_size_t *last_part) {
     nk_size_t const depth_slabs = arguments->depth_slabs, spread_blocks = arguments->spread_blocks;
     unsigned const cells = (unsigned)(16 / partial_bytes);
     // Cut tiles number fewer than the blocks, so their outputs count in 32 bits.
@@ -3165,7 +3221,7 @@ NUMKONG_DEVICE int nk_cross_fold_unit_simt_(nk_diagonal_band_t band, nk_cross_ti
     nk_u32_t const quad_cell = (nk_u32_t)index % units * cells;
     nk_size_t const spread_slabs = (arguments->tiles - arguments->whole_tiles) * depth_slabs;
     nk_size_t const tile_first = tile * depth_slabs;
-    nk_cross_piece_t piece;
+    nk_dots_piece_t piece;
     nk_dots_band_tile_simt_(band, arguments, arguments->whole_tiles + tile, &piece);
     *cell = quad_cell, *row = piece.first_row + quad_cell / tile_columns;
     *column = piece.first_column + quad_cell % tile_columns;
@@ -3177,46 +3233,45 @@ NUMKONG_DEVICE int nk_cross_fold_unit_simt_(nk_diagonal_band_t band, nk_cross_ti
     return 1;
 }
 
-/** The groups of outputs, 16 bytes of partials of @p partial_bytes each, a fold of the launch of
+/** The groups of outputs, 16 bytes of partials of @p partial_bytes each, a join of the launch of
  *  @p arguments walks with a stride of its grid: of the cut tiles. */
-NUMKONG_DEVICE nk_size_t nk_cross_fold_units_simt_(nk_cross_tile_arguments_t const *arguments,
-                                                   nk_size_t partial_bytes) {
+NUMKONG_DEVICE nk_size_t nk_dots_join_units_simt_(nk_dots_tile_arguments_t const *arguments, nk_size_t partial_bytes) {
     nk_size_t const cells = 16 / partial_bytes;
     return (arguments->tiles - arguments->whole_tiles) * arguments->tile_rows * arguments->tile_columns / cells;
 }
 
 /** Where part @p part of the parts up to @p last_part keeps the partial outputs of @p partial_bytes
- *  from @p cell on: the slot @c nk_cross_piece_slot_simt_ picked for a block's piece, only the last
+ *  from @p cell on: the slot @c nk_dots_piece_slot_simt_ picked for a block's piece, only the last
  *  of which ends the tile. */
-NUMKONG_DEVICE nk_byte_t const *nk_cross_fold_partials_simt_(nk_cross_tile_arguments_t const *arguments,
-                                                             nk_size_t partial_bytes, nk_size_t part,
-                                                             nk_size_t last_part, nk_size_t cell) {
+NUMKONG_DEVICE nk_byte_t const *nk_dots_join_partials_simt_(nk_dots_tile_arguments_t const *arguments,
+                                                            nk_size_t partial_bytes, nk_size_t part,
+                                                            nk_size_t last_part, nk_size_t cell) {
     nk_size_t const slot = 2 * part + (part == last_part);
     return arguments->slots +
-           slot * nk_cross_slot_bytes_simt_(arguments->tile_rows, arguments->tile_columns, partial_bytes) +
+           slot * nk_dots_slot_bytes_simt_(arguments->tile_rows, arguments->tile_columns, partial_bytes) +
            cell * partial_bytes;
 }
 
 /** Part @p part 's partial squared norm of the row, or for @p which 1 of the column, which sits at
- *  @p place in a cut tile, as @c nk_cross_fold_partials_simt_ finds its sums. */
-NUMKONG_DEVICE nk_fui32_t nk_cross_fold_norm_simt_(nk_cross_tile_arguments_t const *arguments, nk_size_t part,
-                                                   nk_size_t last_part, unsigned which, nk_size_t place) {
+ *  @p place in a cut tile, as @c nk_dots_join_partials_simt_ finds its sums. */
+NUMKONG_DEVICE nk_fui32_t nk_dots_join_norm_simt_(nk_dots_tile_arguments_t const *arguments, nk_size_t part,
+                                                  nk_size_t last_part, unsigned which, nk_size_t place) {
     nk_size_t const tile_rows = arguments->tile_rows;
-    nk_fui32_t const *norms = (nk_fui32_t const *)nk_cross_fold_partials_simt_(
+    nk_fui32_t const *norms = (nk_fui32_t const *)nk_dots_join_partials_simt_(
         arguments, sizeof(nk_u32_t), part, last_part, tile_rows * arguments->tile_columns);
     return norms[which * tile_rows + place];
 }
 
 /** Loads the four 32-bit partials at @p partials , 16-byte aligned, as one access. */
-NUMKONG_DEVICE void nk_cross_fold_load_simt_(nk_byte_t const *partials, nk_fui32_t words[4]) {
+NUMKONG_DEVICE void nk_dots_join_load_simt_(nk_byte_t const *partials, nk_fui32_t words[4]) {
     uint4 const loaded = *(uint4 const *)partials;
     words[0].u = loaded.x, words[1].u = loaded.y, words[2].u = loaded.z, words[3].u = loaded.w;
 }
 
 /** Stores the first @p lanes of the four 32-bit @p sums into row @p results from @p column on,
  *  those inside @p column_begin to @p column_end , as one access when all four are and align. */
-NUMKONG_DEVICE void nk_cross_fold_store_simt_(nk_byte_t *results, nk_size_t column, unsigned lanes,
-                                              nk_size_t column_begin, nk_size_t column_end, nk_fui32_t const sums[4]) {
+NUMKONG_DEVICE void nk_dots_join_store_simt_(nk_byte_t *results, nk_size_t column, unsigned lanes,
+                                             nk_size_t column_begin, nk_size_t column_end, nk_fui32_t const sums[4]) {
     nk_u32_t *words = (nk_u32_t *)results + column;
     if (lanes == 4 && column >= column_begin && column + 4 <= column_end && !((nk_size_t)words & 15)) {
         *(uint4 *)words = make_uint4(sums[0].u, sums[1].u, sums[2].u, sums[3].u);
@@ -3228,148 +3283,470 @@ NUMKONG_DEVICE void nk_cross_fold_store_simt_(nk_byte_t *results, nk_size_t colu
 }
 
 /** Adds the 32-bit @p partial to @p total : as F32 when @p real , else wrapping. */
-NUMKONG_DEVICE void nk_cross_fold_add_simt_(nk_fui32_t *total, nk_fui32_t partial, int real) {
+NUMKONG_DEVICE void nk_dots_join_add_simt_(nk_fui32_t *total, nk_fui32_t partial, int real) {
     if (real) total->f += partial.f;
     else total->u += partial.u;
 }
 
 /** The @p metric of a summed @p dot and squared norms stored as @p norm says. */
-NUMKONG_DEVICE nk_f32_t nk_cross_fold_metric_simt_(nk_cross_metric_t metric, nk_cross_norm_t norm, nk_fui32_t dot,
-                                                   nk_fui32_t row_norm, nk_fui32_t column_norm) {
-    if (norm != nk_cross_norm_f32_k)
-        return nk_cross_integer_metric_simt_(metric, norm, dot.u, row_norm.u, column_norm.u);
-    if (metric == nk_cross_metric_angular_k) return nk_f32_angular_simt_(dot.f, row_norm.f, column_norm.f);
+NUMKONG_DEVICE nk_f32_t nk_dots_join_finalize_simt_(nk_dots_metric_t metric, nk_dots_norm_t norm, nk_fui32_t dot,
+                                                    nk_fui32_t row_norm, nk_fui32_t column_norm) {
+    if (norm != nk_dots_norm_f32_k) return nk_dots_integer_metric_simt_(metric, norm, dot.u, row_norm.u, column_norm.u);
+    if (metric == nk_dots_metric_angular_k) return nk_f32_angular_simt_(dot.f, row_norm.f, column_norm.f);
     return nk_f32_euclidean_simt_(dot.f, row_norm.f, column_norm.f);
 }
 
-/** Adds part after part the partial outputs inside @p band that a launch of @p arguments , over
- *  tiles of @p tile_rows , left in its workspace, into the F32 output @p c , so every run adds the
- *  same terms in the same order. */
-NUMKONG_DEVICE void nk_cross_fold_slices_f32_simt_(nk_diagonal_band_t band, nk_cross_tile_arguments_t const *arguments,
-                                                   nk_size_t tile_rows, nk_f32_t *c, nk_size_t c_stride) {
-    nk_size_t const outputs = nk_cross_fold_units_simt_(arguments, sizeof(nk_u32_t));
+/** Adds part after part the partial outputs inside @p band that a launch of @p arguments left in
+ *  its workspace, into its F32 output, so every run adds the same terms in the same order. */
+NUMKONG_DEVICE void nk_dots_join_f32_simt_(nk_diagonal_band_t band, nk_dots_tile_arguments_t const *arguments) {
+    nk_size_t const outputs = nk_dots_join_units_simt_(arguments, sizeof(nk_u32_t));
     for (nk_size_t index = blockIdx.x * (nk_size_t)blockDim.x + threadIdx.x; index < outputs;
          index += gridDim.x * (nk_size_t)blockDim.x) {
         nk_size_t row, column, cell, column_begin, column_end, first_part, last_part;
         unsigned lanes;
-        if (!nk_cross_fold_unit_simt_(band, arguments, sizeof(nk_u32_t), index, &row, &column, &lanes, &cell,
-                                      &column_begin, &column_end, &first_part, &last_part))
+        if (!nk_dots_join_unit_simt_(band, arguments, sizeof(nk_u32_t), index, &row, &column, &lanes, &cell,
+                                     &column_begin, &column_end, &first_part, &last_part))
             continue;
         nk_fui32_t sums[4];
         sums[0].u = 0, sums[1].u = 0, sums[2].u = 0, sums[3].u = 0;
         for (nk_size_t part = first_part; part <= last_part; ++part) {
             nk_fui32_t words[4];
             // Rows of partials stay padded to 16 bytes, so all four read even past the last column.
-            nk_cross_fold_load_simt_(nk_cross_fold_partials_simt_(arguments, sizeof(nk_f32_t), part, last_part, cell),
-                                     words);
+            nk_dots_join_load_simt_(nk_dots_join_partials_simt_(arguments, sizeof(nk_f32_t), part, last_part, cell),
+                                    words);
             for (unsigned lane = 0; lane != 4; ++lane) sums[lane].f += words[lane].f;
         }
-        nk_cross_fold_store_simt_((nk_byte_t *)c + row * c_stride, column, lanes, column_begin, column_end, sums);
+        nk_dots_join_store_simt_((nk_byte_t *)arguments->c + row * arguments->c_stride, column, lanes, column_begin,
+                                 column_end, sums);
     }
 }
 
-/** Adds the partial outputs as @c nk_cross_fold_slices_f32_simt_ does, into the I32 or U32 output
- *  @p c , wrapping as their tiles do. */
-NUMKONG_DEVICE void nk_cross_fold_slices_u32_simt_(nk_diagonal_band_t band, nk_cross_tile_arguments_t const *arguments,
-                                                   nk_size_t tile_rows, nk_u32_t *c, nk_size_t c_stride) {
-    nk_size_t const outputs = nk_cross_fold_units_simt_(arguments, sizeof(nk_u32_t));
+/** Adds the partial outputs as @c nk_dots_join_f32_simt_ does, into an I32 or U32 output, wrapping
+ *  as their tiles do. */
+NUMKONG_DEVICE void nk_dots_join_u32_simt_(nk_diagonal_band_t band, nk_dots_tile_arguments_t const *arguments) {
+    nk_size_t const outputs = nk_dots_join_units_simt_(arguments, sizeof(nk_u32_t));
     for (nk_size_t index = blockIdx.x * (nk_size_t)blockDim.x + threadIdx.x; index < outputs;
          index += gridDim.x * (nk_size_t)blockDim.x) {
         nk_size_t row, column, cell, column_begin, column_end, first_part, last_part;
         unsigned lanes;
-        if (!nk_cross_fold_unit_simt_(band, arguments, sizeof(nk_u32_t), index, &row, &column, &lanes, &cell,
-                                      &column_begin, &column_end, &first_part, &last_part))
+        if (!nk_dots_join_unit_simt_(band, arguments, sizeof(nk_u32_t), index, &row, &column, &lanes, &cell,
+                                     &column_begin, &column_end, &first_part, &last_part))
             continue;
         nk_fui32_t sums[4];
         sums[0].u = 0, sums[1].u = 0, sums[2].u = 0, sums[3].u = 0;
         for (nk_size_t part = first_part; part <= last_part; ++part) {
             nk_fui32_t words[4];
             // Rows of partials stay padded to 16 bytes, so all four read even past the last column.
-            nk_cross_fold_load_simt_(nk_cross_fold_partials_simt_(arguments, sizeof(nk_u32_t), part, last_part, cell),
-                                     words);
+            nk_dots_join_load_simt_(nk_dots_join_partials_simt_(arguments, sizeof(nk_u32_t), part, last_part, cell),
+                                    words);
             for (unsigned lane = 0; lane != 4; ++lane) sums[lane].u += words[lane].u;
         }
-        nk_cross_fold_store_simt_((nk_byte_t *)c + row * c_stride, column, lanes, column_begin, column_end, sums);
+        nk_dots_join_store_simt_((nk_byte_t *)arguments->c + row * arguments->c_stride, column, lanes, column_begin,
+                                 column_end, sums);
     }
 }
 
 #pragma endregion Depth Slices
 
-/*  Every tile, baseline or tensor, takes the band, the metric and the launch arguments, so one
- *  generator per shape serves them all. */
-#pragma region Cross Macros
+/** A sum of products over two to the power of @c exponent, the largest exponent added so far. */
+typedef struct {
+    nk_f32_t value;
+    nk_i32_t exponent;
+} nk_dots_rebased_sum_t;
 
-/**
- *  @brief Generates the bytes of a device pack: the header, then rows padded by
- *      @c nk_cross_padded_values_simt_, then one norm per column.
- *  @param[in] depth_simd_dimensions The dimensions each row rounds up to, 16 bytes' worth.
- *  @sa nk_define_cross_pack_size_ for the host original.
- */
-#define nk_define_cross_pack_size_simt_(input_type_name, isa_suffix, packed_value_type, norm_value_type,             \
-                                        depth_simd_dimensions, dimensions_per_value)                                 \
-    NUMKONG_API nk_status_t nk_dots_pack_size_##input_type_name##_##isa_suffix(                                      \
-        nk_size_t column_count, nk_size_t depth, nk_workspace_t *workspace) {                                        \
-        nk_size_t bytes = 0;                                                                                         \
-        nk_assert_(depth % dimensions_per_value == 0);                                                               \
-        nk_size_t const row_bytes = nk_cross_padded_values_simt_(depth, depth_simd_dimensions, dimensions_per_value, \
-                                                                 sizeof(nk_##packed_value_type##_t)) *               \
-                                    sizeof(nk_##packed_value_type##_t);                                              \
-        bytes = sizeof(nk_cross_packed_buffer_header_t) +                                                            \
-                column_count * (row_bytes + nk_cross_scales_stride_serial_(nk_##input_type_name##_k, depth) +        \
-                                sizeof(nk_##norm_value_type##_t));                                                   \
-        return nk_workspace_fill_pack_(workspace, &bytes, nk_success_k);                                             \
+/** Adds @p value times two to the power of @p exponent to @p sum, rebasing both to the larger
+ *  exponent. A power under F32's smallest stays there, which leaves a product of two mantissas
+ *  under 2⁻¹²³ of the larger power and keeps an infinity from meeting a zero. */
+NUMKONG_DEVICE void nk_dots_rebased_add_simt_(nk_dots_rebased_sum_t *sum, nk_f32_t value, nk_i32_t exponent) {
+    nk_i32_t const base = sum->exponent > exponent ? sum->exponent : exponent;
+    nk_i32_t const sum_shift = sum->exponent - base, value_shift = exponent - base;
+    nk_f32_t const sum_power = __uint_as_float((nk_u32_t)(sum_shift < -126 ? 1 : sum_shift + 127) << 23);
+    nk_f32_t const value_power = __uint_as_float((nk_u32_t)(value_shift < -126 ? 1 : value_shift + 127) << 23);
+    sum->value = fmaf(value, value_power, sum->value * sum_power), sum->exponent = base;
+}
+
+#pragma region Gradients
+
+/** The arguments of one gradients launch: C's gradient, A and B's gradient, at any byte strides. */
+typedef struct {
+    nk_byte_t const *c_gradient, *a;
+    nk_byte_t *b_gradient;
+    nk_size_t rows, columns, depth;
+    nk_size_t c_gradient_stride, a_stride, b_gradient_stride;
+} nk_dots_gradients_arguments_t;
+
+/** One slab of rows of both inputs over a tile, widened to F32, in shared memory. */
+typedef struct {
+    __align__(16) nk_f32_t c_gradient[nk_dots_slab_simt_k][nk_dots_tile_simt_k];
+    __align__(16) nk_f32_t a[nk_dots_slab_simt_k][nk_dots_tile_simt_k];
+} nk_dots_gradients_slab_t;
+
+/** The F32 at @p source , at any byte. */
+NUMKONG_DEVICE nk_f32_t nk_dots_gradients_load_f32_simt_(nk_byte_t const *source) {
+    return __uint_as_float(nk_dots_pack_word_simt_(source, sizeof(nk_f32_t), ((nk_size_t)source & 3) == 0));
+}
+
+/** The BF16 at @p source , at any byte, widened to F32. */
+NUMKONG_DEVICE nk_f32_t nk_dots_gradients_load_bf16_simt_(nk_byte_t const *source) {
+    unsigned short const *const word = (unsigned short const *)source;
+    unsigned short const code = ((nk_size_t)source & 1) == 0 ? *word
+                                                             : (unsigned short)nk_dots_pack_word_simt_(source, 2, 0);
+    nk_f32_t value;
+    nk_bf16_to_f32_simt_((nk_bf16_t const *)&code, &value);
+    return value;
+}
+
+/** The F16 at @p source , at any byte, widened to F32. */
+NUMKONG_DEVICE nk_f32_t nk_dots_gradients_load_f16_simt_(nk_byte_t const *source) {
+    unsigned short const *const word = (unsigned short const *)source;
+    unsigned short const code = ((nk_size_t)source & 1) == 0 ? *word
+                                                             : (unsigned short)nk_dots_pack_word_simt_(source, 2, 0);
+    nk_f32_t value;
+    nk_f16_to_f32_simt_((nk_f16_t const *)&code, &value);
+    return value;
+}
+
+/** Stores @p value at @p target , at any byte. */
+NUMKONG_DEVICE void nk_dots_gradients_store_f32_simt_(nk_byte_t *target, nk_f32_t value) {
+    nk_u32_t const bits = __float_as_uint(value);
+    nk_u32_t *const word = (nk_u32_t *)target;
+    if (((nk_size_t)target & 3) == 0) *word = bits;
+    else
+        for (unsigned byte = 0; byte != 4; ++byte) target[byte] = (nk_byte_t)(bits >> (8 * byte));
+}
+
+/** Stages the @p rows rows of C's gradient from @p first_row on, over the tile's columns from
+ *  @p first_column on, with zeros past the last one. */
+NUMKONG_DEVICE void nk_dots_gradients_stage_f32_simt_(nk_dots_gradients_arguments_t const *arguments,
+                                                      nk_size_t first_row, unsigned rows, nk_size_t first_column,
+                                                      nk_dots_gradients_slab_t *slab) {
+    for (unsigned index = threadIdx.x; index < rows * nk_dots_tile_simt_k; index += blockDim.x) {
+        unsigned const row = index / nk_dots_tile_simt_k, offset = index % nk_dots_tile_simt_k;
+        nk_size_t const column = first_column + offset;
+        nk_byte_t const *const source = arguments->c_gradient + (first_row + row) * arguments->c_gradient_stride;
+        slab->c_gradient[row][offset] = column < arguments->columns
+                                            ? nk_dots_gradients_load_f32_simt_(source + column * sizeof(nk_f32_t))
+                                            : 0;
     }
+}
+
+/** Stages the BF16 A as @c nk_dots_gradients_stage_f32_simt_ stages C's gradient. */
+NUMKONG_DEVICE void nk_dots_gradients_stage_bf16_simt_(nk_dots_gradients_arguments_t const *arguments,
+                                                       nk_size_t first_row, unsigned rows, nk_size_t first_depth,
+                                                       nk_dots_gradients_slab_t *slab) {
+    for (unsigned index = threadIdx.x; index < rows * nk_dots_tile_simt_k; index += blockDim.x) {
+        unsigned const row = index / nk_dots_tile_simt_k, offset = index % nk_dots_tile_simt_k;
+        nk_size_t const depth = first_depth + offset;
+        nk_byte_t const *const source = arguments->a + (first_row + row) * arguments->a_stride;
+        slab->a[row][offset] = depth < arguments->depth
+                                   ? nk_dots_gradients_load_bf16_simt_(source + depth * sizeof(nk_bf16_t))
+                                   : 0;
+    }
+}
+
+/** Stages the F16 A as @c nk_dots_gradients_stage_f32_simt_ stages C's gradient. */
+NUMKONG_DEVICE void nk_dots_gradients_stage_f16_simt_(nk_dots_gradients_arguments_t const *arguments,
+                                                      nk_size_t first_row, unsigned rows, nk_size_t first_depth,
+                                                      nk_dots_gradients_slab_t *slab) {
+    for (unsigned index = threadIdx.x; index < rows * nk_dots_tile_simt_k; index += blockDim.x) {
+        unsigned const row = index / nk_dots_tile_simt_k, offset = index % nk_dots_tile_simt_k;
+        nk_size_t const depth = first_depth + offset;
+        nk_byte_t const *const source = arguments->a + (first_row + row) * arguments->a_stride;
+        slab->a[row][offset] = depth < arguments->depth
+                                   ? nk_dots_gradients_load_f16_simt_(source + depth * sizeof(nk_f16_t))
+                                   : 0;
+    }
+}
+
+/** Adds the products of @p rows staged rows, in order, to this thread's 4 × 4 @p sums . */
+NUMKONG_DEVICE void nk_dots_gradients_update_simt_(nk_dots_gradients_slab_t const *slab, unsigned rows,
+                                                   nk_f32_t sums[16]) {
+    unsigned const column = threadIdx.x / 16 * 4, depth = threadIdx.x % 16 * 4;
+    for (unsigned row = 0; row != rows; ++row) {
+        nk_f32_t const *const c = slab->c_gradient[row] + column, *const a = slab->a[row] + depth;
+#pragma unroll 16
+        for (unsigned index = 0; index != 16; ++index) sums[index] = fmaf(c[index / 4], a[index % 4], sums[index]);
+    }
+}
+
+/** Adds the product of @p c and @p a to @p sum under both exponents. A zero rebases nothing. */
+NUMKONG_DEVICE void nk_dots_gradients_rebased_add_simt_(nk_dots_rebased_sum_t *sum, nk_f32_t c, nk_f32_t a) {
+    nk_i32_t c_exponent, a_exponent;
+    nk_f32_t const c_mantissa = nk_f32_split_simt_(c, &c_exponent), a_mantissa = nk_f32_split_simt_(a, &a_exponent);
+    nk_f32_t const product = c_mantissa * a_mantissa;
+    if (product != 0) nk_dots_rebased_add_simt_(sum, product, c_exponent + a_exponent);
+}
+
+/** The F32 of @p sum , rounded once, a finite one saturating at F32's largest value. */
+NUMKONG_DEVICE nk_f32_t nk_dots_gradients_rebased_f32_simt_(nk_dots_rebased_sum_t const *sum) {
+    nk_f32_t const result = nk_f32_scale_simt_(sum->value, sum->exponent);
+    return isinf(result) && isfinite(sum->value) ? copysignf(3.40282347e+38f, result) : result;
+}
+
+/** Sums again, with an exponent of its own so nothing leaves F32's range on the way, each of this
+ *  thread's @p sums over a BF16 A that is not finite. */
+NUMKONG_DEVICE void nk_dots_gradients_rebase_bf16_simt_(nk_dots_gradients_arguments_t const *arguments,
+                                                        nk_size_t first_column, nk_size_t first_depth,
+                                                        nk_f32_t sums[16]) {
+    for (unsigned index = 0; index != 16; ++index) {
+        if (isfinite(sums[index])) continue;
+        nk_byte_t const *const c = arguments->c_gradient +
+                                   (first_column + threadIdx.x / 16 * 4 + index / 4) * sizeof(nk_f32_t);
+        nk_byte_t const *const a = arguments->a + (first_depth + threadIdx.x % 16 * 4 + index % 4) * sizeof(nk_bf16_t);
+        nk_dots_rebased_sum_t sum = {0, 2 * -126};
+        for (nk_size_t row = 0; row != arguments->rows; ++row)
+            nk_dots_gradients_rebased_add_simt_(
+                &sum, nk_dots_gradients_load_f32_simt_(c + row * arguments->c_gradient_stride),
+                nk_dots_gradients_load_bf16_simt_(a + row * arguments->a_stride));
+        sums[index] = nk_dots_gradients_rebased_f32_simt_(&sum);
+    }
+}
+
+/** Sums again, with an exponent of its own so nothing leaves F32's range on the way, each of this
+ *  thread's @p sums over an F16 A that is not finite. */
+NUMKONG_DEVICE void nk_dots_gradients_rebase_f16_simt_(nk_dots_gradients_arguments_t const *arguments,
+                                                       nk_size_t first_column, nk_size_t first_depth,
+                                                       nk_f32_t sums[16]) {
+    for (unsigned index = 0; index != 16; ++index) {
+        if (isfinite(sums[index])) continue;
+        nk_byte_t const *const c = arguments->c_gradient +
+                                   (first_column + threadIdx.x / 16 * 4 + index / 4) * sizeof(nk_f32_t);
+        nk_byte_t const *const a = arguments->a + (first_depth + threadIdx.x % 16 * 4 + index % 4) * sizeof(nk_f16_t);
+        nk_dots_rebased_sum_t sum = {0, 2 * -126};
+        for (nk_size_t row = 0; row != arguments->rows; ++row)
+            nk_dots_gradients_rebased_add_simt_(
+                &sum, nk_dots_gradients_load_f32_simt_(c + row * arguments->c_gradient_stride),
+                nk_dots_gradients_load_f16_simt_(a + row * arguments->a_stride));
+        sums[index] = nk_dots_gradients_rebased_f32_simt_(&sum);
+    }
+}
+
+/** Stores this thread's 4 × 4 @p sums of the tile at @p first_column and @p first_depth . */
+NUMKONG_DEVICE void nk_dots_gradients_store_simt_(nk_dots_gradients_arguments_t const *arguments,
+                                                  nk_size_t first_column, nk_size_t first_depth,
+                                                  nk_f32_t const sums[16]) {
+    for (unsigned index = 0; index != 16; ++index) {
+        nk_size_t const column = first_column + threadIdx.x / 16 * 4 + index / 4;
+        nk_size_t const depth = first_depth + threadIdx.x % 16 * 4 + index % 4;
+        if (column >= arguments->columns || depth >= arguments->depth) continue;
+        nk_dots_gradients_store_f32_simt_(
+            arguments->b_gradient + column * arguments->b_gradient_stride + depth * sizeof(nk_f32_t), sums[index]);
+    }
+}
+
+/** The F32 gradient of B, dCᵀ × A for a BF16 A, as @c nk_dots_packed_gradients_bf16_best defines
+ *  it. Each block sums every row into one square tile of outputs, 4 × 4 of them for each of its 256
+ *  threads, from slabs of both inputs staged in shared memory, so each output adds its rows in
+ *  order on every grid. */
+NUMKONG_DEVICE void nk_dots_packed_gradients_bf16_simt_(nk_dots_gradients_arguments_t const *arguments) {
+    __shared__ nk_dots_gradients_slab_t slab;
+    nk_size_t const rows = arguments->rows;
+    nk_size_t const column_tiles = nk_size_divide_round_up_(arguments->columns, nk_dots_tile_simt_k);
+    nk_size_t const tiles = column_tiles * nk_size_divide_round_up_(arguments->depth, nk_dots_tile_simt_k);
+    for (nk_size_t tile = blockIdx.x; tile < tiles; tile += gridDim.x) {
+        nk_size_t const first_column = tile % column_tiles * nk_dots_tile_simt_k;
+        nk_size_t const first_depth = tile / column_tiles * nk_dots_tile_simt_k;
+        nk_f32_t sums[16] = {0};
+        for (nk_size_t row = 0; row < rows; row += nk_dots_slab_simt_k) {
+            unsigned const slab_rows = rows - row < nk_dots_slab_simt_k ? (unsigned)(rows - row) : nk_dots_slab_simt_k;
+            nk_dots_gradients_stage_f32_simt_(arguments, row, slab_rows, first_column, &slab);
+            nk_dots_gradients_stage_bf16_simt_(arguments, row, slab_rows, first_depth, &slab);
+            __syncthreads();
+            nk_dots_gradients_update_simt_(&slab, slab_rows, sums);
+            __syncthreads();
+        }
+        nk_dots_gradients_rebase_bf16_simt_(arguments, first_column, first_depth, sums);
+        nk_dots_gradients_store_simt_(arguments, first_column, first_depth, sums);
+    }
+}
+
+/** The gradient @c nk_dots_packed_gradients_bf16_simt_ sums, for an F16 A. */
+NUMKONG_DEVICE void nk_dots_packed_gradients_f16_simt_(nk_dots_gradients_arguments_t const *arguments) {
+    __shared__ nk_dots_gradients_slab_t slab;
+    nk_size_t const rows = arguments->rows;
+    nk_size_t const column_tiles = nk_size_divide_round_up_(arguments->columns, nk_dots_tile_simt_k);
+    nk_size_t const tiles = column_tiles * nk_size_divide_round_up_(arguments->depth, nk_dots_tile_simt_k);
+    for (nk_size_t tile = blockIdx.x; tile < tiles; tile += gridDim.x) {
+        nk_size_t const first_column = tile % column_tiles * nk_dots_tile_simt_k;
+        nk_size_t const first_depth = tile / column_tiles * nk_dots_tile_simt_k;
+        nk_f32_t sums[16] = {0};
+        for (nk_size_t row = 0; row < rows; row += nk_dots_slab_simt_k) {
+            unsigned const slab_rows = rows - row < nk_dots_slab_simt_k ? (unsigned)(rows - row) : nk_dots_slab_simt_k;
+            nk_dots_gradients_stage_f32_simt_(arguments, row, slab_rows, first_column, &slab);
+            nk_dots_gradients_stage_f16_simt_(arguments, row, slab_rows, first_depth, &slab);
+            __syncthreads();
+            nk_dots_gradients_update_simt_(&slab, slab_rows, sums);
+            __syncthreads();
+        }
+        nk_dots_gradients_rebase_f16_simt_(arguments, first_column, first_depth, sums);
+        nk_dots_gradients_store_simt_(arguments, first_column, first_depth, sums);
+    }
+}
+
+#pragma endregion Gradients
+
+/*  Every tile, baseline or tensor, takes the metric, the band and the launch arguments, so one
+ *  generator serves them all. */
+#pragma region Entry Macros
+
+/** The bytes of the two slots a spreading block leaves its partials in. */
+NUMKONG_INLINE nk_size_t nk_dots_slots_bytes_simt_(nk_size_t block_size, nk_dots_tile_arguments_t const *arguments) {
+    return 2 * nk_dots_slot_bytes_simt_(arguments->tile_rows, arguments->tile_columns,
+                                        nk_dots_partial_bytes_simt_(block_size));
+}
+
+/** Points the pieces of a scheduled launch at the @p workspace , or walks every tile whole in one
+ *  too small for two slots per spreading block. */
+NUMKONG_INLINE nk_status_t nk_dots_slots_simt_(nk_size_t block_size, void *workspace, nk_size_t workspace_bytes,
+                                               nk_dots_tile_arguments_t *arguments, nk_size_t *blocks) {
+    if (workspace_bytes < arguments->spread_blocks * nk_dots_slots_bytes_simt_(block_size, arguments)) {
+        arguments->whole_tiles = arguments->tiles, arguments->spread_blocks = 0;
+        *blocks = nk_min_of_two(*blocks, arguments->tiles);
+    }
+    if (arguments->spread_blocks && ((nk_size_t)workspace & 15)) return nk_misaligned_k;
+    arguments->slots = arguments->spread_blocks ? (nk_byte_t *)workspace : NUMKONG_NULL;
+    return nk_success_k;
+}
+
+/** The blocks that join the pieces of a launch, a thread per 16 bytes of partials, up to a grid of
+ *  1024. */
+NUMKONG_INLINE nk_size_t nk_dots_join_blocks_simt_(nk_size_t block_size, nk_dots_tile_arguments_t const *arguments) {
+    nk_size_t const cells = 16 / nk_dots_partial_bytes_simt_(block_size);
+    nk_size_t const units = (arguments->tiles - arguments->whole_tiles) * arguments->tile_rows *
+                            arguments->tile_columns / cells;
+    return nk_min_of_two(nk_size_divide_round_up_(units, nk_dots_threads_simt_k), 1024);
+}
+
+/** The arguments of a launch over the rows of @p a , all but its schedule: B's rows of
+ *  @p row_bytes , scales and norms from its pack, or when @p symmetric A again and no norms. */
+NUMKONG_INLINE nk_dots_tile_arguments_t nk_dots_tile_arguments_simt_(nk_size_t block_size, int symmetric,
+                                                                     nk_dots_operand_t a, void const *b_packed,
+                                                                     nk_size_t row_bytes, void *c, nk_size_t rows_begin,
+                                                                     nk_size_t rows_end, nk_size_t column_count,
+                                                                     nk_size_t depth, nk_size_t depth_bytes,
+                                                                     nk_size_t a_stride, nk_size_t c_stride) {
+    nk_dots_tile_arguments_t arguments = {0};
+    arguments.a = (nk_byte_t const *)a.elements, arguments.a_stride = a_stride, arguments.a_scales = a.scales;
+    arguments.a_scales_stride = a.scales_stride, arguments.a_tensor_scale = a.tensor_scale;
+    arguments.b = arguments.a, arguments.b_stride = a_stride, arguments.b_scales = a.scales;
+    arguments.b_scales_stride = a.scales_stride, arguments.b_tensor_scale = a.tensor_scale;
+    arguments.c = c, arguments.c_stride = c_stride, arguments.rows_begin = rows_begin, arguments.rows_end = rows_end;
+    arguments.column_count = column_count, arguments.depth = depth, arguments.group_rows = 1;
+    arguments.depth_bytes = depth_bytes;
+    if (symmetric) return arguments;
+    nk_dots_packed_buffer_header_t const *header = (nk_dots_packed_buffer_header_t const *)b_packed;
+    arguments.b = (nk_byte_t const *)(header + 1), arguments.b_stride = row_bytes;
+    arguments.b_scales_stride = block_size ? nk_size_round_up_to_multiple_(depth / block_size, 16) : 0;
+    arguments.b_scales = arguments.b_scales_stride ? arguments.b + column_count * row_bytes : NUMKONG_NULL;
+    arguments.b_norms = arguments.b + column_count * (row_bytes + arguments.b_scales_stride);
+    arguments.b_tensor_scale = &header->tensor_scale;
+    return arguments;
+}
+
+/** Whether a launch keeps the contract: depths of whole blocks with scales unless empty, codes in
+ *  16-byte rows, and outputs of @p result_bytes aligned. Scales may sit at any byte. */
+NUMKONG_INLINE nk_status_t nk_dots_contract_simt_(nk_size_t block_size, nk_dots_tile_arguments_t const *arguments,
+                                                  nk_size_t result_bytes) {
+    nk_size_t const depth = arguments->depth;
+    if (block_size && (depth % block_size || (depth && (!arguments->a_scales || !arguments->b_scales))))
+        return nk_unexpected_dimensions_k;
+    if (((nk_size_t)arguments->a | arguments->a_stride | (nk_size_t)arguments->b | arguments->b_stride) & 15 ||
+        ((nk_size_t)arguments->c | arguments->c_stride) & (result_bytes - 1))
+        return nk_misaligned_k;
+    return nk_success_k;
+}
 
 /**
- *  @brief Generates a pack of B from its transpose on the device of @p vendor : a kernel moving the
- *      transpose into the packed rows through @c nk_dots_pack_transpose_simt_, then the row pack's
- *      own kernel and @p finish_kernel over those rows, which writes the header and the norms.
+ *  @brief Generates the public functions of one metric, each with its kernel: C = A × Bᵀ, or its
+ *      angular or euclidean distances, over a packed B, the Gram matrix C = A × Aᵀ, or its
+ *      distances, over rows [rows_begin, rows_end), and their workspaces.
+ *  @param[in] metric @c dot, @c angular or @c euclidean, naming both the entries and the epilogue.
+ *  @param[in] packed_tile,symmetric_tile Take the metric, the band and the launch arguments.
+ *  @param[in] join_kernel Adds the partial sums of tiles split along the depth, or is null where
+ *      @c nk_dots_splits_simt_ never splits them.
+ *  @param[in] shape Names the launch constants @c nk_dots_threads_<shape>_k and
+ *      @c nk_dots_shared_bytes_<shape>_k .
+ *  @param[in] tile_columns,slab_bytes The side of a tile, and the depth bytes its pieces cut at.
+ *  @param[in] vendor Names @c nk_dots_workspace_<vendor>_ and @c nk_dots_launch_<vendor>_ .
+ *  @sa nk_define_dots_entries_ for the host original.
  *
- *  Its bytes are those of @c nk_dots_pack_<input_type_name>_<isa_suffix> over B itself, norms
- *  included, so either pack multiplies alike. It serves the types packed unchanged.
+ *  The kernels' blocks stride the grid over the tiles, skipping those wholly below the diagonal of
+ *  a Gram matrix.
  */
-#define nk_define_cross_pack_transposed_simt_(input_type_name, isa_suffix, depth_simd_dimensions, finish_kernel,       \
-                                              vendor)                                                                  \
-    static __global__ void __launch_bounds__(nk_cross_pack_threads_simt_k, 1)                                          \
-        nk_dots_pack_transposed_##input_type_name##_##isa_suffix##_kernel_(                                            \
-            nk_byte_t const *b, nk_size_t depth, nk_size_t b_stride, nk_byte_t *rows, nk_size_t row_values,            \
-            nk_size_t columns_begin, nk_size_t columns_end) {                                                          \
-        nk_dots_pack_transpose_simt_(b, sizeof(nk_##input_type_name##_t), depth, b_stride, rows, row_values,           \
-                                     columns_begin, columns_end);                                                      \
+#define nk_define_dots_entries_simt_(metric, input_type_name, capability, result_value_type, packed_tile,              \
+                                     symmetric_tile, join_kernel, shape, tile_columns, slab_bytes, arguments_type,     \
+                                     vendor)                                                                           \
+    static __global__ void __launch_bounds__(nk_dots_threads_##shape##_k, nk_dots_blocks_##capability##_k)             \
+        nk_##metric##s_packed_##input_type_name##_##capability##_kernel_(arguments_type arguments) {                   \
+        nk_diagonal_band_t const band = {NUMKONG_SIZE_MAX, NUMKONG_SIZE_MAX};                                          \
+        packed_tile(nk_dots_metric_##metric##_k, band, &arguments);                                                    \
     }                                                                                                                  \
-    NUMKONG_API nk_status_t nk_dots_pack_transposed_##input_type_name##_##isa_suffix(                                  \
-        nk_##input_type_name##_t const *b, nk_size_t column_count, nk_size_t depth, nk_size_t b_stride,                \
-        void *b_packed, nk_size_t columns_begin, nk_size_t columns_end, nk_stream_t stream) {                          \
-        nk_size_t const value_bytes = sizeof(nk_##input_type_name##_t);                                                \
-        if ((nk_size_t)b_packed & 15) return nk_misaligned_k;                                                          \
-        nk_size_t row_values = nk_cross_padded_values_simt_(depth, depth_simd_dimensions, 1, value_bytes);             \
-        nk_workspace_t workspace;                                                                                      \
-        nk_cross_operand_t const source = {b, NUMKONG_NULL, 0, NUMKONG_NULL};                                          \
-        nk_status_t status = nk_dots_pack_size_##input_type_name##_##isa_suffix(column_count, depth, &workspace);      \
-        nk_size_t const packed_bytes = workspace.device.fastest_bytes;                                                 \
-        if (status == nk_success_k)                                                                                    \
-            status = nk_cross_accessible_##vendor##_(&source, depth, b_stride, columns_end * value_bytes, 0, b_packed, \
-                                                     packed_bytes, NUMKONG_NULL, 0, 0, 0, NUMKONG_NULL, 0, stream);    \
-        nk_byte_t const *elements = (nk_byte_t const *)b;                                                              \
-        nk_byte_t *rows = (nk_byte_t *)b_packed + sizeof(nk_cross_packed_buffer_header_t);                             \
-        nk_size_t const tiles = columns_end > columns_begin                                                            \
-                                    ? nk_size_divide_round_up_((columns_end - columns_begin) * value_bytes, 128) *     \
-                                          nk_size_divide_round_up_(row_values, nk_dots_pack_transpose_depth_k)         \
-                                    : 0;                                                                               \
-        void *arguments[7] = {&elements, &depth, &b_stride, &rows, &row_values, &columns_begin, &columns_end};         \
-        if (status == nk_success_k && tiles)                                                                           \
-            status = nk_launch_##vendor##_(                                                                            \
-                (void const *)nk_dots_pack_transposed_##input_type_name##_##isa_suffix##_kernel_,                      \
-                tiles < 65535 ? tiles : 65535, nk_cross_pack_threads_simt_k, arguments, 0, stream);                    \
-        if (status != nk_success_k) return status;                                                                     \
-        nk_cross_operand_t const packed_rows = {rows, NUMKONG_NULL, 0, NUMKONG_NULL};                                  \
-        return nk_cross_pack_launch_##vendor##_((void const *)nk_dots_pack_##input_type_name##_##isa_suffix##_kernel_, \
-                                                finish_kernel, &packed_rows, column_count, depth, depth * value_bytes, \
-                                                row_values * value_bytes, b_packed, columns_begin, columns_end,        \
-                                                row_values, 0, stream);                                                \
+    static __global__ void __launch_bounds__(nk_dots_threads_##shape##_k, nk_dots_blocks_##capability##_k)             \
+        nk_##metric##s_symmetric_##input_type_name##_##capability##_kernel_(arguments_type arguments) {                \
+        nk_diagonal_band_t const band = {0, NUMKONG_SIZE_MAX};                                                         \
+        symmetric_tile(nk_dots_metric_##metric##_k, band, &arguments);                                                 \
+    }                                                                                                                  \
+    NUMKONG_API nk_status_t nk_##metric##s_packed_workspace_##input_type_name##_##capability(                          \
+        nk_size_t rows, nk_size_t column_count, nk_size_t depth, nk_workspace_t *workspace, nk_stream_t stream) {      \
+        return nk_dots_workspace_##vendor##_(                                                                          \
+            (void const *)nk_##metric##s_packed_##input_type_name##_##capability##_kernel_, tile_columns,              \
+            nk_dots_threads_##shape##_k, nk_dots_shared_bytes_##shape##_k, slab_bytes, nk_dots_metric_##metric##_k,    \
+            nk_block_scaled_format_of_dtype(nk_##input_type_name##_k).block_size, sizeof(nk_##result_value_type##_t),  \
+            0, rows, column_count, 0, nk_dots_depth_bytes_simt_(nk_##input_type_name##_k, depth), stream, workspace);  \
+    }                                                                                                                  \
+    NUMKONG_API nk_status_t nk_##metric##s_packed_##input_type_name##_##capability(                                    \
+        nk_dots_operand_##input_type_name##_t const *a, void const *b_packed, nk_##result_value_type##_t *c,           \
+        nk_size_t rows, nk_size_t column_count, nk_size_t depth, nk_size_t a_stride, nk_size_t c_stride,               \
+        void *workspace, nk_size_t workspace_bytes, nk_stream_t stream) {                                              \
+        return nk_dots_launch_##vendor##_(                                                                             \
+            (void const *)nk_##metric##s_packed_##input_type_name##_##capability##_kernel_, (void const *)join_kernel, \
+            tile_columns, nk_dots_threads_##shape##_k, nk_dots_shared_bytes_##shape##_k, slab_bytes,                   \
+            nk_dots_metric_##metric##_k, nk_block_scaled_format_of_dtype(nk_##input_type_name##_k).block_size,         \
+            nk_diagonal_band_packed_simt_(),                                                                           \
+            nk_dots_operand_serial_(nk_block_scaled_format_of_dtype(nk_##input_type_name##_k), a, a_stride), b_packed, \
+            c, sizeof(*c), 0, rows, column_count, depth, nk_dots_depth_bytes_simt_(nk_##input_type_name##_k, depth),   \
+            a_stride, c_stride, workspace, workspace_bytes, stream);                                                   \
+    }                                                                                                                  \
+    NUMKONG_API nk_status_t nk_##metric##s_symmetric_workspace_##input_type_name##_##capability(                       \
+        nk_size_t vector_count, nk_size_t depth, nk_size_t rows_begin, nk_size_t rows_end, nk_workspace_t *workspace,  \
+        nk_stream_t stream) {                                                                                          \
+        return nk_dots_workspace_##vendor##_(                                                                          \
+            (void const *)nk_##metric##s_symmetric_##input_type_name##_##capability##_kernel_, tile_columns,           \
+            nk_dots_threads_##shape##_k, nk_dots_shared_bytes_##shape##_k, slab_bytes, nk_dots_metric_##metric##_k,    \
+            nk_block_scaled_format_of_dtype(nk_##input_type_name##_k).block_size, sizeof(nk_##result_value_type##_t),  \
+            rows_begin, nk_min_of_two(rows_end, vector_count), vector_count, 1,                                        \
+            nk_dots_depth_bytes_simt_(nk_##input_type_name##_k, depth), stream, workspace);                            \
+    }                                                                                                                  \
+    NUMKONG_API nk_status_t nk_##metric##s_symmetric_##input_type_name##_##capability(                                 \
+        nk_dots_operand_##input_type_name##_t const *vectors, nk_size_t vector_count, nk_size_t depth,                 \
+        nk_size_t stride, nk_##result_value_type##_t *result, nk_size_t result_stride, nk_size_t rows_begin,           \
+        nk_size_t rows_end, void *workspace, nk_size_t workspace_bytes, nk_stream_t stream) {                          \
+        return nk_dots_launch_##vendor##_(                                                                             \
+            (void const *)nk_##metric##s_symmetric_##input_type_name##_##capability##_kernel_,                         \
+            (void const *)join_kernel, tile_columns, nk_dots_threads_##shape##_k, nk_dots_shared_bytes_##shape##_k,    \
+            slab_bytes, nk_dots_metric_##metric##_k,                                                                   \
+            nk_block_scaled_format_of_dtype(nk_##input_type_name##_k).block_size, nk_diagonal_band_symmetric_simt_(),  \
+            nk_dots_operand_serial_(nk_block_scaled_format_of_dtype(nk_##input_type_name##_k), vectors, stride),       \
+            NUMKONG_NULL, result, sizeof(*result), rows_begin, nk_min_of_two(rows_end, vector_count), vector_count,    \
+            depth, nk_dots_depth_bytes_simt_(nk_##input_type_name##_k, depth), stride, result_stride, workspace,       \
+            workspace_bytes, stream);                                                                                  \
     }
 
-#pragma endregion Cross Macros
+/** Generates the public pack of B from its transpose, which @p transpose_kernel moves into the rows
+ *  @p pack_kernel and @p finalize_kernel , or null, then write the header and the norms of. */
+#define nk_define_dots_pack_transposed_entries_simt_(input_type_name, capability, transpose_kernel, pack_kernel,  \
+                                                     finalize_kernel, vendor)                                     \
+    NUMKONG_API nk_status_t nk_dots_pack_transposed_##input_type_name##_##capability(                             \
+        nk_##input_type_name##_t const *b, nk_size_t column_count, nk_size_t depth, nk_size_t b_stride,           \
+        void *b_packed, nk_size_t columns_begin, nk_size_t columns_end, nk_stream_t stream) {                     \
+        return nk_dots_pack_transposed_##vendor##_(                                                               \
+            (void const *)transpose_kernel, (void const *)pack_kernel, (void const *)finalize_kernel, sizeof(*b), \
+            nk_dots_packed_bytes_simt_(nk_##input_type_name##_k, column_count, depth,                             \
+                                       nk_size_round_up_to_multiple_(depth * sizeof(*b), 16)),                    \
+            b, column_count, depth, b_stride, b_packed, columns_begin, columns_end, stream);                      \
+    }
+
+#pragma endregion Entry Macros
 
 #if defined(__cplusplus)
 } // extern "C"

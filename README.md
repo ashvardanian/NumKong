@@ -674,8 +674,8 @@ Experimental parts work today.
 What we reserve is the right to change them before the final release: their ABI, what the default binaries include, the compilation matrix, and the set of kernels and backends.
 
 - __GPU coverage per family.__
-  CUDA, ROCm and Metal serve alignments, attention, cast, dots, each, shapes and spatials, CUDA and ROCm alone serve geospatial and reduce, and the other families run on CPUs only.
-  Metal's alignments read `f32` alone, as Apple GPUs have no `f64`.
+  CUDA, ROCm and Metal serve alignments, attention, cast, dots, each, reduce, shapes and spatials, CUDA and ROCm alone serve geospatial, and the other families run on CPUs only.
+  Metal's alignments read `f32` alone, as Apple GPUs have no `f64`, and its reductions leave out the moments of `f32`, whose sums are `f64`.
 - __Power and LoongArch tiers.__
   POWER9 VSX, POWER10 MMA and LoongArch LASX cover fewer families than the x86 and Arm tiers, build only under GCC 15 or newer, and CI tests them under QEMU.
 - __The alignments family.__

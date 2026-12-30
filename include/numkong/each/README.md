@@ -83,7 +83,7 @@ The downcasting `nk_each_rmscast_<type>` reverses a dot product of `<type>`: it 
 Integer outputs round to nearest even and saturate, with γ carrying the quantization scale.
 RMSNorm and RMSCast reduce one tier above the narrower of their input and output, in the type `nk_each_rmsnorm_reduction_dtype` returns.
 Every type has serial, CUDA and ROCm kernels, Haswell, Skylake and NEON follow their RMSNorm types, Ampere narrows BF16 and Ada narrows E4M3 and E5M2.
-Metal has every kernel but the F32 RMSNorm, which reduces in F64.
+Metal has every kernel that doesn't compute in F64, which leaves out F64, F64C, the F32 RMSNorm, and the scales, blends and FMAs of 32-bit and 64-bit integers.
 
 `nk_each_swiglu_gradients_*` and `nk_each_rmsnorm_gradients_*` differentiate SwiGLU and RMSNorm for F32, F16 and BF16 inputs, recomputing from the forward's inputs and writing F32 gradients.
 The RMSNorm γ gradient sums over every row of the call, so threads that each take 256 rows into a γ gradient of their own, then fold those in order with `nk_each_add_f32_best`, hold `nk_each_rmsnorm_gradients_error_bound` on any thread count.

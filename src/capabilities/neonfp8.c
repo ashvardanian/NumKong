@@ -10,5 +10,5 @@
 
 #include "numkong/dot/neonfp8.h"      // `nk_dot_e4m3_neonfp8`
 #include "numkong/spatial/neonfp8.h"  // `nk_angular_e4m3_neonfp8`
-#include "numkong/dots/neonfp8.h"     // `nk_define_cross_pack_size_`
-#include "numkong/spatials/neonfp8.h" // `nk_define_cross_normalized_packed_`
+#include "numkong/dots/neonfp8.h"     // `nk_define_dots_pack_entries_`
+#include "numkong/spatials/neonfp8.h" // `nk_define_dots_normalized_entries_`

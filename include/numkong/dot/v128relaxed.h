@@ -1300,7 +1300,7 @@ NUMKONG_INLINE void nk_dot_update_differences_ue8m0_f32x128_v128relaxed(nk_dot_s
 #pragma endregion MX One To One
 
 /*  Stateful GEMM kernels for batched dot products (4-way parallel accumulation).
- *  Used by nk_define_cross_packed_ / nk_define_cross_compensated_packed_ macros. */
+ *  Used by the nk_define_dots_tile_ and nk_define_dots_tile_compensated_ macros. */
 
 typedef struct nk_dot_state_through_f32x4_v128relaxed_t_ {
     v128_t sum_f32x4;

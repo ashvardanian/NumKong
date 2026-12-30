@@ -292,7 +292,7 @@ NUMKONG_DEVICE nk_attention_frame_ampere_t nk_attention_frame_ampere_(
  *  @param[in] epilogue F32 scores, or exact I32 ones converted first.
  *  @param[in] coverage How the band covers this chunk for this warp's rows.
  */
-NUMKONG_DEVICE void nk_attention_softmax_ampere_(nk_cross_epilogue_t epilogue,
+NUMKONG_DEVICE void nk_attention_softmax_ampere_(nk_dots_epilogue_t epilogue,
                                                  nk_fui32_t tile_scores[2 * nk_attention_position_groups_ampere_k][4],
                                                  nk_attention_frame_ampere_t const *frame, unsigned groups,
                                                  nk_attention_work_t const *work, nk_f32_t scale2,
@@ -660,7 +660,7 @@ NUMKONG_DEVICE void nk_attention_block_bf16_ampere_(nk_attention_width_t width, 
             nk_attention_chunk_scores_bf16_ampere_(&frame, groups, queries_in_registers, query_registers, query_row,
                                                    tile_scores);
 
-            nk_attention_softmax_ampere_(nk_cross_epilogue_f32_k, tile_scores, &frame, groups, work, scale2, coverage,
+            nk_attention_softmax_ampere_(nk_dots_epilogue_f32_k, tile_scores, &frame, groups, work, scale2, coverage,
                                          chunk_begin, row_max, row_sum, correction);
 #pragma unroll nk_attention_position_groups_ampere_k
             for (unsigned position_group = 0; position_group != nk_attention_position_groups_ampere_k;
@@ -850,7 +850,7 @@ NUMKONG_DEVICE void nk_attention_block_f16_ampere_(nk_attention_width_t width, n
             nk_attention_chunk_scores_f16_ampere_(&frame, groups, queries_in_registers, query_registers, query_row,
                                                   tile_scores);
 
-            nk_attention_softmax_ampere_(nk_cross_epilogue_f32_k, tile_scores, &frame, groups, work, scale2, coverage,
+            nk_attention_softmax_ampere_(nk_dots_epilogue_f32_k, tile_scores, &frame, groups, work, scale2, coverage,
                                          chunk_begin, row_max, row_sum, correction);
 #pragma unroll nk_attention_position_groups_ampere_k
             for (unsigned position_group = 0; position_group != nk_attention_position_groups_ampere_k;
@@ -999,7 +999,7 @@ NUMKONG_DEVICE void nk_attention_block_e4m3_ampere_(nk_attention_width_t width, 
             nk_fui32_t tile_scores[2 * nk_attention_position_groups_ampere_k][4];
             nk_attention_chunk_scores_e4m3_ampere_(&frame, groups, query_row, tile_scores);
 
-            nk_attention_softmax_ampere_(nk_cross_epilogue_f32_k, tile_scores, &frame, groups, work, scale2, coverage,
+            nk_attention_softmax_ampere_(nk_dots_epilogue_f32_k, tile_scores, &frame, groups, work, scale2, coverage,
                                          chunk_begin, row_max, row_sum, correction);
 #pragma unroll nk_attention_position_groups_ampere_k
             for (unsigned position_group = 0; position_group != nk_attention_position_groups_ampere_k;
@@ -1337,9 +1337,10 @@ NUMKONG_DEVICE void nk_attention_stage_queries_nvfp4_ampere_(nk_attention_argume
             nk_size_t const row = work->row_first + local;
             nk_size_t const token = work->query_first + row / work->heads_selected;
             nk_size_t const head = work->head_first + row % work->heads_selected;
-            code = nk_attention_key_byte_nvfp4_simt_(
+            code = nk_attention_key_byte_scaled_simt_(
                 arguments->queries + token * arguments->query_stride + head * depth / 2,
-                arguments->query_scales + token * arguments->query_scales_stride + head * depth / 16, depth, byte);
+                arguments->query_scales + token * arguments->query_scales_stride + head * depth / 16, depth / 2,
+                depth / 16, byte);
         }
         queries[local * row_stride + byte] = code;
     }
@@ -1814,7 +1815,7 @@ NUMKONG_DEVICE void nk_attention_block_nvfp4_ampere_(nk_attention_width_t width,
                 &frame, groups, depth, queries_in_registers, query_registers, query_scale_registers, query_row,
                 query_scales_row, positions ? NUMKONG_NULL : decoded, score_multiplier, score_powers, tile_scores);
             nk_f32_t correction[2] = {1.0f, 1.0f};
-            nk_attention_softmax_ampere_(nk_cross_epilogue_f32_k, tile_scores, &frame, groups, work, 1.0f, coverage,
+            nk_attention_softmax_ampere_(nk_dots_epilogue_f32_k, tile_scores, &frame, groups, work, 1.0f, coverage,
                                          chunk_begin, row_max, row_sum, correction);
             nk_attention_pack_weights_f16_ampere_(tile_scores, groups, row_sum, probabilities);
             nk_attention_rescale_ampere_(output, max_tiles, frame.depth_tiles, correction);
@@ -2700,80 +2701,62 @@ NUMKONG_INLINE nk_size_t nk_attention_shared_layout_ampere_(nk_size_t element_by
  *  @param[in] score_scale Undoes the power of two that converting Q and K puts on scores, or 1.
  *  @param[in] output_scale Undoes the power of two that converting V puts on the output, or 1.
  */
-NUMKONG_INLINE nk_status_t nk_attention_launch_ampere_(
-    void const *narrow_kernel, void const *wide_kernel, void const *fallback_kernel, nk_size_t element_bytes,
-    nk_size_t row_bytes, int native, void const *queries, void const *packed, nk_f32_t *output, nk_f32_t *log_sum_exp,
-    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth, nk_u32_t const *query_offsets,
-    nk_size_t query_token_count, nk_size_t query_stride, nk_size_t output_stride, nk_f32_t scale, nk_f32_t score_scale,
-    nk_f32_t output_scale, nk_size_t keys_before, nk_size_t keys_after, nk_size_t tasks_begin, nk_size_t tasks_end,
-    nk_stream_t stream) {
-    if (((nk_size_t)packed & 15) || (((nk_size_t)output | output_stride) & 3)) return nk_misaligned_k;
-    if (key_value_head_count == 0 || head_count % key_value_head_count != 0) return nk_unexpected_dimensions_k;
-    if (tasks_begin >= tasks_end || depth == 0) return nk_success_k;
-    nk_attention_arguments_t arguments = nk_attention_arguments_init_simt_(
-        queries, packed, output, log_sum_exp, head_count, key_value_head_count, depth, query_offsets, query_token_count,
-        query_stride, output_stride, scale, score_scale, output_scale, keys_before, keys_after, tasks_begin, tasks_end);
-    if (depth > nk_attention_wide_depth_ampere_k)
+NUMKONG_INLINE nk_status_t nk_attention_launch_ampere_(void const *narrow_kernel, void const *wide_kernel,
+                                                       void const *fallback_kernel, nk_size_t element_bytes,
+                                                       nk_size_t row_bytes, int native, nk_f32_t score_scale,
+                                                       nk_f32_t output_scale, nk_attention_arguments_t arguments,
+                                                       nk_stream_t stream) {
+    if (((nk_size_t)arguments.packed & 15) || (((nk_size_t)arguments.output | arguments.output_stride) & 3))
+        return nk_misaligned_k;
+    if (arguments.key_value_head_count == 0 || arguments.head_count % arguments.key_value_head_count != 0)
+        return nk_unexpected_dimensions_k;
+    if (arguments.tasks_begin >= arguments.tasks_end || arguments.depth == 0) return nk_success_k;
+    arguments.score_scale = score_scale, arguments.output_scale = output_scale;
+    if (arguments.depth > nk_attention_wide_depth_ampere_k)
         return nk_launch_resident_cuda_(fallback_kernel, nk_attention_threads_k, 0, NUMKONG_SIZE_MAX, &arguments,
                                         stream);
-    nk_attention_width_t const width = depth <= nk_attention_narrow_depth_ampere_k ? nk_attention_width_128_k
-                                                                                   : nk_attention_width_256_k;
-    nk_size_t const shared_bytes = nk_attention_shared_layout_ampere_(element_bytes, row_bytes, native, width, depth,
-                                                                      &arguments);
+    nk_attention_width_t const width = arguments.depth <= nk_attention_narrow_depth_ampere_k ? nk_attention_width_128_k
+                                                                                             : nk_attention_width_256_k;
+    nk_size_t const shared_bytes = nk_attention_shared_layout_ampere_(element_bytes, row_bytes, native, width,
+                                                                      arguments.depth, &arguments);
     return nk_launch_resident_cuda_(width == nk_attention_width_128_k ? narrow_kernel : wide_kernel,
                                     nk_attention_threads_k, shared_bytes, NUMKONG_SIZE_MAX, &arguments, stream);
 }
 
 /** The launch for BF16: native BF16 MMAs. */
-NUMKONG_INLINE nk_status_t nk_attention_launch_bf16_ampere_(
-    void const *narrow_kernel, void const *wide_kernel, void const *fallback_kernel, void const *queries,
-    void const *packed, nk_f32_t *output, nk_f32_t *log_sum_exp, nk_size_t head_count, nk_size_t key_value_head_count,
-    nk_size_t depth, nk_u32_t const *query_offsets, nk_size_t query_token_count, nk_size_t query_stride,
-    nk_size_t output_stride, nk_f32_t scale, nk_size_t keys_before, nk_size_t keys_after, nk_size_t tasks_begin,
-    nk_size_t tasks_end, nk_stream_t stream) {
-    return nk_attention_launch_ampere_(
-        narrow_kernel, wide_kernel, fallback_kernel, 2, nk_attention_row_bytes_simt_(nk_bf16_k, depth), 1, queries,
-        packed, output, log_sum_exp, head_count, key_value_head_count, depth, query_offsets, query_token_count,
-        query_stride, output_stride, scale, 1.0f, 1.0f, keys_before, keys_after, tasks_begin, tasks_end, stream);
+NUMKONG_INLINE nk_status_t nk_attention_launch_bf16_ampere_(void const *narrow_kernel, void const *wide_kernel,
+                                                            void const *fallback_kernel,
+                                                            nk_attention_arguments_t arguments, nk_stream_t stream) {
+    return nk_attention_launch_ampere_(narrow_kernel, wide_kernel, fallback_kernel, 2,
+                                       nk_attention_row_bytes_simt_(nk_bf16_k, arguments.depth), 1, 1.0f, 1.0f,
+                                       arguments, stream);
 }
 
 /** The launch for F16: native F16 MMAs. */
-NUMKONG_INLINE nk_status_t nk_attention_launch_f16_ampere_(
-    void const *narrow_kernel, void const *wide_kernel, void const *fallback_kernel, void const *queries,
-    void const *packed, nk_f32_t *output, nk_f32_t *log_sum_exp, nk_size_t head_count, nk_size_t key_value_head_count,
-    nk_size_t depth, nk_u32_t const *query_offsets, nk_size_t query_token_count, nk_size_t query_stride,
-    nk_size_t output_stride, nk_f32_t scale, nk_size_t keys_before, nk_size_t keys_after, nk_size_t tasks_begin,
-    nk_size_t tasks_end, nk_stream_t stream) {
-    return nk_attention_launch_ampere_(
-        narrow_kernel, wide_kernel, fallback_kernel, 2, nk_attention_row_bytes_simt_(nk_f16_k, depth), 1, queries,
-        packed, output, log_sum_exp, head_count, key_value_head_count, depth, query_offsets, query_token_count,
-        query_stride, output_stride, scale, 1.0f, 1.0f, keys_before, keys_after, tasks_begin, tasks_end, stream);
+NUMKONG_INLINE nk_status_t nk_attention_launch_f16_ampere_(void const *narrow_kernel, void const *wide_kernel,
+                                                           void const *fallback_kernel,
+                                                           nk_attention_arguments_t arguments, nk_stream_t stream) {
+    return nk_attention_launch_ampere_(narrow_kernel, wide_kernel, fallback_kernel, 2,
+                                       nk_attention_row_bytes_simt_(nk_f16_k, arguments.depth), 1, 1.0f, 1.0f,
+                                       arguments, stream);
 }
 
 /** The launch for E4M3: F16 MMAs on E4M3 converted first. */
-NUMKONG_INLINE nk_status_t nk_attention_launch_e4m3_ampere_(
-    void const *narrow_kernel, void const *wide_kernel, void const *fallback_kernel, void const *queries,
-    void const *packed, nk_f32_t *output, nk_f32_t *log_sum_exp, nk_size_t head_count, nk_size_t key_value_head_count,
-    nk_size_t depth, nk_u32_t const *query_offsets, nk_size_t query_token_count, nk_size_t query_stride,
-    nk_size_t output_stride, nk_f32_t scale, nk_size_t keys_before, nk_size_t keys_after, nk_size_t tasks_begin,
-    nk_size_t tasks_end, nk_stream_t stream) {
-    return nk_attention_launch_ampere_(
-        narrow_kernel, wide_kernel, fallback_kernel, 1, nk_attention_row_bytes_simt_(nk_e4m3_k, depth), 0, queries,
-        packed, output, log_sum_exp, head_count, key_value_head_count, depth, query_offsets, query_token_count,
-        query_stride, output_stride, scale, 65536.0f, 256.0f, keys_before, keys_after, tasks_begin, tasks_end, stream);
+NUMKONG_INLINE nk_status_t nk_attention_launch_e4m3_ampere_(void const *narrow_kernel, void const *wide_kernel,
+                                                            void const *fallback_kernel,
+                                                            nk_attention_arguments_t arguments, nk_stream_t stream) {
+    return nk_attention_launch_ampere_(narrow_kernel, wide_kernel, fallback_kernel, 1,
+                                       nk_attention_row_bytes_simt_(nk_e4m3_k, arguments.depth), 0, 65536.0f, 256.0f,
+                                       arguments, stream);
 }
 
 /** The launch for I8: exact integer MMAs. */
-NUMKONG_INLINE nk_status_t nk_attention_launch_i8_ampere_(
-    void const *narrow_kernel, void const *wide_kernel, void const *fallback_kernel, void const *queries,
-    void const *packed, nk_f32_t *output, nk_f32_t *log_sum_exp, nk_size_t head_count, nk_size_t key_value_head_count,
-    nk_size_t depth, nk_u32_t const *query_offsets, nk_size_t query_token_count, nk_size_t query_stride,
-    nk_size_t output_stride, nk_f32_t scale, nk_size_t keys_before, nk_size_t keys_after, nk_size_t tasks_begin,
-    nk_size_t tasks_end, nk_stream_t stream) {
-    return nk_attention_launch_ampere_(
-        narrow_kernel, wide_kernel, fallback_kernel, 1, nk_attention_row_bytes_simt_(nk_i8_k, depth), 1, queries,
-        packed, output, log_sum_exp, head_count, key_value_head_count, depth, query_offsets, query_token_count,
-        query_stride, output_stride, scale, 1.0f, 1.0f, keys_before, keys_after, tasks_begin, tasks_end, stream);
+NUMKONG_INLINE nk_status_t nk_attention_launch_i8_ampere_(void const *narrow_kernel, void const *wide_kernel,
+                                                          void const *fallback_kernel,
+                                                          nk_attention_arguments_t arguments, nk_stream_t stream) {
+    return nk_attention_launch_ampere_(narrow_kernel, wide_kernel, fallback_kernel, 1,
+                                       nk_attention_row_bytes_simt_(nk_i8_k, arguments.depth), 1, 1.0f, 1.0f, arguments,
+                                       stream);
 }
 
 /** Places the NVFP4 buffers of a width in dynamic shared memory, returning the bytes a block needs:
@@ -2807,27 +2790,20 @@ NUMKONG_INLINE nk_size_t nk_attention_shared_layout_nvfp4_ampere_(nk_attention_w
 }
 
 /** The launch for NVFP4 on the Ampere layout, with the query scales the kernels read. */
-NUMKONG_INLINE nk_status_t nk_attention_launch_nvfp4_ampere_(
-    void const *narrow_kernel, void const *wide_kernel, void const *fallback_kernel, nk_cross_operand_t const *queries,
-    void const *packed, nk_f32_t *output, nk_f32_t *log_sum_exp, nk_size_t head_count, nk_size_t key_value_head_count,
-    nk_size_t depth, nk_u32_t const *query_offsets, nk_size_t query_token_count, nk_size_t query_stride,
-    nk_size_t output_stride, nk_f32_t scale, nk_size_t keys_before, nk_size_t keys_after, nk_size_t tasks_begin,
-    nk_size_t tasks_end, nk_stream_t stream) {
-    if (((nk_size_t)packed & 15) || (((nk_size_t)output | output_stride) & 3)) return nk_misaligned_k;
-    if (key_value_head_count == 0 || head_count % key_value_head_count != 0) return nk_unexpected_dimensions_k;
-    if (tasks_begin >= tasks_end || depth == 0) return nk_success_k;
-    nk_attention_arguments_t arguments = nk_attention_arguments_init_simt_(
-        queries->elements, packed, output, log_sum_exp, head_count, key_value_head_count, depth, query_offsets,
-        query_token_count, query_stride, output_stride, scale, 1.0f, 1.0f, keys_before, keys_after, tasks_begin,
-        tasks_end);
-    arguments.query_scales = queries->scales, arguments.query_scales_stride = queries->scales_stride;
-    arguments.query_tensor_scale = queries->tensor_scale;
-    if (depth > nk_attention_wide_depth_ampere_k)
+NUMKONG_INLINE nk_status_t nk_attention_launch_nvfp4_ampere_(void const *narrow_kernel, void const *wide_kernel,
+                                                             void const *fallback_kernel,
+                                                             nk_attention_arguments_t arguments, nk_stream_t stream) {
+    if (((nk_size_t)arguments.packed & 15) || (((nk_size_t)arguments.output | arguments.output_stride) & 3))
+        return nk_misaligned_k;
+    if (arguments.key_value_head_count == 0 || arguments.head_count % arguments.key_value_head_count != 0)
+        return nk_unexpected_dimensions_k;
+    if (arguments.tasks_begin >= arguments.tasks_end || arguments.depth == 0) return nk_success_k;
+    if (arguments.depth > nk_attention_wide_depth_ampere_k)
         return nk_launch_resident_cuda_(fallback_kernel, nk_attention_threads_k, 0, NUMKONG_SIZE_MAX, &arguments,
                                         stream);
-    nk_attention_width_t const width = depth <= nk_attention_narrow_depth_ampere_k ? nk_attention_width_128_k
-                                                                                   : nk_attention_width_256_k;
-    nk_size_t const shared_bytes = nk_attention_shared_layout_nvfp4_ampere_(width, depth, &arguments);
+    nk_attention_width_t const width = arguments.depth <= nk_attention_narrow_depth_ampere_k ? nk_attention_width_128_k
+                                                                                             : nk_attention_width_256_k;
+    nk_size_t const shared_bytes = nk_attention_shared_layout_nvfp4_ampere_(width, arguments.depth, &arguments);
     return nk_launch_resident_cuda_(width == nk_attention_width_128_k ? narrow_kernel : wide_kernel,
                                     nk_attention_threads_k, shared_bytes, NUMKONG_SIZE_MAX, &arguments, stream);
 }
@@ -2876,11 +2852,9 @@ static __global__ void __launch_bounds__(nk_attention_threads_k, 1)
 #pragma region Instantiations
 
 #if NUMKONG_DTYPE_BF16
-nk_define_attention_pack_size_simt_(bf16, ampere)
-nk_define_attention_packed_shape_cuda_(bf16, ampere)
-nk_define_attention_pack_cuda_(bf16, ampere, bf16)
-nk_define_attention_append_cuda_(bf16, ampere, bf16)
-nk_define_attention_packed_simt_(bf16, ampere, cuda)
+nk_define_attention_packed_entries_simt_(bf16, ampere, cuda, nk_attention_tile_bf16_ampere_,
+                                         nk_attention_fallback_bf16_cuda_, nk_attention_launch_bf16_ampere_,
+                                         nk_attention_pack_directory_ampere_kernel_)
 
 /** @ref nk_attention_backward_prepare_ampere_ as the Ampere tier's kernel. */
 static __global__ void __launch_bounds__(nk_attention_threads_k, 1)
@@ -2910,39 +2884,32 @@ static __global__ void __launch_bounds__(nk_attention_threads_k, 1)
     if (nk_dynamic_shared_bytes_ampere_()) nk_attention_backward_queries_ampere_(&arguments);
     else nk_attention_backward_queries_bf16_cuda_(&arguments);
 }
-nk_define_attention_backward_cuda_(bf16, ampere, bf16, nk_attention_backward_launch_ampere_,
-                                   nk_attention_backward_workspace_size_cuda_)
+nk_define_attention_gradients_entries_simt_(ampere, cuda, nk_attention_backward_launch_ampere_,
+                                            nk_attention_backward_workspace_size_cuda_,
+                                            nk_attention_backward_keys_bf16_ampere_kernel_,
+                                            nk_attention_backward_queries_bf16_ampere_kernel_)
 #endif
 
 #if NUMKONG_DTYPE_F16
-nk_define_attention_pack_size_simt_(f16, ampere)
-nk_define_attention_packed_shape_cuda_(f16, ampere)
-nk_define_attention_pack_cuda_(f16, ampere, f16)
-nk_define_attention_append_cuda_(f16, ampere, f16)
-nk_define_attention_packed_simt_(f16, ampere, cuda)
+nk_define_attention_packed_entries_simt_(f16, ampere, cuda, nk_attention_tile_f16_ampere_,
+                                         nk_attention_fallback_f16_cuda_, nk_attention_launch_f16_ampere_,
+                                         nk_attention_pack_directory_ampere_kernel_)
 #endif
 
 #if NUMKONG_DTYPE_E4M3
-nk_define_attention_pack_size_simt_(e4m3, ampere)
-nk_define_attention_packed_shape_cuda_(e4m3, ampere)
-nk_define_attention_pack_cuda_(e4m3, ampere, e4m3)
-nk_define_attention_append_cuda_(e4m3, ampere, e4m3)
-nk_define_attention_packed_simt_(e4m3, ampere, cuda)
+nk_define_attention_packed_entries_simt_(e4m3, ampere, cuda, nk_attention_tile_e4m3_ampere_,
+                                         nk_attention_fallback_e4m3_cuda_, nk_attention_launch_e4m3_ampere_,
+                                         nk_attention_pack_directory_ampere_kernel_)
 #endif
 #if NUMKONG_DTYPE_NVFP4
-nk_define_attention_pack_size_simt_(nvfp4, ampere)
-nk_define_attention_packed_shape_cuda_(nvfp4, ampere)
-nk_define_attention_pack_cuda_(nvfp4, ampere, nvfp4)
-nk_define_attention_append_cuda_(nvfp4, ampere, nvfp4)
-nk_define_attention_packed_scaled_simt_(nvfp4, ampere, cuda, nk_attention_launch_nvfp4_ampere_)
+nk_define_attention_packed_entries_simt_(nvfp4, ampere, cuda, nk_attention_tile_nvfp4_ampere_,
+                                         nk_attention_fallback_nvfp4_cuda_, nk_attention_launch_nvfp4_ampere_,
+                                         nk_attention_pack_directory_ampere_kernel_)
 #endif
 
 #if NUMKONG_DTYPE_I8
-nk_define_attention_pack_size_simt_(i8, ampere)
-nk_define_attention_packed_shape_cuda_(i8, ampere)
-nk_define_attention_pack_cuda_(i8, ampere, i8)
-nk_define_attention_append_cuda_(i8, ampere, i8)
-nk_define_attention_packed_simt_(i8, ampere, cuda)
+nk_define_attention_packed_entries_simt_(i8, ampere, cuda, nk_attention_tile_i8_ampere_, nk_attention_fallback_i8_cuda_,
+                                         nk_attention_launch_i8_ampere_, nk_attention_pack_directory_ampere_kernel_)
 #endif
 
 #pragma endregion Instantiations

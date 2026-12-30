@@ -28,10 +28,10 @@
  *  To build memory-optimal tiled algorithms, this file defines following structures and
  *  force-inlined @c NUMKONG_INLINE functions:
  *
- *  - nk_dot_f64x4 state with Dot2 stable dot-products,
- *  - nk_dot_f32x4 state with double-precision numerics,
- *  - nk_dot_through_f32 state for 16-, 8-, and 6-bit float inputs with single-precision numerics,
- *  - nk_dot_through_i32 state for 8-bit signed and unsigned integer inputs,
+ *  - nk_dot_state_f64x4 with Dot2 stable dot-products,
+ *  - nk_dot_state_f32x4 with double-precision numerics,
+ *  - nk_dot_state_through_f32 for 16-, 8-, and 6-bit float inputs with single-precision numerics,
+ *  - nk_dot_state_through_i32 for 8-bit signed and unsigned integer inputs,
  *  - nk_dot_i4x32 for 4-bit signed integer products,
  *  - nk_dot_u4x32 for 4-bit unsigned integer products.
  *
@@ -60,7 +60,7 @@
  *
  *  Not every numeric type has dedicated dot-product SIMD circuitry on each ISA. Smaller float types
  *  like f16, bf16, e4m3, e5m2, e2m3, and e3m2 on Haswell use ISA-specific upcasting to f32 combined
- *  with native FMA instructions, sharing the @c nk_dot_through_f32 accumulation logic:
+ *  with native FMA instructions, sharing the @c nk_dot_update_through_f32 accumulation logic:
  *
  *  @code{.c}
  *  nk_dot_state_through_f32_haswell_t_ state_first, state_second, state_third, state_fourth;

@@ -71,9 +71,9 @@ NUMKONG_API nk_status_t nk_attention_pack_bf16_apple9(nk_size_t key_value_head_c
     return nk_attention_pack_launch_metal_("nk_attention_directory_metal_kernel_", "nk_attention_pack_metal_kernel_",
                                            nk_attention_head_bytes_metal_(nk_bf16_k, depth), depth * sizeof(nk_bf16_t),
                                            0, key_value_head_count, depth, key_offsets, key_lengths, segment_count,
-                                           nk_cross_operand_serial_(nk_bf16_k, keys, key_stride), key_stride,
-                                           nk_cross_operand_serial_(nk_bf16_k, values, value_stride), value_stride,
-                                           key_value_packed, tasks_begin, tasks_end, stream);
+                                           nk_dots_operand_serial_(nk_plain(nk_bf16_k), keys, key_stride), key_stride,
+                                           nk_dots_operand_serial_(nk_plain(nk_bf16_k), values, value_stride),
+                                           value_stride, key_value_packed, tasks_begin, tasks_end, stream);
 }
 
 NUMKONG_API nk_status_t nk_attention_append_bf16_apple9(nk_size_t key_value_head_count, nk_size_t depth,
@@ -82,12 +82,12 @@ NUMKONG_API nk_status_t nk_attention_append_bf16_apple9(nk_size_t key_value_head
                                                         nk_bf16_t const *values, nk_size_t value_stride,
                                                         void *key_value_packed, nk_size_t tasks_begin,
                                                         nk_size_t tasks_end, nk_stream_t stream) {
-    return nk_attention_append_launch_metal_("nk_attention_append_metal_kernel_",
-                                             nk_attention_head_bytes_metal_(nk_bf16_k, depth),
-                                             depth * sizeof(nk_bf16_t), 0, key_value_head_count, depth, append_counts,
-                                             segment_count, nk_cross_operand_serial_(nk_bf16_k, keys, key_stride),
-                                             key_stride, nk_cross_operand_serial_(nk_bf16_k, values, value_stride),
-                                             value_stride, key_value_packed, tasks_begin, tasks_end, stream);
+    return nk_attention_append_launch_metal_(
+        "nk_attention_append_metal_kernel_", nk_attention_head_bytes_metal_(nk_bf16_k, depth),
+        depth * sizeof(nk_bf16_t), 0, key_value_head_count, depth, append_counts, segment_count,
+        nk_dots_operand_serial_(nk_plain(nk_bf16_k), keys, key_stride), key_stride,
+        nk_dots_operand_serial_(nk_plain(nk_bf16_k), values, value_stride), value_stride, key_value_packed, tasks_begin,
+        tasks_end, stream);
 }
 
 NUMKONG_API nk_status_t nk_attention_packed_workspace_bf16_apple9(nk_size_t head_count, nk_size_t key_value_head_count,
@@ -110,7 +110,7 @@ NUMKONG_API nk_status_t nk_attention_packed_bf16_apple9(
         nk_attention_source_apple9_, "nk_attention_packed_bf16_apple9_kernel_", "nk_attention_split_bf16_metal_kernel_",
         NUMKONG_NULL, "nk_attention_merge_bf16_metal_kernel_", nk_attention_head_bytes_metal_(nk_bf16_k, depth),
         depth * sizeof(nk_bf16_t), 0, head_count, key_value_head_count, depth, query_offsets, query_token_count, scale,
-        keys_before, keys_after, nk_cross_operand_serial_(nk_bf16_k, queries, query_stride), query_stride,
+        keys_before, keys_after, nk_dots_operand_serial_(nk_plain(nk_bf16_k), queries, query_stride), query_stride,
         key_value_packed, output, output_stride, log_sum_exp, tasks_begin, tasks_end, workspace, workspace_bytes,
         stream);
 }
@@ -170,9 +170,9 @@ NUMKONG_API nk_status_t nk_attention_pack_f16_apple9(nk_size_t key_value_head_co
     return nk_attention_pack_launch_metal_("nk_attention_directory_metal_kernel_", "nk_attention_pack_metal_kernel_",
                                            nk_attention_head_bytes_metal_(nk_f16_k, depth), depth * sizeof(nk_f16_t), 0,
                                            key_value_head_count, depth, key_offsets, key_lengths, segment_count,
-                                           nk_cross_operand_serial_(nk_f16_k, keys, key_stride), key_stride,
-                                           nk_cross_operand_serial_(nk_f16_k, values, value_stride), value_stride,
-                                           key_value_packed, tasks_begin, tasks_end, stream);
+                                           nk_dots_operand_serial_(nk_plain(nk_f16_k), keys, key_stride), key_stride,
+                                           nk_dots_operand_serial_(nk_plain(nk_f16_k), values, value_stride),
+                                           value_stride, key_value_packed, tasks_begin, tasks_end, stream);
 }
 
 NUMKONG_API nk_status_t nk_attention_append_f16_apple9(nk_size_t key_value_head_count, nk_size_t depth,
@@ -184,9 +184,9 @@ NUMKONG_API nk_status_t nk_attention_append_f16_apple9(nk_size_t key_value_head_
     return nk_attention_append_launch_metal_("nk_attention_append_metal_kernel_",
                                              nk_attention_head_bytes_metal_(nk_f16_k, depth), depth * sizeof(nk_f16_t),
                                              0, key_value_head_count, depth, append_counts, segment_count,
-                                             nk_cross_operand_serial_(nk_f16_k, keys, key_stride), key_stride,
-                                             nk_cross_operand_serial_(nk_f16_k, values, value_stride), value_stride,
-                                             key_value_packed, tasks_begin, tasks_end, stream);
+                                             nk_dots_operand_serial_(nk_plain(nk_f16_k), keys, key_stride), key_stride,
+                                             nk_dots_operand_serial_(nk_plain(nk_f16_k), values, value_stride),
+                                             value_stride, key_value_packed, tasks_begin, tasks_end, stream);
 }
 
 NUMKONG_API nk_status_t nk_attention_packed_workspace_f16_apple9(nk_size_t head_count, nk_size_t key_value_head_count,
@@ -209,7 +209,7 @@ NUMKONG_API nk_status_t nk_attention_packed_f16_apple9(
         nk_attention_source_apple9_, "nk_attention_packed_f16_apple9_kernel_", "nk_attention_split_f16_metal_kernel_",
         NUMKONG_NULL, "nk_attention_merge_f16_metal_kernel_", nk_attention_head_bytes_metal_(nk_f16_k, depth),
         depth * sizeof(nk_f16_t), 0, head_count, key_value_head_count, depth, query_offsets, query_token_count, scale,
-        keys_before, keys_after, nk_cross_operand_serial_(nk_f16_k, queries, query_stride), query_stride,
+        keys_before, keys_after, nk_dots_operand_serial_(nk_plain(nk_f16_k), queries, query_stride), query_stride,
         key_value_packed, output, output_stride, log_sum_exp, tasks_begin, tasks_end, workspace, workspace_bytes,
         stream);
 }
@@ -244,9 +244,9 @@ NUMKONG_API nk_status_t nk_attention_pack_e4m3_apple9(nk_size_t key_value_head_c
     return nk_attention_pack_launch_metal_("nk_attention_directory_metal_kernel_", "nk_attention_pack_metal_kernel_",
                                            nk_attention_head_bytes_metal_(nk_e4m3_k, depth), depth * sizeof(nk_e4m3_t),
                                            0, key_value_head_count, depth, key_offsets, key_lengths, segment_count,
-                                           nk_cross_operand_serial_(nk_e4m3_k, keys, key_stride), key_stride,
-                                           nk_cross_operand_serial_(nk_e4m3_k, values, value_stride), value_stride,
-                                           key_value_packed, tasks_begin, tasks_end, stream);
+                                           nk_dots_operand_serial_(nk_plain(nk_e4m3_k), keys, key_stride), key_stride,
+                                           nk_dots_operand_serial_(nk_plain(nk_e4m3_k), values, value_stride),
+                                           value_stride, key_value_packed, tasks_begin, tasks_end, stream);
 }
 
 NUMKONG_API nk_status_t nk_attention_append_e4m3_apple9(nk_size_t key_value_head_count, nk_size_t depth,
@@ -255,12 +255,12 @@ NUMKONG_API nk_status_t nk_attention_append_e4m3_apple9(nk_size_t key_value_head
                                                         nk_e4m3_t const *values, nk_size_t value_stride,
                                                         void *key_value_packed, nk_size_t tasks_begin,
                                                         nk_size_t tasks_end, nk_stream_t stream) {
-    return nk_attention_append_launch_metal_("nk_attention_append_metal_kernel_",
-                                             nk_attention_head_bytes_metal_(nk_e4m3_k, depth),
-                                             depth * sizeof(nk_e4m3_t), 0, key_value_head_count, depth, append_counts,
-                                             segment_count, nk_cross_operand_serial_(nk_e4m3_k, keys, key_stride),
-                                             key_stride, nk_cross_operand_serial_(nk_e4m3_k, values, value_stride),
-                                             value_stride, key_value_packed, tasks_begin, tasks_end, stream);
+    return nk_attention_append_launch_metal_(
+        "nk_attention_append_metal_kernel_", nk_attention_head_bytes_metal_(nk_e4m3_k, depth),
+        depth * sizeof(nk_e4m3_t), 0, key_value_head_count, depth, append_counts, segment_count,
+        nk_dots_operand_serial_(nk_plain(nk_e4m3_k), keys, key_stride), key_stride,
+        nk_dots_operand_serial_(nk_plain(nk_e4m3_k), values, value_stride), value_stride, key_value_packed, tasks_begin,
+        tasks_end, stream);
 }
 
 NUMKONG_API nk_status_t nk_attention_packed_workspace_e4m3_apple9(nk_size_t head_count, nk_size_t key_value_head_count,
@@ -283,7 +283,7 @@ NUMKONG_API nk_status_t nk_attention_packed_e4m3_apple9(
         nk_attention_source_apple9_, "nk_attention_packed_e4m3_apple9_kernel_", "nk_attention_split_e4m3_metal_kernel_",
         NUMKONG_NULL, "nk_attention_merge_e4m3_metal_kernel_", nk_attention_head_bytes_metal_(nk_e4m3_k, depth),
         depth * sizeof(nk_e4m3_t), 0, head_count, key_value_head_count, depth, query_offsets, query_token_count, scale,
-        keys_before, keys_after, nk_cross_operand_serial_(nk_e4m3_k, queries, query_stride), query_stride,
+        keys_before, keys_after, nk_dots_operand_serial_(nk_plain(nk_e4m3_k), queries, query_stride), query_stride,
         key_value_packed, output, output_stride, log_sum_exp, tasks_begin, tasks_end, workspace, workspace_bytes,
         stream);
 }
@@ -319,8 +319,8 @@ NUMKONG_API nk_status_t nk_attention_pack_nvfp4_apple9(nk_size_t key_value_head_
     return nk_attention_pack_launch_metal_(
         "nk_attention_directory_nvfp4_metal_kernel_", "nk_attention_pack_nvfp4_metal_kernel_",
         nk_attention_head_bytes_metal_(nk_nvfp4_k, depth), depth / 2, depth / 16, key_value_head_count, depth,
-        key_offsets, key_lengths, segment_count, nk_cross_operand_serial_(nk_nvfp4_k, keys, key_stride), key_stride,
-        nk_cross_operand_serial_(nk_nvfp4_k, values, value_stride), value_stride, key_value_packed, tasks_begin,
+        key_offsets, key_lengths, segment_count, nk_dots_operand_serial_(nk_nvfp4(), keys, key_stride), key_stride,
+        nk_dots_operand_serial_(nk_nvfp4(), values, value_stride), value_stride, key_value_packed, tasks_begin,
         tasks_end, stream);
 }
 
@@ -340,8 +340,8 @@ NUMKONG_API nk_status_t nk_attention_append_nvfp4_apple9(nk_size_t key_value_hea
     return nk_attention_append_launch_metal_("nk_attention_append_nvfp4_metal_kernel_",
                                              nk_attention_head_bytes_metal_(nk_nvfp4_k, depth), depth / 2, depth / 16,
                                              key_value_head_count, depth, append_counts, segment_count,
-                                             nk_cross_operand_serial_(nk_nvfp4_k, keys, key_stride), key_stride,
-                                             nk_cross_operand_serial_(nk_nvfp4_k, values, value_stride), value_stride,
+                                             nk_dots_operand_serial_(nk_nvfp4(), keys, key_stride), key_stride,
+                                             nk_dots_operand_serial_(nk_nvfp4(), values, value_stride), value_stride,
                                              key_value_packed, tasks_begin, tasks_end, stream);
 }
 
@@ -366,7 +366,7 @@ NUMKONG_API nk_status_t nk_attention_packed_nvfp4_apple9(
         "nk_attention_split_nvfp4_metal_kernel_", NUMKONG_NULL, "nk_attention_merge_nvfp4_metal_kernel_",
         nk_attention_head_bytes_metal_(nk_nvfp4_k, depth), depth / 2, depth / 16, head_count, key_value_head_count,
         depth, query_offsets, query_token_count, scale, keys_before, keys_after,
-        nk_cross_operand_serial_(nk_nvfp4_k, queries, query_stride), query_stride, key_value_packed, output,
+        nk_dots_operand_serial_(nk_nvfp4(), queries, query_stride), query_stride, key_value_packed, output,
         output_stride, log_sum_exp, tasks_begin, tasks_end, workspace, workspace_bytes, stream);
 }
 #endif
@@ -401,8 +401,8 @@ NUMKONG_API nk_status_t nk_attention_pack_mxfp4_apple9(nk_size_t key_value_head_
     return nk_attention_pack_launch_metal_(
         "nk_attention_directory_mxfp4_metal_kernel_", "nk_attention_pack_mxfp4_metal_kernel_",
         nk_attention_head_bytes_metal_(nk_mxfp4_k, depth), depth / 2, depth / 32, key_value_head_count, depth,
-        key_offsets, key_lengths, segment_count, nk_cross_operand_serial_(nk_mxfp4_k, keys, key_stride), key_stride,
-        nk_cross_operand_serial_(nk_mxfp4_k, values, value_stride), value_stride, key_value_packed, tasks_begin,
+        key_offsets, key_lengths, segment_count, nk_dots_operand_serial_(nk_mxfp4(), keys, key_stride), key_stride,
+        nk_dots_operand_serial_(nk_mxfp4(), values, value_stride), value_stride, key_value_packed, tasks_begin,
         tasks_end, stream);
 }
 
@@ -416,8 +416,8 @@ NUMKONG_API nk_status_t nk_attention_append_mxfp4_apple9(nk_size_t key_value_hea
     return nk_attention_append_launch_metal_("nk_attention_append_mxfp4_metal_kernel_",
                                              nk_attention_head_bytes_metal_(nk_mxfp4_k, depth), depth / 2, depth / 32,
                                              key_value_head_count, depth, append_counts, segment_count,
-                                             nk_cross_operand_serial_(nk_mxfp4_k, keys, key_stride), key_stride,
-                                             nk_cross_operand_serial_(nk_mxfp4_k, values, value_stride), value_stride,
+                                             nk_dots_operand_serial_(nk_mxfp4(), keys, key_stride), key_stride,
+                                             nk_dots_operand_serial_(nk_mxfp4(), values, value_stride), value_stride,
                                              key_value_packed, tasks_begin, tasks_end, stream);
 }
 
@@ -442,7 +442,7 @@ NUMKONG_API nk_status_t nk_attention_packed_mxfp4_apple9(
         "nk_attention_split_mxfp4_metal_kernel_", NUMKONG_NULL, "nk_attention_merge_mxfp4_metal_kernel_",
         nk_attention_head_bytes_metal_(nk_mxfp4_k, depth), depth / 2, depth / 32, head_count, key_value_head_count,
         depth, query_offsets, query_token_count, scale, keys_before, keys_after,
-        nk_cross_operand_serial_(nk_mxfp4_k, queries, query_stride), query_stride, key_value_packed, output,
+        nk_dots_operand_serial_(nk_mxfp4(), queries, query_stride), query_stride, key_value_packed, output,
         output_stride, log_sum_exp, tasks_begin, tasks_end, workspace, workspace_bytes, stream);
 }
 #endif
@@ -475,8 +475,8 @@ NUMKONG_API nk_status_t nk_attention_pack_mxfp6e2m3_apple9(
     return nk_attention_pack_launch_metal_(
         "nk_attention_directory_mxfp6e2m3_metal_kernel_", "nk_attention_pack_mxfp6e2m3_metal_kernel_",
         nk_attention_head_bytes_metal_(nk_mxfp6e2m3_k, depth), depth, depth / 32, key_value_head_count, depth,
-        key_offsets, key_lengths, segment_count, nk_cross_operand_serial_(nk_mxfp6e2m3_k, keys, key_stride), key_stride,
-        nk_cross_operand_serial_(nk_mxfp6e2m3_k, values, value_stride), value_stride, key_value_packed, tasks_begin,
+        key_offsets, key_lengths, segment_count, nk_dots_operand_serial_(nk_mxfp6e2m3(), keys, key_stride), key_stride,
+        nk_dots_operand_serial_(nk_mxfp6e2m3(), values, value_stride), value_stride, key_value_packed, tasks_begin,
         tasks_end, stream);
 }
 
@@ -490,8 +490,8 @@ NUMKONG_API nk_status_t nk_attention_append_mxfp6e2m3_apple9(nk_size_t key_value
     return nk_attention_append_launch_metal_("nk_attention_append_mxfp6e2m3_metal_kernel_",
                                              nk_attention_head_bytes_metal_(nk_mxfp6e2m3_k, depth), depth, depth / 32,
                                              key_value_head_count, depth, append_counts, segment_count,
-                                             nk_cross_operand_serial_(nk_mxfp6e2m3_k, keys, key_stride), key_stride,
-                                             nk_cross_operand_serial_(nk_mxfp6e2m3_k, values, value_stride),
+                                             nk_dots_operand_serial_(nk_mxfp6e2m3(), keys, key_stride), key_stride,
+                                             nk_dots_operand_serial_(nk_mxfp6e2m3(), values, value_stride),
                                              value_stride, key_value_packed, tasks_begin, tasks_end, stream);
 }
 
@@ -517,7 +517,7 @@ NUMKONG_API nk_status_t nk_attention_packed_mxfp6e2m3_apple9(
         "nk_attention_split_mxfp6e2m3_metal_kernel_", NUMKONG_NULL, "nk_attention_merge_mxfp6e2m3_metal_kernel_",
         nk_attention_head_bytes_metal_(nk_mxfp6e2m3_k, depth), depth, depth / 32, head_count, key_value_head_count,
         depth, query_offsets, query_token_count, scale, keys_before, keys_after,
-        nk_cross_operand_serial_(nk_mxfp6e2m3_k, queries, query_stride), query_stride, key_value_packed, output,
+        nk_dots_operand_serial_(nk_mxfp6e2m3(), queries, query_stride), query_stride, key_value_packed, output,
         output_stride, log_sum_exp, tasks_begin, tasks_end, workspace, workspace_bytes, stream);
 }
 #endif
@@ -550,8 +550,8 @@ NUMKONG_API nk_status_t nk_attention_pack_mxfp6e3m2_apple9(
     return nk_attention_pack_launch_metal_(
         "nk_attention_directory_mxfp6e3m2_metal_kernel_", "nk_attention_pack_mxfp6e3m2_metal_kernel_",
         nk_attention_head_bytes_metal_(nk_mxfp6e3m2_k, depth), depth, depth / 32, key_value_head_count, depth,
-        key_offsets, key_lengths, segment_count, nk_cross_operand_serial_(nk_mxfp6e3m2_k, keys, key_stride), key_stride,
-        nk_cross_operand_serial_(nk_mxfp6e3m2_k, values, value_stride), value_stride, key_value_packed, tasks_begin,
+        key_offsets, key_lengths, segment_count, nk_dots_operand_serial_(nk_mxfp6e3m2(), keys, key_stride), key_stride,
+        nk_dots_operand_serial_(nk_mxfp6e3m2(), values, value_stride), value_stride, key_value_packed, tasks_begin,
         tasks_end, stream);
 }
 
@@ -565,8 +565,8 @@ NUMKONG_API nk_status_t nk_attention_append_mxfp6e3m2_apple9(nk_size_t key_value
     return nk_attention_append_launch_metal_("nk_attention_append_mxfp6e3m2_metal_kernel_",
                                              nk_attention_head_bytes_metal_(nk_mxfp6e3m2_k, depth), depth, depth / 32,
                                              key_value_head_count, depth, append_counts, segment_count,
-                                             nk_cross_operand_serial_(nk_mxfp6e3m2_k, keys, key_stride), key_stride,
-                                             nk_cross_operand_serial_(nk_mxfp6e3m2_k, values, value_stride),
+                                             nk_dots_operand_serial_(nk_mxfp6e3m2(), keys, key_stride), key_stride,
+                                             nk_dots_operand_serial_(nk_mxfp6e3m2(), values, value_stride),
                                              value_stride, key_value_packed, tasks_begin, tasks_end, stream);
 }
 
@@ -592,7 +592,7 @@ NUMKONG_API nk_status_t nk_attention_packed_mxfp6e3m2_apple9(
         "nk_attention_split_mxfp6e3m2_metal_kernel_", NUMKONG_NULL, "nk_attention_merge_mxfp6e3m2_metal_kernel_",
         nk_attention_head_bytes_metal_(nk_mxfp6e3m2_k, depth), depth, depth / 32, head_count, key_value_head_count,
         depth, query_offsets, query_token_count, scale, keys_before, keys_after,
-        nk_cross_operand_serial_(nk_mxfp6e3m2_k, queries, query_stride), query_stride, key_value_packed, output,
+        nk_dots_operand_serial_(nk_mxfp6e3m2(), queries, query_stride), query_stride, key_value_packed, output,
         output_stride, log_sum_exp, tasks_begin, tasks_end, workspace, workspace_bytes, stream);
 }
 #endif
@@ -625,8 +625,8 @@ NUMKONG_API nk_status_t nk_attention_pack_mxfp8e4m3_apple9(
     return nk_attention_pack_launch_metal_(
         "nk_attention_directory_mxfp8e4m3_metal_kernel_", "nk_attention_pack_mxfp8e4m3_metal_kernel_",
         nk_attention_head_bytes_metal_(nk_mxfp8e4m3_k, depth), depth, depth / 32, key_value_head_count, depth,
-        key_offsets, key_lengths, segment_count, nk_cross_operand_serial_(nk_mxfp8e4m3_k, keys, key_stride), key_stride,
-        nk_cross_operand_serial_(nk_mxfp8e4m3_k, values, value_stride), value_stride, key_value_packed, tasks_begin,
+        key_offsets, key_lengths, segment_count, nk_dots_operand_serial_(nk_mxfp8e4m3(), keys, key_stride), key_stride,
+        nk_dots_operand_serial_(nk_mxfp8e4m3(), values, value_stride), value_stride, key_value_packed, tasks_begin,
         tasks_end, stream);
 }
 
@@ -640,8 +640,8 @@ NUMKONG_API nk_status_t nk_attention_append_mxfp8e4m3_apple9(nk_size_t key_value
     return nk_attention_append_launch_metal_("nk_attention_append_mxfp8e4m3_metal_kernel_",
                                              nk_attention_head_bytes_metal_(nk_mxfp8e4m3_k, depth), depth, depth / 32,
                                              key_value_head_count, depth, append_counts, segment_count,
-                                             nk_cross_operand_serial_(nk_mxfp8e4m3_k, keys, key_stride), key_stride,
-                                             nk_cross_operand_serial_(nk_mxfp8e4m3_k, values, value_stride),
+                                             nk_dots_operand_serial_(nk_mxfp8e4m3(), keys, key_stride), key_stride,
+                                             nk_dots_operand_serial_(nk_mxfp8e4m3(), values, value_stride),
                                              value_stride, key_value_packed, tasks_begin, tasks_end, stream);
 }
 
@@ -667,7 +667,7 @@ NUMKONG_API nk_status_t nk_attention_packed_mxfp8e4m3_apple9(
         "nk_attention_split_mxfp8e4m3_metal_kernel_", NUMKONG_NULL, "nk_attention_merge_mxfp8e4m3_metal_kernel_",
         nk_attention_head_bytes_metal_(nk_mxfp8e4m3_k, depth), depth, depth / 32, head_count, key_value_head_count,
         depth, query_offsets, query_token_count, scale, keys_before, keys_after,
-        nk_cross_operand_serial_(nk_mxfp8e4m3_k, queries, query_stride), query_stride, key_value_packed, output,
+        nk_dots_operand_serial_(nk_mxfp8e4m3(), queries, query_stride), query_stride, key_value_packed, output,
         output_stride, log_sum_exp, tasks_begin, tasks_end, workspace, workspace_bytes, stream);
 }
 #endif
@@ -700,8 +700,8 @@ NUMKONG_API nk_status_t nk_attention_pack_mxfp8e5m2_apple9(
     return nk_attention_pack_launch_metal_(
         "nk_attention_directory_mxfp8e5m2_metal_kernel_", "nk_attention_pack_mxfp8e5m2_metal_kernel_",
         nk_attention_head_bytes_metal_(nk_mxfp8e5m2_k, depth), depth, depth / 32, key_value_head_count, depth,
-        key_offsets, key_lengths, segment_count, nk_cross_operand_serial_(nk_mxfp8e5m2_k, keys, key_stride), key_stride,
-        nk_cross_operand_serial_(nk_mxfp8e5m2_k, values, value_stride), value_stride, key_value_packed, tasks_begin,
+        key_offsets, key_lengths, segment_count, nk_dots_operand_serial_(nk_mxfp8e5m2(), keys, key_stride), key_stride,
+        nk_dots_operand_serial_(nk_mxfp8e5m2(), values, value_stride), value_stride, key_value_packed, tasks_begin,
         tasks_end, stream);
 }
 
@@ -715,8 +715,8 @@ NUMKONG_API nk_status_t nk_attention_append_mxfp8e5m2_apple9(nk_size_t key_value
     return nk_attention_append_launch_metal_("nk_attention_append_mxfp8e5m2_metal_kernel_",
                                              nk_attention_head_bytes_metal_(nk_mxfp8e5m2_k, depth), depth, depth / 32,
                                              key_value_head_count, depth, append_counts, segment_count,
-                                             nk_cross_operand_serial_(nk_mxfp8e5m2_k, keys, key_stride), key_stride,
-                                             nk_cross_operand_serial_(nk_mxfp8e5m2_k, values, value_stride),
+                                             nk_dots_operand_serial_(nk_mxfp8e5m2(), keys, key_stride), key_stride,
+                                             nk_dots_operand_serial_(nk_mxfp8e5m2(), values, value_stride),
                                              value_stride, key_value_packed, tasks_begin, tasks_end, stream);
 }
 
@@ -742,7 +742,7 @@ NUMKONG_API nk_status_t nk_attention_packed_mxfp8e5m2_apple9(
         "nk_attention_split_mxfp8e5m2_metal_kernel_", NUMKONG_NULL, "nk_attention_merge_mxfp8e5m2_metal_kernel_",
         nk_attention_head_bytes_metal_(nk_mxfp8e5m2_k, depth), depth, depth / 32, head_count, key_value_head_count,
         depth, query_offsets, query_token_count, scale, keys_before, keys_after,
-        nk_cross_operand_serial_(nk_mxfp8e5m2_k, queries, query_stride), query_stride, key_value_packed, output,
+        nk_dots_operand_serial_(nk_mxfp8e5m2(), queries, query_stride), query_stride, key_value_packed, output,
         output_stride, log_sum_exp, tasks_begin, tasks_end, workspace, workspace_bytes, stream);
 }
 #endif

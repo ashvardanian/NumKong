@@ -1057,7 +1057,7 @@ NUMKONG_DEVICE int nk_shapes_finite_f32_simt_(nk_f32_t x) { return (__float_as_u
     }                                                                                                              \
                                                                                                                    \
     /* The header from the stored points' moments, as the serial twin closes it. */                                \
-    NUMKONG_DEVICE void nk_shapes_close_pack_##math_type##_##vendor##_(                                            \
+    NUMKONG_DEVICE void nk_shapes_finalize_pack_##math_type##_##vendor##_(                                         \
         nk_shapes_packed_header_##math_type##_t *header, nk_size_t count, nk_##math_type##_t const *centroid,      \
         nk_##math_type##_t *moments, nk_##math_type##_t max_radius) {                                              \
         nk_conditional_swap_##math_type##_simt_(moments[0] < moments[2], &moments[0], &moments[2]);                \
@@ -1367,8 +1367,8 @@ NUMKONG_DEVICE nk_f32_t nk_shapes_moments_prescale_f32_simt_(nk_f32_t largest) {
         for (int entry = 0; entry != 6; ++entry) moments[entry] /= points_count;                                       \
         compute_eigenanalysis(moments, quaternion);                                                                    \
         for (int component = 0; component != 4; ++component) header->frame[component] = frame[component];              \
-        nk_shapes_close_pack_##math_type##_##vendor##_(header, count, centroid, moments,                               \
-                                                       compute_sqrt(max_norm_squared));                                \
+        nk_shapes_finalize_pack_##math_type##_##vendor##_(header, count, centroid, moments,                            \
+                                                          compute_sqrt(max_norm_squared));                             \
     }
 
 #pragma endregion Warp Pack

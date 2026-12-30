@@ -268,313 +268,194 @@ NUMKONG_INLINE nk_status_t nk_each_rmsnorm_launch_rocm_(void const *kernel, nk_s
     return nk_each_launch_rocm_(kernel, (unsigned)threads, arguments.vectors, &arguments, stream);
 }
 
-nk_define_each_rmsnorm_simt_(rmsnorm, f32, f32, f64, f32, nk_each_inverse_rms_f64_to_f32_simt_, rocm, rocm,
-                             nk_assign_from_to_, nk_assign_from_to_)
-nk_define_each_rmsnorm_simt_(rmsnorm, f16, f16, f32, f32, nk_each_inverse_rms_f32_simt_, rocm, rocm,
-                             nk_f16_to_f32_simt_, nk_f32_to_f16_simt_)
-nk_define_each_rmsnorm_simt_(rmsnorm, bf16, bf16, f32, f32, nk_each_inverse_rms_f32_simt_, rocm, rocm,
-                             nk_bf16_to_f32_simt_, nk_f32_to_bf16_simt_)
-nk_define_each_rmsnorm_simt_(rmsnorm, e4m3, e4m3, f32, f32, nk_each_inverse_rms_f32_simt_, rocm, rocm,
-                             nk_e4m3_to_f32_simt_, nk_f32_to_e4m3_simt_)
-nk_define_each_rmsnorm_simt_(rmscast, f32, bf16, f32, f32, nk_each_inverse_rms_f32_simt_, rocm, rocm,
-                             nk_assign_from_to_, nk_f32_to_bf16_simt_)
-nk_define_each_rmsnorm_simt_(rmscast, f32, f16, f32, f32, nk_each_inverse_rms_f32_simt_, rocm, rocm, nk_assign_from_to_,
-                             nk_f32_to_f16_simt_)
-nk_define_each_rmsnorm_simt_(rmscast, f32, e4m3, f32, f32, nk_each_inverse_rms_f32_simt_, rocm, rocm,
-                             nk_assign_from_to_, nk_f32_to_e4m3_simt_)
-nk_define_each_rmsnorm_simt_(rmscast, f32, e5m2, f32, f32, nk_each_inverse_rms_f32_simt_, rocm, rocm,
-                             nk_assign_from_to_, nk_f32_to_e5m2_simt_)
-nk_define_each_rmsnorm_simt_(rmscast, f32, e2m3, f32, f32, nk_each_inverse_rms_f32_simt_, rocm, rocm,
-                             nk_assign_from_to_, nk_f32_to_e2m3_simt_)
-nk_define_each_rmsnorm_simt_(rmscast, f32, e3m2, f32, f32, nk_each_inverse_rms_f32_simt_, rocm, rocm,
-                             nk_assign_from_to_, nk_f32_to_e3m2_simt_)
-nk_define_each_rmsnorm_simt_(rmscast, f64, f32, f64, f64, nk_each_inverse_rms_f64_simt_, rocm, rocm, nk_assign_from_to_,
-                             nk_f64_to_f32_simt_)
-nk_define_each_rmsnorm_simt_(rmscast, i32, i8, f32, f32, nk_each_inverse_rms_integer_simt_, rocm, rocm,
-                             nk_assign_from_to_, nk_f32_to_i8_simt_)
-nk_define_each_rmsnorm_simt_(rmscast, u32, u8, f32, f32, nk_each_inverse_rms_integer_simt_, rocm, rocm,
-                             nk_assign_from_to_, nk_f32_to_u8_simt_)
-nk_define_each_rmscast_block_scaled_simt_(nvfp4, rocm, rocm)
-nk_define_each_rmscast_block_scaled_simt_(mxfp4, rocm, rocm)
-nk_define_each_rmscast_block_scaled_simt_(mxfp6e2m3, rocm, rocm)
-nk_define_each_rmscast_block_scaled_simt_(mxfp6e3m2, rocm, rocm)
-nk_define_each_rmscast_block_scaled_simt_(mxfp8e4m3, rocm, rocm)
-nk_define_each_rmscast_block_scaled_simt_(mxfp8e5m2, rocm, rocm)
-nk_define_each_rmscast_block_scaled_simt_(mxint8, rocm, rocm)
+nk_define_each_rmscast_block_scaled_simt_(nvfp4, rocm)
+nk_define_each_rmscast_block_scaled_simt_(mxfp4, rocm)
+nk_define_each_rmscast_block_scaled_simt_(mxfp6e2m3, rocm)
+nk_define_each_rmscast_block_scaled_simt_(mxfp6e3m2, rocm)
+nk_define_each_rmscast_block_scaled_simt_(mxfp8e4m3, rocm)
+nk_define_each_rmscast_block_scaled_simt_(mxfp8e5m2, rocm)
+nk_define_each_rmscast_block_scaled_simt_(mxint8, rocm)
 
 #if NUMKONG_TARGET_ROCM
 #if NUMKONG_FAMILY_EACH
 #if NUMKONG_DTYPE_F64
-nk_define_each_sum_simt_(f64, f64, rocm, rocm, nk_assign_from_to_, nk_assign_from_to_)
+nk_define_each_add_entries_simt_(f64, f64, rocm, rocm, nk_assign_from_to_, nk_assign_from_to_)
+nk_define_each_scale_entries_simt_(f64, f64, rocm, rocm, nk_assign_from_to_, nk_assign_from_to_)
+nk_define_each_blend_entries_simt_(f64, f64, rocm, rocm, nk_assign_from_to_, nk_assign_from_to_)
+nk_define_each_fma_entries_simt_(f64, f64, rocm, rocm, nk_assign_from_to_, nk_assign_from_to_)
 #endif
 #if NUMKONG_DTYPE_F32
-nk_define_each_sum_simt_(f32, f32, rocm, rocm, nk_assign_from_to_, nk_assign_from_to_)
+nk_define_each_add_entries_simt_(f32, f32, rocm, rocm, nk_assign_from_to_, nk_assign_from_to_)
+nk_define_each_scale_entries_simt_(f32, f32, rocm, rocm, nk_assign_from_to_, nk_assign_from_to_)
+nk_define_each_blend_entries_simt_(f32, f32, rocm, rocm, nk_assign_from_to_, nk_assign_from_to_)
+nk_define_each_fma_entries_simt_(f32, f32, rocm, rocm, nk_assign_from_to_, nk_assign_from_to_)
+nk_define_each_rmsnorm_entries_simt_(rmsnorm, f32, f32, nk_f64_t, nk_f32_t, rocm, rocm, nk_f64_mul_rn_rocm_,
+                                     nk_shuffle_xor_f64_rocm_, nk_each_rms_scale_f64_simt_,
+                                     nk_each_inverse_rms_f64_to_f32_simt_, nk_each_rmsnorm_chunk_f32_simt_,
+                                     nk_assign_from_to_, nk_assign_from_to_)
+nk_define_each_rmsnorm_entries_simt_(rmscast, f64, f32, nk_f64_t, nk_f64_t, rocm, rocm, nk_f64_mul_rn_rocm_,
+                                     nk_shuffle_xor_f64_rocm_, nk_each_rms_scale_f64_simt_,
+                                     nk_each_inverse_rms_f64_simt_, nk_each_rmscast_chunk_f32_simt_, nk_assign_from_to_,
+                                     nk_f64_to_f32_simt_)
+nk_define_each_swiglu_entries_simt_(f32, rocm, rocm, nk_assign_from_to_, nk_assign_from_to_)
 #endif
 #if NUMKONG_DTYPE_F16
-nk_define_each_sum_simt_(f16, f32, rocm, rocm, nk_f16_to_f32_simt_, nk_f32_to_f16_simt_)
+nk_define_each_add_entries_simt_(f16, f32, rocm, rocm, nk_f16_to_f32_simt_, nk_f32_to_f16_simt_)
+nk_define_each_scale_entries_simt_(f16, f32, rocm, rocm, nk_f16_to_f32_simt_, nk_f32_to_f16_simt_)
+nk_define_each_blend_entries_simt_(f16, f32, rocm, rocm, nk_f16_to_f32_simt_, nk_f32_to_f16_simt_)
+nk_define_each_fma_entries_simt_(f16, f32, rocm, rocm, nk_f16_to_f32_simt_, nk_f32_to_f16_simt_)
+nk_define_each_rmsnorm_entries_simt_(rmsnorm, f16, f16, nk_f32_t, nk_f32_t, rocm, rocm, nk_f32_mul_rn_rocm_,
+                                     nk_shuffle_xor_f32_rocm_, nk_each_rms_scale_f32_simt_,
+                                     nk_each_inverse_rms_f32_simt_, nk_each_rmsnorm_chunk_f16_simt_,
+                                     nk_f16_to_f32_simt_, nk_f32_to_f16_simt_)
+nk_define_each_rmsnorm_entries_simt_(rmscast, f32, f16, nk_f32_t, nk_f32_t, rocm, rocm, nk_f32_mul_rn_rocm_,
+                                     nk_shuffle_xor_f32_rocm_, nk_each_rms_scale_f32_simt_,
+                                     nk_each_inverse_rms_f32_simt_, nk_each_rmscast_chunk_f16_simt_, nk_assign_from_to_,
+                                     nk_f32_to_f16_simt_)
+nk_define_each_swiglu_entries_simt_(f16, rocm, rocm, nk_f16_to_f32_simt_, nk_f32_to_f16_simt_)
 #endif
 #if NUMKONG_DTYPE_BF16
-nk_define_each_sum_simt_(bf16, f32, rocm, rocm, nk_bf16_to_f32_simt_, nk_f32_to_bf16_simt_)
+nk_define_each_add_entries_simt_(bf16, f32, rocm, rocm, nk_bf16_to_f32_simt_, nk_f32_to_bf16_simt_)
+nk_define_each_scale_entries_simt_(bf16, f32, rocm, rocm, nk_bf16_to_f32_simt_, nk_f32_to_bf16_simt_)
+nk_define_each_blend_entries_simt_(bf16, f32, rocm, rocm, nk_bf16_to_f32_simt_, nk_f32_to_bf16_simt_)
+nk_define_each_fma_entries_simt_(bf16, f32, rocm, rocm, nk_bf16_to_f32_simt_, nk_f32_to_bf16_simt_)
+nk_define_each_rmsnorm_entries_simt_(rmsnorm, bf16, bf16, nk_f32_t, nk_f32_t, rocm, rocm, nk_f32_mul_rn_rocm_,
+                                     nk_shuffle_xor_f32_rocm_, nk_each_rms_scale_f32_simt_,
+                                     nk_each_inverse_rms_f32_simt_, nk_each_rmsnorm_chunk_bf16_simt_,
+                                     nk_bf16_to_f32_simt_, nk_f32_to_bf16_simt_)
+nk_define_each_rmsnorm_entries_simt_(rmscast, f32, bf16, nk_f32_t, nk_f32_t, rocm, rocm, nk_f32_mul_rn_rocm_,
+                                     nk_shuffle_xor_f32_rocm_, nk_each_rms_scale_f32_simt_,
+                                     nk_each_inverse_rms_f32_simt_, nk_each_rmscast_chunk_bf16_simt_,
+                                     nk_assign_from_to_, nk_f32_to_bf16_simt_)
+nk_define_each_swiglu_entries_simt_(bf16, rocm, rocm, nk_bf16_to_f32_simt_, nk_f32_to_bf16_simt_)
 #endif
 #if NUMKONG_DTYPE_E4M3
-nk_define_each_sum_simt_(e4m3, f32, rocm, rocm, nk_e4m3_to_f32_simt_, nk_f32_to_e4m3_simt_)
+nk_define_each_add_entries_simt_(e4m3, f32, rocm, rocm, nk_e4m3_to_f32_simt_, nk_f32_to_e4m3_simt_)
+nk_define_each_scale_entries_simt_(e4m3, f32, rocm, rocm, nk_e4m3_to_f32_simt_, nk_f32_to_e4m3_simt_)
+nk_define_each_blend_entries_simt_(e4m3, f32, rocm, rocm, nk_e4m3_to_f32_simt_, nk_f32_to_e4m3_simt_)
+nk_define_each_fma_entries_simt_(e4m3, f32, rocm, rocm, nk_e4m3_to_f32_simt_, nk_f32_to_e4m3_simt_)
+nk_define_each_rmsnorm_entries_simt_(rmsnorm, e4m3, e4m3, nk_f32_t, nk_f32_t, rocm, rocm, nk_f32_mul_rn_rocm_,
+                                     nk_shuffle_xor_f32_rocm_, nk_each_rms_scale_f32_simt_,
+                                     nk_each_inverse_rms_f32_simt_, nk_each_rmsnorm_chunk_e4m3_simt_,
+                                     nk_e4m3_to_f32_simt_, nk_f32_to_e4m3_simt_)
+nk_define_each_rmsnorm_entries_simt_(rmscast, f32, e4m3, nk_f32_t, nk_f32_t, rocm, rocm, nk_f32_mul_rn_rocm_,
+                                     nk_shuffle_xor_f32_rocm_, nk_each_rms_scale_f32_simt_,
+                                     nk_each_inverse_rms_f32_simt_, nk_each_rmscast_chunk_e4m3_simt_,
+                                     nk_assign_from_to_, nk_f32_to_e4m3_simt_)
+nk_define_each_swiglu_entries_simt_(e4m3, rocm, rocm, nk_e4m3_to_f32_simt_, nk_f32_to_e4m3_simt_)
 #endif
 #if NUMKONG_DTYPE_E5M2
-nk_define_each_sum_simt_(e5m2, f32, rocm, rocm, nk_e5m2_to_f32_simt_, nk_f32_to_e5m2_simt_)
+nk_define_each_add_entries_simt_(e5m2, f32, rocm, rocm, nk_e5m2_to_f32_simt_, nk_f32_to_e5m2_simt_)
+nk_define_each_scale_entries_simt_(e5m2, f32, rocm, rocm, nk_e5m2_to_f32_simt_, nk_f32_to_e5m2_simt_)
+nk_define_each_blend_entries_simt_(e5m2, f32, rocm, rocm, nk_e5m2_to_f32_simt_, nk_f32_to_e5m2_simt_)
+nk_define_each_fma_entries_simt_(e5m2, f32, rocm, rocm, nk_e5m2_to_f32_simt_, nk_f32_to_e5m2_simt_)
+nk_define_each_rmsnorm_entries_simt_(rmscast, f32, e5m2, nk_f32_t, nk_f32_t, rocm, rocm, nk_f32_mul_rn_rocm_,
+                                     nk_shuffle_xor_f32_rocm_, nk_each_rms_scale_f32_simt_,
+                                     nk_each_inverse_rms_f32_simt_, nk_each_rmscast_chunk_e5m2_simt_,
+                                     nk_assign_from_to_, nk_f32_to_e5m2_simt_)
 #endif
 #if NUMKONG_DTYPE_E2M3
-nk_define_each_sum_simt_(e2m3, f32, rocm, rocm, nk_e2m3_to_f32_simt_, nk_f32_to_e2m3_simt_)
+nk_define_each_add_entries_simt_(e2m3, f32, rocm, rocm, nk_e2m3_to_f32_simt_, nk_f32_to_e2m3_simt_)
+nk_define_each_scale_entries_simt_(e2m3, f32, rocm, rocm, nk_e2m3_to_f32_simt_, nk_f32_to_e2m3_simt_)
+nk_define_each_blend_entries_simt_(e2m3, f32, rocm, rocm, nk_e2m3_to_f32_simt_, nk_f32_to_e2m3_simt_)
+nk_define_each_fma_entries_simt_(e2m3, f32, rocm, rocm, nk_e2m3_to_f32_simt_, nk_f32_to_e2m3_simt_)
+nk_define_each_rmsnorm_entries_simt_(rmscast, f32, e2m3, nk_f32_t, nk_f32_t, rocm, rocm, nk_f32_mul_rn_rocm_,
+                                     nk_shuffle_xor_f32_rocm_, nk_each_rms_scale_f32_simt_,
+                                     nk_each_inverse_rms_f32_simt_, nk_each_rmscast_chunk_e2m3_simt_,
+                                     nk_assign_from_to_, nk_f32_to_e2m3_simt_)
 #endif
 #if NUMKONG_DTYPE_E3M2
-nk_define_each_sum_simt_(e3m2, f32, rocm, rocm, nk_e3m2_to_f32_simt_, nk_f32_to_e3m2_simt_)
+nk_define_each_add_entries_simt_(e3m2, f32, rocm, rocm, nk_e3m2_to_f32_simt_, nk_f32_to_e3m2_simt_)
+nk_define_each_scale_entries_simt_(e3m2, f32, rocm, rocm, nk_e3m2_to_f32_simt_, nk_f32_to_e3m2_simt_)
+nk_define_each_blend_entries_simt_(e3m2, f32, rocm, rocm, nk_e3m2_to_f32_simt_, nk_f32_to_e3m2_simt_)
+nk_define_each_fma_entries_simt_(e3m2, f32, rocm, rocm, nk_e3m2_to_f32_simt_, nk_f32_to_e3m2_simt_)
+nk_define_each_rmsnorm_entries_simt_(rmscast, f32, e3m2, nk_f32_t, nk_f32_t, rocm, rocm, nk_f32_mul_rn_rocm_,
+                                     nk_shuffle_xor_f32_rocm_, nk_each_rms_scale_f32_simt_,
+                                     nk_each_inverse_rms_f32_simt_, nk_each_rmscast_chunk_e3m2_simt_,
+                                     nk_assign_from_to_, nk_f32_to_e3m2_simt_)
 #endif
 #if NUMKONG_DTYPE_I8
-nk_define_each_sum_simt_(i8, i64, rocm, rocm, nk_assign_from_to_, nk_i64_to_i8_serial_)
+nk_define_each_add_entries_simt_(i8, i64, rocm, rocm, nk_assign_from_to_, nk_i64_to_i8_serial_)
+nk_define_each_scale_entries_simt_(i8, f32, rocm, rocm, nk_assign_from_to_, nk_f32_to_i8_simt_)
+nk_define_each_blend_entries_simt_(i8, f32, rocm, rocm, nk_assign_from_to_, nk_f32_to_i8_simt_)
+nk_define_each_fma_entries_simt_(i8, f32, rocm, rocm, nk_assign_from_to_, nk_f32_to_i8_simt_)
+nk_define_each_rmsnorm_entries_simt_(rmscast, i32, i8, nk_f32_t, nk_f32_t, rocm, rocm, nk_f32_mul_rn_rocm_,
+                                     nk_shuffle_xor_f32_rocm_, nk_each_rms_scale_f32_simt_,
+                                     nk_each_inverse_rms_integer_simt_, nk_each_rmscast_chunk_i8_simt_,
+                                     nk_assign_from_to_, nk_f32_to_i8_simt_)
 #endif
 #if NUMKONG_DTYPE_U8
-nk_define_each_sum_simt_(u8, i64, rocm, rocm, nk_assign_from_to_, nk_i64_to_u8_serial_)
+nk_define_each_add_entries_simt_(u8, i64, rocm, rocm, nk_assign_from_to_, nk_i64_to_u8_serial_)
+nk_define_each_scale_entries_simt_(u8, f32, rocm, rocm, nk_assign_from_to_, nk_f32_to_u8_simt_)
+nk_define_each_blend_entries_simt_(u8, f32, rocm, rocm, nk_assign_from_to_, nk_f32_to_u8_simt_)
+nk_define_each_fma_entries_simt_(u8, f32, rocm, rocm, nk_assign_from_to_, nk_f32_to_u8_simt_)
+nk_define_each_rmsnorm_entries_simt_(rmscast, u32, u8, nk_f32_t, nk_f32_t, rocm, rocm, nk_f32_mul_rn_rocm_,
+                                     nk_shuffle_xor_f32_rocm_, nk_each_rms_scale_f32_simt_,
+                                     nk_each_inverse_rms_integer_simt_, nk_each_rmscast_chunk_u8_simt_,
+                                     nk_assign_from_to_, nk_f32_to_u8_simt_)
 #endif
 #if NUMKONG_DTYPE_I16
-nk_define_each_sum_simt_(i16, i64, rocm, rocm, nk_assign_from_to_, nk_i64_to_i16_serial_)
+nk_define_each_add_entries_simt_(i16, i64, rocm, rocm, nk_assign_from_to_, nk_i64_to_i16_serial_)
+nk_define_each_scale_entries_simt_(i16, f32, rocm, rocm, nk_assign_from_to_, nk_f32_to_i16_simt_)
+nk_define_each_blend_entries_simt_(i16, f32, rocm, rocm, nk_assign_from_to_, nk_f32_to_i16_simt_)
+nk_define_each_fma_entries_simt_(i16, f32, rocm, rocm, nk_assign_from_to_, nk_f32_to_i16_simt_)
 #endif
 #if NUMKONG_DTYPE_U16
-nk_define_each_sum_simt_(u16, i64, rocm, rocm, nk_assign_from_to_, nk_i64_to_u16_serial_)
+nk_define_each_add_entries_simt_(u16, i64, rocm, rocm, nk_assign_from_to_, nk_i64_to_u16_serial_)
+nk_define_each_scale_entries_simt_(u16, f32, rocm, rocm, nk_assign_from_to_, nk_f32_to_u16_simt_)
+nk_define_each_blend_entries_simt_(u16, f32, rocm, rocm, nk_assign_from_to_, nk_f32_to_u16_simt_)
+nk_define_each_fma_entries_simt_(u16, f32, rocm, rocm, nk_assign_from_to_, nk_f32_to_u16_simt_)
 #endif
 #if NUMKONG_DTYPE_I32
-nk_define_each_sum_simt_(i32, i64, rocm, rocm, nk_assign_from_to_, nk_i64_to_i32_serial_)
+nk_define_each_add_entries_simt_(i32, i64, rocm, rocm, nk_assign_from_to_, nk_i64_to_i32_serial_)
+nk_define_each_scale_entries_simt_(i32, f64, rocm, rocm, nk_assign_from_to_, nk_f64_to_i32_simt_)
+nk_define_each_blend_entries_simt_(i32, f64, rocm, rocm, nk_assign_from_to_, nk_f64_to_i32_simt_)
+nk_define_each_fma_entries_simt_(i32, f64, rocm, rocm, nk_assign_from_to_, nk_f64_to_i32_simt_)
 #endif
 #if NUMKONG_DTYPE_U32
-nk_define_each_sum_simt_(u32, i64, rocm, rocm, nk_assign_from_to_, nk_i64_to_u32_serial_)
+nk_define_each_add_entries_simt_(u32, i64, rocm, rocm, nk_assign_from_to_, nk_i64_to_u32_serial_)
+nk_define_each_scale_entries_simt_(u32, f64, rocm, rocm, nk_assign_from_to_, nk_f64_to_u32_simt_)
+nk_define_each_blend_entries_simt_(u32, f64, rocm, rocm, nk_assign_from_to_, nk_f64_to_u32_simt_)
+nk_define_each_fma_entries_simt_(u32, f64, rocm, rocm, nk_assign_from_to_, nk_f64_to_u32_simt_)
 #endif
 #if NUMKONG_DTYPE_I64
 nk_define_each_add_saturating_entries_simt_(i64, rocm, rocm)
+nk_define_each_scale_entries_simt_(i64, f64, rocm, rocm, nk_assign_from_to_, nk_f64_to_i64_simt_)
+nk_define_each_blend_entries_simt_(i64, f64, rocm, rocm, nk_assign_from_to_, nk_f64_to_i64_simt_)
+nk_define_each_fma_entries_simt_(i64, f64, rocm, rocm, nk_assign_from_to_, nk_f64_to_i64_simt_)
 #endif
 #if NUMKONG_DTYPE_U64
 nk_define_each_add_saturating_entries_simt_(u64, rocm, rocm)
-#endif
-#if NUMKONG_DTYPE_F64
-nk_define_each_scale_simt_(f64, f64, rocm, rocm, nk_assign_from_to_, nk_assign_from_to_)
-#endif
-#if NUMKONG_DTYPE_F32
-nk_define_each_scale_simt_(f32, f32, rocm, rocm, nk_assign_from_to_, nk_assign_from_to_)
-#endif
-#if NUMKONG_DTYPE_F16
-nk_define_each_scale_simt_(f16, f32, rocm, rocm, nk_f16_to_f32_simt_, nk_f32_to_f16_simt_)
-#endif
-#if NUMKONG_DTYPE_BF16
-nk_define_each_scale_simt_(bf16, f32, rocm, rocm, nk_bf16_to_f32_simt_, nk_f32_to_bf16_simt_)
-#endif
-#if NUMKONG_DTYPE_E4M3
-nk_define_each_scale_simt_(e4m3, f32, rocm, rocm, nk_e4m3_to_f32_simt_, nk_f32_to_e4m3_simt_)
-#endif
-#if NUMKONG_DTYPE_E5M2
-nk_define_each_scale_simt_(e5m2, f32, rocm, rocm, nk_e5m2_to_f32_simt_, nk_f32_to_e5m2_simt_)
-#endif
-#if NUMKONG_DTYPE_E2M3
-nk_define_each_scale_simt_(e2m3, f32, rocm, rocm, nk_e2m3_to_f32_simt_, nk_f32_to_e2m3_simt_)
-#endif
-#if NUMKONG_DTYPE_E3M2
-nk_define_each_scale_simt_(e3m2, f32, rocm, rocm, nk_e3m2_to_f32_simt_, nk_f32_to_e3m2_simt_)
-#endif
-#if NUMKONG_DTYPE_I8
-nk_define_each_scale_simt_(i8, f32, rocm, rocm, nk_assign_from_to_, nk_f32_to_i8_simt_)
-#endif
-#if NUMKONG_DTYPE_U8
-nk_define_each_scale_simt_(u8, f32, rocm, rocm, nk_assign_from_to_, nk_f32_to_u8_simt_)
-#endif
-#if NUMKONG_DTYPE_I16
-nk_define_each_scale_simt_(i16, f32, rocm, rocm, nk_assign_from_to_, nk_f32_to_i16_simt_)
-#endif
-#if NUMKONG_DTYPE_U16
-nk_define_each_scale_simt_(u16, f32, rocm, rocm, nk_assign_from_to_, nk_f32_to_u16_simt_)
-#endif
-#if NUMKONG_DTYPE_I32
-nk_define_each_scale_simt_(i32, f64, rocm, rocm, nk_assign_from_to_, nk_f64_to_i32_simt_)
-#endif
-#if NUMKONG_DTYPE_U32
-nk_define_each_scale_simt_(u32, f64, rocm, rocm, nk_assign_from_to_, nk_f64_to_u32_simt_)
-#endif
-#if NUMKONG_DTYPE_I64
-nk_define_each_scale_simt_(i64, f64, rocm, rocm, nk_assign_from_to_, nk_f64_to_i64_simt_)
-#endif
-#if NUMKONG_DTYPE_U64
-nk_define_each_scale_simt_(u64, f64, rocm, rocm, nk_assign_from_to_, nk_f64_to_u64_simt_)
-#endif
-#if NUMKONG_DTYPE_F64
-nk_define_each_blend_simt_(f64, f64, rocm, rocm, nk_assign_from_to_, nk_assign_from_to_)
-#endif
-#if NUMKONG_DTYPE_F32
-nk_define_each_blend_simt_(f32, f32, rocm, rocm, nk_assign_from_to_, nk_assign_from_to_)
-#endif
-#if NUMKONG_DTYPE_F16
-nk_define_each_blend_simt_(f16, f32, rocm, rocm, nk_f16_to_f32_simt_, nk_f32_to_f16_simt_)
-#endif
-#if NUMKONG_DTYPE_BF16
-nk_define_each_blend_simt_(bf16, f32, rocm, rocm, nk_bf16_to_f32_simt_, nk_f32_to_bf16_simt_)
-#endif
-#if NUMKONG_DTYPE_E4M3
-nk_define_each_blend_simt_(e4m3, f32, rocm, rocm, nk_e4m3_to_f32_simt_, nk_f32_to_e4m3_simt_)
-#endif
-#if NUMKONG_DTYPE_E5M2
-nk_define_each_blend_simt_(e5m2, f32, rocm, rocm, nk_e5m2_to_f32_simt_, nk_f32_to_e5m2_simt_)
-#endif
-#if NUMKONG_DTYPE_E2M3
-nk_define_each_blend_simt_(e2m3, f32, rocm, rocm, nk_e2m3_to_f32_simt_, nk_f32_to_e2m3_simt_)
-#endif
-#if NUMKONG_DTYPE_E3M2
-nk_define_each_blend_simt_(e3m2, f32, rocm, rocm, nk_e3m2_to_f32_simt_, nk_f32_to_e3m2_simt_)
-#endif
-#if NUMKONG_DTYPE_I8
-nk_define_each_blend_simt_(i8, f32, rocm, rocm, nk_assign_from_to_, nk_f32_to_i8_simt_)
-#endif
-#if NUMKONG_DTYPE_U8
-nk_define_each_blend_simt_(u8, f32, rocm, rocm, nk_assign_from_to_, nk_f32_to_u8_simt_)
-#endif
-#if NUMKONG_DTYPE_I16
-nk_define_each_blend_simt_(i16, f32, rocm, rocm, nk_assign_from_to_, nk_f32_to_i16_simt_)
-#endif
-#if NUMKONG_DTYPE_U16
-nk_define_each_blend_simt_(u16, f32, rocm, rocm, nk_assign_from_to_, nk_f32_to_u16_simt_)
-#endif
-#if NUMKONG_DTYPE_I32
-nk_define_each_blend_simt_(i32, f64, rocm, rocm, nk_assign_from_to_, nk_f64_to_i32_simt_)
-#endif
-#if NUMKONG_DTYPE_U32
-nk_define_each_blend_simt_(u32, f64, rocm, rocm, nk_assign_from_to_, nk_f64_to_u32_simt_)
-#endif
-#if NUMKONG_DTYPE_I64
-nk_define_each_blend_simt_(i64, f64, rocm, rocm, nk_assign_from_to_, nk_f64_to_i64_simt_)
-#endif
-#if NUMKONG_DTYPE_U64
-nk_define_each_blend_simt_(u64, f64, rocm, rocm, nk_assign_from_to_, nk_f64_to_u64_simt_)
-#endif
-#if NUMKONG_DTYPE_F64
-nk_define_each_fma_simt_(f64, f64, rocm, rocm, nk_assign_from_to_, nk_assign_from_to_)
-#endif
-#if NUMKONG_DTYPE_F32
-nk_define_each_fma_simt_(f32, f32, rocm, rocm, nk_assign_from_to_, nk_assign_from_to_)
-#endif
-#if NUMKONG_DTYPE_F16
-nk_define_each_fma_simt_(f16, f32, rocm, rocm, nk_f16_to_f32_simt_, nk_f32_to_f16_simt_)
-#endif
-#if NUMKONG_DTYPE_BF16
-nk_define_each_fma_simt_(bf16, f32, rocm, rocm, nk_bf16_to_f32_simt_, nk_f32_to_bf16_simt_)
-#endif
-#if NUMKONG_DTYPE_E4M3
-nk_define_each_fma_simt_(e4m3, f32, rocm, rocm, nk_e4m3_to_f32_simt_, nk_f32_to_e4m3_simt_)
-#endif
-#if NUMKONG_DTYPE_E5M2
-nk_define_each_fma_simt_(e5m2, f32, rocm, rocm, nk_e5m2_to_f32_simt_, nk_f32_to_e5m2_simt_)
-#endif
-#if NUMKONG_DTYPE_E2M3
-nk_define_each_fma_simt_(e2m3, f32, rocm, rocm, nk_e2m3_to_f32_simt_, nk_f32_to_e2m3_simt_)
-#endif
-#if NUMKONG_DTYPE_E3M2
-nk_define_each_fma_simt_(e3m2, f32, rocm, rocm, nk_e3m2_to_f32_simt_, nk_f32_to_e3m2_simt_)
-#endif
-#if NUMKONG_DTYPE_I8
-nk_define_each_fma_simt_(i8, f32, rocm, rocm, nk_assign_from_to_, nk_f32_to_i8_simt_)
-#endif
-#if NUMKONG_DTYPE_U8
-nk_define_each_fma_simt_(u8, f32, rocm, rocm, nk_assign_from_to_, nk_f32_to_u8_simt_)
-#endif
-#if NUMKONG_DTYPE_I16
-nk_define_each_fma_simt_(i16, f32, rocm, rocm, nk_assign_from_to_, nk_f32_to_i16_simt_)
-#endif
-#if NUMKONG_DTYPE_U16
-nk_define_each_fma_simt_(u16, f32, rocm, rocm, nk_assign_from_to_, nk_f32_to_u16_simt_)
-#endif
-#if NUMKONG_DTYPE_I32
-nk_define_each_fma_simt_(i32, f64, rocm, rocm, nk_assign_from_to_, nk_f64_to_i32_simt_)
-#endif
-#if NUMKONG_DTYPE_U32
-nk_define_each_fma_simt_(u32, f64, rocm, rocm, nk_assign_from_to_, nk_f64_to_u32_simt_)
-#endif
-#if NUMKONG_DTYPE_I64
-nk_define_each_fma_simt_(i64, f64, rocm, rocm, nk_assign_from_to_, nk_f64_to_i64_simt_)
-#endif
-#if NUMKONG_DTYPE_U64
-nk_define_each_fma_simt_(u64, f64, rocm, rocm, nk_assign_from_to_, nk_f64_to_u64_simt_)
+nk_define_each_scale_entries_simt_(u64, f64, rocm, rocm, nk_assign_from_to_, nk_f64_to_u64_simt_)
+nk_define_each_blend_entries_simt_(u64, f64, rocm, rocm, nk_assign_from_to_, nk_f64_to_u64_simt_)
+nk_define_each_fma_entries_simt_(u64, f64, rocm, rocm, nk_assign_from_to_, nk_f64_to_u64_simt_)
 #endif
 #if NUMKONG_DTYPE_F32C
-nk_define_each_complex_simt_(f32c, f32, rocm, rocm)
+nk_define_each_complex_entries_simt_(f32c, f32, rocm, rocm, nk_each_product_f32c_simt_)
 #endif
-
 #if NUMKONG_DTYPE_F64C
-nk_define_each_complex_simt_(f64c, f64, rocm, rocm)
-#endif
-
-#if NUMKONG_DTYPE_F32
-nk_define_each_rmsnorm_kernel_simt_(rmsnorm, f32, f32, rocm, rocm)
-#endif
-#if NUMKONG_DTYPE_F16
-nk_define_each_rmsnorm_kernel_simt_(rmsnorm, f16, f16, rocm, rocm)
-#endif
-#if NUMKONG_DTYPE_BF16
-nk_define_each_rmsnorm_kernel_simt_(rmsnorm, bf16, bf16, rocm, rocm)
-#endif
-#if NUMKONG_DTYPE_E4M3
-nk_define_each_rmsnorm_kernel_simt_(rmsnorm, e4m3, e4m3, rocm, rocm)
-#endif
-#if NUMKONG_DTYPE_BF16
-nk_define_each_rmsnorm_kernel_simt_(rmscast, f32, bf16, rocm, rocm)
-#endif
-#if NUMKONG_DTYPE_F16
-nk_define_each_rmsnorm_kernel_simt_(rmscast, f32, f16, rocm, rocm)
-#endif
-#if NUMKONG_DTYPE_E4M3
-nk_define_each_rmsnorm_kernel_simt_(rmscast, f32, e4m3, rocm, rocm)
-#endif
-#if NUMKONG_DTYPE_E5M2
-nk_define_each_rmsnorm_kernel_simt_(rmscast, f32, e5m2, rocm, rocm)
-#endif
-#if NUMKONG_DTYPE_E2M3
-nk_define_each_rmsnorm_kernel_simt_(rmscast, f32, e2m3, rocm, rocm)
-#endif
-#if NUMKONG_DTYPE_E3M2
-nk_define_each_rmsnorm_kernel_simt_(rmscast, f32, e3m2, rocm, rocm)
-#endif
-#if NUMKONG_DTYPE_F32
-nk_define_each_rmsnorm_kernel_simt_(rmscast, f64, f32, rocm, rocm)
-#endif
-#if NUMKONG_DTYPE_I8
-nk_define_each_rmsnorm_kernel_simt_(rmscast, i32, i8, rocm, rocm)
-#endif
-#if NUMKONG_DTYPE_U8
-nk_define_each_rmsnorm_kernel_simt_(rmscast, u32, u8, rocm, rocm)
+nk_define_each_complex_entries_simt_(f64c, f64, rocm, rocm, nk_each_product_f64c_simt_)
 #endif
 #if NUMKONG_DTYPE_NVFP4
-nk_define_each_rmscast_block_scaled_kernel_simt_(nvfp4, rocm, rocm, y->tensor_scale)
+nk_define_each_rmscast_block_scaled_entries_simt_(nvfp4, rocm, rocm, y->tensor_scale)
 #endif
 #if NUMKONG_DTYPE_MXFP4
-nk_define_each_rmscast_block_scaled_kernel_simt_(mxfp4, rocm, rocm, NUMKONG_NULL)
+nk_define_each_rmscast_block_scaled_entries_simt_(mxfp4, rocm, rocm, NUMKONG_NULL)
 #endif
 #if NUMKONG_DTYPE_MXFP6E2M3
-nk_define_each_rmscast_block_scaled_kernel_simt_(mxfp6e2m3, rocm, rocm, NUMKONG_NULL)
+nk_define_each_rmscast_block_scaled_entries_simt_(mxfp6e2m3, rocm, rocm, NUMKONG_NULL)
 #endif
 #if NUMKONG_DTYPE_MXFP6E3M2
-nk_define_each_rmscast_block_scaled_kernel_simt_(mxfp6e3m2, rocm, rocm, NUMKONG_NULL)
+nk_define_each_rmscast_block_scaled_entries_simt_(mxfp6e3m2, rocm, rocm, NUMKONG_NULL)
 #endif
 #if NUMKONG_DTYPE_MXFP8E4M3
-nk_define_each_rmscast_block_scaled_kernel_simt_(mxfp8e4m3, rocm, rocm, NUMKONG_NULL)
+nk_define_each_rmscast_block_scaled_entries_simt_(mxfp8e4m3, rocm, rocm, NUMKONG_NULL)
 #endif
 #if NUMKONG_DTYPE_MXFP8E5M2
-nk_define_each_rmscast_block_scaled_kernel_simt_(mxfp8e5m2, rocm, rocm, NUMKONG_NULL)
+nk_define_each_rmscast_block_scaled_entries_simt_(mxfp8e5m2, rocm, rocm, NUMKONG_NULL)
 #endif
 #if NUMKONG_DTYPE_MXINT8
-nk_define_each_rmscast_block_scaled_kernel_simt_(mxint8, rocm, rocm, NUMKONG_NULL)
-#endif
-#if NUMKONG_DTYPE_F32
-nk_define_each_swiglu_simt_(f32, rocm, rocm, nk_assign_from_to_, nk_assign_from_to_)
-#endif
-#if NUMKONG_DTYPE_F16
-nk_define_each_swiglu_simt_(f16, rocm, rocm, nk_f16_to_f32_simt_, nk_f32_to_f16_simt_)
-#endif
-#if NUMKONG_DTYPE_BF16
-nk_define_each_swiglu_simt_(bf16, rocm, rocm, nk_bf16_to_f32_simt_, nk_f32_to_bf16_simt_)
-#endif
-#if NUMKONG_DTYPE_E4M3
-nk_define_each_swiglu_simt_(e4m3, rocm, rocm, nk_e4m3_to_f32_simt_, nk_f32_to_e4m3_simt_)
+nk_define_each_rmscast_block_scaled_entries_simt_(mxint8, rocm, rocm, NUMKONG_NULL)
 #endif
 #endif // NUMKONG_FAMILY_EACH
 #endif // NUMKONG_TARGET_ROCM

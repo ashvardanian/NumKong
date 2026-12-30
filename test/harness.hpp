@@ -2341,6 +2341,7 @@ void run_cast_cuda_cases();
 void run_cast_rocm_cases();
 void run_cast_metal_cases();
 void run_reduce_cuda_cases();
+void run_reduce_metal_cases();
 void run_shapes_cuda_cases();
 void run_shapes_rocm_cases();
 void run_alignments_cuda_cases();

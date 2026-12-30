@@ -1516,8 +1516,8 @@ NUMKONG_INLINE void nk_shapes_pack_f16_skylake_(nk_f16_t const *points, nk_size_
     for (int entry = 0; entry != 6; ++entry)
         moments[entry] = nk_reduce_add_f32x16_skylake_(moments_f32x16[entry]) / (nk_f32_t)count;
     nk_jacobi_eigenanalysis_f32_skylake_(moments, quaternion);
-    nk_shapes_close_pack_f32_serial_(header, count, centroid, moments,
-                                     nk_shapes_sqrt_f32_skylake_(nk_reduce_max_f32x16_skylake_(largest_f32x16)));
+    nk_shapes_finalize_pack_f32_serial_(header, count, centroid, moments,
+                                        nk_shapes_sqrt_f32_skylake_(nk_reduce_max_f32x16_skylake_(largest_f32x16)));
 }
 
 /** The next 8 @c f32 points of the @p left remaining, each axis in f64 lanes. Padded lanes read
@@ -1653,8 +1653,8 @@ NUMKONG_INLINE void nk_shapes_pack_f32_skylake_(nk_f32_t const *points, nk_size_
     for (int entry = 0; entry != 6; ++entry)
         moments[entry] = nk_reduce_add_f64x8_skylake_(moments_f64x8[entry]) / (nk_f64_t)count;
     nk_jacobi_eigenanalysis_f64_skylake_(moments, quaternion);
-    nk_shapes_close_pack_f64_serial_(header, count, centroid, moments,
-                                     nk_shapes_sqrt_f64_skylake_(nk_reduce_max_f64x8_skylake_(largest_f64x8)));
+    nk_shapes_finalize_pack_f64_serial_(header, count, centroid, moments,
+                                        nk_shapes_sqrt_f64_skylake_(nk_reduce_max_f64x8_skylake_(largest_f64x8)));
 }
 
 NUMKONG_INLINE nk_status_t nk_shapes_pack_cloud_f16_skylake_(nk_f16_t const *points, nk_size_t count, void *packed) {
@@ -2939,7 +2939,7 @@ NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f64_skylake(void const *a_ho
                                                             results_row + column, rotation, &pair))
                 continue;
             nk_warpingprocrustes_search_f64_skylake_(&views, &pair);
-            nk_warpingprocrustes_pair_close_f64_serial_(&pair, results_row + column, rotation);
+            nk_warpingprocrustes_pair_finalize_f64_serial_(&pair, results_row + column, rotation);
         }
     }
     return nk_success_k;
@@ -2978,7 +2978,7 @@ NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f32_skylake(void const *a_ho
                                                             results_row + column, rotation, &pair))
                 continue;
             nk_warpingprocrustes_search_f64_skylake_(&views, &pair);
-            nk_warpingprocrustes_pair_close_f64_serial_(&pair, results_row + column, rotation);
+            nk_warpingprocrustes_pair_finalize_f64_serial_(&pair, results_row + column, rotation);
         }
     }
     return nk_success_k;
@@ -3017,7 +3017,7 @@ NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f16_skylake(void const *a_ho
                                                             results_row + column, rotation, &pair))
                 continue;
             nk_warpingprocrustes_search_f32_skylake_(&views, &pair);
-            nk_warpingprocrustes_pair_close_f32_serial_(&pair, results_row + column, rotation);
+            nk_warpingprocrustes_pair_finalize_f32_serial_(&pair, results_row + column, rotation);
         }
     }
     return nk_success_k;

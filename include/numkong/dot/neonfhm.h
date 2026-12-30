@@ -34,7 +34,7 @@
  *  To build memory-optimal tiled algorithms, this file defines following structures and
  *  force-inlined @c NUMKONG_INLINE functions:
  *
- *  - nk_dot_f16x8 state with native FMLAL f16 dot-products.
+ *  - nk_dot_state_f16x8 with native FMLAL f16 dot-products.
  *
  *  @code{.c}
  *  nk_dot_state_f16x8_neonfhm_t state_first, state_second, state_third, state_fourth;

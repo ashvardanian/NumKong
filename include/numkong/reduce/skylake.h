@@ -43,7 +43,7 @@
 
 #include "numkong/types.h"         // `nk_i8_t`
 #include "numkong/cast/skylake.h"  // `nk_e4m3x16_to_f32x16_skylake_`
-#include "numkong/reduce/serial.h" // `nk_reduce_bf16_fixed_moments_t`
+#include "numkong/reduce/serial.h" // `nk_reduce_fixed_moments_bf16_t`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -2779,7 +2779,7 @@ NUMKONG_INLINE void nk_reduce_moments_contiguous_bf16_skylake_( //
 NUMKONG_INLINE void nk_reduce_moments_chunked_bf16_skylake_(nk_bf16_t const *data_ptr, nk_size_t count,
                                                             nk_size_t stride, nk_f32_t *sum_ptr, nk_f32_t *sumsq_ptr) {
     nk_size_t const chunk_limit = (nk_size_t)(NUMKONG_U16_MAX + 1) * 32;
-    nk_reduce_bf16_fixed_moments_t moments = {{0}, {0}, 0, 0, 0};
+    nk_reduce_fixed_moments_bf16_t moments = {{0}, {0}, 0, 0, 0};
     for (nk_size_t start = 0; start < count; start += chunk_limit) {
         nk_bf16_t const *chunk_ptr = (nk_bf16_t const *)nk_advance_bytes_const_(data_ptr, start * stride);
         nk_size_t chunk_count = count - start < chunk_limit ? count - start : chunk_limit;
@@ -2793,7 +2793,7 @@ NUMKONG_INLINE void nk_reduce_moments_chunked_bf16_skylake_(nk_bf16_t const *dat
         }
         nk_reduce_fixed_moments_add_chunk_bf16_serial_(&moments, chunk_ptr, chunk_count, stride, sum, sumsq);
     }
-    nk_reduce_moments_finish_bf16_serial_(&moments, data_ptr, count, stride, sum_ptr, sumsq_ptr);
+    nk_reduce_moments_finalize_bf16_serial_(&moments, data_ptr, count, stride, sum_ptr, sumsq_ptr);
 }
 
 NUMKONG_INLINE __m512i nk_bf16x32_to_comparable_i16x32_skylake_(__m512i raw_u16x32) {

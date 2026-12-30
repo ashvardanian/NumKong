@@ -34,16 +34,15 @@ extern "C" {
 #define NUMKONG_F64_SVD_SSTAR_   0.3826834323650898
 #define NUMKONG_F64_SVD_EPSILON_ 1e-12
 
-/** Type-generic SVD helper macros, starting with this conditional swap, generate f32 and f64
- *  versions of the 3×3 helper functions used by packing and the transport kinds. */
-#define nk_define_cond_swap_(type)                                                                        \
-    NUMKONG_INLINE void nk_conditional_swap_##type##_serial_(int c, nk_##type##_t *x, nk_##type##_t *y) { \
-        nk_##type##_t temp = *x;                                                                          \
-        *x = c ? *y : *x;                                                                                 \
-        *y = c ? temp : *y;                                                                               \
-    }
-
-#define nk_define_conditional_negating_swap_(type)                                                                 \
+/** Type-generic SVD helper macros, starting with these two conditional swaps, the second negating
+ *  the value it moves, generate f32 and f64 versions of the 3×3 helper functions used by packing
+ *  and the transport kinds. */
+#define nk_define_alignments_swaps_(type)                                                                          \
+    NUMKONG_INLINE void nk_conditional_swap_##type##_serial_(int c, nk_##type##_t *x, nk_##type##_t *y) {          \
+        nk_##type##_t temp = *x;                                                                                   \
+        *x = c ? *y : *x;                                                                                          \
+        *y = c ? temp : *y;                                                                                        \
+    }                                                                                                              \
     NUMKONG_INLINE void nk_conditional_negating_swap_##type##_serial_(int c, nk_##type##_t *x, nk_##type##_t *y) { \
         nk_##type##_t neg_x = -*x;                                                                                 \
         *x = c ? *y : *x;                                                                                          \
@@ -237,7 +236,7 @@ extern "C" {
         q[8] = (-1 + 2 * sin_half_2_sq) * (-1 + 2 * sin_half_3_sq);                                                  \
     }
 
-#define nk_define_svd3x3_(type, compute_sqrt, limit)                                                           \
+#define nk_define_alignments_svd3x3_(type, compute_sqrt, limit)                                                \
     NUMKONG_INLINE void nk_svd3x3_##type##_serial_(nk_##type##_t const *input, nk_##type##_t *svd_left,        \
                                                    nk_##type##_t *svd_diagonal, nk_##type##_t *svd_right) {    \
         /* Past @p limit Jacobi's squares of Aᵀ * A overflow, so A shrinks by a power of two, which          \
@@ -394,8 +393,7 @@ NUMKONG_INLINE void nk_rotation_from_svd_f64_serial_(nk_f64_t const *svd_left, n
         svd_right[6], svd_left[6], svd_right[7], svd_left[7], svd_right[8], svd_left[8]);
 }
 
-nk_define_cond_swap_(f32)
-nk_define_conditional_negating_swap_(f32)
+nk_define_alignments_swaps_(f32)
 nk_define_alignments_sum_two_products_(f32)
 nk_define_alignments_jacobi_(f32, NUMKONG_F32_SVD_GAMMA_, NUMKONG_F32_SVD_CSTAR_, NUMKONG_F32_SVD_SSTAR_)
 nk_define_alignments_quaternion_to_mat3x3_(f32)
@@ -418,11 +416,10 @@ NUMKONG_INLINE void nk_jacobi_eigenanalysis_f32_serial_(nk_f32_t *matrix, nk_f32
 }
 
 /** Entries up to 2^((max_exponent − 12) / 4) keep every Jacobi term of Aᵀ × A finite. */
-nk_define_svd3x3_(f32, nk_sqrt_f32_serial_, 0x1p29f)
+nk_define_alignments_svd3x3_(f32, nk_sqrt_f32_serial_, 0x1p29f)
 nk_define_alignments_det3x3_(f32)
 
-nk_define_cond_swap_(f64)
-nk_define_conditional_negating_swap_(f64)
+nk_define_alignments_swaps_(f64)
 nk_define_alignments_sum_two_products_(f64)
 nk_define_alignments_jacobi_(f64, NUMKONG_F64_SVD_GAMMA_, NUMKONG_F64_SVD_CSTAR_, NUMKONG_F64_SVD_SSTAR_)
 nk_define_alignments_quaternion_to_mat3x3_(f64)
@@ -443,7 +440,7 @@ NUMKONG_INLINE void nk_jacobi_eigenanalysis_f64_serial_(nk_f64_t *matrix, nk_f64
     nk_jacobi_rescale_f64_serial_(nk_rsqrt_f64_serial_(length_squared), quaternion);
 }
 
-nk_define_svd3x3_(f64, nk_sqrt_f64_serial_, 0x1p253)
+nk_define_alignments_svd3x3_(f64, nk_sqrt_f64_serial_, 0x1p253)
 nk_define_alignments_det3x3_(f64)
 
 /** The traceback steps a cell records: the diagonal, the cell above, or the cell to the left, in
@@ -1395,15 +1392,14 @@ NUMKONG_API nk_status_t nk_superposition_f32_serial(nk_f32_t const *a_points, nk
 #undef NUMKONG_F64_SVD_CSTAR_
 #undef NUMKONG_F64_SVD_SSTAR_
 #undef NUMKONG_F64_SVD_EPSILON_
-#undef nk_define_cond_swap_
-#undef nk_define_conditional_negating_swap_
+#undef nk_define_alignments_swaps_
 #undef nk_define_alignments_sum_two_products_
 #undef nk_define_alignments_jacobi_
 #undef nk_define_alignments_quaternion_to_mat3x3_
 #undef nk_define_alignments_qr_givens_quaternion_
 #undef nk_define_alignments_sort_singular_values_
 #undef nk_define_alignments_qr_orthogonal_factor_
-#undef nk_define_svd3x3_
+#undef nk_define_alignments_svd3x3_
 #undef nk_define_alignments_det3x3_
 
 #if defined(NDEBUG)

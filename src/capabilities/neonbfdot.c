@@ -14,5 +14,5 @@
 #include "numkong/curved/neonbfdot.h"    // `nk_bilinear_bf16_neonbfdot`
 #include "numkong/each/neonbfdot.h"      // `nk_each_add_bf16_neonbfdot`
 #include "numkong/dots/neonbfdot.h"      // `nk_dots_packed_bf16_neonbfdot`
-#include "numkong/spatials/neonbfdot.h"  // `nk_define_cross_normalized_packed_`
+#include "numkong/spatials/neonbfdot.h"  // `nk_define_dots_normalized_entries_`
 #include "numkong/attention/neonbfdot.h" // `nk_attention_pack_bf16_neonbfdot`

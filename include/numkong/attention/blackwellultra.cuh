@@ -17,7 +17,7 @@
 #if NUMKONG_ARCH_CUDA_
 #if NUMKONG_ARCH_CUDA_BLACKWELLULTRA_
 
-#include "numkong/attention/blackwell.cuh" // `nk_define_attention_tma_blackwell_`
+#include "numkong/attention/blackwell.cuh" // `nk_define_attention_tma_entries_blackwell_`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -60,6 +60,22 @@ NUMKONG_DEVICE nk_f32_t nk_tmem_load_extreme_x32_blackwellultra_(nk_u32_t addres
                      : "memory");
     return extreme;
 }
+
+/** The largest of this thread's 128 scores of a panel at tensor-memory address @p scores ,
+ *  scaled to base 2, where only the extreme score gets scaled. */
+NUMKONG_DEVICE nk_f32_t nk_attention_panel_maximum_blackwellultra_(nk_u32_t scores, nk_f32_t scale2) {
+    /* A negative scale makes the smallest score the largest */
+    int const smallest = scale2 < 0;
+    nk_f32_t extreme = nk_tmem_load_extreme_x32_blackwellultra_(scores, smallest);
+#pragma unroll nk_attention_later_chunks_blackwell_k
+    for (unsigned chunk = 0; chunk != nk_attention_later_chunks_blackwell_k; ++chunk) {
+        nk_f32_t const other = nk_tmem_load_extreme_x32_blackwellultra_(scores + (chunk + 1) * 32, smallest);
+        extreme = smallest ? fminf(extreme, other) : fmaxf(extreme, other);
+    }
+    return extreme * scale2;
+}
+
+nk_define_attention_tile_blackwell_(nk_attention_tile_blackwellultra_, nk_attention_panel_maximum_blackwellultra_)
 
 #pragma endregion Instructions
 
@@ -104,12 +120,11 @@ static __global__ void __launch_bounds__(nk_attention_threads_k, 1)
 #pragma region BF16
 
 #if NUMKONG_DTYPE_BF16
-nk_define_attention_pack_size_simt_(bf16, blackwellultra)
-nk_define_attention_packed_shape_cuda_(bf16, blackwellultra)
-nk_define_attention_pack_blackwell_(bf16, blackwellultra, bf16)
-nk_define_attention_append_blackwell_(bf16, blackwellultra, bf16)
-nk_define_attention_tma_blackwell_(bf16, blackwellultra, bf16, 2, 0, nk_mma_f16_blackwell_, nk_mma_tmem_f16_blackwell_,
-                                   nk_attention_weights_bf16_blackwell_, /*format=*/1)
+nk_define_attention_tma_entries_blackwell_(bf16, blackwellultra, /*input_bytes=*/2, /*input_widens=*/0, /*format=*/1,
+                                           nk_attention_tile_blackwellultra_, nk_attention_pack_payload_blackwell_,
+                                           nk_attention_append_payload_blackwell_,
+                                           nk_attention_pack_directory_blackwellultra_kernel_,
+                                           nk_attention_fallback_bf16_cuda_, nk_attention_launch_bf16_blackwell_)
 
 /** Both BF16 backward kernels, on the Blackwell tensor-core passes when the launch gives them
  *  shared memory and the @c cuda kernels' loops when it does not. */
@@ -126,8 +141,10 @@ static __global__ void __launch_bounds__(nk_attention_backward_threads_blackwell
     if (nk_dynamic_shared_bytes_ampere_()) nk_attention_backward_queries_blackwell_(&maps);
     else nk_attention_backward_queries_bf16_cuda_(&maps.arguments);
 }
-nk_define_attention_backward_cuda_(bf16, blackwellultra, bf16, nk_attention_backward_launch_blackwellultra_,
-                                   nk_attention_backward_workspace_size_blackwell_)
+nk_define_attention_gradients_entries_simt_(blackwellultra, cuda, nk_attention_backward_launch_blackwellultra_,
+                                            nk_attention_backward_workspace_size_blackwell_,
+                                            nk_attention_backward_keys_bf16_blackwellultra_kernel_,
+                                            nk_attention_backward_queries_bf16_blackwellultra_kernel_)
 #endif
 
 #pragma endregion BF16
@@ -135,12 +152,11 @@ nk_define_attention_backward_cuda_(bf16, blackwellultra, bf16, nk_attention_back
 #pragma region F16
 
 #if NUMKONG_DTYPE_F16
-nk_define_attention_pack_size_simt_(f16, blackwellultra)
-nk_define_attention_packed_shape_cuda_(f16, blackwellultra)
-nk_define_attention_pack_blackwell_(f16, blackwellultra, f16)
-nk_define_attention_append_blackwell_(f16, blackwellultra, f16)
-nk_define_attention_tma_blackwell_(f16, blackwellultra, f16, 2, 0, nk_mma_f16_blackwell_, nk_mma_tmem_f16_blackwell_,
-                                   nk_attention_weights_f16_blackwell_, /*format=*/0)
+nk_define_attention_tma_entries_blackwell_(f16, blackwellultra, /*input_bytes=*/2, /*input_widens=*/0, /*format=*/0,
+                                           nk_attention_tile_blackwellultra_, nk_attention_pack_payload_blackwell_,
+                                           nk_attention_append_payload_blackwell_,
+                                           nk_attention_pack_directory_blackwellultra_kernel_,
+                                           nk_attention_fallback_f16_cuda_, nk_attention_launch_f16_blackwell_)
 #endif
 
 #pragma endregion F16
@@ -148,16 +164,15 @@ nk_define_attention_tma_blackwell_(f16, blackwellultra, f16, 2, 0, nk_mma_f16_bl
 #pragma region E4M3
 
 #if NUMKONG_DTYPE_E4M3
-nk_define_attention_pack_size_simt_(e4m3, blackwellultra)
-nk_define_attention_packed_shape_cuda_(e4m3, blackwellultra)
-nk_define_attention_pack_blackwell_(e4m3, blackwellultra, e4m3)
-nk_define_attention_append_blackwell_(e4m3, blackwellultra, e4m3)
-nk_define_attention_tma_blackwell_(e4m3, blackwellultra, e4m3, 1, 0, nk_mma_f8f6f4_blackwell_,
-                                   nk_mma_f8f6f4_tmem_blackwell_, nk_attention_weights_e4m3_blackwell_,
-                                   /*format=*/0)
+nk_define_attention_tma_entries_blackwell_(e4m3, blackwellultra, /*input_bytes=*/1, /*input_widens=*/0, /*format=*/0,
+                                           nk_attention_tile_blackwellultra_, nk_attention_pack_payload_blackwell_,
+                                           nk_attention_append_payload_blackwell_,
+                                           nk_attention_pack_directory_blackwellultra_kernel_,
+                                           nk_attention_fallback_e4m3_cuda_, nk_attention_launch_e4m3_blackwell_)
 #endif
 #if NUMKONG_DTYPE_NVFP4
-nk_define_attention_baseline_cuda_(nvfp4, blackwellultra, nvfp4)
+nk_define_attention_baseline_entries_simt_(nvfp4, blackwellultra, cuda, nk_attention_fallback_nvfp4_cuda_,
+                                           nk_attention_pack_directory_blackwellultra_kernel_)
 #endif
 
 #pragma endregion E4M3
@@ -165,46 +180,11 @@ nk_define_attention_baseline_cuda_(nvfp4, blackwellultra, nvfp4)
 #pragma region I8
 
 #if NUMKONG_DTYPE_I8
-NUMKONG_API nk_status_t nk_attention_pack_size_i8_blackwellultra(nk_size_t key_value_head_count, nk_size_t depth,
-                                                                 nk_size_t token_count, nk_size_t segment_count,
-                                                                 nk_workspace_t *workspace) {
-    nk_size_t bytes = 0;
-    bytes = nk_attention_pack_size_simt_(
-        key_value_head_count, token_count, segment_count,
-        nk_size_round_up_to_multiple_(depth * nk_attention_pack_element_bytes_i8_blackwell_(depth),
-                                      nk_attention_step_bytes_k));
-    return nk_workspace_fill_pack_(workspace, &bytes, nk_success_k);
-}
-nk_define_attention_packed_shape_cuda_(i8, blackwellultra)
-
-static __global__ void __launch_bounds__(nk_attention_pack_threads_k, 1)
-    nk_attention_pack_i8_blackwellultra_kernel_(nk_cross_operand_t keys, nk_cross_operand_t values,
-                                                nk_size_t key_value_head_count, nk_size_t depth,
-                                                nk_u32_t const *key_offsets, nk_u32_t const *key_lengths,
-                                                nk_size_t segment_count, nk_size_t key_stride, nk_size_t value_stride,
-                                                unsigned char *packed, nk_size_t tasks_begin, nk_size_t tasks_end) {
-    nk_attention_pack_payload_i8_blackwell_(keys, values, key_value_head_count, depth, key_offsets, key_lengths,
-                                            segment_count, key_stride, value_stride, packed, tasks_begin, tasks_end);
-}
-
-NUMKONG_API nk_status_t nk_attention_pack_i8_blackwellultra(
-    nk_size_t key_value_head_count, nk_size_t depth, nk_u32_t const *key_offsets, nk_u32_t const *key_lengths,
-    nk_size_t segment_count, nk_i8_t const *keys, nk_size_t key_stride, nk_i8_t const *values, nk_size_t value_stride,
-    void *key_value_packed, nk_size_t tasks_begin, nk_size_t tasks_end, nk_stream_t stream) {
-    nk_cross_operand_t const key = {keys, NUMKONG_NULL, 0, NUMKONG_NULL};
-    nk_cross_operand_t const value = {values, NUMKONG_NULL, 0, NUMKONG_NULL};
-    return nk_attention_pack_launch_cuda_(
-        (void const *)nk_attention_pack_directory_blackwellultra_kernel_,
-        (void const *)nk_attention_pack_i8_blackwellultra_kernel_,
-        nk_size_round_up_to_multiple_(depth * nk_attention_pack_element_bytes_i8_blackwell_(depth),
-                                      nk_attention_step_bytes_k),
-        &key, &value, key_value_head_count, depth, key_offsets, key_lengths, segment_count, key_stride, value_stride,
-        key_value_packed, tasks_begin, tasks_end, stream);
-}
-
-nk_define_attention_append_blackwell_(i8, blackwellultra, i8)
-nk_define_attention_tma_blackwell_(i8, blackwellultra, i8, 1, 1, nk_mma_f16_blackwell_, nk_mma_tmem_f16_blackwell_,
-                                   nk_attention_weights_u8_blackwell_, /*format=*/0)
+nk_define_attention_tma_entries_blackwell_(i8, blackwellultra, /*input_bytes=*/1, /*input_widens=*/1, /*format=*/0,
+                                           nk_attention_tile_blackwellultra_, nk_attention_pack_payload_i8_blackwell_,
+                                           nk_attention_append_payload_i8_blackwell_,
+                                           nk_attention_pack_directory_blackwellultra_kernel_,
+                                           nk_attention_fallback_i8_cuda_, nk_attention_launch_i8_blackwell_)
 #endif
 
 #pragma endregion I8

@@ -27,7 +27,6 @@
  *  vec_extract_fp32_from_shortl     XVCVHPSP (low)        5cy  f16x4 → f32x4 from low half
  *  vec_popcnt(a)                    VPOPCNTB/H/W/D        2cy  Per-element popcount
  *  vec_sum4s(a, b)                  VSUM4UBS/VSUM4SBS     5cy  Sum groups of 4 bytes → i32/u32
- *  vec_sums(a, b)                   VSUMSWS               5cy  i32x4 horiz sum → i32 in lane 3
  *  @endverbatim
  *
  *  Power9 (POWER ISA 3.0) provides @c vec_xl_len for partial loads that zero-fill unused bytes,
@@ -39,13 +38,13 @@
  *  For memory-optimal tiled algorithms, this file defines state structures and force-inlined
  *  @c NUMKONG_INLINE functions:
  *
- *  - nk_dot_f32x2 state for f32 inputs with double-precision accumulation,
- *  - nk_dot_f64x2 state with Dot2 stable dot-products for f64 inputs,
- *  - nk_dot_bf16x8 state for bf16 inputs with f32 accumulation,
- *  - nk_dot_f16x8 state for f16 inputs with f32 accumulation,
- *  - nk_dot_i8x16 state for i8 inputs with i32 accumulation,
- *  - nk_dot_u8x16 state for u8 inputs with u32 accumulation,
- *  - nk_dot_u1x128 state for binary inputs with u64 popcount accumulation.
+ *  - nk_dot_state_f32x2 for f32 inputs with double-precision accumulation,
+ *  - nk_dot_state_f64x2 with Dot2 stable dot-products for f64 inputs,
+ *  - nk_dot_state_bf16x8 for bf16 inputs with f32 accumulation,
+ *  - nk_dot_state_f16x8 for f16 inputs with f32 accumulation,
+ *  - nk_dot_state_i8x16 for i8 inputs with i32 accumulation,
+ *  - nk_dot_state_u8x16 for u8 inputs with u32 accumulation,
+ *  - nk_dot_state_u1x128 for binary inputs with u64 popcount accumulation.
  */
 #ifndef NUMKONG_DOT_POWERVSX_H
 #define NUMKONG_DOT_POWERVSX_H
@@ -86,14 +85,6 @@ NUMKONG_INLINE nk_f64_t nk_hsum_f64x2_powervsx_(nk_vf64x2_t values_f64x2) {
     return vec_extract(sum_f64x2, 0);
 }
 
-/** Horizontal sum of 4 signed i32 lanes → scalar i32. */
-NUMKONG_INLINE nk_i32_t nk_hsum_i32x4_powervsx_(nk_vi32x4_t values_i32x4) {
-    // vec_sums reduces i32x4 → i32 in lane 3 of the result
-    nk_vi32x4_t zero_i32x4 = vec_splats((nk_i32_t)0);
-    nk_vi32x4_t sums_i32x4 = vec_sums(values_i32x4, zero_i32x4);
-    return vec_extract(sums_i32x4, 3);
-}
-
 /** Horizontal sum of 4 unsigned u32 lanes → scalar u32. */
 NUMKONG_INLINE nk_u32_t nk_hsum_u32x4_powervsx_(nk_vu32x4_t values_u32x4) {
     // Rotate by 8 bytes (2 ints) and add → {v[0]+v[2], v[1]+v[3], ...}
@@ -103,6 +94,11 @@ NUMKONG_INLINE nk_u32_t nk_hsum_u32x4_powervsx_(nk_vu32x4_t values_u32x4) {
     nk_vu32x4_t shifted_u32x4 = vec_sld(partial_u32x4, partial_u32x4, 4);
     nk_vu32x4_t total_u32x4 = vec_add(partial_u32x4, shifted_u32x4);
     return vec_extract(total_u32x4, 0);
+}
+
+/** Horizontal sum of 4 signed i32 lanes → scalar i32, wrapping, where @c vec_sums saturates. */
+NUMKONG_INLINE nk_i32_t nk_hsum_i32x4_powervsx_(nk_vi32x4_t values_i32x4) {
+    return (nk_i32_t)nk_hsum_u32x4_powervsx_((nk_vu32x4_t)values_i32x4);
 }
 
 /** Horizontal sum of 2 unsigned u64 lanes → scalar u64 via xxpermdi. */
@@ -402,26 +398,6 @@ NUMKONG_INLINE void nk_dot_finalize_i8x16_powervsx(                             
     nk_vu32x4_t shift_u32x4 = vec_splats((nk_u32_t)7);
     nk_vi32x4_t correction_i32x4 = (nk_vi32x4_t)vec_sl((nk_vu32x4_t)b_sums_vec->vi32x4, shift_u32x4);
     result_vec->vi32x4 = vec_sub(biased_i32x4, correction_i32x4);
-}
-
-/** Running state for i8 column sum precomputation on Power VSX. */
-typedef struct nk_sum_state_i8x16_powervsx_t {
-    nk_vu32x4_t biased_sum_u32x4;
-} nk_sum_state_i8x16_powervsx_t;
-
-NUMKONG_INLINE void nk_sum_init_i8x16_powervsx(nk_sum_state_i8x16_powervsx_t *state) {
-    state->biased_sum_u32x4 = vec_splats((nk_u32_t)0);
-}
-
-NUMKONG_INLINE void nk_sum_update_i8x16_powervsx(nk_sum_state_i8x16_powervsx_t *state, nk_b128_vec_t values_vec) {
-    nk_vu8x16_t const bias_u8x16 = vec_splats((nk_u8_t)0x80);
-    nk_vu8x16_t biased_u8x16 = vec_xor(values_vec.vu8x16, bias_u8x16);
-    state->biased_sum_u32x4 = vec_sum4s(biased_u8x16, state->biased_sum_u32x4);
-}
-
-NUMKONG_INLINE nk_i32_t nk_sum_finalize_i8x16_powervsx(nk_sum_state_i8x16_powervsx_t const *state, nk_size_t count) {
-    nk_u32_t biased_sum = nk_hsum_u32x4_powervsx_(state->biased_sum_u32x4);
-    return (nk_i32_t)((nk_i64_t)biased_sum - 128 * (nk_i64_t)count);
 }
 
 /**

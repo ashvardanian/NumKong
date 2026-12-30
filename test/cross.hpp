@@ -1698,11 +1698,12 @@ void check_dots_packed_case(error_stats_t &stats, backend_type_ &backend, pack_s
  *  blocks from unaligned rows and columns into rows wider than the block, whose padding stays
  *  untouched, and empty blocks, which write nothing, from rows of A and B one step past their
  *  depth, over no depth, a short depth whose tail holds infinities and a NaN, and one deeper than a
- *  depth chunk, whose partial sums the helper reloads. */
+ *  depth chunk, whose partial sums the helper reloads. Stays out of line, as an always inlined
+ *  helper would lose its target's instructions in the caller. */
 template <typename scalar_type_, typename pack_size_kernel_type_, typename pack_kernel_type_,
           typename tile_kernel_type_>
-error_stats_t test_dots_packed_tile(pack_size_kernel_type_ packed_size_fn, pack_kernel_type_ pack_fn,
-                                    tile_kernel_type_ tile_fn) {
+[[gnu::noinline]] error_stats_t test_dots_packed_tile(pack_size_kernel_type_ packed_size_fn, pack_kernel_type_ pack_fn,
+                                                      tile_kernel_type_ tile_fn) {
     static constexpr nk_block_scaled_format_t format = nk_block_scaled_format_of_dtype(scalar_type_::dtype());
     using scalar_t = typename nk::type_for<format.element_dtype>::type;
     using result_t = typename scalar_type_::dot_output_t;
@@ -1851,10 +1852,10 @@ inline std::string format_as(dots_gradients_case_t const &test_case) {
     return row;
 }
 
-/** Single cells, odd edges, a full and a partial 256-row panel, then the special-values sweep
- *  over two rows by four columns, of full vectors or a tail past them. */
+/** Single cells, odd edges, a full and a partial 256-row panel, outputs past one GPU tile, then
+ *  the special-values sweep over two rows by four columns, of full vectors or a tail past them. */
 inline std::vector<dots_gradients_case_t> dots_gradients_cases() {
-    std::vector<dots_gradients_case_t> cases {{1, 1, 1}, {7, 9, 13}, {256, 16, 24}, {300, 17, 29}, {513, 25, 270}};
+    std::vector<dots_gradients_case_t> cases {{1, 1, 1}, {7, 9, 13}, {256, 16, 24}, {300, 97, 29}, {513, 25, 270}};
     for (special_case_t const &sweep : special_cases()) cases.push_back({2, 4, special_width(sweep), sweep});
     return cases;
 }
@@ -2660,6 +2661,40 @@ void expect_scaled_angles(error_stats_t &stats, backend_type_ &backend, split_mi
     check(rows);
 }
 
+/** Euclidean distances between ones under block scales of 2¹⁰⁰ and 2⁻¹⁰⁰ and a zero row, finite and
+ *  nonzero though the squared norms overflow and vanish. */
+template <nk::a_block_scaled_dtype scalar_type_, spatial_layout_t layout_, typename backend_type_,
+          typename launch_type_>
+    requires(scalar_type_::scale_t::max_exponent() >= scalar_type_::squared_norm_t::max_exponent())
+void expect_scaled_euclideans(error_stats_t &stats, backend_type_ &backend, split_mix_generator_t &generator,
+                              launch_type_ launch) {
+    using element_t = typename scalar_type_::element_t;
+    using scale_t = typename scalar_type_::scale_t;
+    using result_t = typename scalar_type_::euclidean_output_t;
+    constexpr std::size_t rows = 3, depth = nk::dimensions_per_value<scalar_type_>();
+    constexpr std::size_t per_value = nk::dimensions_per_value<element_t>();
+    std::size_t const stride = backend.row_stride(depth / per_value * sizeof(element_t));
+    std::size_t const stride_values = stride / sizeof(element_t);
+    auto codes = make_vector<element_t>(backend, rows * stride_values * per_value);
+    auto scales = random_scales<scalar_type_>(backend, generator, rows, depth, stride, 1.0f);
+    auto distances = make_vector<result_t>(backend, rows * rows);
+    std::array<double, depth> values;
+    values.fill(1);
+    encode_values(values.data(), depth, codes.values_data());
+    encode_values(values.data(), depth, codes.values_data() + stride_values);
+    scales.blocks.operator[](0, 0) = narrow<scale_t>(0x1p100);
+    scales.blocks.operator[](1, 0) = narrow<scale_t>(0x1p-100);
+    if (!stats.expect_status(launch(scales.operand(codes.raw_values_data()), rows, depth, stride,
+                                    distances.raw_values_data(), rows * sizeof(result_t))))
+        return;
+    nk::matrix_view<result_t> const actual {distances.data(), rows, rows};
+    for (std::size_t i = 0; i != rows; ++i)
+        for (std::size_t j = layout_ == spatial_layout_t::symmetric_k ? i + 1 : 0; j != rows; ++j) {
+            double const expected = i == j ? 0 : std::ldexp(std::sqrt(double(depth)), i && j ? -100 : 100);
+            stats.accumulate_bounded(actual.operator[](i, j), expected, 8 * result_t::epsilon().raw() * expected);
+        }
+}
+
 /** Angles between zeros, ones and, where representable, a NaN value or block scale. */
 template <typename scalar_type_, spatial_layout_t layout_, typename backend_type_, typename launch_type_>
 void expect_angular_edges(error_stats_t &stats, backend_type_ &backend, split_mix_generator_t &generator,
@@ -2705,6 +2740,8 @@ void expect_spatial_edges(error_stats_t &stats, backend_type_ &backend, split_mi
                           launch_type_ launch) {
     if constexpr (kind_ == nk_kernel_angular_k)
         expect_angular_edges<scalar_type_, layout_>(stats, backend, generator, launch);
+    else if constexpr (requires { expect_scaled_euclideans<scalar_type_, layout_>(stats, backend, generator, launch); })
+        expect_scaled_euclideans<scalar_type_, layout_>(stats, backend, generator, launch);
     if constexpr (requires { expect_spatial_range<scalar_type_, kind_, layout_>(stats, backend, launch); })
         expect_spatial_range<scalar_type_, kind_, layout_>(stats, backend, launch);
 }

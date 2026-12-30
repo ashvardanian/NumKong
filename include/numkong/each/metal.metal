@@ -2,20 +2,22 @@
  *  @file include/numkong/each/metal.metal
  *  @author Ash Vardanian
  *  @date October 5, 2026
- *  @brief Element-wise sums, SwiGLU, grouped RMSNorm and its downcasting form on the SIMT cores of
- *      every Apple GPU.
+ *  @brief Element-wise scales, sums, blends, FMAs, SwiGLU, grouped RMSNorm and its downcasting form
+ *      on the SIMT cores of every Apple GPU.
  *
  *  @sa include/numkong/each/metal.h, which embeds and launches this source
  *  @sa include/numkong/each/simt.cuh, the CUDA and ROCm sibling
  *
- *  Sums run a grid of 16-byte chunks, each thread adding one chunk in F32 and rounding once to the
- *  stored type. SwiGLU runs a grid of 16-byte chunks by rows, each thread one chunk of one row.
- *  RMSNorm gives each normalized vector one threadgroup, in a grid of groups by rows, whose threads
- *  take 16-byte chunks of the output a threadgroup apart, reading the input twice rather than
- *  keeping it. Squares sum in plain F32, merged down each SIMD-group through shuffles and then
- *  across SIMD-groups. Only the RMSNorm of F32 stays out, as it reduces in F64, which no Apple GPU
- *  has, while the downcasts from F32 reduce in F32. The host picks the kernel for a missing @c up
- *  or @c gamma, so no thread branches on either.
+ *  Scales, sums, blends and FMAs run a grid of 16-byte chunks, one per thread, in F32 steps that
+ *  keep subnormals and round once to the stored type, while integer sums saturate exactly. The
+ *  scales, blends and FMAs of 32-bit and wider integers stay out, as they compute in F64. SwiGLU
+ *  runs a grid of 16-byte chunks by rows, each thread one chunk of one row. RMSNorm gives each
+ *  normalized vector one threadgroup, in a grid of groups by rows, whose threads take 16-byte
+ *  chunks of the output a threadgroup apart, reading the input twice rather than keeping it.
+ *  Squares sum in plain F32, merged down each SIMD-group through shuffles and then across
+ *  SIMD-groups. Only the RMSNorm of F32 stays out, as it reduces in F64, which no Apple GPU has,
+ *  while the downcasts from F32 reduce in F32. The host picks the kernel for a missing @c up or
+ *  @c gamma, so no thread branches on either.
  *
  *  Every kernel binds only its launch record, at buffer slot 0, and reads its operands through the
  *  GPU addresses that open it, so a caller holding its own heaps may fill the record directly.
@@ -57,16 +59,16 @@ constant nk_each_block_format_metal_t nk_each_format_mxfp8e4m3_metal_k = {nk_e4m
 constant nk_each_block_format_metal_t nk_each_format_mxfp8e5m2_metal_k = {nk_e5m2_k, nk_ue8m0_k, 32};
 constant nk_each_block_format_metal_t nk_each_format_mxint8_metal_k = {nk_i8_k, nk_ue8m0_k, 32};
 
-/** The launch record of a sum, laid out as the C launcher's record of the same name, opening with
- *  the GPU addresses of the operands. */
-struct nk_each_sum_arguments_metal_t {
-    ulong a, b, result;
+/** The launch record of an element-wise sum, scale, blend or FMA, laid out as the C launcher's
+ *  record of the same name, with 0 for the address of an operand the verb doesn't take. */
+struct nk_each_elementwise_arguments_metal_t {
+    ulong a, b, c, alpha, beta, result;
     ulong count;
 };
 
 static_assert(sizeof(nk_each_swiglu_arguments_metal_t) == 64, "mirrors the C record in each/metal.h");
 static_assert(sizeof(nk_each_rmsnorm_arguments_metal_t) == 72, "mirrors the C record in each/metal.h");
-static_assert(sizeof(nk_each_sum_arguments_metal_t) == 32, "mirrors the C record in each/metal.h");
+static_assert(sizeof(nk_each_elementwise_arguments_metal_t) == 56, "mirrors the C record in each/metal.h");
 
 /** 2 to the power of @p reduced + @p reduced_low, for |reduced| ≤ ½, as a head and a low tail
  *  within about 2⁻⁴⁴, as @c nk_f32_exp2_compensated_serial_ . */
@@ -274,98 +276,178 @@ inline ulong nk_each_rmsnorm_vector_metal_(ulong address, ulong stride, uint2 ve
 
 /** a + b rounded once with subnormals, which Apple GPUs flush from every F32 operand. */
 inline float nk_each_add_metal_(float a, float b) {
+#pragma clang fp contract(off) reassociate(off)
     uint const a_bits = as_type<uint>(a), b_bits = as_type<uint>(b);
     bool const tiny = (a_bits & 0x7f800000) < 0x0d000000 && (b_bits & 0x7f800000) < 0x0d000000;
     if (!tiny || ((a_bits | b_bits) & 0x7fffffff) == 0) return a + b;
     int a_exponent, b_exponent;
     float const a_mantissa = nk_dots_float_mantissa_metal_(a, a_exponent);
     float const b_mantissa = nk_dots_float_mantissa_metal_(b, b_exponent);
-    nk_cross_wide_sum_t state = {float2(0), 0};
-    nk_cross_wide_add_metal_(&state, a_mantissa, a_exponent);
-    nk_cross_wide_add_metal_(&state, b_mantissa, b_exponent);
+    nk_dot_wide_sum_t state = {float2(0), 0};
+    nk_dots_wide_add_metal_(&state, a_mantissa, a_exponent);
+    nk_dots_wide_add_metal_(&state, b_mantissa, b_exponent);
     return as_type<float>(nk_dots_wide_bits_metal_(state.sum, state.exponent));
 }
 
-/** Stamps the sum of @p input_type on the Metal capability @p isa_suffix, as
- *  @c nk_define_each_sum_cuda_ stamps CUDA's: each thread adds one 16-byte chunk, widened to F32
- *  and rounded once on store, in safe math, as fast math may flush the subnormal operands and
- *  sums that the serial sum keeps. */
-#define nk_define_each_sum_metal_(input_type, isa_suffix)                                                          \
-    kernel void nk_each_sum_##input_type##_##isa_suffix##_kernel_(                                                 \
-        constant nk_each_sum_arguments_metal_t &arguments [[buffer(0)]], uint chunk [[thread_position_in_grid]]) { \
-        _Pragma("METAL fp math_mode(safe)") ulong const first = ulong(chunk) * nk::input_type##_t::chunk_values;   \
-        if (first >= arguments.count) return;                                                                      \
-        uint const count = uint(min(arguments.count, first + nk::input_type##_t::chunk_values) - first);           \
-        ulong const offset = first * sizeof(nk::input_type##_t::raw_t);                                            \
-        device uchar const *a = (device uchar const *)arguments.a + offset;                                        \
-        device uchar const *b = (device uchar const *)arguments.b + offset;                                        \
-        device uchar *result = (device uchar *)arguments.result + offset;                                          \
-        for (uint index = 0; index != count; ++index)                                                              \
-            nk::input_type##_t::store(                                                                             \
-                result, index,                                                                                     \
-                nk_each_add_metal_(nk::input_type##_t::load(a, index), nk::input_type##_t::load(b, index)));       \
-    }
+/** a · b rounded once with subnormals, which Apple GPUs flush from F32 operands and products. */
+inline float nk_each_multiply_metal_(float a, float b) {
+#pragma clang fp contract(off) reassociate(off)
+    float const product = a * b;
+    uint const exponent = as_type<uint>(product) & 0x7F800000u;
+    if (exponent != 0 && exponent != 0x7F800000u) return product;
+    return as_type<float>(nk_f32_multiply_metal_(as_type<uint>(a), as_type<uint>(b)));
+}
 
-/** Stamps the SwiGLU of @p input_type named @p gating on the Metal capability @p isa_suffix, as
- *  @c nk_define_each_swiglu_cuda_ stamps CUDA's: each thread takes one 16-byte chunk of one row and
- *  takes SwiGLU of the gate, @p up_value and both scales. The host picks the gated kernel or the
- *  ungated one, whose @p up_value is 1, so no thread branches on @c up. */
-#define nk_define_each_swiglu_metal_(input_type, isa_suffix, gating, up_value)                                    \
-    kernel void nk_each_swiglu_##gating##_##input_type##_##isa_suffix##_kernel_(                                  \
-        constant nk_each_swiglu_arguments_metal_t &arguments [[buffer(0)]],                                       \
-        uint2 position [[thread_position_in_grid]]) {                                                             \
+/** The complex product of @p a and @p b, each part rounded as the serial one. */
+inline float2 nk_each_multiply_metal_(float2 a, float2 b) {
+    return float2(nk_each_add_metal_(nk_each_multiply_metal_(a.x, b.x), -nk_each_multiply_metal_(a.y, b.y)),
+                  nk_each_add_metal_(nk_each_multiply_metal_(a.x, b.y), nk_each_multiply_metal_(a.y, b.x)));
+}
+
+inline float2 nk_each_add_metal_(float2 a, float2 b) {
+    return float2(nk_each_add_metal_(a.x, b.x), nk_each_add_metal_(a.y, b.y));
+}
+
+/*  The element-wise verbs, each naming how many @c inputs it reads and computing one value from
+ *  them, real as @c float or complex as @c float2 , in the serial kernels' order. */
+struct nk_each_add_metal_t {
+    static constant constexpr uint inputs = 2;
+    template <typename number_type_>
+    static number_type_ apply(number_type_ a, number_type_ b, number_type_, number_type_, number_type_) {
+        return nk_each_add_metal_(a, b);
+    }
+};
+
+struct nk_each_scale_metal_t {
+    static constant constexpr uint inputs = 1;
+    template <typename number_type_>
+    static number_type_ apply(number_type_ a, number_type_, number_type_, number_type_ alpha, number_type_ beta) {
+        return nk_each_add_metal_(nk_each_multiply_metal_(alpha, a), beta);
+    }
+};
+
+struct nk_each_blend_metal_t {
+    static constant constexpr uint inputs = 2;
+    template <typename number_type_>
+    static number_type_ apply(number_type_ a, number_type_ b, number_type_, number_type_ alpha, number_type_ beta) {
+        return nk_each_add_metal_(nk_each_multiply_metal_(alpha, a), nk_each_multiply_metal_(beta, b));
+    }
+};
+
+struct nk_each_fma_metal_t {
+    static constant constexpr uint inputs = 3;
+    template <typename number_type_>
+    static number_type_ apply(number_type_ a, number_type_ b, number_type_ c, number_type_ alpha, number_type_ beta) {
+        return nk_each_add_metal_(nk_each_multiply_metal_(alpha, nk_each_multiply_metal_(a, b)),
+                                  nk_each_multiply_metal_(beta, c));
+    }
+};
+
+/** Runs @p verb_type_ over values of @p value_type_ , with α and β of @p scale_type_ , one 16-byte
+ *  chunk per thread, widened by the loads and rounded once by the store. */
+template <typename verb_type_, typename value_type_, typename scale_type_ = nk::f32_t>
+kernel void nk_each_elementwise_metal_(constant nk_each_elementwise_arguments_metal_t &arguments [[buffer(0)]],
+                                       uint position [[thread_position_in_grid]]) {
+    using number_t = typename scale_type_::number_t;
+    uint const value_bytes = sizeof(typename value_type_::raw_t), chunk_values = 16 / value_bytes;
+    ulong const first = ulong(position) * chunk_values, offset = first * value_bytes;
+    if (first >= arguments.count) return;
+    uint const count = uint(min(arguments.count - first, ulong(chunk_values)));
+    device uchar const *a = (device uchar const *)arguments.a + offset;
+    device uchar const *b = (device uchar const *)arguments.b + offset;
+    device uchar const *c = (device uchar const *)arguments.c + offset;
+    device uchar *result = (device uchar *)arguments.result + offset;
+    device uchar const *alpha_address = (device uchar const *)arguments.alpha;
+    device uchar const *beta_address = (device uchar const *)arguments.beta;
+    number_t const alpha = arguments.alpha ? scale_type_::load(alpha_address, 0) : number_t(0);
+    number_t const beta = arguments.beta ? scale_type_::load(beta_address, 0) : number_t(0);
+    for (uint index = 0; index != count; ++index) {
+        number_t const a_value = number_t(value_type_::load(a, index));
+        number_t const b_value = verb_type_::inputs > 1 ? number_t(value_type_::load(b, index)) : number_t(0);
+        number_t const c_value = verb_type_::inputs > 2 ? number_t(value_type_::load(c, index)) : number_t(0);
+        value_type_::store(result, index, verb_type_::apply(a_value, b_value, c_value, alpha, beta));
+    }
+}
+
+/** a + b clamped to the range of an integer type narrower than 64 bits. */
+template <typename raw_type_>
+inline raw_type_ nk_each_add_saturating_metal_(raw_type_ a, raw_type_ b) {
+    return raw_type_(
+        clamp(long(a) + long(b), long(numeric_limits<raw_type_>::min()), long(numeric_limits<raw_type_>::max())));
+}
+inline ulong nk_each_add_saturating_metal_(ulong a, ulong b) { return a + b < a ? ~0ul : a + b; }
+inline long nk_each_add_saturating_metal_(long a, long b) {
+    ulong const sum = ulong(a) + ulong(b);
+    bool const overflows = ((ulong(a) ^ sum) & (ulong(b) ^ sum)) >> 63;
+    return overflows ? long((ulong(a) >> 63) + 0x7FFFFFFFFFFFFFFFul) : long(sum);
+}
+
+/** Sums integers of @p raw_type_ exactly, saturating, one 16-byte chunk per thread. */
+template <typename raw_type_>
+kernel void nk_each_add_saturating_metal_kernel_(constant nk_each_elementwise_arguments_metal_t &arguments
+                                                 [[buffer(0)]],
+                                                 uint position [[thread_position_in_grid]]) {
+    uint const chunk_values = 16 / sizeof(raw_type_);
+    ulong const first = ulong(position) * chunk_values, last = min(arguments.count, first + chunk_values);
+    device raw_type_ const *a = (device raw_type_ const *)arguments.a, *b = (device raw_type_ const *)arguments.b;
+    device raw_type_ *result = (device raw_type_ *)arguments.result;
+    for (ulong index = first; index < last; ++index) result[index] = nk_each_add_saturating_metal_(a[index], b[index]);
+}
+
+/** Stamps @p kernel_fn , SwiGLU of @p input_type as @c nk_define_each_swiglu_entries_simt_ stamps
+ *  CUDA's: each thread takes one 16-byte chunk of one row and takes SwiGLU of the gate,
+ *  @p up_value and both scales. The host picks the gated kernel or the ungated one, whose
+ *  @p up_value is 1, so no thread branches on @c up. */
+#define nk_define_each_swiglu_metal_(kernel_fn, input_type, up_value)                                             \
+    kernel void kernel_fn(constant nk_each_swiglu_arguments_metal_t &arguments [[buffer(0)]],                     \
+                          uint2 position [[thread_position_in_grid]]) {                                           \
         _Pragma("clang fp contract(off) reassociate(off)")                                                        \
             device uchar const *gate = (device uchar const *)arguments.gate + position.y * arguments.gate_stride; \
         device uchar const *up = (device uchar const *)arguments.up + position.y * arguments.up_stride;           \
         device uchar *y = (device uchar *)arguments.y + position.y * arguments.y_stride;                          \
-        uint2 const span = nk_each_chunk_columns_metal_(arguments.columns, position.x,                            \
-                                                        nk::input_type##_t::chunk_values);                        \
+        uint2 const span = nk_each_chunk_columns_metal_(arguments.columns, position.x, input_type::chunk_values); \
         for (uint column = span.x; column != span.y; ++column) {                                                  \
-            nk::input_type##_t::store(                                                                            \
-                y, column,                                                                                        \
-                nk_swiglu_scaled_metal_(nk::input_type##_t::load(gate, column), arguments.gate_scale, (up_value), \
-                                        arguments.output_scale));                                                 \
+            input_type::store(y, column,                                                                          \
+                              nk_swiglu_scaled_metal_(input_type::load(gate, column), arguments.gate_scale,       \
+                                                      (up_value), arguments.output_scale));                       \
         }                                                                                                         \
     }
 
-/** Stamps the RMSNorm @p verb of @p input_type vectors into @p output_type ones named @p scaling
- *  on the Metal capability @p isa_suffix, as @c nk_define_each_rmsnorm_simt_ stamps CUDA's: one
- *  threadgroup per vector, whose threads take chunks of the output a threadgroup apart and read
- *  the input twice rather than keeping it, scaling every value by @p gain, its column's gamma or
- *  1 without gains. */
-#define nk_define_each_rmsnorm_metal_(verb, input_type, output_type, isa_suffix, scaling, gain)                       \
-    kernel void nk_each_##verb##_##scaling##_##output_type##_##isa_suffix##_kernel_(                                  \
-        constant nk_each_rmsnorm_arguments_metal_t &arguments [[buffer(0)]],                                          \
-        uint2 vector [[threadgroup_position_in_grid]], uint lane [[thread_index_in_threadgroup]],                     \
-        uint2 threads [[threads_per_threadgroup]]) {                                                                  \
+/** Stamps @p kernel_fn , the RMSNorm of @p input_type vectors into @p output_type ones, as
+ *  @c nk_define_each_rmsnorm_entries_simt_ stamps CUDA's: one threadgroup per vector, whose
+ *  threads take chunks of the output a threadgroup apart and read the input twice rather than
+ *  keeping it, scaling every value by @p gain, its column's gamma or 1 without gains. */
+#define nk_define_each_rmsnorm_metal_(kernel_fn, input_type, output_type, gain)                                       \
+    kernel void kernel_fn(constant nk_each_rmsnorm_arguments_metal_t &arguments [[buffer(0)]],                        \
+                          uint2 vector [[threadgroup_position_in_grid]], uint lane [[thread_index_in_threadgroup]],   \
+                          uint2 threads [[threads_per_threadgroup]]) {                                                \
         _Pragma("clang fp contract(off) reassociate(off)") uint const columns = arguments.columns;                    \
-        uint const chunk_values = nk::output_type##_t::chunk_values;                                                  \
+        uint const chunk_values = output_type::chunk_values;                                                          \
         uint const chunks = nk::divide_round_up(columns, chunk_values);                                               \
         device uchar const *x = (device uchar const *)nk_each_rmsnorm_vector_metal_(                                  \
-            arguments.x, arguments.x_stride, vector, columns, sizeof(nk::input_type##_t::raw_t));                     \
+            arguments.x, arguments.x_stride, vector, columns, sizeof(input_type::raw_t));                             \
         device uchar *y = (device uchar *)nk_each_rmsnorm_vector_metal_(arguments.y, arguments.y_stride, vector,      \
-                                                                        columns, sizeof(nk::output_type##_t::raw_t)); \
+                                                                        columns, sizeof(output_type::raw_t));         \
         device float const *gamma = (device float const *)arguments.gamma;                                            \
         threadgroup float partials[8];                                                                                \
         int shift;                                                                                                    \
-        float const inverse_rms = nk_each_inverse_rms_metal_<nk::input_type##_t>(                                     \
-            x, columns, chunk_values, arguments.epsilon, lane, threads.x, partials, shift);                           \
+        float const inverse_rms = nk_each_inverse_rms_metal_<input_type>(x, columns, chunk_values, arguments.epsilon, \
+                                                                         lane, threads.x, partials, shift);           \
         for (uint chunk = lane; chunk < chunks; chunk += threads.x) {                                                 \
             uint2 const span = nk_each_chunk_columns_metal_(columns, chunk, chunk_values);                            \
             for (uint column = span.x; column != span.y; ++column) {                                                  \
-                float const value = nk::input_type##_t::load(x, column);                                              \
-                nk::output_type##_t::store(y, column, nk_each_rms_product_metal_(value, shift, inverse_rms, gain));   \
+                float const value = input_type::load(x, column);                                                      \
+                output_type::store(y, column, nk_each_rms_product_metal_(value, shift, inverse_rms, gain));           \
             }                                                                                                         \
         }                                                                                                             \
     }
 
-/** Stamps the RMSCast of F32 vectors into the block-scaled @p output_type named @p scaling on the
- *  Metal capability @p isa_suffix, the sibling of @c nk_define_each_rmsnorm_metal_ that stores per
- *  block: one threadgroup per vector, whose threads take whole blocks of the output a threadgroup
- *  apart, scale every value by @p gain, and encode each block through
- *  @c nk_cast_block_scaled_encode_metal_. */
-#define nk_define_each_rmscast_block_scaled_metal_(output_type, isa_suffix, scaling, gain)                           \
-    kernel void nk_each_rmscast_##scaling##_##output_type##_##isa_suffix##_kernel_(                                  \
+/** Stamps the RMSCast of F32 vectors into the block-scaled @p output_type named @p scaling , the
+ *  sibling of @c nk_define_each_rmsnorm_metal_ that stores per block: one threadgroup per vector,
+ *  whose threads take whole blocks of the output a threadgroup apart, scale every value by @p gain,
+ *  and encode each block through @c nk_cast_block_scaled_encode_metal_. */
+#define nk_define_each_rmscast_block_scaled_metal_(output_type, scaling, gain)                                       \
+    kernel void nk_each_rmscast_##scaling##_##output_type##_metal_kernel_(                                           \
         constant nk_each_rmsnorm_arguments_metal_t &arguments [[buffer(0)]],                                         \
         uint2 vector [[threadgroup_position_in_grid]], uint lane [[thread_index_in_threadgroup]],                    \
         uint2 threads [[threads_per_threadgroup]]) {                                                                 \
@@ -394,50 +476,149 @@ inline float nk_each_add_metal_(float a, float b) {
         }                                                                                                            \
     }
 
-nk_define_each_sum_metal_(f32, metal)
-nk_define_each_sum_metal_(f16, metal)
-nk_define_each_sum_metal_(bf16, metal)
-nk_define_each_swiglu_metal_(f32, metal, gated, nk::f32_t::load(up, column))
-nk_define_each_swiglu_metal_(f32, metal, ungated, 1.0f)
-nk_define_each_swiglu_metal_(f16, metal, gated, nk::f16_t::load(up, column))
-nk_define_each_swiglu_metal_(f16, metal, ungated, 1.0f)
-nk_define_each_swiglu_metal_(bf16, metal, gated, nk::bf16_t::load(up, column))
-nk_define_each_swiglu_metal_(bf16, metal, ungated, 1.0f)
-nk_define_each_swiglu_metal_(e4m3, metal, gated, nk::e4m3_t::load(up, column))
-nk_define_each_swiglu_metal_(e4m3, metal, ungated, 1.0f)
-nk_define_each_rmsnorm_metal_(rmsnorm, f16, f16, metal, scaled, gamma[column])
-nk_define_each_rmsnorm_metal_(rmsnorm, f16, f16, metal, unscaled, 1.0f)
-nk_define_each_rmsnorm_metal_(rmsnorm, bf16, bf16, metal, scaled, gamma[column])
-nk_define_each_rmsnorm_metal_(rmsnorm, bf16, bf16, metal, unscaled, 1.0f)
-nk_define_each_rmsnorm_metal_(rmsnorm, e4m3, e4m3, metal, scaled, gamma[column])
-nk_define_each_rmsnorm_metal_(rmsnorm, e4m3, e4m3, metal, unscaled, 1.0f)
-nk_define_each_rmsnorm_metal_(rmscast, f32, bf16, metal, scaled, gamma[column])
-nk_define_each_rmsnorm_metal_(rmscast, f32, bf16, metal, unscaled, 1.0f)
-nk_define_each_rmsnorm_metal_(rmscast, f32, f16, metal, scaled, gamma[column])
-nk_define_each_rmsnorm_metal_(rmscast, f32, f16, metal, unscaled, 1.0f)
-nk_define_each_rmsnorm_metal_(rmscast, f32, e4m3, metal, scaled, gamma[column])
-nk_define_each_rmsnorm_metal_(rmscast, f32, e4m3, metal, unscaled, 1.0f)
-nk_define_each_rmsnorm_metal_(rmscast, f32, e5m2, metal, scaled, gamma[column])
-nk_define_each_rmsnorm_metal_(rmscast, f32, e5m2, metal, unscaled, 1.0f)
-nk_define_each_rmsnorm_metal_(rmscast, f32, e2m3, metal, scaled, gamma[column])
-nk_define_each_rmsnorm_metal_(rmscast, f32, e2m3, metal, unscaled, 1.0f)
-nk_define_each_rmsnorm_metal_(rmscast, f32, e3m2, metal, scaled, gamma[column])
-nk_define_each_rmsnorm_metal_(rmscast, f32, e3m2, metal, unscaled, 1.0f)
-nk_define_each_rmsnorm_metal_(rmscast, i32, i8, metal, scaled, gamma[column])
-nk_define_each_rmsnorm_metal_(rmscast, i32, i8, metal, unscaled, 1.0f)
-nk_define_each_rmsnorm_metal_(rmscast, u32, u8, metal, scaled, gamma[column])
-nk_define_each_rmsnorm_metal_(rmscast, u32, u8, metal, unscaled, 1.0f)
-nk_define_each_rmscast_block_scaled_metal_(nvfp4, metal, scaled, gamma[column])
-nk_define_each_rmscast_block_scaled_metal_(nvfp4, metal, unscaled, 1.0f)
-nk_define_each_rmscast_block_scaled_metal_(mxfp4, metal, scaled, gamma[column])
-nk_define_each_rmscast_block_scaled_metal_(mxfp4, metal, unscaled, 1.0f)
-nk_define_each_rmscast_block_scaled_metal_(mxfp6e2m3, metal, scaled, gamma[column])
-nk_define_each_rmscast_block_scaled_metal_(mxfp6e2m3, metal, unscaled, 1.0f)
-nk_define_each_rmscast_block_scaled_metal_(mxfp6e3m2, metal, scaled, gamma[column])
-nk_define_each_rmscast_block_scaled_metal_(mxfp6e3m2, metal, unscaled, 1.0f)
-nk_define_each_rmscast_block_scaled_metal_(mxfp8e4m3, metal, scaled, gamma[column])
-nk_define_each_rmscast_block_scaled_metal_(mxfp8e4m3, metal, unscaled, 1.0f)
-nk_define_each_rmscast_block_scaled_metal_(mxfp8e5m2, metal, scaled, gamma[column])
-nk_define_each_rmscast_block_scaled_metal_(mxfp8e5m2, metal, unscaled, 1.0f)
-nk_define_each_rmscast_block_scaled_metal_(mxint8, metal, scaled, gamma[column])
-nk_define_each_rmscast_block_scaled_metal_(mxint8, metal, unscaled, 1.0f)
+template [[host_name("nk_each_add_f32_metal_kernel_")]] kernel void
+nk_each_elementwise_metal_<nk_each_add_metal_t, nk::f32_t>(constant nk_each_elementwise_arguments_metal_t &, uint);
+template [[host_name("nk_each_add_f16_metal_kernel_")]] kernel void
+nk_each_elementwise_metal_<nk_each_add_metal_t, nk::f16_t>(constant nk_each_elementwise_arguments_metal_t &, uint);
+template [[host_name("nk_each_add_bf16_metal_kernel_")]] kernel void
+nk_each_elementwise_metal_<nk_each_add_metal_t, nk::bf16_t>(constant nk_each_elementwise_arguments_metal_t &, uint);
+template [[host_name("nk_each_add_e4m3_metal_kernel_")]] kernel void
+nk_each_elementwise_metal_<nk_each_add_metal_t, nk::e4m3_t>(constant nk_each_elementwise_arguments_metal_t &, uint);
+template [[host_name("nk_each_add_e5m2_metal_kernel_")]] kernel void
+nk_each_elementwise_metal_<nk_each_add_metal_t, nk::e5m2_t>(constant nk_each_elementwise_arguments_metal_t &, uint);
+template [[host_name("nk_each_add_e2m3_metal_kernel_")]] kernel void
+nk_each_elementwise_metal_<nk_each_add_metal_t, nk::e2m3_t>(constant nk_each_elementwise_arguments_metal_t &, uint);
+template [[host_name("nk_each_add_e3m2_metal_kernel_")]] kernel void
+nk_each_elementwise_metal_<nk_each_add_metal_t, nk::e3m2_t>(constant nk_each_elementwise_arguments_metal_t &, uint);
+template [[host_name("nk_each_add_i8_metal_kernel_")]] kernel void nk_each_add_saturating_metal_kernel_<int8_t>(
+    constant nk_each_elementwise_arguments_metal_t &, uint);
+template [[host_name("nk_each_add_u8_metal_kernel_")]] kernel void nk_each_add_saturating_metal_kernel_<uchar>(
+    constant nk_each_elementwise_arguments_metal_t &, uint);
+template [[host_name("nk_each_add_i16_metal_kernel_")]] kernel void nk_each_add_saturating_metal_kernel_<short>(
+    constant nk_each_elementwise_arguments_metal_t &, uint);
+template [[host_name("nk_each_add_u16_metal_kernel_")]] kernel void nk_each_add_saturating_metal_kernel_<ushort>(
+    constant nk_each_elementwise_arguments_metal_t &, uint);
+template [[host_name("nk_each_add_i32_metal_kernel_")]] kernel void nk_each_add_saturating_metal_kernel_<int>(
+    constant nk_each_elementwise_arguments_metal_t &, uint);
+template [[host_name("nk_each_add_u32_metal_kernel_")]] kernel void nk_each_add_saturating_metal_kernel_<uint>(
+    constant nk_each_elementwise_arguments_metal_t &, uint);
+template [[host_name("nk_each_add_i64_metal_kernel_")]] kernel void nk_each_add_saturating_metal_kernel_<long>(
+    constant nk_each_elementwise_arguments_metal_t &, uint);
+template [[host_name("nk_each_add_u64_metal_kernel_")]] kernel void nk_each_add_saturating_metal_kernel_<ulong>(
+    constant nk_each_elementwise_arguments_metal_t &, uint);
+template [[host_name("nk_each_scale_f32_metal_kernel_")]] kernel void
+nk_each_elementwise_metal_<nk_each_scale_metal_t, nk::f32_t>(constant nk_each_elementwise_arguments_metal_t &, uint);
+template [[host_name("nk_each_scale_f16_metal_kernel_")]] kernel void
+nk_each_elementwise_metal_<nk_each_scale_metal_t, nk::f16_t>(constant nk_each_elementwise_arguments_metal_t &, uint);
+template [[host_name("nk_each_scale_bf16_metal_kernel_")]] kernel void
+nk_each_elementwise_metal_<nk_each_scale_metal_t, nk::bf16_t>(constant nk_each_elementwise_arguments_metal_t &, uint);
+template [[host_name("nk_each_scale_e4m3_metal_kernel_")]] kernel void
+nk_each_elementwise_metal_<nk_each_scale_metal_t, nk::e4m3_t>(constant nk_each_elementwise_arguments_metal_t &, uint);
+template [[host_name("nk_each_scale_e5m2_metal_kernel_")]] kernel void
+nk_each_elementwise_metal_<nk_each_scale_metal_t, nk::e5m2_t>(constant nk_each_elementwise_arguments_metal_t &, uint);
+template [[host_name("nk_each_scale_e2m3_metal_kernel_")]] kernel void
+nk_each_elementwise_metal_<nk_each_scale_metal_t, nk::e2m3_t>(constant nk_each_elementwise_arguments_metal_t &, uint);
+template [[host_name("nk_each_scale_e3m2_metal_kernel_")]] kernel void
+nk_each_elementwise_metal_<nk_each_scale_metal_t, nk::e3m2_t>(constant nk_each_elementwise_arguments_metal_t &, uint);
+template [[host_name("nk_each_scale_i8_metal_kernel_")]] kernel void
+nk_each_elementwise_metal_<nk_each_scale_metal_t, nk::i8_t>(constant nk_each_elementwise_arguments_metal_t &, uint);
+template [[host_name("nk_each_scale_u8_metal_kernel_")]] kernel void
+nk_each_elementwise_metal_<nk_each_scale_metal_t, nk::u8_t>(constant nk_each_elementwise_arguments_metal_t &, uint);
+template [[host_name("nk_each_scale_i16_metal_kernel_")]] kernel void
+nk_each_elementwise_metal_<nk_each_scale_metal_t, nk::i16_t>(constant nk_each_elementwise_arguments_metal_t &, uint);
+template [[host_name("nk_each_scale_u16_metal_kernel_")]] kernel void
+nk_each_elementwise_metal_<nk_each_scale_metal_t, nk::u16_t>(constant nk_each_elementwise_arguments_metal_t &, uint);
+template [[host_name("nk_each_scale_f32c_metal_kernel_")]] kernel void nk_each_elementwise_metal_<
+    nk_each_scale_metal_t, nk::f32c_t, nk::f32c_t>(constant nk_each_elementwise_arguments_metal_t &, uint);
+template [[host_name("nk_each_blend_f32_metal_kernel_")]] kernel void
+nk_each_elementwise_metal_<nk_each_blend_metal_t, nk::f32_t>(constant nk_each_elementwise_arguments_metal_t &, uint);
+template [[host_name("nk_each_blend_f16_metal_kernel_")]] kernel void
+nk_each_elementwise_metal_<nk_each_blend_metal_t, nk::f16_t>(constant nk_each_elementwise_arguments_metal_t &, uint);
+template [[host_name("nk_each_blend_bf16_metal_kernel_")]] kernel void
+nk_each_elementwise_metal_<nk_each_blend_metal_t, nk::bf16_t>(constant nk_each_elementwise_arguments_metal_t &, uint);
+template [[host_name("nk_each_blend_e4m3_metal_kernel_")]] kernel void
+nk_each_elementwise_metal_<nk_each_blend_metal_t, nk::e4m3_t>(constant nk_each_elementwise_arguments_metal_t &, uint);
+template [[host_name("nk_each_blend_e5m2_metal_kernel_")]] kernel void
+nk_each_elementwise_metal_<nk_each_blend_metal_t, nk::e5m2_t>(constant nk_each_elementwise_arguments_metal_t &, uint);
+template [[host_name("nk_each_blend_e2m3_metal_kernel_")]] kernel void
+nk_each_elementwise_metal_<nk_each_blend_metal_t, nk::e2m3_t>(constant nk_each_elementwise_arguments_metal_t &, uint);
+template [[host_name("nk_each_blend_e3m2_metal_kernel_")]] kernel void
+nk_each_elementwise_metal_<nk_each_blend_metal_t, nk::e3m2_t>(constant nk_each_elementwise_arguments_metal_t &, uint);
+template [[host_name("nk_each_blend_i8_metal_kernel_")]] kernel void
+nk_each_elementwise_metal_<nk_each_blend_metal_t, nk::i8_t>(constant nk_each_elementwise_arguments_metal_t &, uint);
+template [[host_name("nk_each_blend_u8_metal_kernel_")]] kernel void
+nk_each_elementwise_metal_<nk_each_blend_metal_t, nk::u8_t>(constant nk_each_elementwise_arguments_metal_t &, uint);
+template [[host_name("nk_each_blend_i16_metal_kernel_")]] kernel void
+nk_each_elementwise_metal_<nk_each_blend_metal_t, nk::i16_t>(constant nk_each_elementwise_arguments_metal_t &, uint);
+template [[host_name("nk_each_blend_u16_metal_kernel_")]] kernel void
+nk_each_elementwise_metal_<nk_each_blend_metal_t, nk::u16_t>(constant nk_each_elementwise_arguments_metal_t &, uint);
+template [[host_name("nk_each_blend_f32c_metal_kernel_")]] kernel void nk_each_elementwise_metal_<
+    nk_each_blend_metal_t, nk::f32c_t, nk::f32c_t>(constant nk_each_elementwise_arguments_metal_t &, uint);
+template [[host_name("nk_each_fma_f32_metal_kernel_")]] kernel void
+nk_each_elementwise_metal_<nk_each_fma_metal_t, nk::f32_t>(constant nk_each_elementwise_arguments_metal_t &, uint);
+template [[host_name("nk_each_fma_f16_metal_kernel_")]] kernel void
+nk_each_elementwise_metal_<nk_each_fma_metal_t, nk::f16_t>(constant nk_each_elementwise_arguments_metal_t &, uint);
+template [[host_name("nk_each_fma_bf16_metal_kernel_")]] kernel void
+nk_each_elementwise_metal_<nk_each_fma_metal_t, nk::bf16_t>(constant nk_each_elementwise_arguments_metal_t &, uint);
+template [[host_name("nk_each_fma_e4m3_metal_kernel_")]] kernel void
+nk_each_elementwise_metal_<nk_each_fma_metal_t, nk::e4m3_t>(constant nk_each_elementwise_arguments_metal_t &, uint);
+template [[host_name("nk_each_fma_e5m2_metal_kernel_")]] kernel void
+nk_each_elementwise_metal_<nk_each_fma_metal_t, nk::e5m2_t>(constant nk_each_elementwise_arguments_metal_t &, uint);
+template [[host_name("nk_each_fma_e2m3_metal_kernel_")]] kernel void
+nk_each_elementwise_metal_<nk_each_fma_metal_t, nk::e2m3_t>(constant nk_each_elementwise_arguments_metal_t &, uint);
+template [[host_name("nk_each_fma_e3m2_metal_kernel_")]] kernel void
+nk_each_elementwise_metal_<nk_each_fma_metal_t, nk::e3m2_t>(constant nk_each_elementwise_arguments_metal_t &, uint);
+template [[host_name("nk_each_fma_i8_metal_kernel_")]] kernel void
+nk_each_elementwise_metal_<nk_each_fma_metal_t, nk::i8_t>(constant nk_each_elementwise_arguments_metal_t &, uint);
+template [[host_name("nk_each_fma_u8_metal_kernel_")]] kernel void
+nk_each_elementwise_metal_<nk_each_fma_metal_t, nk::u8_t>(constant nk_each_elementwise_arguments_metal_t &, uint);
+template [[host_name("nk_each_fma_i16_metal_kernel_")]] kernel void
+nk_each_elementwise_metal_<nk_each_fma_metal_t, nk::i16_t>(constant nk_each_elementwise_arguments_metal_t &, uint);
+template [[host_name("nk_each_fma_u16_metal_kernel_")]] kernel void
+nk_each_elementwise_metal_<nk_each_fma_metal_t, nk::u16_t>(constant nk_each_elementwise_arguments_metal_t &, uint);
+template [[host_name("nk_each_fma_f32c_metal_kernel_")]] kernel void nk_each_elementwise_metal_<
+    nk_each_fma_metal_t, nk::f32c_t, nk::f32c_t>(constant nk_each_elementwise_arguments_metal_t &, uint);
+nk_define_each_swiglu_metal_(nk_each_swiglu_gated_f32_metal_kernel_, nk::f32_t, nk::f32_t::load(up, column))
+nk_define_each_swiglu_metal_(nk_each_swiglu_ungated_f32_metal_kernel_, nk::f32_t, 1.0f)
+nk_define_each_swiglu_metal_(nk_each_swiglu_gated_f16_metal_kernel_, nk::f16_t, nk::f16_t::load(up, column))
+nk_define_each_swiglu_metal_(nk_each_swiglu_ungated_f16_metal_kernel_, nk::f16_t, 1.0f)
+nk_define_each_swiglu_metal_(nk_each_swiglu_gated_bf16_metal_kernel_, nk::bf16_t, nk::bf16_t::load(up, column))
+nk_define_each_swiglu_metal_(nk_each_swiglu_ungated_bf16_metal_kernel_, nk::bf16_t, 1.0f)
+nk_define_each_swiglu_metal_(nk_each_swiglu_gated_e4m3_metal_kernel_, nk::e4m3_t, nk::e4m3_t::load(up, column))
+nk_define_each_swiglu_metal_(nk_each_swiglu_ungated_e4m3_metal_kernel_, nk::e4m3_t, 1.0f)
+nk_define_each_rmsnorm_metal_(nk_each_rmsnorm_scaled_f16_metal_kernel_, nk::f16_t, nk::f16_t, gamma[column])
+nk_define_each_rmsnorm_metal_(nk_each_rmsnorm_unscaled_f16_metal_kernel_, nk::f16_t, nk::f16_t, 1.0f)
+nk_define_each_rmsnorm_metal_(nk_each_rmsnorm_scaled_bf16_metal_kernel_, nk::bf16_t, nk::bf16_t, gamma[column])
+nk_define_each_rmsnorm_metal_(nk_each_rmsnorm_unscaled_bf16_metal_kernel_, nk::bf16_t, nk::bf16_t, 1.0f)
+nk_define_each_rmsnorm_metal_(nk_each_rmsnorm_scaled_e4m3_metal_kernel_, nk::e4m3_t, nk::e4m3_t, gamma[column])
+nk_define_each_rmsnorm_metal_(nk_each_rmsnorm_unscaled_e4m3_metal_kernel_, nk::e4m3_t, nk::e4m3_t, 1.0f)
+nk_define_each_rmsnorm_metal_(nk_each_rmscast_scaled_bf16_metal_kernel_, nk::f32_t, nk::bf16_t, gamma[column])
+nk_define_each_rmsnorm_metal_(nk_each_rmscast_unscaled_bf16_metal_kernel_, nk::f32_t, nk::bf16_t, 1.0f)
+nk_define_each_rmsnorm_metal_(nk_each_rmscast_scaled_f16_metal_kernel_, nk::f32_t, nk::f16_t, gamma[column])
+nk_define_each_rmsnorm_metal_(nk_each_rmscast_unscaled_f16_metal_kernel_, nk::f32_t, nk::f16_t, 1.0f)
+nk_define_each_rmsnorm_metal_(nk_each_rmscast_scaled_e4m3_metal_kernel_, nk::f32_t, nk::e4m3_t, gamma[column])
+nk_define_each_rmsnorm_metal_(nk_each_rmscast_unscaled_e4m3_metal_kernel_, nk::f32_t, nk::e4m3_t, 1.0f)
+nk_define_each_rmsnorm_metal_(nk_each_rmscast_scaled_e5m2_metal_kernel_, nk::f32_t, nk::e5m2_t, gamma[column])
+nk_define_each_rmsnorm_metal_(nk_each_rmscast_unscaled_e5m2_metal_kernel_, nk::f32_t, nk::e5m2_t, 1.0f)
+nk_define_each_rmsnorm_metal_(nk_each_rmscast_scaled_e2m3_metal_kernel_, nk::f32_t, nk::e2m3_t, gamma[column])
+nk_define_each_rmsnorm_metal_(nk_each_rmscast_unscaled_e2m3_metal_kernel_, nk::f32_t, nk::e2m3_t, 1.0f)
+nk_define_each_rmsnorm_metal_(nk_each_rmscast_scaled_e3m2_metal_kernel_, nk::f32_t, nk::e3m2_t, gamma[column])
+nk_define_each_rmsnorm_metal_(nk_each_rmscast_unscaled_e3m2_metal_kernel_, nk::f32_t, nk::e3m2_t, 1.0f)
+nk_define_each_rmsnorm_metal_(nk_each_rmscast_scaled_i8_metal_kernel_, nk::i32_t, nk::i8_t, gamma[column])
+nk_define_each_rmsnorm_metal_(nk_each_rmscast_unscaled_i8_metal_kernel_, nk::i32_t, nk::i8_t, 1.0f)
+nk_define_each_rmsnorm_metal_(nk_each_rmscast_scaled_u8_metal_kernel_, nk::u32_t, nk::u8_t, gamma[column])
+nk_define_each_rmsnorm_metal_(nk_each_rmscast_unscaled_u8_metal_kernel_, nk::u32_t, nk::u8_t, 1.0f)
+nk_define_each_rmscast_block_scaled_metal_(nvfp4, scaled, gamma[column])
+nk_define_each_rmscast_block_scaled_metal_(nvfp4, unscaled, 1.0f)
+nk_define_each_rmscast_block_scaled_metal_(mxfp4, scaled, gamma[column])
+nk_define_each_rmscast_block_scaled_metal_(mxfp4, unscaled, 1.0f)
+nk_define_each_rmscast_block_scaled_metal_(mxfp6e2m3, scaled, gamma[column])
+nk_define_each_rmscast_block_scaled_metal_(mxfp6e2m3, unscaled, 1.0f)
+nk_define_each_rmscast_block_scaled_metal_(mxfp6e3m2, scaled, gamma[column])
+nk_define_each_rmscast_block_scaled_metal_(mxfp6e3m2, unscaled, 1.0f)
+nk_define_each_rmscast_block_scaled_metal_(mxfp8e4m3, scaled, gamma[column])
+nk_define_each_rmscast_block_scaled_metal_(mxfp8e4m3, unscaled, 1.0f)
+nk_define_each_rmscast_block_scaled_metal_(mxfp8e5m2, scaled, gamma[column])
+nk_define_each_rmscast_block_scaled_metal_(mxfp8e5m2, unscaled, 1.0f)
+nk_define_each_rmscast_block_scaled_metal_(mxint8, scaled, gamma[column])
+nk_define_each_rmscast_block_scaled_metal_(mxint8, unscaled, 1.0f)

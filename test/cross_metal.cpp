@@ -210,7 +210,10 @@ static void run_cross_metal_baseline_cases() {
                     with_workspace(nk_dots_symmetric_u4_metal, nk_dots_symmetric_workspace_u4_metal));
     run_kernel_case("nk_dots_packed_f16_metal", test_dots_packed<f16_t, metal_backend_t>, metal, backend,
                     nk_dots_pack_size_f16_metal, nk_dots_packed_shape_f16_metal, nk_dots_pack_f16_metal,
-                    with_workspace(nk_dots_packed_f16_metal, nk_dots_packed_workspace_f16_metal));
+                    with_workspace(nk_dots_packed_f16_metal, nk_dots_packed_workspace_f16_metal),
+                    nk_dots_pack_transposed_f16_metal, nk_angulars_packed_f16_metal);
+    run_kernel_case("nk_dots_packed_gradients_f16_metal", test_dots_packed_gradients<f16_t, metal_backend_t>, metal,
+                    with_workspace(nk_dots_packed_gradients_f16_metal, nk_dots_packed_gradients_workspace_f16_metal));
     run_kernel_case("test_dots_launch_contract<f16_t, metal_backend_t>(nk_dots_packed_f16_metal)",
                     test_dots_launch_contract<f16_t, metal_backend_t>, metal, backend, nk_dots_pack_size_f16_metal,
                     nk_dots_pack_f16_metal, nk_dots_packed_f16_metal, nk_dots_symmetric_f16_metal);
@@ -218,7 +221,10 @@ static void run_cross_metal_baseline_cases() {
                     with_workspace(nk_dots_symmetric_f16_metal, nk_dots_symmetric_workspace_f16_metal));
     run_kernel_case("nk_dots_packed_bf16_metal", test_dots_packed<bf16_t, metal_backend_t>, metal, backend,
                     nk_dots_pack_size_bf16_metal, nk_dots_packed_shape_bf16_metal, nk_dots_pack_bf16_metal,
-                    with_workspace(nk_dots_packed_bf16_metal, nk_dots_packed_workspace_bf16_metal));
+                    with_workspace(nk_dots_packed_bf16_metal, nk_dots_packed_workspace_bf16_metal),
+                    nk_dots_pack_transposed_bf16_metal, nk_angulars_packed_bf16_metal);
+    run_kernel_case("nk_dots_packed_gradients_bf16_metal", test_dots_packed_gradients<bf16_t, metal_backend_t>, metal,
+                    with_workspace(nk_dots_packed_gradients_bf16_metal, nk_dots_packed_gradients_workspace_bf16_metal));
     run_kernel_case("test_dots_launch_contract<bf16_t, metal_backend_t>(nk_dots_packed_bf16_metal)",
                     test_dots_launch_contract<bf16_t, metal_backend_t>, metal, backend, nk_dots_pack_size_bf16_metal,
                     nk_dots_pack_bf16_metal, nk_dots_packed_bf16_metal, nk_dots_symmetric_bf16_metal);
@@ -581,7 +587,8 @@ static void run_cross_apple9_cases() {
         with_workspace(nk_euclideans_symmetric_mxfp8e5m2_apple9, nk_euclideans_symmetric_workspace_mxfp8e5m2_apple9));
     run_kernel_case("nk_dots_packed_f16_apple9", test_dots_packed<f16_t, metal_backend_t>, apple9, backend,
                     nk_dots_pack_size_f16_apple9, nk_dots_packed_shape_f16_apple9, nk_dots_pack_f16_apple9,
-                    with_workspace(nk_dots_packed_f16_apple9, nk_dots_packed_workspace_f16_apple9));
+                    with_workspace(nk_dots_packed_f16_apple9, nk_dots_packed_workspace_f16_apple9),
+                    nk_dots_pack_transposed_f16_apple9, nk_angulars_packed_f16_apple9);
     run_kernel_case("test_dots_launch_contract<f16_t, metal_backend_t>(nk_dots_packed_f16_apple9)",
                     test_dots_launch_contract<f16_t, metal_backend_t>, apple9, backend, nk_dots_pack_size_f16_apple9,
                     nk_dots_pack_f16_apple9, nk_dots_packed_f16_apple9, nk_dots_symmetric_f16_apple9);
@@ -589,7 +596,8 @@ static void run_cross_apple9_cases() {
                     with_workspace(nk_dots_symmetric_f16_apple9, nk_dots_symmetric_workspace_f16_apple9));
     run_kernel_case("nk_dots_packed_bf16_apple9", test_dots_packed<bf16_t, metal_backend_t>, apple9, backend,
                     nk_dots_pack_size_bf16_apple9, nk_dots_packed_shape_bf16_apple9, nk_dots_pack_bf16_apple9,
-                    with_workspace(nk_dots_packed_bf16_apple9, nk_dots_packed_workspace_bf16_apple9));
+                    with_workspace(nk_dots_packed_bf16_apple9, nk_dots_packed_workspace_bf16_apple9),
+                    nk_dots_pack_transposed_bf16_apple9, nk_angulars_packed_bf16_apple9);
     run_kernel_case("test_dots_launch_contract<bf16_t, metal_backend_t>(nk_dots_packed_bf16_apple9)",
                     test_dots_launch_contract<bf16_t, metal_backend_t>, apple9, backend, nk_dots_pack_size_bf16_apple9,
                     nk_dots_pack_bf16_apple9, nk_dots_packed_bf16_apple9, nk_dots_symmetric_bf16_apple9);
@@ -964,7 +972,8 @@ static void run_cross_apple10_cases() {
                     with_workspace(nk_dots_symmetric_u8_apple10, nk_dots_symmetric_workspace_u8_apple10));
     run_kernel_case("nk_dots_packed_f16_apple10", test_dots_packed<f16_t, metal_backend_t>, apple10, backend,
                     nk_dots_pack_size_f16_apple10, nk_dots_packed_shape_f16_apple10, nk_dots_pack_f16_apple10,
-                    with_workspace(nk_dots_packed_f16_apple10, nk_dots_packed_workspace_f16_apple10));
+                    with_workspace(nk_dots_packed_f16_apple10, nk_dots_packed_workspace_f16_apple10),
+                    nk_dots_pack_transposed_f16_apple10, nk_angulars_packed_f16_apple10);
     run_kernel_case("test_dots_launch_contract<f16_t, metal_backend_t>(nk_dots_packed_f16_apple10)",
                     test_dots_launch_contract<f16_t, metal_backend_t>, apple10, backend, nk_dots_pack_size_f16_apple10,
                     nk_dots_pack_f16_apple10, nk_dots_packed_f16_apple10, nk_dots_symmetric_f16_apple10);
@@ -972,7 +981,8 @@ static void run_cross_apple10_cases() {
                     with_workspace(nk_dots_symmetric_f16_apple10, nk_dots_symmetric_workspace_f16_apple10));
     run_kernel_case("nk_dots_packed_bf16_apple10", test_dots_packed<bf16_t, metal_backend_t>, apple10, backend,
                     nk_dots_pack_size_bf16_apple10, nk_dots_packed_shape_bf16_apple10, nk_dots_pack_bf16_apple10,
-                    with_workspace(nk_dots_packed_bf16_apple10, nk_dots_packed_workspace_bf16_apple10));
+                    with_workspace(nk_dots_packed_bf16_apple10, nk_dots_packed_workspace_bf16_apple10),
+                    nk_dots_pack_transposed_bf16_apple10, nk_angulars_packed_bf16_apple10);
     run_kernel_case("test_dots_launch_contract<bf16_t, metal_backend_t>(nk_dots_packed_bf16_apple10)",
                     test_dots_launch_contract<bf16_t, metal_backend_t>, apple10, backend,
                     nk_dots_pack_size_bf16_apple10, nk_dots_pack_bf16_apple10, nk_dots_packed_bf16_apple10,

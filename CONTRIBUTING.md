@@ -1022,7 +1022,7 @@ NUMKONG_INLINE void nk_start_sme_streaming_(void) {
 
 Kernels: `nk_<operation>_<dtype>_<capability>` — e.g. `nk_dot_f32_sve`, `nk_dots_packed_bf16_ampere`.
 Dispatch points replace the capability with `best` — e.g. `nk_dot_f32_best` — and the static lists of their kernels in every capability group add `capabilities` — e.g. `nk_dot_f32_capabilities`.
-Internal helpers use a trailing underscore and put their role before their dtype: `nk_<family>_<role>_<dtype>_<capability>_` — e.g. `nk_dots_sumsq_bf16_haswell_`, `nk_reduce_add_f32x16_skylake_`.
+Internal helpers use a trailing underscore and put their role before their dtype: `nk_<family>_<role>_<dtype>_<capability>_` — e.g. `nk_dots_tile_bf16_haswell_`, `nk_reduce_add_f32x16_skylake_`.
 The family is the folder the helper lives in.
 Conversions: `nk_<src>x<count>_to_<dst>x<count>_<isa>_` — e.g. `nk_e4m3x8_to_f32x8_haswell_`.
 Only conversions, reinterpretations like `nk_u16_as_f16_`, and helpers of no family open with a dtype.
@@ -1036,16 +1036,51 @@ Code that several capabilities share belongs to one of three layers, named in th
 - `serial`, portable and capability-neutral, in each family's `serial.h`.
 - `simt`, the portable C source that CUDA and HIP both compile, in each family's `simt.cuh`, like `nk_dot_i8x4_simt_`.
   It holds no vendor or generation intrinsic and no `#if` on either: a vendor's warp primitives live in its baseline, like `nk_shuffle_xor_f32_rocm_`, and an instruction lives in the oldest capability that has it, like `nk_dot_i8x4_cdna3_`, which newer ones call by name.
-- `metal`, what every Metal tier shares, in a family's `metal.h` and the `metal.metal` shaders it embeds, like `nk_cross_encode_metal_`.
+- `metal`, what every Metal tier shares, in a family's `metal.h` and the `metal.metal` shaders it embeds, like `nk_dots_workspace_metal_`.
 
 A constant identical across the GPU layers is defined once in `serial.h` with the adjective `gpu`, and one whose value differs per layer takes its layer instead.
 
 ### Helper Roles
 
+A private helper of a matrix kernel takes one of six roles:
+
+| Role        | What it does                                                              |
+| :---------- | :------------------------------------------------------------------------ |
+| `pack`      | Rearranges one matrix                                                     |
+| `tile`      | Computes one small block of results, all held in registers                |
+| `packed`    | Loops over tiles for A × B, over any range of rows and columns            |
+| `symmetric` | Loops over tiles for A × A                                                |
+| `sumsq`     | Computes squared norms                                                    |
+| `recompute` | Computes one pair again, when its scales are too far apart for a fast sum |
+
+One tile serves both loops, and a kernel whose packed columns read differently from raw ones adds a second, `nk_dots_tile_symmetric_<dtype>_<capability>_`.
+A tile that covers fewer rows, fewer columns or the diagonal takes its shape as arguments, never as a word in its name.
+Checked by `check_helpers_use_listed_roles`.
+
 Steps over registers are named `init`, `update`, `finalize`, `load` and `store`, in every family.
 Each word has one meaning, so no helper that prepares a state is named `start`, `open`, `begin` or `setup`, none that ends one `finish` or `close`, and none that adds to one `accumulate`.
 A word that means something else stays, such as opening a file.
-Checked by `check_helpers_use_listed_roles`.
+
+### Kernel Composition
+
+A search for a private function's full name finds where it is made and every kernel that uses it:
+
+- __One macro makes one private function.__
+  It takes that function's full name first, then every function it calls, as `nk_define_dots_packed_` takes `nk_dots_packed_bf16_haswell_` and then `nk_dots_tile_bf16_haswell_`, and pastes nothing with `##`.
+- __Only entry macros paste names__, and they make only public functions and the `__global__` kernel each one launches.
+  That kernel is named after its public function plus `_kernel_`.
+  They paste a private helper's name only where it varies by `vendor` alone, like `nk_each_launch_##vendor##_`, while the tile, the joining kernel and every other helper arrive as arguments.
+  Entry macros say `entries`, like `nk_define_dots_entries_` and `nk_define_dots_entries_metal_`, and may expand one another.
+- __Code that names no typed helper is a plain function__, never part of a macro.
+
+The one exception is a generator over `vendor` in a `simt.cuh`, which may paste `##vendor##` and hold several helpers, but never mixes private and public functions.
+Checked by `check_codegen_macros_make_one_function`.
+
+A macro name reads `nk_define_<family>[_<role>][_<variant>][_entries][_<backend>]_`, like `nk_define_dots_tile_block_scaled_` and `nk_define_each_scale_entries_simt_`.
+Every macro that makes a public function says `entries`, whether its body defines one or expands a macro that does.
+The backend, one of `simt`, `cuda`, `rocm`, `metal` and `blackwell`, comes last, and only a backend follows `entries`.
+A macro of Metal shaders makes only `kernel` functions and says no `entries`, like `nk_define_dots_tile_metal_`.
+Checked by `check_codegen_macros_follow_the_grammar`.
 
 ### GPU Naming
 
@@ -1071,7 +1106,7 @@ Each of these words has one meaning across the library:
 | `simt`                                           | The portable C source CUDA and HIP both compile              | `<family>/simt.cuh`, suffixes like `_simt_`                      |
 | `metal`, as a layer                              | What every Metal tier shares                                 | `<family>/metal.h`, `<family>/metal.metal`, the suffix `_metal_` |
 | `gpu`                                            | Adjective for every GPU group                                | `nk_cap_gpus_k`, `nk_missing_gpu_k`                              |
-| `device`                                         | A processor kernels run on, which a stream belongs to        | `nk_count_devices_cuda`, `nk_device_current_simt_`               |
+| `device`                                         | A processor kernels run on, which a stream belongs to        | `nk_count_devices_cuda`, `nk_device_enter_cuda_`                 |
 | `ordinal`                                        | A device's index within its group, as its runtime numbers it | Producer parameters only                                         |
 | `stream`                                         | A vendor queue ², which names its device                     | The trailing `nk_stream_t stream` of every consumer              |
 | `unified`                                        | Memory both the host and the stream's device address         | `nk_allocator_init_unified_best`                                 |

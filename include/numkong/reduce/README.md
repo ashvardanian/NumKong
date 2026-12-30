@@ -122,6 +122,12 @@ A chunk near either end adds its values to the digits one by one instead.
 In-range chunks can still round to subtotals whose sum nears $2^{126}$, so a total that does rescans the whole input once more.
 On GPUs the blocks add plain Float32 sums, and one block launched after them checks the total and rescans when it nears either end, whatever order the blocks added in.
 
+### Metal Partials
+
+Apple GPUs have no Float64 and no 64-bit compare-and-swap.
+The Metal kernels therefore leave out Float32 and Float64 moments and Float64 min/max.
+Each threadgroup writes its partial into a private buffer, and one thread merges them and saturates the integer sums once, so they match the serial ones exactly.
+
 ### Recursive Blocking for Counter Overflow
 
 All SIMD backends use loop iteration counters narrower than `nk_size_t` to save register pressure — UInt8 for Int8 minmax lanes, UInt16 for Float32 moments lanes.

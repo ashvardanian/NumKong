@@ -12,7 +12,7 @@
 #if NUMKONG_ARCH_ARM64_
 #if NUMKONG_ARCH_ARM64_SME_
 
-#include "numkong/dots/serial.h" // `nk_cross_operand_t`
+#include "numkong/dots/serial.h" // `nk_dots_operand_t`
 #include "numkong/reduce/sve.h"  // `nk_svaddv_f64_`
 #include "numkong/dots/sme.h"    // `nk_dots_sme_packed_header_t`
 
@@ -448,20 +448,27 @@ NUMKONG_INLINE void nk_euclideans_from_u32_sme_streaming_(nk_f32_t *row, nk_size
 
 /** Euclidean distances from relative dots times @p mantissa, the row's squared norm being
  *  @p row_norm times 4 to the @p row_exponent and each column's its norm times 4^E; every term
- *  scales to the larger exponent before the root, which scales back once. */
+ *  scales to the larger exponent before the root, which scales back once. Zero norms never lead. */
 NUMKONG_INLINE void nk_euclideans_from_relative_sme_streaming_(nk_f32_t *row, nk_size_t first, nk_size_t end,
                                                                nk_f32_t mantissa, nk_f32_t row_norm,
                                                                nk_i32_t row_exponent, nk_f32_t const *column_norms,
                                                                nk_i32_t const *column_exponents) NUMKONG_STREAMING_ {
+    nk_i32_t const floor_exponent = -(1 << 20);
+    nk_fui32_t row_bits;
+    row_bits.f = row_norm;
+    nk_i32_t const row_lead = row_bits.u == 0 ? floor_exponent : row_exponent;
     for (nk_size_t column = first & ~(svcntw() - 1); column < end; column += svcntw()) {
         svbool_t const predicate_b32x = nk_row_lanes_b32x_sme_streaming_(column, first, end);
         svint32_t const exponents_i32x = svld1_s32(predicate_b32x, column_exponents + column);
-        svint32_t const top_i32x = svmax_n_s32_x(predicate_b32x, exponents_i32x, row_exponent);
+        svfloat32_t const norms_f32x = svld1_f32(predicate_b32x, column_norms + column);
+        svint32_t const leads_i32x = svsel_s32(svcmpeq_n_f32(predicate_b32x, norms_f32x, 0),
+                                               svdup_n_s32(floor_exponent), exponents_i32x);
+        svint32_t const top_i32x = svmax_n_s32_x(predicate_b32x, leads_i32x, row_lead);
         svfloat32_t const row_f32x = svscale_f32_x(
             predicate_b32x, svdup_n_f32(row_norm),
             svlsl_n_s32_x(predicate_b32x, svsubr_n_s32_x(predicate_b32x, top_i32x, row_exponent), 1));
         svfloat32_t const column_f32x = svscale_f32_x(
-            predicate_b32x, svld1_f32(predicate_b32x, column_norms + column),
+            predicate_b32x, norms_f32x,
             svlsl_n_s32_x(predicate_b32x, svsub_s32_x(predicate_b32x, exponents_i32x, top_i32x), 1));
         svfloat32_t const dots_f32x = svscale_f32_x(
             predicate_b32x, svmul_n_f32_x(predicate_b32x, svld1_f32(predicate_b32x, row + column), 2 * mantissa),
@@ -1783,7 +1790,7 @@ NUMKONG_OUTLINED void nk_euclideans_symmetric_finalize_u4_sme_streaming_( //
 #pragma endregion U4 Integers
 
 /** Turns packed NVFP4 relative dots into angular distances. */
-NUMKONG_OUTLINED void nk_angulars_packed_finalize_nvfp4_sme_streaming_(nk_cross_operand_t a, nk_size_t a_stride,
+NUMKONG_OUTLINED void nk_angulars_packed_finalize_nvfp4_sme_streaming_(nk_dots_operand_t a, nk_size_t a_stride,
                                                                        void const *b_packed, nk_f32_t *c,
                                                                        nk_size_t rows, nk_size_t columns,
                                                                        nk_size_t depth,
@@ -1814,7 +1821,7 @@ NUMKONG_OUTLINED void nk_angulars_packed_finalize_nvfp4_sme_streaming_(nk_cross_
 }
 
 /** Turns symmetric NVFP4 relative dots into angular distances with a zero diagonal. */
-NUMKONG_OUTLINED void nk_angulars_symmetric_finalize_nvfp4_sme_streaming_(nk_cross_operand_t vectors, nk_size_t stride,
+NUMKONG_OUTLINED void nk_angulars_symmetric_finalize_nvfp4_sme_streaming_(nk_dots_operand_t vectors, nk_size_t stride,
                                                                           nk_size_t vector_count, nk_size_t depth,
                                                                           nk_f32_t *result, nk_size_t result_stride,
                                                                           nk_size_t rows_begin,
@@ -1848,7 +1855,7 @@ NUMKONG_OUTLINED void nk_angulars_symmetric_finalize_nvfp4_sme_streaming_(nk_cro
 }
 
 /** Turns packed NVFP4 relative dots into Euclidean distances. */
-NUMKONG_OUTLINED void nk_euclideans_packed_finalize_nvfp4_sme_streaming_(nk_cross_operand_t a, nk_size_t a_stride,
+NUMKONG_OUTLINED void nk_euclideans_packed_finalize_nvfp4_sme_streaming_(nk_dots_operand_t a, nk_size_t a_stride,
                                                                          void const *b_packed, nk_f32_t *c,
                                                                          nk_size_t rows, nk_size_t columns,
                                                                          nk_size_t depth,
@@ -1874,9 +1881,11 @@ NUMKONG_OUTLINED void nk_euclideans_packed_finalize_nvfp4_sme_streaming_(nk_cros
 }
 
 /** Turns symmetric NVFP4 relative dots into Euclidean distances with a zero diagonal. */
-NUMKONG_OUTLINED void nk_euclideans_symmetric_finalize_nvfp4_sme_streaming_(
-    nk_cross_operand_t vectors, nk_size_t stride, nk_size_t vector_count, nk_size_t depth, nk_f32_t *result,
-    nk_size_t result_stride, nk_size_t rows_begin, nk_size_t rows_end) NUMKONG_STREAMING_ {
+NUMKONG_OUTLINED void nk_euclideans_symmetric_finalize_nvfp4_sme_streaming_(nk_dots_operand_t vectors, nk_size_t stride,
+                                                                            nk_size_t vector_count, nk_size_t depth,
+                                                                            nk_f32_t *result, nk_size_t result_stride,
+                                                                            nk_size_t rows_begin,
+                                                                            nk_size_t rows_end) NUMKONG_STREAMING_ {
     nk_i32_t tensor_exponent;
     nk_f32_t const mantissa = nk_split_f32_serial_(nk_dots_tensor_scale_serial_(vectors.tensor_scale),
                                                    &tensor_exponent);
@@ -1903,7 +1912,7 @@ NUMKONG_OUTLINED void nk_euclideans_symmetric_finalize_nvfp4_sme_streaming_(
 }
 
 /** Turns packed MXFP4 relative dots into angular distances. */
-NUMKONG_OUTLINED void nk_angulars_packed_finalize_mxfp4_sme_streaming_(nk_cross_operand_t a, nk_size_t a_stride,
+NUMKONG_OUTLINED void nk_angulars_packed_finalize_mxfp4_sme_streaming_(nk_dots_operand_t a, nk_size_t a_stride,
                                                                        void const *b_packed, nk_f32_t *c,
                                                                        nk_size_t rows, nk_size_t columns,
                                                                        nk_size_t depth,
@@ -1912,7 +1921,7 @@ NUMKONG_OUTLINED void nk_angulars_packed_finalize_mxfp4_sme_streaming_(nk_cross_
     nk_i32_t tensor_exponent;
     nk_f32_t const mantissa = nk_split_f32_serial_(nk_dots_tensor_scale_serial_(a.tensor_scale), &tensor_exponent) *
                               b.mantissa;
-    nk_dots_scaled_exact_packed_mxfp4_sme_(a, a_stride, rows, &b, columns, c, c_stride);
+    nk_dots_recompute_packed_mxfp4_sme_(a, a_stride, rows, &b, columns, c, c_stride);
     nk_f32_t row_norms[64], row_rsqrts[64], column_rsqrts[256];
     nk_align_(64) nk_f32_t column_norms[256];
     for (nk_size_t row_first = 0; row_first < rows; row_first += 64) {
@@ -1935,7 +1944,7 @@ NUMKONG_OUTLINED void nk_angulars_packed_finalize_mxfp4_sme_streaming_(nk_cross_
 }
 
 /** Turns symmetric MXFP4 relative dots into angular distances with a zero diagonal. */
-NUMKONG_OUTLINED void nk_angulars_symmetric_finalize_mxfp4_sme_streaming_(nk_cross_operand_t vectors, nk_size_t stride,
+NUMKONG_OUTLINED void nk_angulars_symmetric_finalize_mxfp4_sme_streaming_(nk_dots_operand_t vectors, nk_size_t stride,
                                                                           nk_size_t vector_count, nk_size_t depth,
                                                                           nk_f32_t *result, nk_size_t result_stride,
                                                                           nk_size_t rows_begin,
@@ -1956,8 +1965,8 @@ NUMKONG_OUTLINED void nk_angulars_symmetric_finalize_mxfp4_sme_streaming_(nk_cro
             norms[column - chunk] = nk_dots_scaled_row_mxfp4_sme_(vectors, stride, column, depth,
                                                                   &exponents[column - chunk]);
         }
-        nk_dots_scaled_exact_mxfp4_sme_(vectors, stride, rows_begin, rows_end, vectors, stride, chunk, chunk_end, bases,
-                                        exponents, 1, depth, result, result_stride);
+        nk_dots_recompute_mxfp4_sme_(vectors, stride, rows_begin, rows_end, vectors, stride, chunk, chunk_end, bases,
+                                     exponents, 1, depth, result, result_stride);
         nk_f32_t const squared_mantissa = mantissa * mantissa;
         nk_align_(64) nk_f32_t rsqrts[nk_sme_finalize_columns_k];
         nk_rsqrts_f32_sme_streaming_(norms, 1, rsqrts, chunk_end - chunk);
@@ -1977,7 +1986,7 @@ NUMKONG_OUTLINED void nk_angulars_symmetric_finalize_mxfp4_sme_streaming_(nk_cro
 }
 
 /** Turns packed MXFP4 relative dots into Euclidean distances. */
-NUMKONG_OUTLINED void nk_euclideans_packed_finalize_mxfp4_sme_streaming_(nk_cross_operand_t a, nk_size_t a_stride,
+NUMKONG_OUTLINED void nk_euclideans_packed_finalize_mxfp4_sme_streaming_(nk_dots_operand_t a, nk_size_t a_stride,
                                                                          void const *b_packed, nk_f32_t *c,
                                                                          nk_size_t rows, nk_size_t columns,
                                                                          nk_size_t depth,
@@ -1986,7 +1995,7 @@ NUMKONG_OUTLINED void nk_euclideans_packed_finalize_mxfp4_sme_streaming_(nk_cros
     nk_i32_t tensor_exponent;
     nk_f32_t const mantissa = nk_split_f32_serial_(nk_dots_tensor_scale_serial_(a.tensor_scale), &tensor_exponent) *
                               b.mantissa;
-    nk_dots_scaled_exact_packed_mxfp4_sme_(a, a_stride, rows, &b, columns, c, c_stride);
+    nk_dots_recompute_packed_mxfp4_sme_(a, a_stride, rows, &b, columns, c, c_stride);
     nk_align_(64) nk_f32_t column_norms[256];
     nk_align_(64) nk_i32_t column_exponents[256];
     for (nk_size_t row = 0; row < rows; ++row) {
@@ -2004,9 +2013,11 @@ NUMKONG_OUTLINED void nk_euclideans_packed_finalize_mxfp4_sme_streaming_(nk_cros
 }
 
 /** Turns symmetric MXFP4 relative dots into Euclidean distances with a zero diagonal. */
-NUMKONG_OUTLINED void nk_euclideans_symmetric_finalize_mxfp4_sme_streaming_(
-    nk_cross_operand_t vectors, nk_size_t stride, nk_size_t vector_count, nk_size_t depth, nk_f32_t *result,
-    nk_size_t result_stride, nk_size_t rows_begin, nk_size_t rows_end) NUMKONG_STREAMING_ {
+NUMKONG_OUTLINED void nk_euclideans_symmetric_finalize_mxfp4_sme_streaming_(nk_dots_operand_t vectors, nk_size_t stride,
+                                                                            nk_size_t vector_count, nk_size_t depth,
+                                                                            nk_f32_t *result, nk_size_t result_stride,
+                                                                            nk_size_t rows_begin,
+                                                                            nk_size_t rows_end) NUMKONG_STREAMING_ {
     nk_size_t const blocks = depth / 32;
     nk_i32_t tensor_exponent;
     nk_f32_t const mantissa = nk_split_f32_serial_(nk_dots_tensor_scale_serial_(vectors.tensor_scale),
@@ -2023,8 +2034,8 @@ NUMKONG_OUTLINED void nk_euclideans_symmetric_finalize_mxfp4_sme_streaming_(
             norms[column - chunk] = nk_dots_scaled_row_mxfp4_sme_(vectors, stride, column, depth,
                                                                   &exponents[column - chunk]);
         }
-        nk_dots_scaled_exact_mxfp4_sme_(vectors, stride, rows_begin, rows_end, vectors, stride, chunk, chunk_end, bases,
-                                        exponents, 1, depth, result, result_stride);
+        nk_dots_recompute_mxfp4_sme_(vectors, stride, rows_begin, rows_end, vectors, stride, chunk, chunk_end, bases,
+                                     exponents, 1, depth, result, result_stride);
         for (nk_size_t row = rows_begin; row < rows_end && row < chunk_end; ++row) {
             nk_size_t const first = row > chunk ? row : chunk;
             nk_i32_t exponent;
@@ -2041,7 +2052,7 @@ NUMKONG_OUTLINED void nk_euclideans_symmetric_finalize_mxfp4_sme_streaming_(
 }
 
 /** Turns packed MXFP6 E2M3 relative dots into angular distances. */
-NUMKONG_OUTLINED void nk_angulars_packed_finalize_mxfp6e2m3_sme_streaming_(nk_cross_operand_t a, nk_size_t a_stride,
+NUMKONG_OUTLINED void nk_angulars_packed_finalize_mxfp6e2m3_sme_streaming_(nk_dots_operand_t a, nk_size_t a_stride,
                                                                            void const *b_packed, nk_f32_t *c,
                                                                            nk_size_t rows, nk_size_t columns,
                                                                            nk_size_t depth,
@@ -2050,7 +2061,7 @@ NUMKONG_OUTLINED void nk_angulars_packed_finalize_mxfp6e2m3_sme_streaming_(nk_cr
     nk_i32_t tensor_exponent;
     nk_f32_t const mantissa = nk_split_f32_serial_(nk_dots_tensor_scale_serial_(a.tensor_scale), &tensor_exponent) *
                               b.mantissa;
-    nk_dots_scaled_exact_packed_mxfp6e2m3_sme_(a, a_stride, rows, &b, columns, c, c_stride);
+    nk_dots_recompute_packed_mxfp6e2m3_sme_(a, a_stride, rows, &b, columns, c, c_stride);
     nk_f32_t row_norms[64], row_rsqrts[64], column_rsqrts[256];
     nk_align_(64) nk_f32_t column_norms[256];
     for (nk_size_t row_first = 0; row_first < rows; row_first += 64) {
@@ -2074,7 +2085,7 @@ NUMKONG_OUTLINED void nk_angulars_packed_finalize_mxfp6e2m3_sme_streaming_(nk_cr
 
 /** Turns symmetric MXFP6 E2M3 relative dots into angular distances with a zero diagonal. */
 NUMKONG_OUTLINED void nk_angulars_symmetric_finalize_mxfp6e2m3_sme_streaming_(
-    nk_cross_operand_t vectors, nk_size_t stride, nk_size_t vector_count, nk_size_t depth, nk_f32_t *result,
+    nk_dots_operand_t vectors, nk_size_t stride, nk_size_t vector_count, nk_size_t depth, nk_f32_t *result,
     nk_size_t result_stride, nk_size_t rows_begin, nk_size_t rows_end) NUMKONG_STREAMING_ {
     nk_size_t const blocks = depth / 32;
     nk_i32_t tensor_exponent;
@@ -2092,8 +2103,8 @@ NUMKONG_OUTLINED void nk_angulars_symmetric_finalize_mxfp6e2m3_sme_streaming_(
             norms[column - chunk] = nk_dots_scaled_row_mxfp6e2m3_sme_(vectors, stride, column, depth,
                                                                       &exponents[column - chunk]);
         }
-        nk_dots_scaled_exact_mxfp6e2m3_sme_(vectors, stride, rows_begin, rows_end, vectors, stride, chunk, chunk_end,
-                                            bases, exponents, 1, depth, result, result_stride);
+        nk_dots_recompute_mxfp6e2m3_sme_(vectors, stride, rows_begin, rows_end, vectors, stride, chunk, chunk_end,
+                                         bases, exponents, 1, depth, result, result_stride);
         nk_f32_t const squared_mantissa = mantissa * mantissa;
         nk_align_(64) nk_f32_t rsqrts[nk_sme_finalize_columns_k];
         nk_rsqrts_f32_sme_streaming_(norms, 1, rsqrts, chunk_end - chunk);
@@ -2113,7 +2124,7 @@ NUMKONG_OUTLINED void nk_angulars_symmetric_finalize_mxfp6e2m3_sme_streaming_(
 }
 
 /** Turns packed MXFP6 E2M3 relative dots into Euclidean distances. */
-NUMKONG_OUTLINED void nk_euclideans_packed_finalize_mxfp6e2m3_sme_streaming_(nk_cross_operand_t a, nk_size_t a_stride,
+NUMKONG_OUTLINED void nk_euclideans_packed_finalize_mxfp6e2m3_sme_streaming_(nk_dots_operand_t a, nk_size_t a_stride,
                                                                              void const *b_packed, nk_f32_t *c,
                                                                              nk_size_t rows, nk_size_t columns,
                                                                              nk_size_t depth,
@@ -2122,7 +2133,7 @@ NUMKONG_OUTLINED void nk_euclideans_packed_finalize_mxfp6e2m3_sme_streaming_(nk_
     nk_i32_t tensor_exponent;
     nk_f32_t const mantissa = nk_split_f32_serial_(nk_dots_tensor_scale_serial_(a.tensor_scale), &tensor_exponent) *
                               b.mantissa;
-    nk_dots_scaled_exact_packed_mxfp6e2m3_sme_(a, a_stride, rows, &b, columns, c, c_stride);
+    nk_dots_recompute_packed_mxfp6e2m3_sme_(a, a_stride, rows, &b, columns, c, c_stride);
     nk_align_(64) nk_f32_t column_norms[256];
     nk_align_(64) nk_i32_t column_exponents[256];
     for (nk_size_t row = 0; row < rows; ++row) {
@@ -2141,7 +2152,7 @@ NUMKONG_OUTLINED void nk_euclideans_packed_finalize_mxfp6e2m3_sme_streaming_(nk_
 
 /** Turns symmetric MXFP6 E2M3 relative dots into Euclidean distances with a zero diagonal. */
 NUMKONG_OUTLINED void nk_euclideans_symmetric_finalize_mxfp6e2m3_sme_streaming_(
-    nk_cross_operand_t vectors, nk_size_t stride, nk_size_t vector_count, nk_size_t depth, nk_f32_t *result,
+    nk_dots_operand_t vectors, nk_size_t stride, nk_size_t vector_count, nk_size_t depth, nk_f32_t *result,
     nk_size_t result_stride, nk_size_t rows_begin, nk_size_t rows_end) NUMKONG_STREAMING_ {
     nk_size_t const blocks = depth / 32;
     nk_i32_t tensor_exponent;
@@ -2159,8 +2170,8 @@ NUMKONG_OUTLINED void nk_euclideans_symmetric_finalize_mxfp6e2m3_sme_streaming_(
             norms[column - chunk] = nk_dots_scaled_row_mxfp6e2m3_sme_(vectors, stride, column, depth,
                                                                       &exponents[column - chunk]);
         }
-        nk_dots_scaled_exact_mxfp6e2m3_sme_(vectors, stride, rows_begin, rows_end, vectors, stride, chunk, chunk_end,
-                                            bases, exponents, 1, depth, result, result_stride);
+        nk_dots_recompute_mxfp6e2m3_sme_(vectors, stride, rows_begin, rows_end, vectors, stride, chunk, chunk_end,
+                                         bases, exponents, 1, depth, result, result_stride);
         for (nk_size_t row = rows_begin; row < rows_end && row < chunk_end; ++row) {
             nk_size_t const first = row > chunk ? row : chunk;
             nk_i32_t exponent;
@@ -2177,7 +2188,7 @@ NUMKONG_OUTLINED void nk_euclideans_symmetric_finalize_mxfp6e2m3_sme_streaming_(
 }
 
 /** Turns packed MXFP6 E3M2 relative dots into angular distances. */
-NUMKONG_OUTLINED void nk_angulars_packed_finalize_mxfp6e3m2_sme_streaming_(nk_cross_operand_t a, nk_size_t a_stride,
+NUMKONG_OUTLINED void nk_angulars_packed_finalize_mxfp6e3m2_sme_streaming_(nk_dots_operand_t a, nk_size_t a_stride,
                                                                            void const *b_packed, nk_f32_t *c,
                                                                            nk_size_t rows, nk_size_t columns,
                                                                            nk_size_t depth,
@@ -2186,7 +2197,7 @@ NUMKONG_OUTLINED void nk_angulars_packed_finalize_mxfp6e3m2_sme_streaming_(nk_cr
     nk_i32_t tensor_exponent;
     nk_f32_t const mantissa = nk_split_f32_serial_(nk_dots_tensor_scale_serial_(a.tensor_scale), &tensor_exponent) *
                               b.mantissa;
-    nk_dots_scaled_exact_packed_mxfp6e3m2_sme_(a, a_stride, rows, &b, columns, c, c_stride);
+    nk_dots_recompute_packed_mxfp6e3m2_sme_(a, a_stride, rows, &b, columns, c, c_stride);
     nk_f32_t row_norms[64], row_rsqrts[64], column_rsqrts[256];
     nk_align_(64) nk_f32_t column_norms[256];
     for (nk_size_t row_first = 0; row_first < rows; row_first += 64) {
@@ -2210,7 +2221,7 @@ NUMKONG_OUTLINED void nk_angulars_packed_finalize_mxfp6e3m2_sme_streaming_(nk_cr
 
 /** Turns symmetric MXFP6 E3M2 relative dots into angular distances with a zero diagonal. */
 NUMKONG_OUTLINED void nk_angulars_symmetric_finalize_mxfp6e3m2_sme_streaming_(
-    nk_cross_operand_t vectors, nk_size_t stride, nk_size_t vector_count, nk_size_t depth, nk_f32_t *result,
+    nk_dots_operand_t vectors, nk_size_t stride, nk_size_t vector_count, nk_size_t depth, nk_f32_t *result,
     nk_size_t result_stride, nk_size_t rows_begin, nk_size_t rows_end) NUMKONG_STREAMING_ {
     nk_size_t const blocks = depth / 32;
     nk_i32_t tensor_exponent;
@@ -2228,8 +2239,8 @@ NUMKONG_OUTLINED void nk_angulars_symmetric_finalize_mxfp6e3m2_sme_streaming_(
             norms[column - chunk] = nk_dots_scaled_row_mxfp6e3m2_sme_(vectors, stride, column, depth,
                                                                       &exponents[column - chunk]);
         }
-        nk_dots_scaled_exact_mxfp6e3m2_sme_(vectors, stride, rows_begin, rows_end, vectors, stride, chunk, chunk_end,
-                                            bases, exponents, 1, depth, result, result_stride);
+        nk_dots_recompute_mxfp6e3m2_sme_(vectors, stride, rows_begin, rows_end, vectors, stride, chunk, chunk_end,
+                                         bases, exponents, 1, depth, result, result_stride);
         nk_f32_t const squared_mantissa = mantissa * mantissa;
         nk_align_(64) nk_f32_t rsqrts[nk_sme_finalize_columns_k];
         nk_rsqrts_f32_sme_streaming_(norms, 1, rsqrts, chunk_end - chunk);
@@ -2249,7 +2260,7 @@ NUMKONG_OUTLINED void nk_angulars_symmetric_finalize_mxfp6e3m2_sme_streaming_(
 }
 
 /** Turns packed MXFP6 E3M2 relative dots into Euclidean distances. */
-NUMKONG_OUTLINED void nk_euclideans_packed_finalize_mxfp6e3m2_sme_streaming_(nk_cross_operand_t a, nk_size_t a_stride,
+NUMKONG_OUTLINED void nk_euclideans_packed_finalize_mxfp6e3m2_sme_streaming_(nk_dots_operand_t a, nk_size_t a_stride,
                                                                              void const *b_packed, nk_f32_t *c,
                                                                              nk_size_t rows, nk_size_t columns,
                                                                              nk_size_t depth,
@@ -2258,7 +2269,7 @@ NUMKONG_OUTLINED void nk_euclideans_packed_finalize_mxfp6e3m2_sme_streaming_(nk_
     nk_i32_t tensor_exponent;
     nk_f32_t const mantissa = nk_split_f32_serial_(nk_dots_tensor_scale_serial_(a.tensor_scale), &tensor_exponent) *
                               b.mantissa;
-    nk_dots_scaled_exact_packed_mxfp6e3m2_sme_(a, a_stride, rows, &b, columns, c, c_stride);
+    nk_dots_recompute_packed_mxfp6e3m2_sme_(a, a_stride, rows, &b, columns, c, c_stride);
     nk_align_(64) nk_f32_t column_norms[256];
     nk_align_(64) nk_i32_t column_exponents[256];
     for (nk_size_t row = 0; row < rows; ++row) {
@@ -2277,7 +2288,7 @@ NUMKONG_OUTLINED void nk_euclideans_packed_finalize_mxfp6e3m2_sme_streaming_(nk_
 
 /** Turns symmetric MXFP6 E3M2 relative dots into Euclidean distances with a zero diagonal. */
 NUMKONG_OUTLINED void nk_euclideans_symmetric_finalize_mxfp6e3m2_sme_streaming_(
-    nk_cross_operand_t vectors, nk_size_t stride, nk_size_t vector_count, nk_size_t depth, nk_f32_t *result,
+    nk_dots_operand_t vectors, nk_size_t stride, nk_size_t vector_count, nk_size_t depth, nk_f32_t *result,
     nk_size_t result_stride, nk_size_t rows_begin, nk_size_t rows_end) NUMKONG_STREAMING_ {
     nk_size_t const blocks = depth / 32;
     nk_i32_t tensor_exponent;
@@ -2295,8 +2306,8 @@ NUMKONG_OUTLINED void nk_euclideans_symmetric_finalize_mxfp6e3m2_sme_streaming_(
             norms[column - chunk] = nk_dots_scaled_row_mxfp6e3m2_sme_(vectors, stride, column, depth,
                                                                       &exponents[column - chunk]);
         }
-        nk_dots_scaled_exact_mxfp6e3m2_sme_(vectors, stride, rows_begin, rows_end, vectors, stride, chunk, chunk_end,
-                                            bases, exponents, 1, depth, result, result_stride);
+        nk_dots_recompute_mxfp6e3m2_sme_(vectors, stride, rows_begin, rows_end, vectors, stride, chunk, chunk_end,
+                                         bases, exponents, 1, depth, result, result_stride);
         for (nk_size_t row = rows_begin; row < rows_end && row < chunk_end; ++row) {
             nk_size_t const first = row > chunk ? row : chunk;
             nk_i32_t exponent;
@@ -2313,7 +2324,7 @@ NUMKONG_OUTLINED void nk_euclideans_symmetric_finalize_mxfp6e3m2_sme_streaming_(
 }
 
 /** Turns packed MXFP8 E4M3 relative dots into angular distances. */
-NUMKONG_OUTLINED void nk_angulars_packed_finalize_mxfp8e4m3_sme_streaming_(nk_cross_operand_t a, nk_size_t a_stride,
+NUMKONG_OUTLINED void nk_angulars_packed_finalize_mxfp8e4m3_sme_streaming_(nk_dots_operand_t a, nk_size_t a_stride,
                                                                            void const *b_packed, nk_f32_t *c,
                                                                            nk_size_t rows, nk_size_t columns,
                                                                            nk_size_t depth,
@@ -2322,7 +2333,7 @@ NUMKONG_OUTLINED void nk_angulars_packed_finalize_mxfp8e4m3_sme_streaming_(nk_cr
     nk_i32_t tensor_exponent;
     nk_f32_t const mantissa = nk_split_f32_serial_(nk_dots_tensor_scale_serial_(a.tensor_scale), &tensor_exponent) *
                               b.mantissa;
-    nk_dots_scaled_exact_packed_mxfp8e4m3_sme_(a, a_stride, rows, &b, columns, c, c_stride);
+    nk_dots_recompute_packed_mxfp8e4m3_sme_(a, a_stride, rows, &b, columns, c, c_stride);
     nk_f32_t row_norms[64], row_rsqrts[64], column_rsqrts[256];
     nk_align_(64) nk_f32_t column_norms[256];
     for (nk_size_t row_first = 0; row_first < rows; row_first += 64) {
@@ -2346,7 +2357,7 @@ NUMKONG_OUTLINED void nk_angulars_packed_finalize_mxfp8e4m3_sme_streaming_(nk_cr
 
 /** Turns symmetric MXFP8 E4M3 relative dots into angular distances with a zero diagonal. */
 NUMKONG_OUTLINED void nk_angulars_symmetric_finalize_mxfp8e4m3_sme_streaming_(
-    nk_cross_operand_t vectors, nk_size_t stride, nk_size_t vector_count, nk_size_t depth, nk_f32_t *result,
+    nk_dots_operand_t vectors, nk_size_t stride, nk_size_t vector_count, nk_size_t depth, nk_f32_t *result,
     nk_size_t result_stride, nk_size_t rows_begin, nk_size_t rows_end) NUMKONG_STREAMING_ {
     nk_size_t const blocks = depth / 32;
     nk_i32_t tensor_exponent;
@@ -2364,8 +2375,8 @@ NUMKONG_OUTLINED void nk_angulars_symmetric_finalize_mxfp8e4m3_sme_streaming_(
             norms[column - chunk] = nk_dots_scaled_row_mxfp8e4m3_sme_(vectors, stride, column, depth,
                                                                       &exponents[column - chunk]);
         }
-        nk_dots_scaled_exact_mxfp8e4m3_sme_(vectors, stride, rows_begin, rows_end, vectors, stride, chunk, chunk_end,
-                                            bases, exponents, 1, depth, result, result_stride);
+        nk_dots_recompute_mxfp8e4m3_sme_(vectors, stride, rows_begin, rows_end, vectors, stride, chunk, chunk_end,
+                                         bases, exponents, 1, depth, result, result_stride);
         nk_f32_t const squared_mantissa = mantissa * mantissa;
         nk_align_(64) nk_f32_t rsqrts[nk_sme_finalize_columns_k];
         nk_rsqrts_f32_sme_streaming_(norms, 1, rsqrts, chunk_end - chunk);
@@ -2385,7 +2396,7 @@ NUMKONG_OUTLINED void nk_angulars_symmetric_finalize_mxfp8e4m3_sme_streaming_(
 }
 
 /** Turns packed MXFP8 E4M3 relative dots into Euclidean distances. */
-NUMKONG_OUTLINED void nk_euclideans_packed_finalize_mxfp8e4m3_sme_streaming_(nk_cross_operand_t a, nk_size_t a_stride,
+NUMKONG_OUTLINED void nk_euclideans_packed_finalize_mxfp8e4m3_sme_streaming_(nk_dots_operand_t a, nk_size_t a_stride,
                                                                              void const *b_packed, nk_f32_t *c,
                                                                              nk_size_t rows, nk_size_t columns,
                                                                              nk_size_t depth,
@@ -2394,7 +2405,7 @@ NUMKONG_OUTLINED void nk_euclideans_packed_finalize_mxfp8e4m3_sme_streaming_(nk_
     nk_i32_t tensor_exponent;
     nk_f32_t const mantissa = nk_split_f32_serial_(nk_dots_tensor_scale_serial_(a.tensor_scale), &tensor_exponent) *
                               b.mantissa;
-    nk_dots_scaled_exact_packed_mxfp8e4m3_sme_(a, a_stride, rows, &b, columns, c, c_stride);
+    nk_dots_recompute_packed_mxfp8e4m3_sme_(a, a_stride, rows, &b, columns, c, c_stride);
     nk_align_(64) nk_f32_t column_norms[256];
     nk_align_(64) nk_i32_t column_exponents[256];
     for (nk_size_t row = 0; row < rows; ++row) {
@@ -2413,7 +2424,7 @@ NUMKONG_OUTLINED void nk_euclideans_packed_finalize_mxfp8e4m3_sme_streaming_(nk_
 
 /** Turns symmetric MXFP8 E4M3 relative dots into Euclidean distances with a zero diagonal. */
 NUMKONG_OUTLINED void nk_euclideans_symmetric_finalize_mxfp8e4m3_sme_streaming_(
-    nk_cross_operand_t vectors, nk_size_t stride, nk_size_t vector_count, nk_size_t depth, nk_f32_t *result,
+    nk_dots_operand_t vectors, nk_size_t stride, nk_size_t vector_count, nk_size_t depth, nk_f32_t *result,
     nk_size_t result_stride, nk_size_t rows_begin, nk_size_t rows_end) NUMKONG_STREAMING_ {
     nk_size_t const blocks = depth / 32;
     nk_i32_t tensor_exponent;
@@ -2431,8 +2442,8 @@ NUMKONG_OUTLINED void nk_euclideans_symmetric_finalize_mxfp8e4m3_sme_streaming_(
             norms[column - chunk] = nk_dots_scaled_row_mxfp8e4m3_sme_(vectors, stride, column, depth,
                                                                       &exponents[column - chunk]);
         }
-        nk_dots_scaled_exact_mxfp8e4m3_sme_(vectors, stride, rows_begin, rows_end, vectors, stride, chunk, chunk_end,
-                                            bases, exponents, 1, depth, result, result_stride);
+        nk_dots_recompute_mxfp8e4m3_sme_(vectors, stride, rows_begin, rows_end, vectors, stride, chunk, chunk_end,
+                                         bases, exponents, 1, depth, result, result_stride);
         for (nk_size_t row = rows_begin; row < rows_end && row < chunk_end; ++row) {
             nk_size_t const first = row > chunk ? row : chunk;
             nk_i32_t exponent;
@@ -2449,7 +2460,7 @@ NUMKONG_OUTLINED void nk_euclideans_symmetric_finalize_mxfp8e4m3_sme_streaming_(
 }
 
 /** Turns packed MXFP8 E5M2 relative dots into angular distances. */
-NUMKONG_OUTLINED void nk_angulars_packed_finalize_mxfp8e5m2_sme_streaming_(nk_cross_operand_t a, nk_size_t a_stride,
+NUMKONG_OUTLINED void nk_angulars_packed_finalize_mxfp8e5m2_sme_streaming_(nk_dots_operand_t a, nk_size_t a_stride,
                                                                            void const *b_packed, nk_f32_t *c,
                                                                            nk_size_t rows, nk_size_t columns,
                                                                            nk_size_t depth,
@@ -2458,7 +2469,7 @@ NUMKONG_OUTLINED void nk_angulars_packed_finalize_mxfp8e5m2_sme_streaming_(nk_cr
     nk_i32_t tensor_exponent;
     nk_f32_t const mantissa = nk_split_f32_serial_(nk_dots_tensor_scale_serial_(a.tensor_scale), &tensor_exponent) *
                               b.mantissa;
-    nk_dots_scaled_exact_packed_mxfp8e5m2_sme_(a, a_stride, rows, &b, columns, c, c_stride);
+    nk_dots_recompute_packed_mxfp8e5m2_sme_(a, a_stride, rows, &b, columns, c, c_stride);
     nk_f32_t row_norms[64], row_rsqrts[64], column_rsqrts[256];
     nk_align_(64) nk_f32_t column_norms[256];
     for (nk_size_t row_first = 0; row_first < rows; row_first += 64) {
@@ -2482,7 +2493,7 @@ NUMKONG_OUTLINED void nk_angulars_packed_finalize_mxfp8e5m2_sme_streaming_(nk_cr
 
 /** Turns symmetric MXFP8 E5M2 relative dots into angular distances with a zero diagonal. */
 NUMKONG_OUTLINED void nk_angulars_symmetric_finalize_mxfp8e5m2_sme_streaming_(
-    nk_cross_operand_t vectors, nk_size_t stride, nk_size_t vector_count, nk_size_t depth, nk_f32_t *result,
+    nk_dots_operand_t vectors, nk_size_t stride, nk_size_t vector_count, nk_size_t depth, nk_f32_t *result,
     nk_size_t result_stride, nk_size_t rows_begin, nk_size_t rows_end) NUMKONG_STREAMING_ {
     nk_size_t const blocks = depth / 32;
     nk_i32_t tensor_exponent;
@@ -2500,8 +2511,8 @@ NUMKONG_OUTLINED void nk_angulars_symmetric_finalize_mxfp8e5m2_sme_streaming_(
             norms[column - chunk] = nk_dots_scaled_row_mxfp8e5m2_sme_(vectors, stride, column, depth,
                                                                       &exponents[column - chunk]);
         }
-        nk_dots_scaled_exact_mxfp8e5m2_sme_(vectors, stride, rows_begin, rows_end, vectors, stride, chunk, chunk_end,
-                                            bases, exponents, 1, depth, result, result_stride);
+        nk_dots_recompute_mxfp8e5m2_sme_(vectors, stride, rows_begin, rows_end, vectors, stride, chunk, chunk_end,
+                                         bases, exponents, 1, depth, result, result_stride);
         nk_f32_t const squared_mantissa = mantissa * mantissa;
         nk_align_(64) nk_f32_t rsqrts[nk_sme_finalize_columns_k];
         nk_rsqrts_f32_sme_streaming_(norms, 1, rsqrts, chunk_end - chunk);
@@ -2521,7 +2532,7 @@ NUMKONG_OUTLINED void nk_angulars_symmetric_finalize_mxfp8e5m2_sme_streaming_(
 }
 
 /** Turns packed MXFP8 E5M2 relative dots into Euclidean distances. */
-NUMKONG_OUTLINED void nk_euclideans_packed_finalize_mxfp8e5m2_sme_streaming_(nk_cross_operand_t a, nk_size_t a_stride,
+NUMKONG_OUTLINED void nk_euclideans_packed_finalize_mxfp8e5m2_sme_streaming_(nk_dots_operand_t a, nk_size_t a_stride,
                                                                              void const *b_packed, nk_f32_t *c,
                                                                              nk_size_t rows, nk_size_t columns,
                                                                              nk_size_t depth,
@@ -2530,7 +2541,7 @@ NUMKONG_OUTLINED void nk_euclideans_packed_finalize_mxfp8e5m2_sme_streaming_(nk_
     nk_i32_t tensor_exponent;
     nk_f32_t const mantissa = nk_split_f32_serial_(nk_dots_tensor_scale_serial_(a.tensor_scale), &tensor_exponent) *
                               b.mantissa;
-    nk_dots_scaled_exact_packed_mxfp8e5m2_sme_(a, a_stride, rows, &b, columns, c, c_stride);
+    nk_dots_recompute_packed_mxfp8e5m2_sme_(a, a_stride, rows, &b, columns, c, c_stride);
     nk_align_(64) nk_f32_t column_norms[256];
     nk_align_(64) nk_i32_t column_exponents[256];
     for (nk_size_t row = 0; row < rows; ++row) {
@@ -2549,7 +2560,7 @@ NUMKONG_OUTLINED void nk_euclideans_packed_finalize_mxfp8e5m2_sme_streaming_(nk_
 
 /** Turns symmetric MXFP8 E5M2 relative dots into Euclidean distances with a zero diagonal. */
 NUMKONG_OUTLINED void nk_euclideans_symmetric_finalize_mxfp8e5m2_sme_streaming_(
-    nk_cross_operand_t vectors, nk_size_t stride, nk_size_t vector_count, nk_size_t depth, nk_f32_t *result,
+    nk_dots_operand_t vectors, nk_size_t stride, nk_size_t vector_count, nk_size_t depth, nk_f32_t *result,
     nk_size_t result_stride, nk_size_t rows_begin, nk_size_t rows_end) NUMKONG_STREAMING_ {
     nk_size_t const blocks = depth / 32;
     nk_i32_t tensor_exponent;
@@ -2567,8 +2578,8 @@ NUMKONG_OUTLINED void nk_euclideans_symmetric_finalize_mxfp8e5m2_sme_streaming_(
             norms[column - chunk] = nk_dots_scaled_row_mxfp8e5m2_sme_(vectors, stride, column, depth,
                                                                       &exponents[column - chunk]);
         }
-        nk_dots_scaled_exact_mxfp8e5m2_sme_(vectors, stride, rows_begin, rows_end, vectors, stride, chunk, chunk_end,
-                                            bases, exponents, 1, depth, result, result_stride);
+        nk_dots_recompute_mxfp8e5m2_sme_(vectors, stride, rows_begin, rows_end, vectors, stride, chunk, chunk_end,
+                                         bases, exponents, 1, depth, result, result_stride);
         for (nk_size_t row = rows_begin; row < rows_end && row < chunk_end; ++row) {
             nk_size_t const first = row > chunk ? row : chunk;
             nk_i32_t exponent;
@@ -3889,7 +3900,7 @@ NUMKONG_API nk_status_t nk_angulars_packed_nvfp4_sme(nk_nvfp4_cref_t const *a, v
     if (stream) return nk_device_memory_mismatch_k;
     nk_status_t const packed_status = nk_dots_packed_validate_sme_(b_packed, columns, depth);
     if (packed_status != nk_success_k) return packed_status;
-    nk_cross_operand_t const operand = nk_cross_operand_serial_(nk_nvfp4_k, a, a_stride);
+    nk_dots_operand_t const operand = nk_dots_operand_serial_(nk_nvfp4(), a, a_stride);
     if (nk_dots_workspace_short_nvfp4_sme_(columns, depth, workspace_bytes)) return nk_unexpected_dimensions_k;
     nk_start_sme_streaming_();
     nk_dots_packed_nvfp4_sme_streaming_(operand, a_stride, b_packed, c, rows, 0, columns, depth, c_stride, workspace,
@@ -3908,7 +3919,7 @@ NUMKONG_API nk_status_t nk_angulars_symmetric_nvfp4_sme(nk_nvfp4_cref_t const *v
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
     rows_end = nk_min_of_two(rows_end, vector_count);
-    nk_cross_operand_t const operand = nk_cross_operand_serial_(nk_nvfp4_k, vectors, stride);
+    nk_dots_operand_t const operand = nk_dots_operand_serial_(nk_nvfp4(), vectors, stride);
     nk_start_sme_streaming_();
     nk_dots_symmetric_nvfp4_sme_streaming_(operand, stride, vector_count, depth, result, result_stride, rows_begin,
                                            rows_end);
@@ -3926,7 +3937,7 @@ NUMKONG_API nk_status_t nk_euclideans_packed_nvfp4_sme(nk_nvfp4_cref_t const *a,
     if (stream) return nk_device_memory_mismatch_k;
     nk_status_t const packed_status = nk_dots_packed_validate_sme_(b_packed, columns, depth);
     if (packed_status != nk_success_k) return packed_status;
-    nk_cross_operand_t const operand = nk_cross_operand_serial_(nk_nvfp4_k, a, a_stride);
+    nk_dots_operand_t const operand = nk_dots_operand_serial_(nk_nvfp4(), a, a_stride);
     if (nk_dots_workspace_short_nvfp4_sme_(columns, depth, workspace_bytes)) return nk_unexpected_dimensions_k;
     nk_start_sme_streaming_();
     nk_dots_packed_nvfp4_sme_streaming_(operand, a_stride, b_packed, c, rows, 0, columns, depth, c_stride, workspace,
@@ -3945,7 +3956,7 @@ NUMKONG_API nk_status_t nk_euclideans_symmetric_nvfp4_sme(nk_nvfp4_cref_t const 
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
     rows_end = nk_min_of_two(rows_end, vector_count);
-    nk_cross_operand_t const operand = nk_cross_operand_serial_(nk_nvfp4_k, vectors, stride);
+    nk_dots_operand_t const operand = nk_dots_operand_serial_(nk_nvfp4(), vectors, stride);
     nk_start_sme_streaming_();
     nk_dots_symmetric_nvfp4_sme_streaming_(operand, stride, vector_count, depth, result, result_stride, rows_begin,
                                            rows_end);
@@ -3998,7 +4009,7 @@ NUMKONG_API nk_status_t nk_angulars_packed_mxfp4_sme(nk_mxfp4_cref_t const *a, v
     if (stream) return nk_device_memory_mismatch_k;
     nk_status_t const packed_status = nk_dots_packed_validate_sme_(b_packed, columns, depth);
     if (packed_status != nk_success_k) return packed_status;
-    nk_cross_operand_t const operand = nk_cross_operand_serial_(nk_mxfp4_k, a, a_stride);
+    nk_dots_operand_t const operand = nk_dots_operand_serial_(nk_mxfp4(), a, a_stride);
     nk_start_sme_streaming_();
     nk_dots_packed_mxfp4_sme_streaming_(operand, a_stride, b_packed, c, rows, 0, columns, depth, c_stride);
     nk_angulars_packed_finalize_mxfp4_sme_streaming_(operand, a_stride, b_packed, c, rows, columns, depth, c_stride);
@@ -4015,7 +4026,7 @@ NUMKONG_API nk_status_t nk_angulars_symmetric_mxfp4_sme(nk_mxfp4_cref_t const *v
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
     rows_end = nk_min_of_two(rows_end, vector_count);
-    nk_cross_operand_t const operand = nk_cross_operand_serial_(nk_mxfp4_k, vectors, stride);
+    nk_dots_operand_t const operand = nk_dots_operand_serial_(nk_mxfp4(), vectors, stride);
     nk_start_sme_streaming_();
     nk_dots_symmetric_mxfp4_sme_streaming_(operand, stride, vector_count, depth, result, result_stride, rows_begin,
                                            rows_end);
@@ -4034,7 +4045,7 @@ NUMKONG_API nk_status_t nk_euclideans_packed_mxfp4_sme(nk_mxfp4_cref_t const *a,
     if (stream) return nk_device_memory_mismatch_k;
     nk_status_t const packed_status = nk_dots_packed_validate_sme_(b_packed, columns, depth);
     if (packed_status != nk_success_k) return packed_status;
-    nk_cross_operand_t const operand = nk_cross_operand_serial_(nk_mxfp4_k, a, a_stride);
+    nk_dots_operand_t const operand = nk_dots_operand_serial_(nk_mxfp4(), a, a_stride);
     nk_start_sme_streaming_();
     nk_dots_packed_mxfp4_sme_streaming_(operand, a_stride, b_packed, c, rows, 0, columns, depth, c_stride);
     nk_euclideans_packed_finalize_mxfp4_sme_streaming_(operand, a_stride, b_packed, c, rows, columns, depth, c_stride);
@@ -4051,7 +4062,7 @@ NUMKONG_API nk_status_t nk_euclideans_symmetric_mxfp4_sme(nk_mxfp4_cref_t const 
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
     rows_end = nk_min_of_two(rows_end, vector_count);
-    nk_cross_operand_t const operand = nk_cross_operand_serial_(nk_mxfp4_k, vectors, stride);
+    nk_dots_operand_t const operand = nk_dots_operand_serial_(nk_mxfp4(), vectors, stride);
     nk_start_sme_streaming_();
     nk_dots_symmetric_mxfp4_sme_streaming_(operand, stride, vector_count, depth, result, result_stride, rows_begin,
                                            rows_end);
@@ -4105,7 +4116,7 @@ NUMKONG_API nk_status_t nk_angulars_packed_mxfp6e2m3_sme(nk_mxfp6e2m3_cref_t con
     if (stream) return nk_device_memory_mismatch_k;
     nk_status_t const packed_status = nk_dots_packed_validate_sme_(b_packed, columns, depth);
     if (packed_status != nk_success_k) return packed_status;
-    nk_cross_operand_t const operand = nk_cross_operand_serial_(nk_mxfp6e2m3_k, a, a_stride);
+    nk_dots_operand_t const operand = nk_dots_operand_serial_(nk_mxfp6e2m3(), a, a_stride);
     nk_start_sme_streaming_();
     nk_dots_packed_mxfp6e2m3_sme_streaming_(operand, a_stride, b_packed, c, rows, 0, columns, depth, c_stride);
     nk_angulars_packed_finalize_mxfp6e2m3_sme_streaming_(operand, a_stride, b_packed, c, rows, columns, depth,
@@ -4123,7 +4134,7 @@ NUMKONG_API nk_status_t nk_angulars_symmetric_mxfp6e2m3_sme(nk_mxfp6e2m3_cref_t 
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
     rows_end = nk_min_of_two(rows_end, vector_count);
-    nk_cross_operand_t const operand = nk_cross_operand_serial_(nk_mxfp6e2m3_k, vectors, stride);
+    nk_dots_operand_t const operand = nk_dots_operand_serial_(nk_mxfp6e2m3(), vectors, stride);
     nk_start_sme_streaming_();
     nk_dots_symmetric_mxfp6e2m3_sme_streaming_(operand, stride, vector_count, depth, result, result_stride, rows_begin,
                                                rows_end);
@@ -4143,7 +4154,7 @@ NUMKONG_API nk_status_t nk_euclideans_packed_mxfp6e2m3_sme(nk_mxfp6e2m3_cref_t c
     if (stream) return nk_device_memory_mismatch_k;
     nk_status_t const packed_status = nk_dots_packed_validate_sme_(b_packed, columns, depth);
     if (packed_status != nk_success_k) return packed_status;
-    nk_cross_operand_t const operand = nk_cross_operand_serial_(nk_mxfp6e2m3_k, a, a_stride);
+    nk_dots_operand_t const operand = nk_dots_operand_serial_(nk_mxfp6e2m3(), a, a_stride);
     nk_start_sme_streaming_();
     nk_dots_packed_mxfp6e2m3_sme_streaming_(operand, a_stride, b_packed, c, rows, 0, columns, depth, c_stride);
     nk_euclideans_packed_finalize_mxfp6e2m3_sme_streaming_(operand, a_stride, b_packed, c, rows, columns, depth,
@@ -4161,7 +4172,7 @@ NUMKONG_API nk_status_t nk_euclideans_symmetric_mxfp6e2m3_sme(nk_mxfp6e2m3_cref_
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
     rows_end = nk_min_of_two(rows_end, vector_count);
-    nk_cross_operand_t const operand = nk_cross_operand_serial_(nk_mxfp6e2m3_k, vectors, stride);
+    nk_dots_operand_t const operand = nk_dots_operand_serial_(nk_mxfp6e2m3(), vectors, stride);
     nk_start_sme_streaming_();
     nk_dots_symmetric_mxfp6e2m3_sme_streaming_(operand, stride, vector_count, depth, result, result_stride, rows_begin,
                                                rows_end);
@@ -4215,7 +4226,7 @@ NUMKONG_API nk_status_t nk_angulars_packed_mxfp6e3m2_sme(nk_mxfp6e3m2_cref_t con
     if (stream) return nk_device_memory_mismatch_k;
     nk_status_t const packed_status = nk_dots_packed_validate_sme_(b_packed, columns, depth);
     if (packed_status != nk_success_k) return packed_status;
-    nk_cross_operand_t const operand = nk_cross_operand_serial_(nk_mxfp6e3m2_k, a, a_stride);
+    nk_dots_operand_t const operand = nk_dots_operand_serial_(nk_mxfp6e3m2(), a, a_stride);
     nk_start_sme_streaming_();
     nk_dots_packed_mxfp6e3m2_sme_streaming_(operand, a_stride, b_packed, c, rows, 0, columns, depth, c_stride);
     nk_angulars_packed_finalize_mxfp6e3m2_sme_streaming_(operand, a_stride, b_packed, c, rows, columns, depth,
@@ -4233,7 +4244,7 @@ NUMKONG_API nk_status_t nk_angulars_symmetric_mxfp6e3m2_sme(nk_mxfp6e3m2_cref_t 
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
     rows_end = nk_min_of_two(rows_end, vector_count);
-    nk_cross_operand_t const operand = nk_cross_operand_serial_(nk_mxfp6e3m2_k, vectors, stride);
+    nk_dots_operand_t const operand = nk_dots_operand_serial_(nk_mxfp6e3m2(), vectors, stride);
     nk_start_sme_streaming_();
     nk_dots_symmetric_mxfp6e3m2_sme_streaming_(operand, stride, vector_count, depth, result, result_stride, rows_begin,
                                                rows_end);
@@ -4253,7 +4264,7 @@ NUMKONG_API nk_status_t nk_euclideans_packed_mxfp6e3m2_sme(nk_mxfp6e3m2_cref_t c
     if (stream) return nk_device_memory_mismatch_k;
     nk_status_t const packed_status = nk_dots_packed_validate_sme_(b_packed, columns, depth);
     if (packed_status != nk_success_k) return packed_status;
-    nk_cross_operand_t const operand = nk_cross_operand_serial_(nk_mxfp6e3m2_k, a, a_stride);
+    nk_dots_operand_t const operand = nk_dots_operand_serial_(nk_mxfp6e3m2(), a, a_stride);
     nk_start_sme_streaming_();
     nk_dots_packed_mxfp6e3m2_sme_streaming_(operand, a_stride, b_packed, c, rows, 0, columns, depth, c_stride);
     nk_euclideans_packed_finalize_mxfp6e3m2_sme_streaming_(operand, a_stride, b_packed, c, rows, columns, depth,
@@ -4271,7 +4282,7 @@ NUMKONG_API nk_status_t nk_euclideans_symmetric_mxfp6e3m2_sme(nk_mxfp6e3m2_cref_
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
     rows_end = nk_min_of_two(rows_end, vector_count);
-    nk_cross_operand_t const operand = nk_cross_operand_serial_(nk_mxfp6e3m2_k, vectors, stride);
+    nk_dots_operand_t const operand = nk_dots_operand_serial_(nk_mxfp6e3m2(), vectors, stride);
     nk_start_sme_streaming_();
     nk_dots_symmetric_mxfp6e3m2_sme_streaming_(operand, stride, vector_count, depth, result, result_stride, rows_begin,
                                                rows_end);
@@ -4325,7 +4336,7 @@ NUMKONG_API nk_status_t nk_angulars_packed_mxfp8e4m3_sme(nk_mxfp8e4m3_cref_t con
     if (stream) return nk_device_memory_mismatch_k;
     nk_status_t const packed_status = nk_dots_packed_validate_sme_(b_packed, columns, depth);
     if (packed_status != nk_success_k) return packed_status;
-    nk_cross_operand_t const operand = nk_cross_operand_serial_(nk_mxfp8e4m3_k, a, a_stride);
+    nk_dots_operand_t const operand = nk_dots_operand_serial_(nk_mxfp8e4m3(), a, a_stride);
     nk_start_sme_streaming_();
     nk_dots_packed_mxfp8e4m3_sme_streaming_(operand, a_stride, b_packed, c, rows, 0, columns, depth, c_stride);
     nk_angulars_packed_finalize_mxfp8e4m3_sme_streaming_(operand, a_stride, b_packed, c, rows, columns, depth,
@@ -4343,7 +4354,7 @@ NUMKONG_API nk_status_t nk_angulars_symmetric_mxfp8e4m3_sme(nk_mxfp8e4m3_cref_t 
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
     rows_end = nk_min_of_two(rows_end, vector_count);
-    nk_cross_operand_t const operand = nk_cross_operand_serial_(nk_mxfp8e4m3_k, vectors, stride);
+    nk_dots_operand_t const operand = nk_dots_operand_serial_(nk_mxfp8e4m3(), vectors, stride);
     nk_start_sme_streaming_();
     nk_dots_symmetric_mxfp8e4m3_sme_streaming_(operand, stride, vector_count, depth, result, result_stride, rows_begin,
                                                rows_end);
@@ -4363,7 +4374,7 @@ NUMKONG_API nk_status_t nk_euclideans_packed_mxfp8e4m3_sme(nk_mxfp8e4m3_cref_t c
     if (stream) return nk_device_memory_mismatch_k;
     nk_status_t const packed_status = nk_dots_packed_validate_sme_(b_packed, columns, depth);
     if (packed_status != nk_success_k) return packed_status;
-    nk_cross_operand_t const operand = nk_cross_operand_serial_(nk_mxfp8e4m3_k, a, a_stride);
+    nk_dots_operand_t const operand = nk_dots_operand_serial_(nk_mxfp8e4m3(), a, a_stride);
     nk_start_sme_streaming_();
     nk_dots_packed_mxfp8e4m3_sme_streaming_(operand, a_stride, b_packed, c, rows, 0, columns, depth, c_stride);
     nk_euclideans_packed_finalize_mxfp8e4m3_sme_streaming_(operand, a_stride, b_packed, c, rows, columns, depth,
@@ -4381,7 +4392,7 @@ NUMKONG_API nk_status_t nk_euclideans_symmetric_mxfp8e4m3_sme(nk_mxfp8e4m3_cref_
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
     rows_end = nk_min_of_two(rows_end, vector_count);
-    nk_cross_operand_t const operand = nk_cross_operand_serial_(nk_mxfp8e4m3_k, vectors, stride);
+    nk_dots_operand_t const operand = nk_dots_operand_serial_(nk_mxfp8e4m3(), vectors, stride);
     nk_start_sme_streaming_();
     nk_dots_symmetric_mxfp8e4m3_sme_streaming_(operand, stride, vector_count, depth, result, result_stride, rows_begin,
                                                rows_end);
@@ -4435,7 +4446,7 @@ NUMKONG_API nk_status_t nk_angulars_packed_mxfp8e5m2_sme(nk_mxfp8e5m2_cref_t con
     if (stream) return nk_device_memory_mismatch_k;
     nk_status_t const packed_status = nk_dots_packed_validate_sme_(b_packed, columns, depth);
     if (packed_status != nk_success_k) return packed_status;
-    nk_cross_operand_t const operand = nk_cross_operand_serial_(nk_mxfp8e5m2_k, a, a_stride);
+    nk_dots_operand_t const operand = nk_dots_operand_serial_(nk_mxfp8e5m2(), a, a_stride);
     nk_start_sme_streaming_();
     nk_dots_packed_mxfp8e5m2_sme_streaming_(operand, a_stride, b_packed, c, rows, 0, columns, depth, c_stride);
     nk_angulars_packed_finalize_mxfp8e5m2_sme_streaming_(operand, a_stride, b_packed, c, rows, columns, depth,
@@ -4453,7 +4464,7 @@ NUMKONG_API nk_status_t nk_angulars_symmetric_mxfp8e5m2_sme(nk_mxfp8e5m2_cref_t 
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
     rows_end = nk_min_of_two(rows_end, vector_count);
-    nk_cross_operand_t const operand = nk_cross_operand_serial_(nk_mxfp8e5m2_k, vectors, stride);
+    nk_dots_operand_t const operand = nk_dots_operand_serial_(nk_mxfp8e5m2(), vectors, stride);
     nk_start_sme_streaming_();
     nk_dots_symmetric_mxfp8e5m2_sme_streaming_(operand, stride, vector_count, depth, result, result_stride, rows_begin,
                                                rows_end);
@@ -4473,7 +4484,7 @@ NUMKONG_API nk_status_t nk_euclideans_packed_mxfp8e5m2_sme(nk_mxfp8e5m2_cref_t c
     if (stream) return nk_device_memory_mismatch_k;
     nk_status_t const packed_status = nk_dots_packed_validate_sme_(b_packed, columns, depth);
     if (packed_status != nk_success_k) return packed_status;
-    nk_cross_operand_t const operand = nk_cross_operand_serial_(nk_mxfp8e5m2_k, a, a_stride);
+    nk_dots_operand_t const operand = nk_dots_operand_serial_(nk_mxfp8e5m2(), a, a_stride);
     nk_start_sme_streaming_();
     nk_dots_packed_mxfp8e5m2_sme_streaming_(operand, a_stride, b_packed, c, rows, 0, columns, depth, c_stride);
     nk_euclideans_packed_finalize_mxfp8e5m2_sme_streaming_(operand, a_stride, b_packed, c, rows, columns, depth,
@@ -4491,7 +4502,7 @@ NUMKONG_API nk_status_t nk_euclideans_symmetric_mxfp8e5m2_sme(nk_mxfp8e5m2_cref_
     nk_unused_(workspace), nk_unused_(workspace_bytes);
     if (stream) return nk_device_memory_mismatch_k;
     rows_end = nk_min_of_two(rows_end, vector_count);
-    nk_cross_operand_t const operand = nk_cross_operand_serial_(nk_mxfp8e5m2_k, vectors, stride);
+    nk_dots_operand_t const operand = nk_dots_operand_serial_(nk_mxfp8e5m2(), vectors, stride);
     nk_start_sme_streaming_();
     nk_dots_symmetric_mxfp8e5m2_sme_streaming_(operand, stride, vector_count, depth, result, result_stride, rows_begin,
                                                rows_end);

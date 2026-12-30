@@ -44,14 +44,14 @@ struct nk_attention_rope_arguments_metal_t {
 
 static_assert(sizeof(nk_attention_rope_arguments_metal_t) == 72, "mirrors the C record in attention/metal.h");
 
-/** Stamps the RoPE kernel of one dtype, the twin of @c nk_define_attention_rope_cuda_: a simdgroup
- *  per head rotates every pair of it as @c nk_attention_rope_f32_serial does, reading each element
- *  of @p element_bytes through @p load_and_convert and writing it through @p convert_and_store. */
-#define nk_define_attention_rope_metal_(input_type, isa, load_and_convert, convert_and_store, element_bytes)        \
-    kernel void nk_attention_rope_##input_type##_##isa##_kernel_(                                                   \
-        constant nk_attention_rope_arguments_metal_t &arguments [[buffer(0)]],                                      \
-        uint group [[threadgroup_position_in_grid]], uint groups [[threadgroups_per_grid]],                         \
-        uint simdgroup [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]]) {               \
+/** Stamps @p kernel_fn , the RoPE of one dtype: a simdgroup per head rotates every pair of it as
+ *  @c nk_attention_rope_f32_serial does, reading each element of @p element_bytes through
+ *  @p load_and_convert and writing it through @p convert_and_store. */
+#define nk_define_attention_rope_metal_(kernel_fn, load_and_convert, convert_and_store, element_bytes)              \
+    kernel void kernel_fn(constant nk_attention_rope_arguments_metal_t &arguments [[buffer(0)]],                    \
+                          uint group [[threadgroup_position_in_grid]], uint groups [[threadgroups_per_grid]],       \
+                          uint simdgroup [[simdgroup_index_in_threadgroup]],                                        \
+                          uint lane [[thread_index_in_simdgroup]]) {                                                \
         _Pragma("clang fp contract(off) reassociate(off)")                                                          \
             constant nk_attention_rope_arguments_metal_t &a = arguments;                                            \
         device uchar const *x = (device uchar const *)a.x;                                                          \
@@ -74,9 +74,9 @@ static_assert(sizeof(nk_attention_rope_arguments_metal_t) == 72, "mirrors the C 
         }                                                                                                           \
     }
 
-nk_define_attention_rope_metal_(f32, metal, nk::f32_t::load, nk::f32_t::store, 4)
-nk_define_attention_rope_metal_(bf16, metal, nk_bf16_load_f32_metal_, nk::bf16_t::store, 2)
-nk_define_attention_rope_metal_(e4m3, metal, nk_e4m3_load_f32_metal_, nk::e4m3_t::store, 1)
+nk_define_attention_rope_metal_(nk_attention_rope_f32_metal_kernel_, nk::f32_t::load, nk::f32_t::store, 4)
+nk_define_attention_rope_metal_(nk_attention_rope_bf16_metal_kernel_, nk_bf16_load_f32_metal_, nk::bf16_t::store, 2)
+nk_define_attention_rope_metal_(nk_attention_rope_e4m3_metal_kernel_, nk_e4m3_load_f32_metal_, nk::e4m3_t::store, 1)
 
 /** The packed header, laid out as @c nk_attention_packed_header_t. */
 struct nk_attention_packed_header_metal_t {
@@ -1101,7 +1101,7 @@ inline void nk_attention_plane_blocks_metal_(nk_attention_scaled_rows_metal_t ro
 }
 
 /**
- *  @brief Stamps the pack of one block-scaled dtype, the twin of @c nk_define_attention_pack_cuda_:
+ *  @brief Stamps the pack of one block-scaled dtype, as @c nk_attention_pack_payload_simt_ does:
  *      its element loads, its plane packing and exact path, and its directory and pack kernels,
  *      where @c nk_attention_pack_metal_kernel_ places plain planes.
  *
@@ -1144,7 +1144,7 @@ inline void nk_attention_plane_blocks_metal_(nk_attention_scaled_rows_metal_t ro
         constant nk_attention_arguments_metal_t &a, uint lane) {                                                       \
         bool const raw = query.key_exponent == nk_attention_raw_plane_metal_k;                                         \
         ulong const block_bytes = block_dimensions / dimensions_per_value + 1;                                         \
-        nk_cross_wide_sum_t state = {float2(0), 0};                                                                    \
+        nk_dot_wide_sum_t state = {float2(0), 0};                                                                      \
         for (uint block = 0; block < a.depth / block_dimensions; ++block) {                                            \
             uint const channel = block * block_dimensions + lane;                                                      \
             device uchar const *key_block = key + block * block_bytes;                                                 \
@@ -1329,7 +1329,7 @@ inline void nk_attention_stage_ue8m0_metal_(device uchar const *rows, ulong leng
 
 /**
  *  @brief Stamps the @c metal attention of one dtype, the twin of
- *      @c nk_define_attention_baseline_cuda_: its scores, its rows, merge and serial sweeps, its
+ *      @c nk_define_attention_entries_simt_ : its scores, its rows, merge and serial sweeps, its
  *      tile staging, and its packed, split and merge kernels.
  *
  *  Shared rows serve decode segments, a simdgroup per row serves depths up to 256, and deeper
@@ -2059,8 +2059,9 @@ inline void nk_attention_value_nans_ue4m3_metal_(thread nk_attention_work_metal_
 
 /**
  *  @brief Stamps the packed attention of one dtype on a tiled capability, the twin of
- *  @c nk_define_attention_packed_simt_: Q · K and P · V of 32-row tiles and 64-key panels on the
- *      capability's matrices, with the online softmax between them, and the kernel over them.
+ *      @c nk_define_attention_packed_entries_simt_: Q · K and P · V of 32-row tiles and
+ *      64-key panels on the capability's matrices, with the online softmax between them,
+ *      and the kernel over them.
  *
  *  Tiles are cut at multiples of 32 rows within each segment and staged whole, and only the
  *  window's rows are stored. U8 weights take the maximum over every panel first, and decode
@@ -2275,7 +2276,7 @@ inline void nk_attention_value_nans_ue4m3_metal_(thread nk_attention_work_metal_
 
 /**
  *  @brief Stamps the gradients of one dtype on a tiled capability, the twin of
- *  @c nk_define_attention_backward_cuda_: per tile of 32 keys, over the folded rows that see it 32
+ *      @c nk_define_attention_gradients_entries_simt_ : per tile of 32 keys, over 32 folded rows
  *      at a time, S = Q · Kᵀ and dP = dO · Vᵀ on the capability's matrices, then dV += Pᵀ · dO and
  *      dK += dSᵀ · Q, and per tile of 32 folded rows, over the keys they see, dQ += dS · K.
  *

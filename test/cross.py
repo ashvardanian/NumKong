@@ -429,6 +429,46 @@ def test_gpu_dots_score_alike_on_a_caller_workspace_and_their_own(np_rng: np.ran
 
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
+@requires_cuda_or_rocm
+@pytest.mark.parametrize("dtype", ["bfloat16", "float16"])
+@pytest.mark.parametrize(("columns", "padding"), [(100, 0), (96, 0), (96, 3)])
+def test_gpu_dots_packed_gradients_match_the_cpu(dtype, columns, padding, np_rng: np.random.Generator):
+    """GPU gradients agree with the CPU on contiguous and strided dC, in a caller workspace and their
+    own, with dA still dots_packed of a narrowed dC that leaves the dtype, and need both outputs."""
+    rows, depth = 70, 90
+    a = make_nk(make_random((rows, depth), dtype, np_rng)[0], dtype)
+    b = make_nk(make_random((columns, depth), dtype, np_rng)[0], dtype)
+    wide = np_rng.standard_normal((rows, columns + padding)).astype(np.float32)
+    wide[3, 5] = 3.4028235e38
+    expected = nk.dots_packed_gradients(a, nk.DotsPackedMatrix.transposed(b), wide[:, :columns])
+
+    a_gpu, b_gpu, c_gpu = (x.copy(capabilities=GPU) for x in (a, b, nk.Tensor(wide)))
+    storage = nk.zeros((nk.DotsPackedMatrix.pack_size(depth, columns, dtype, capabilities=GPU),), dtype="u8")
+    packed = nk.DotsPackedMatrix.transposed(b_gpu, out=storage.copy(capabilities=GPU), capabilities=GPU)
+    with pytest.raises(nk.MissingKernelError):
+        nk.dots_packed_gradients_workspace(a_gpu, packed)
+    with pytest.raises(ValueError, match="columns="):
+        nk.dots_packed_gradients_workspace(a_gpu, packed, capabilities=GPU)
+    with pytest.raises(ValueError, match="out="):
+        nk.dots_packed_gradients(a_gpu, packed, c_gpu[:, :columns], capabilities=GPU)
+    needed = nk.dots_packed_gradients_workspace(a_gpu, packed, columns=columns, capabilities=GPU).device
+    for scratch in (None, nk.zeros((needed.fastest_bytes,), dtype="u8").copy(capabilities=GPU)):
+        outs = [nk.zeros(x.shape, dtype="f32").copy(capabilities=GPU) for x in expected]
+        nk.dots_packed_gradients(
+            a_gpu,
+            packed,
+            c_gpu[:, :columns],
+            a_gradient=outs[0],
+            b_gradient=outs[1],
+            workspace=scratch,
+            capabilities=GPU,
+        )
+        nk.stream_synchronize(GPU)
+        for out, reference in zip(outs, expected):
+            assert_allclose(np.asarray(out), np.asarray(reference), atol=1e-3, rtol=1e-3)
+
+
+@pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
 @pytest.mark.parametrize("dtype", ["bfloat16", "float16"])
 def test_dots_packed_gradients_take_dots_packed_of_the_narrowed_gradient(dtype):
     """The gradient of a is dots_packed of the narrowed c_gradient bit for bit, even out of range."""

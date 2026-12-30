@@ -106,14 +106,15 @@ typedef struct {
 
     /** Pairs interleaved by depth group. */
     nk_align_(64) nk_f16_t data[16][16][2];
-} nk_dots_f16_b32x16_graniteamx_t;
+} nk_dots_b32x16_f16_graniteamx_t;
 
 typedef struct {
     nk_align_(64) nk_f32_t data[16][16];
-} nk_dots_f16_state_graniteamx_t;
+} nk_dots_state_f16_graniteamx_t;
 
+/** F16 2 × 2 output state: 32 × 32 F32 output (4 accumulator tiles, 4 KB). */
 typedef struct {
-    nk_dots_f16_state_graniteamx_t c[2][2]; // 4KB total (2×2 output blocking)
+    nk_dots_state_f16_graniteamx_t c[2][2];
 } nk_dots_state2x2_f16_graniteamx_t;
 
 #pragma endregion Tile Types
@@ -121,13 +122,13 @@ typedef struct {
 #pragma region Helpers
 
 /** Initialize FP16 output state to zero. */
-NUMKONG_INLINE void nk_dots_init_f16_graniteamx_(nk_dots_f16_state_graniteamx_t *state) {
+NUMKONG_INLINE void nk_dots_init_f16_graniteamx_(nk_dots_state_f16_graniteamx_t *state) {
     __m512 zero_f32x16 = _mm512_setzero_ps();
     for (nk_size_t row_idx = 0; row_idx < 16; row_idx++) { _mm512_store_ps(state->data[row_idx], zero_f32x16); }
 }
 
 /* Load A tile from FP16 row-major source with masking for edge tiles */
-NUMKONG_INLINE void nk_dots_f16_load_a_graniteamx_( //
+NUMKONG_INLINE void nk_dots_load_a_f16_graniteamx_( //
     nk_dots_a16x32_f16_graniteamx_t *a_tile,        //
     nk_f16_t const *src, nk_size_t src_stride,      //
     nk_size_t valid_rows, nk_size_t valid_columns) {
@@ -147,7 +148,7 @@ NUMKONG_INLINE void nk_dots_f16_load_a_graniteamx_( //
 
 /* Store F32 state to output matrix with masking for edge tiles */
 NUMKONG_INLINE void nk_dots_store_f16_graniteamx_( //
-    nk_dots_f16_state_graniteamx_t const *state,   //
+    nk_dots_state_f16_graniteamx_t const *state,   //
     nk_f32_t *dst, nk_size_t dst_stride,           //
     nk_size_t valid_rows, nk_size_t valid_columns) {
 
@@ -184,13 +185,13 @@ NUMKONG_INLINE void nk_dots_output2x2_f16_graniteamx_( //
 }
 
 NUMKONG_INLINE void nk_dots_update_f16_graniteamx_(  //
-    nk_dots_f16_state_graniteamx_t *state,           //
+    nk_dots_state_f16_graniteamx_t *state,           //
     nk_dots_a16x32_f16_graniteamx_t const *a_tile_0, //
     nk_dots_a16x32_f16_graniteamx_t const *a_tile_1, //
     nk_dots_a16x32_f16_graniteamx_t const *a_tile_2, //
-    nk_dots_f16_b32x16_graniteamx_t const *b_tile_0, //
-    nk_dots_f16_b32x16_graniteamx_t const *b_tile_1, //
-    nk_dots_f16_b32x16_graniteamx_t const *b_tile_2) {
+    nk_dots_b32x16_f16_graniteamx_t const *b_tile_0, //
+    nk_dots_b32x16_f16_graniteamx_t const *b_tile_1, //
+    nk_dots_b32x16_f16_graniteamx_t const *b_tile_2) {
 
     _tile_loadd(0, state->data, 64);
     _tile_loadd(1, a_tile_0->data, 64);
@@ -210,6 +211,162 @@ NUMKONG_INLINE void nk_dots_update_f16_graniteamx_(  //
 #pragma endregion Helpers
 
 #pragma region Packed Tiles
+
+/** Loads @p rows_in_high_tile rows of A from @p row_block_start into @p a_tile_top and the
+ *  @p rows_in_low_tile rows 16 below them into @p a_tile_bottom, each over the @p valid_depth
+ *  values that start at @p depth_offset. */
+NUMKONG_INLINE void nk_dots_load_a_pair_f16_graniteamx_(nk_dots_a16x32_f16_graniteamx_t *a_tile_top,
+                                                        nk_dots_a16x32_f16_graniteamx_t *a_tile_bottom,
+                                                        nk_f16_t const *a, nk_size_t a_stride,
+                                                        nk_size_t row_block_start, nk_size_t depth_offset,
+                                                        nk_size_t rows_in_high_tile, nk_size_t rows_in_low_tile,
+                                                        nk_size_t valid_depth) {
+    nk_dots_load_a_f16_graniteamx_(
+        a_tile_top, (nk_f16_t const *)nk_advance_bytes_const_(a, row_block_start * a_stride) + depth_offset, a_stride,
+        rows_in_high_tile, valid_depth);
+    if (rows_in_low_tile > 0)
+        nk_dots_load_a_f16_graniteamx_(
+            a_tile_bottom,
+            (nk_f16_t const *)nk_advance_bytes_const_(a, (row_block_start + 16) * a_stride) + depth_offset, a_stride,
+            rows_in_low_tile, valid_depth);
+}
+
+/** Adds the products of the 32 rows of A from @p row_block_start, @p valid_rows_count of them real,
+ *  with the packed column tiles from @p b_column_left_base and @p b_column_right_base to TMM4-7
+ *  over the whole depth: a full row block loads A in place, one depth tile ahead of the products,
+ *  and an edge one through @p a_tile_top and @p a_tile_bottom. */
+NUMKONG_INLINE void nk_dots_multiply_block_f16_graniteamx_(nk_f16_t const *a, nk_size_t a_stride,
+                                                           nk_f16_t const *b_tiles_base, nk_size_t b_column_left_base,
+                                                           nk_size_t b_column_right_base, nk_size_t row_block_start,
+                                                           nk_size_t valid_rows_count, nk_size_t depth_tiles_count,
+                                                           nk_size_t full_depth_tiles_count, nk_size_t depth_remainder,
+                                                           nk_dots_a16x32_f16_graniteamx_t *a_tile_top,
+                                                           nk_dots_a16x32_f16_graniteamx_t *a_tile_bottom) {
+    nk_size_t const tile_depth = 32, tile_size = 512;
+    nk_size_t const is_full_row_block = (valid_rows_count == 32);
+
+    // Fast path: full row-block with full depth-tiles → direct A load with 2-deep pipelining
+    if (is_full_row_block && full_depth_tiles_count > 0) {
+        nk_f16_t const *a_top_base = (nk_f16_t const *)nk_advance_bytes_const_(a, row_block_start * a_stride);
+        nk_f16_t const *a_bottom_base = (nk_f16_t const *)nk_advance_bytes_const_(a, (row_block_start + 16) * a_stride);
+
+        nk_dots_b32x16_f16_graniteamx_t const *b_tile_left =
+            (nk_dots_b32x16_f16_graniteamx_t const *)(b_tiles_base + b_column_left_base * tile_size);
+        nk_dots_b32x16_f16_graniteamx_t const *b_tile_right =
+            (nk_dots_b32x16_f16_graniteamx_t const *)(b_tiles_base + b_column_right_base * tile_size);
+
+        // Prologue: load first depth tile
+        _tile_loadd(0, a_top_base, a_stride);
+        _tile_loadd(1, a_bottom_base, a_stride);
+        _tile_loadd(2, b_tile_left->data, 64);
+        _tile_loadd(3, b_tile_right->data, 64);
+
+        // Main loop: 2-deep software pipelining
+        for (nk_size_t depth_tile_idx = 0; depth_tile_idx < full_depth_tiles_count - 1; depth_tile_idx++) {
+            nk_size_t const next_depth_offset = (depth_tile_idx + 1) * tile_depth;
+
+            _tile_dpfp16ps(4, 0, 2);
+            _tile_dpfp16ps(5, 0, 3);
+            _tile_dpfp16ps(6, 1, 2);
+            _tile_dpfp16ps(7, 1, 3);
+
+            _tile_loadd(0, a_top_base + next_depth_offset, a_stride);
+            _tile_loadd(1, a_bottom_base + next_depth_offset, a_stride);
+            b_tile_left = (nk_dots_b32x16_f16_graniteamx_t const *)(b_tiles_base +
+                                                                    (b_column_left_base + depth_tile_idx + 1) *
+                                                                        tile_size);
+            b_tile_right = (nk_dots_b32x16_f16_graniteamx_t const *)(b_tiles_base +
+                                                                     (b_column_right_base + depth_tile_idx + 1) *
+                                                                         tile_size);
+            _tile_loadd(2, b_tile_left->data, 64);
+            _tile_loadd(3, b_tile_right->data, 64);
+        }
+
+        // Epilogue: final depth tile
+        _tile_dpfp16ps(4, 0, 2);
+        _tile_dpfp16ps(5, 0, 3);
+        _tile_dpfp16ps(6, 1, 2);
+        _tile_dpfp16ps(7, 1, 3);
+
+        // Handle partial depth-tile (if any)
+        if (depth_remainder > 0) {
+            nk_size_t const depth_offset = full_depth_tiles_count * tile_depth;
+
+            nk_dots_load_a_f16_graniteamx_(a_tile_top, a_top_base + depth_offset, a_stride, 16, depth_remainder);
+            nk_dots_load_a_f16_graniteamx_(a_tile_bottom, a_bottom_base + depth_offset, a_stride, 16, depth_remainder);
+
+            b_tile_left = (nk_dots_b32x16_f16_graniteamx_t const *)(b_tiles_base +
+                                                                    (b_column_left_base + full_depth_tiles_count) *
+                                                                        tile_size);
+            b_tile_right = (nk_dots_b32x16_f16_graniteamx_t const *)(b_tiles_base +
+                                                                     (b_column_right_base + full_depth_tiles_count) *
+                                                                         tile_size);
+
+            _tile_loadd(0, a_tile_top->data, 64);
+            _tile_loadd(1, a_tile_bottom->data, 64);
+            _tile_loadd(2, b_tile_left->data, 64);
+            _tile_loadd(3, b_tile_right->data, 64);
+
+            _tile_dpfp16ps(4, 0, 2);
+            _tile_dpfp16ps(5, 0, 3);
+            _tile_dpfp16ps(6, 1, 2);
+            _tile_dpfp16ps(7, 1, 3);
+        }
+    }
+    // Full row-block but only partial depth tile (depth < tile_depth)
+    else if (is_full_row_block) {
+        nk_f16_t const *a_top_base = (nk_f16_t const *)nk_advance_bytes_const_(a, row_block_start * a_stride);
+        nk_f16_t const *a_bottom_base = (nk_f16_t const *)nk_advance_bytes_const_(a, (row_block_start + 16) * a_stride);
+
+        nk_dots_load_a_f16_graniteamx_(a_tile_top, a_top_base, a_stride, 16, depth_remainder);
+        nk_dots_load_a_f16_graniteamx_(a_tile_bottom, a_bottom_base, a_stride, 16, depth_remainder);
+
+        nk_dots_b32x16_f16_graniteamx_t const *b_tile_left =
+            (nk_dots_b32x16_f16_graniteamx_t const *)(b_tiles_base + b_column_left_base * tile_size);
+        nk_dots_b32x16_f16_graniteamx_t const *b_tile_right =
+            (nk_dots_b32x16_f16_graniteamx_t const *)(b_tiles_base + b_column_right_base * tile_size);
+
+        _tile_loadd(0, a_tile_top->data, 64);
+        _tile_loadd(1, a_tile_bottom->data, 64);
+        _tile_loadd(2, b_tile_left->data, 64);
+        _tile_loadd(3, b_tile_right->data, 64);
+
+        _tile_dpfp16ps(4, 0, 2);
+        _tile_dpfp16ps(5, 0, 3);
+        _tile_dpfp16ps(6, 1, 2);
+        _tile_dpfp16ps(7, 1, 3);
+    }
+    // Slow path: edge row-block → buffered load with masking
+    else {
+        nk_size_t const rows_in_high_tile = (valid_rows_count > 16) ? 16 : valid_rows_count;
+        nk_size_t const rows_in_low_tile = (valid_rows_count > 16) ? valid_rows_count - 16 : 0;
+
+        for (nk_size_t depth_tile_idx = 0; depth_tile_idx < depth_tiles_count; depth_tile_idx++) {
+            nk_size_t const depth_offset = depth_tile_idx * tile_depth;
+            nk_size_t const valid_depth = (depth_tile_idx < full_depth_tiles_count) ? tile_depth : depth_remainder;
+
+            nk_dots_load_a_pair_f16_graniteamx_(a_tile_top, a_tile_bottom, a, a_stride, row_block_start, depth_offset,
+                                                rows_in_high_tile, rows_in_low_tile, valid_depth);
+
+            nk_dots_b32x16_f16_graniteamx_t const *b_tile_left =
+                (nk_dots_b32x16_f16_graniteamx_t const *)(b_tiles_base +
+                                                          (b_column_left_base + depth_tile_idx) * tile_size);
+            nk_dots_b32x16_f16_graniteamx_t const *b_tile_right =
+                (nk_dots_b32x16_f16_graniteamx_t const *)(b_tiles_base +
+                                                          (b_column_right_base + depth_tile_idx) * tile_size);
+
+            _tile_loadd(0, a_tile_top->data, 64);
+            _tile_loadd(1, a_tile_bottom->data, 64);
+            _tile_loadd(2, b_tile_left->data, 64);
+            _tile_loadd(3, b_tile_right->data, 64);
+
+            _tile_dpfp16ps(4, 0, 2);
+            _tile_dpfp16ps(5, 0, 3);
+            _tile_dpfp16ps(6, 1, 2);
+            _tile_dpfp16ps(7, 1, 3);
+        }
+    }
+}
 
 /** F16 GEMM of @p a rows against pre-packed B columns into F32 @p c, on AMX-FP16 tiles.
  *  Covers columns [column_first, column_end) at @p c, column_first a multiple of 16 and
@@ -276,140 +433,9 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_f16_graniteamx_( //
             _tile_zero(6);
             _tile_zero(7);
 
-            // Fast path: full row-block with full depth-tiles → direct A load with 2-deep pipelining
-            if (is_full_row_block && full_depth_tiles_count > 0) {
-                nk_f16_t const *a_top_base = (nk_f16_t const *)nk_advance_bytes_const_(a, row_block_start * a_stride);
-                nk_f16_t const *a_bottom_base = (nk_f16_t const *)nk_advance_bytes_const_(
-                    a, (row_block_start + 16) * a_stride);
-
-                nk_dots_f16_b32x16_graniteamx_t const *b_tile_left =
-                    (nk_dots_f16_b32x16_graniteamx_t const *)(b_tiles_base + b_column_left_base * tile_size);
-                nk_dots_f16_b32x16_graniteamx_t const *b_tile_right =
-                    (nk_dots_f16_b32x16_graniteamx_t const *)(b_tiles_base + b_column_right_base * tile_size);
-
-                // Prologue: load first depth tile
-                _tile_loadd(0, a_top_base, a_stride);
-                _tile_loadd(1, a_bottom_base, a_stride);
-                _tile_loadd(2, b_tile_left->data, 64);
-                _tile_loadd(3, b_tile_right->data, 64);
-
-                // Main loop: 2-deep software pipelining
-                for (nk_size_t depth_tile_idx = 0; depth_tile_idx < full_depth_tiles_count - 1; depth_tile_idx++) {
-                    nk_size_t const next_depth_offset = (depth_tile_idx + 1) * tile_depth;
-
-                    _tile_dpfp16ps(4, 0, 2);
-                    _tile_dpfp16ps(5, 0, 3);
-                    _tile_dpfp16ps(6, 1, 2);
-                    _tile_dpfp16ps(7, 1, 3);
-
-                    _tile_loadd(0, a_top_base + next_depth_offset, a_stride);
-                    _tile_loadd(1, a_bottom_base + next_depth_offset, a_stride);
-                    b_tile_left = (nk_dots_f16_b32x16_graniteamx_t const *)(b_tiles_base +
-                                                                            (b_column_left_base + depth_tile_idx + 1) *
-                                                                                tile_size);
-                    b_tile_right = (nk_dots_f16_b32x16_graniteamx_t const *)(b_tiles_base + (b_column_right_base +
-                                                                                             depth_tile_idx + 1) *
-                                                                                                tile_size);
-                    _tile_loadd(2, b_tile_left->data, 64);
-                    _tile_loadd(3, b_tile_right->data, 64);
-                }
-
-                // Epilogue: final depth tile
-                _tile_dpfp16ps(4, 0, 2);
-                _tile_dpfp16ps(5, 0, 3);
-                _tile_dpfp16ps(6, 1, 2);
-                _tile_dpfp16ps(7, 1, 3);
-
-                // Handle partial depth-tile (if any)
-                if (depth_remainder > 0) {
-                    nk_size_t const depth_offset = full_depth_tiles_count * tile_depth;
-
-                    nk_dots_f16_load_a_graniteamx_(&a_tile_top, a_top_base + depth_offset, a_stride, 16,
-                                                   depth_remainder);
-                    nk_dots_f16_load_a_graniteamx_(&a_tile_bottom, a_bottom_base + depth_offset, a_stride, 16,
-                                                   depth_remainder);
-
-                    b_tile_left = (nk_dots_f16_b32x16_graniteamx_t const *)(b_tiles_base + (b_column_left_base +
-                                                                                            full_depth_tiles_count) *
-                                                                                               tile_size);
-                    b_tile_right = (nk_dots_f16_b32x16_graniteamx_t const *)(b_tiles_base + (b_column_right_base +
-                                                                                             full_depth_tiles_count) *
-                                                                                                tile_size);
-
-                    _tile_loadd(0, a_tile_top.data, 64);
-                    _tile_loadd(1, a_tile_bottom.data, 64);
-                    _tile_loadd(2, b_tile_left->data, 64);
-                    _tile_loadd(3, b_tile_right->data, 64);
-
-                    _tile_dpfp16ps(4, 0, 2);
-                    _tile_dpfp16ps(5, 0, 3);
-                    _tile_dpfp16ps(6, 1, 2);
-                    _tile_dpfp16ps(7, 1, 3);
-                }
-            }
-            // Full row-block but only partial depth tile (depth < tile_depth)
-            else if (is_full_row_block) {
-                nk_f16_t const *a_top_base = (nk_f16_t const *)nk_advance_bytes_const_(a, row_block_start * a_stride);
-                nk_f16_t const *a_bottom_base = (nk_f16_t const *)nk_advance_bytes_const_(
-                    a, (row_block_start + 16) * a_stride);
-
-                nk_dots_f16_load_a_graniteamx_(&a_tile_top, a_top_base, a_stride, 16, depth_remainder);
-                nk_dots_f16_load_a_graniteamx_(&a_tile_bottom, a_bottom_base, a_stride, 16, depth_remainder);
-
-                nk_dots_f16_b32x16_graniteamx_t const *b_tile_left =
-                    (nk_dots_f16_b32x16_graniteamx_t const *)(b_tiles_base + b_column_left_base * tile_size);
-                nk_dots_f16_b32x16_graniteamx_t const *b_tile_right =
-                    (nk_dots_f16_b32x16_graniteamx_t const *)(b_tiles_base + b_column_right_base * tile_size);
-
-                _tile_loadd(0, a_tile_top.data, 64);
-                _tile_loadd(1, a_tile_bottom.data, 64);
-                _tile_loadd(2, b_tile_left->data, 64);
-                _tile_loadd(3, b_tile_right->data, 64);
-
-                _tile_dpfp16ps(4, 0, 2);
-                _tile_dpfp16ps(5, 0, 3);
-                _tile_dpfp16ps(6, 1, 2);
-                _tile_dpfp16ps(7, 1, 3);
-            }
-            // Slow path: edge row-block → buffered load with masking
-            else {
-                nk_size_t const rows_in_high_tile = (valid_rows_count > 16) ? 16 : valid_rows_count;
-                nk_size_t const rows_in_low_tile = (valid_rows_count > 16) ? valid_rows_count - 16 : 0;
-
-                for (nk_size_t depth_tile_idx = 0; depth_tile_idx < depth_tiles_count; depth_tile_idx++) {
-                    nk_size_t const depth_offset = depth_tile_idx * tile_depth;
-                    nk_size_t const valid_depth = (depth_tile_idx < full_depth_tiles_count) ? tile_depth
-                                                                                            : depth_remainder;
-
-                    nk_dots_f16_load_a_graniteamx_(
-                        &a_tile_top,
-                        (nk_f16_t const *)((nk_byte_t const *)a + row_block_start * a_stride) + depth_offset, a_stride,
-                        rows_in_high_tile, valid_depth);
-                    if (rows_in_low_tile > 0) {
-                        nk_dots_f16_load_a_graniteamx_(
-                            &a_tile_bottom,
-                            (nk_f16_t const *)((nk_byte_t const *)a + (row_block_start + 16) * a_stride) + depth_offset,
-                            a_stride, rows_in_low_tile, valid_depth);
-                    }
-
-                    nk_dots_f16_b32x16_graniteamx_t const *b_tile_left =
-                        (nk_dots_f16_b32x16_graniteamx_t const *)(b_tiles_base +
-                                                                  (b_column_left_base + depth_tile_idx) * tile_size);
-                    nk_dots_f16_b32x16_graniteamx_t const *b_tile_right =
-                        (nk_dots_f16_b32x16_graniteamx_t const *)(b_tiles_base +
-                                                                  (b_column_right_base + depth_tile_idx) * tile_size);
-
-                    _tile_loadd(0, a_tile_top.data, 64);
-                    _tile_loadd(1, a_tile_bottom.data, 64);
-                    _tile_loadd(2, b_tile_left->data, 64);
-                    _tile_loadd(3, b_tile_right->data, 64);
-
-                    _tile_dpfp16ps(4, 0, 2);
-                    _tile_dpfp16ps(5, 0, 3);
-                    _tile_dpfp16ps(6, 1, 2);
-                    _tile_dpfp16ps(7, 1, 3);
-                }
-            }
+            nk_dots_multiply_block_f16_graniteamx_(
+                a, a_stride, b_tiles_base, b_column_left_base, b_column_right_base, row_block_start, valid_rows_count,
+                depth_tiles_count, full_depth_tiles_count, depth_remainder, &a_tile_top, &a_tile_bottom);
 
             // Store accumulators to output (once per output block)
             if (is_full_row_block) {
@@ -443,7 +469,7 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_f16_graniteamx_( //
             nk_size_t const rows_in_high_tile = (valid_rows_count > 16) ? 16 : valid_rows_count;
             nk_size_t const rows_in_low_tile = (valid_rows_count > 16) ? valid_rows_count - 16 : 0;
 
-            nk_dots_f16_state_graniteamx_t c_high_state, c_low_state;
+            nk_dots_state_f16_graniteamx_t c_high_state, c_low_state;
 
             _tile_zero(4);
             _tile_zero(6);
@@ -452,19 +478,11 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_f16_graniteamx_( //
                 nk_size_t const depth_offset = depth_tile_idx * tile_depth;
                 nk_size_t const valid_depth = (depth_tile_idx < full_depth_tiles_count) ? tile_depth : depth_remainder;
 
-                nk_dots_f16_load_a_graniteamx_(
-                    &a_tile_top,
-                    (nk_f16_t const *)nk_advance_bytes_const_(a, row_block_start * a_stride) + depth_offset, a_stride,
-                    rows_in_high_tile, valid_depth);
-                if (rows_in_low_tile > 0) {
-                    nk_dots_f16_load_a_graniteamx_(
-                        &a_tile_bottom,
-                        (nk_f16_t const *)((nk_byte_t const *)a + (row_block_start + 16) * a_stride) + depth_offset,
-                        a_stride, rows_in_low_tile, valid_depth);
-                }
+                nk_dots_load_a_pair_f16_graniteamx_(&a_tile_top, &a_tile_bottom, a, a_stride, row_block_start,
+                                                    depth_offset, rows_in_high_tile, rows_in_low_tile, valid_depth);
 
-                nk_dots_f16_b32x16_graniteamx_t const *b_tile =
-                    (nk_dots_f16_b32x16_graniteamx_t const *)(b_tiles_base +
+                nk_dots_b32x16_f16_graniteamx_t const *b_tile =
+                    (nk_dots_b32x16_f16_graniteamx_t const *)(b_tiles_base +
                                                               (b_column_base + depth_tile_idx) * tile_size);
 
                 _tile_loadd(0, a_tile_top.data, 64);
@@ -497,9 +515,9 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_f16_graniteamx_( //
             nk_size_t const rows_in_high_tile = (valid_rows_count > 16) ? 16 : valid_rows_count;
             nk_size_t const rows_in_low_tile = (valid_rows_count > 16) ? valid_rows_count - 16 : 0;
 
-            nk_dots_f16_state_graniteamx_t c_high_state, c_low_state;
+            nk_dots_state_f16_graniteamx_t c_high_state, c_low_state;
             nk_dots_a16x32_bf16_sapphireamx_t b_as_a;
-            nk_dots_bf16_b32x16_sapphireamx_t b_tile;
+            nk_dots_b32x16_bf16_sapphireamx_t b_tile;
 
             _tile_zero(4);
             _tile_zero(6);
@@ -508,21 +526,13 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_f16_graniteamx_( //
                 nk_size_t const depth_offset = depth_tile_idx * tile_depth;
                 nk_size_t const valid_depth = (depth_tile_idx < full_depth_tiles_count) ? tile_depth : depth_remainder;
 
-                nk_dots_f16_load_a_graniteamx_(
-                    &a_tile_top,
-                    (nk_f16_t const *)nk_advance_bytes_const_(a, row_block_start * a_stride) + depth_offset, a_stride,
-                    rows_in_high_tile, valid_depth);
-                if (rows_in_low_tile > 0) {
-                    nk_dots_f16_load_a_graniteamx_(
-                        &a_tile_bottom,
-                        (nk_f16_t const *)((nk_byte_t const *)a + (row_block_start + 16) * a_stride) + depth_offset,
-                        a_stride, rows_in_low_tile, valid_depth);
-                }
+                nk_dots_load_a_pair_f16_graniteamx_(&a_tile_top, &a_tile_bottom, a, a_stride, row_block_start,
+                                                    depth_offset, rows_in_high_tile, rows_in_low_tile, valid_depth);
 
                 // Load edge columns as BF16-shaped tile (same 16-bit layout) and transpose on-the-fly
-                nk_dots_bf16_load_a_sapphireamx_(&b_as_a, (nk_bf16_t const *)(col_edge_ptr + depth_offset),
+                nk_dots_load_a_bf16_sapphireamx_(&b_as_a, (nk_bf16_t const *)(col_edge_ptr + depth_offset),
                                                  depth * sizeof(nk_bf16_t), column_remainder_count, valid_depth);
-                nk_dots_pack_bf16_transposed_sapphireamx_(&b_as_a, &b_tile);
+                nk_dots_pack_transposed_bf16_sapphireamx_(&b_as_a, &b_tile);
 
                 _tile_loadd(0, a_tile_top.data, 64);
                 _tile_loadd(1, a_tile_bottom.data, 64);
@@ -552,15 +562,15 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_f16_graniteamx_( //
 
 /** Fills @p rows rows of C from @p first_row against @p columns packed columns from
  *  @p first_column, into @p tile, @p tile_stride bytes between rows. */
-NUMKONG_INLINE void nk_dots_packed_tile_f16_graniteamx_(nk_f16_t const *a, void const *b_packed, nk_size_t a_stride,
-                                                        nk_size_t depth, nk_size_t first_row, nk_size_t rows,
-                                                        nk_size_t first_column, nk_size_t columns, nk_f32_t *tile,
-                                                        nk_size_t tile_stride) {
+NUMKONG_INLINE void nk_dots_packed_f16_graniteamx_(nk_f16_t const *a, void const *b_packed, nk_size_t a_stride,
+                                                   nk_size_t depth, nk_size_t first_row, nk_size_t rows,
+                                                   nk_size_t first_column, nk_size_t columns, nk_f32_t *tile,
+                                                   nk_size_t tile_stride) {
     if (!rows || !columns) return;
     nk_size_t const column_count = ((nk_dots_amx_packed_header_t const *)b_packed)->columns;
     nk_dots_amx_window_t windows[3];
     nk_size_t const window_count = nk_dots_amx_windows_sapphireamx_(column_count, first_column, columns, windows);
-    nk_dots_bf16_state_sapphireamx_t staged[2];
+    nk_dots_state_bf16_sapphireamx_t staged[2];
     for (nk_size_t window = 0; window < window_count; window++) {
         nk_dots_amx_window_t const cut = windows[window];
         int const whole = cut.skip == 0 && cut.count == cut.end - cut.first;
@@ -583,7 +593,7 @@ typedef nk_dots_a16x32_f16_graniteamx_t nk_dots_a16x32_e5m2_graniteamx_t;
 typedef nk_dots_state2x2_f16_graniteamx_t nk_dots_state2x2_e5m2_graniteamx_t;
 
 /* Loads A tile from E5M2 row-major source, widens to F16 via `(byte << 8)` into the tile buffer. */
-NUMKONG_INLINE void nk_dots_e5m2_load_a_graniteamx_(     //
+NUMKONG_INLINE void nk_dots_load_a_e5m2_graniteamx_(     //
     nk_dots_a16x32_e5m2_graniteamx_t *a_tile,            //
     nk_e5m2_t const *src, nk_size_t src_stride_elements, //
     nk_size_t valid_rows, nk_size_t valid_columns) {
@@ -601,6 +611,22 @@ NUMKONG_INLINE void nk_dots_e5m2_load_a_graniteamx_(     //
         else { _mm512_store_si512((__m512i *)a_tile->data[row_idx], zero_i16x32); }
     }
     nk_compiler_barrier_sapphireamx_();
+}
+
+/** Loads @p rows_in_high_tile rows of A from @p row_block_start into @p a_tile_top and the
+ *  @p rows_in_low_tile rows 16 below them into @p a_tile_bottom, each over the @p valid_depth
+ *  values that start at @p depth_offset. */
+NUMKONG_INLINE void nk_dots_load_a_pair_e5m2_graniteamx_(nk_dots_a16x32_e5m2_graniteamx_t *a_tile_top,
+                                                         nk_dots_a16x32_e5m2_graniteamx_t *a_tile_bottom,
+                                                         nk_e5m2_t const *a, nk_size_t a_stride_elements,
+                                                         nk_size_t row_block_start, nk_size_t depth_offset,
+                                                         nk_size_t rows_in_high_tile, nk_size_t rows_in_low_tile,
+                                                         nk_size_t valid_depth) {
+    nk_dots_load_a_e5m2_graniteamx_(a_tile_top, a + row_block_start * a_stride_elements + depth_offset,
+                                    a_stride_elements, rows_in_high_tile, valid_depth);
+    if (rows_in_low_tile > 0)
+        nk_dots_load_a_e5m2_graniteamx_(a_tile_bottom, a + (row_block_start + 16) * a_stride_elements + depth_offset,
+                                        a_stride_elements, rows_in_low_tile, valid_depth);
 }
 
 /** E5M2 GEMM of @p a rows against pre-packed B columns into F32 @p c, through F16 AMX tiles.
@@ -672,19 +698,14 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_e5m2_graniteamx_( //
                                                        ? 16
                                                        : ((valid_rows_count > 16) ? valid_rows_count - 16 : 0);
 
-                nk_dots_e5m2_load_a_graniteamx_(&a_tile_top, a + row_block_start * a_stride_elements + depth_offset,
-                                                a_stride_elements, rows_in_high_tile, valid_depth);
-                if (rows_in_low_tile > 0) {
-                    nk_dots_e5m2_load_a_graniteamx_(&a_tile_bottom,
-                                                    a + (row_block_start + 16) * a_stride_elements + depth_offset,
-                                                    a_stride_elements, rows_in_low_tile, valid_depth);
-                }
+                nk_dots_load_a_pair_e5m2_graniteamx_(&a_tile_top, &a_tile_bottom, a, a_stride_elements, row_block_start,
+                                                     depth_offset, rows_in_high_tile, rows_in_low_tile, valid_depth);
 
-                nk_dots_f16_b32x16_graniteamx_t const *b_tile_left = //
-                    (nk_dots_f16_b32x16_graniteamx_t const *)(b_tiles_base +
+                nk_dots_b32x16_f16_graniteamx_t const *b_tile_left = //
+                    (nk_dots_b32x16_f16_graniteamx_t const *)(b_tiles_base +
                                                               (b_column_left_base + depth_tile_idx) * tile_size);
-                nk_dots_f16_b32x16_graniteamx_t const *b_tile_right = //
-                    (nk_dots_f16_b32x16_graniteamx_t const *)(b_tiles_base +
+                nk_dots_b32x16_f16_graniteamx_t const *b_tile_right = //
+                    (nk_dots_b32x16_f16_graniteamx_t const *)(b_tiles_base +
                                                               (b_column_right_base + depth_tile_idx) * tile_size);
 
                 _tile_loadd(0, a_tile_top.data, 64);
@@ -731,7 +752,7 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_e5m2_graniteamx_( //
             nk_size_t const rows_in_high_tile = (valid_rows_count > 16) ? 16 : valid_rows_count;
             nk_size_t const rows_in_low_tile = (valid_rows_count > 16) ? valid_rows_count - 16 : 0;
 
-            nk_dots_f16_state_graniteamx_t c_high_state, c_low_state;
+            nk_dots_state_f16_graniteamx_t c_high_state, c_low_state;
 
             _tile_zero(4);
             _tile_zero(6);
@@ -740,16 +761,11 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_e5m2_graniteamx_( //
                 nk_size_t const depth_offset = depth_tile_idx * tile_depth;
                 nk_size_t const valid_depth = (depth_tile_idx < full_depth_tiles_count) ? tile_depth : depth_remainder;
 
-                nk_dots_e5m2_load_a_graniteamx_(&a_tile_top, a + row_block_start * a_stride_elements + depth_offset,
-                                                a_stride_elements, rows_in_high_tile, valid_depth);
-                if (rows_in_low_tile > 0) {
-                    nk_dots_e5m2_load_a_graniteamx_(&a_tile_bottom,
-                                                    a + (row_block_start + 16) * a_stride_elements + depth_offset,
-                                                    a_stride_elements, rows_in_low_tile, valid_depth);
-                }
+                nk_dots_load_a_pair_e5m2_graniteamx_(&a_tile_top, &a_tile_bottom, a, a_stride_elements, row_block_start,
+                                                     depth_offset, rows_in_high_tile, rows_in_low_tile, valid_depth);
 
-                nk_dots_f16_b32x16_graniteamx_t const *b_tile = //
-                    (nk_dots_f16_b32x16_graniteamx_t const *)(b_tiles_base +
+                nk_dots_b32x16_f16_graniteamx_t const *b_tile = //
+                    (nk_dots_b32x16_f16_graniteamx_t const *)(b_tiles_base +
                                                               (b_column_base + depth_tile_idx) * tile_size);
 
                 _tile_loadd(0, a_tile_top.data, 64);
@@ -782,9 +798,9 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_e5m2_graniteamx_( //
             nk_size_t const rows_in_high_tile = (valid_rows_count > 16) ? 16 : valid_rows_count;
             nk_size_t const rows_in_low_tile = (valid_rows_count > 16) ? valid_rows_count - 16 : 0;
 
-            nk_dots_f16_state_graniteamx_t c_high_state, c_low_state;
+            nk_dots_state_f16_graniteamx_t c_high_state, c_low_state;
             nk_dots_a16x32_bf16_sapphireamx_t b_as_a;
-            nk_dots_bf16_b32x16_sapphireamx_t b_tile;
+            nk_dots_b32x16_bf16_sapphireamx_t b_tile;
 
             _tile_zero(4);
             _tile_zero(6);
@@ -793,17 +809,12 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_e5m2_graniteamx_( //
                 nk_size_t const depth_offset = depth_tile_idx * tile_depth;
                 nk_size_t const valid_depth = (depth_tile_idx < full_depth_tiles_count) ? tile_depth : depth_remainder;
 
-                nk_dots_e5m2_load_a_graniteamx_(&a_tile_top, a + row_block_start * a_stride_elements + depth_offset,
-                                                a_stride_elements, rows_in_high_tile, valid_depth);
-                if (rows_in_low_tile > 0) {
-                    nk_dots_e5m2_load_a_graniteamx_(&a_tile_bottom,
-                                                    a + (row_block_start + 16) * a_stride_elements + depth_offset,
-                                                    a_stride_elements, rows_in_low_tile, valid_depth);
-                }
+                nk_dots_load_a_pair_e5m2_graniteamx_(&a_tile_top, &a_tile_bottom, a, a_stride_elements, row_block_start,
+                                                     depth_offset, rows_in_high_tile, rows_in_low_tile, valid_depth);
 
-                nk_dots_bf16_load_a_sapphireamx_(&b_as_a, (nk_bf16_t const *)(col_edge_ptr + depth_offset),
+                nk_dots_load_a_bf16_sapphireamx_(&b_as_a, (nk_bf16_t const *)(col_edge_ptr + depth_offset),
                                                  depth * sizeof(nk_bf16_t), column_remainder_count, valid_depth);
-                nk_dots_pack_bf16_transposed_sapphireamx_(&b_as_a, &b_tile);
+                nk_dots_pack_transposed_bf16_sapphireamx_(&b_as_a, &b_tile);
 
                 _tile_loadd(0, a_tile_top.data, 64);
                 if (rows_in_low_tile > 0) _tile_loadd(1, a_tile_bottom.data, 64);
@@ -833,15 +844,15 @@ NUMKONG_INLINE nk_status_t nk_gemm_packed_e5m2_graniteamx_( //
 
 /** Fills @p rows rows of C from @p first_row against @p columns packed columns from
  *  @p first_column, into @p tile, @p tile_stride bytes between rows. */
-NUMKONG_INLINE void nk_dots_packed_tile_e5m2_graniteamx_(nk_e5m2_t const *a, void const *b_packed, nk_size_t a_stride,
-                                                         nk_size_t depth, nk_size_t first_row, nk_size_t rows,
-                                                         nk_size_t first_column, nk_size_t columns, nk_f32_t *tile,
-                                                         nk_size_t tile_stride) {
+NUMKONG_INLINE void nk_dots_packed_e5m2_graniteamx_(nk_e5m2_t const *a, void const *b_packed, nk_size_t a_stride,
+                                                    nk_size_t depth, nk_size_t first_row, nk_size_t rows,
+                                                    nk_size_t first_column, nk_size_t columns, nk_f32_t *tile,
+                                                    nk_size_t tile_stride) {
     if (!rows || !columns) return;
     nk_size_t const column_count = ((nk_dots_amx_packed_header_t const *)b_packed)->columns;
     nk_dots_amx_window_t windows[3];
     nk_size_t const window_count = nk_dots_amx_windows_sapphireamx_(column_count, first_column, columns, windows);
-    nk_dots_bf16_state_sapphireamx_t staged[2];
+    nk_dots_state_bf16_sapphireamx_t staged[2];
     for (nk_size_t window = 0; window < window_count; window++) {
         nk_dots_amx_window_t const cut = windows[window];
         int const whole = cut.skip == 0 && cut.count == cut.end - cut.first;
@@ -869,25 +880,25 @@ NUMKONG_INLINE void nk_dots_load_gram_f16_graniteamx_(nk_f16_t const *vectors, n
                                                       nk_size_t depth_base, nk_size_t row_tile, nk_size_t valid_rows,
                                                       nk_size_t col_tile, nk_size_t valid_columns,
                                                       nk_dots_a16x32_f16_graniteamx_t *a_tiles,
-                                                      nk_dots_f16_b32x16_graniteamx_t *b_tiles) {
+                                                      nk_dots_b32x16_f16_graniteamx_t *b_tiles) {
     nk_dots_a16x32_f16_graniteamx_t b_source_tile;
     for (int tile_idx = 0; tile_idx < 3; tile_idx++) {
         nk_size_t const depth_start = depth_base + tile_idx * 32;
         nk_size_t const valid_depth = (depth_start + 32 <= depth) ? 32
                                                                   : (depth > depth_start ? depth - depth_start : 0);
-        nk_dots_f16_load_a_graniteamx_(
+        nk_dots_load_a_f16_graniteamx_(
             &a_tiles[tile_idx], (nk_f16_t const *)nk_advance_bytes_const_(vectors, row_tile * stride) + depth_start,
             stride, valid_rows, valid_depth);
         if (row_tile == col_tile && valid_rows == valid_columns) {
-            nk_dots_pack_bf16_transposed_sapphireamx_((nk_dots_a16x32_bf16_sapphireamx_t const *)&a_tiles[tile_idx],
-                                                      (nk_dots_bf16_b32x16_sapphireamx_t *)&b_tiles[tile_idx]);
+            nk_dots_pack_transposed_bf16_sapphireamx_((nk_dots_a16x32_bf16_sapphireamx_t const *)&a_tiles[tile_idx],
+                                                      (nk_dots_b32x16_bf16_sapphireamx_t *)&b_tiles[tile_idx]);
             continue;
         }
-        nk_dots_f16_load_a_graniteamx_(
+        nk_dots_load_a_f16_graniteamx_(
             &b_source_tile, (nk_f16_t const *)nk_advance_bytes_const_(vectors, col_tile * stride) + depth_start, stride,
             valid_columns, valid_depth);
-        nk_dots_pack_bf16_transposed_sapphireamx_((nk_dots_a16x32_bf16_sapphireamx_t const *)&b_source_tile,
-                                                  (nk_dots_bf16_b32x16_sapphireamx_t *)&b_tiles[tile_idx]);
+        nk_dots_pack_transposed_bf16_sapphireamx_((nk_dots_a16x32_bf16_sapphireamx_t const *)&b_source_tile,
+                                                  (nk_dots_b32x16_bf16_sapphireamx_t *)&b_tiles[tile_idx]);
     }
 }
 
@@ -905,8 +916,8 @@ NUMKONG_INLINE nk_status_t nk_gram_f16_graniteamx_(                   //
     nk_size_t const depth_tile_groups = nk_size_divide_round_up_(depth_tiles, 3);
 
     nk_dots_a16x32_f16_graniteamx_t a_tiles[3];
-    nk_dots_f16_b32x16_graniteamx_t b_tiles[3];
-    nk_dots_f16_state_graniteamx_t state;
+    nk_dots_b32x16_f16_graniteamx_t b_tiles[3];
+    nk_dots_state_f16_graniteamx_t state;
 
     nk_amx_tile_configure_sapphireamx_();
 
@@ -948,23 +959,23 @@ NUMKONG_INLINE void nk_dots_load_gram_e5m2_graniteamx_(nk_e5m2_t const *vectors,
                                                        nk_size_t valid_rows, nk_size_t col_tile,
                                                        nk_size_t valid_columns,
                                                        nk_dots_a16x32_e5m2_graniteamx_t *a_tiles,
-                                                       nk_dots_f16_b32x16_graniteamx_t *b_tiles) {
+                                                       nk_dots_b32x16_f16_graniteamx_t *b_tiles) {
     nk_dots_a16x32_e5m2_graniteamx_t b_source_tile;
     for (int tile_idx = 0; tile_idx < 3; tile_idx++) {
         nk_size_t const depth_start = depth_base + tile_idx * 32;
         nk_size_t const valid_depth = (depth_start + 32 <= depth) ? 32
                                                                   : (depth > depth_start ? depth - depth_start : 0);
-        nk_dots_e5m2_load_a_graniteamx_(&a_tiles[tile_idx], vectors + row_tile * stride_elements + depth_start,
+        nk_dots_load_a_e5m2_graniteamx_(&a_tiles[tile_idx], vectors + row_tile * stride_elements + depth_start,
                                         stride_elements, valid_rows, valid_depth);
         if (row_tile == col_tile && valid_rows == valid_columns) {
-            nk_dots_pack_bf16_transposed_sapphireamx_((nk_dots_a16x32_bf16_sapphireamx_t const *)&a_tiles[tile_idx],
-                                                      (nk_dots_bf16_b32x16_sapphireamx_t *)&b_tiles[tile_idx]);
+            nk_dots_pack_transposed_bf16_sapphireamx_((nk_dots_a16x32_bf16_sapphireamx_t const *)&a_tiles[tile_idx],
+                                                      (nk_dots_b32x16_bf16_sapphireamx_t *)&b_tiles[tile_idx]);
             continue;
         }
-        nk_dots_e5m2_load_a_graniteamx_(&b_source_tile, vectors + col_tile * stride_elements + depth_start,
+        nk_dots_load_a_e5m2_graniteamx_(&b_source_tile, vectors + col_tile * stride_elements + depth_start,
                                         stride_elements, valid_columns, valid_depth);
-        nk_dots_pack_bf16_transposed_sapphireamx_((nk_dots_a16x32_bf16_sapphireamx_t const *)&b_source_tile,
-                                                  (nk_dots_bf16_b32x16_sapphireamx_t *)&b_tiles[tile_idx]);
+        nk_dots_pack_transposed_bf16_sapphireamx_((nk_dots_a16x32_bf16_sapphireamx_t const *)&b_source_tile,
+                                                  (nk_dots_b32x16_bf16_sapphireamx_t *)&b_tiles[tile_idx]);
     }
 }
 
@@ -983,8 +994,8 @@ NUMKONG_INLINE nk_status_t nk_gram_e5m2_graniteamx_(                   //
     nk_size_t const depth_tile_groups = nk_size_divide_round_up_(depth_tiles, 3);
 
     nk_dots_a16x32_e5m2_graniteamx_t a_tiles[3];
-    nk_dots_f16_b32x16_graniteamx_t b_tiles[3];
-    nk_dots_f16_state_graniteamx_t state;
+    nk_dots_b32x16_f16_graniteamx_t b_tiles[3];
+    nk_dots_state_f16_graniteamx_t state;
 
     nk_amx_tile_configure_sapphireamx_();
 
@@ -1084,8 +1095,8 @@ NUMKONG_API nk_status_t nk_dots_pack_f16_graniteamx(            //
 
             // Transpose into aligned local, then copy to (potentially unaligned) packed buffer.
             // BF16 and FP16 share identical 16-bit pair-interleaved layout for TDPBF16PS/TDPFP16PS.
-            nk_dots_bf16_b32x16_sapphireamx_t transposed_tile;
-            nk_dots_pack_bf16_transposed_sapphireamx_(&source_tile, &transposed_tile);
+            nk_dots_b32x16_bf16_sapphireamx_t transposed_tile;
+            nk_dots_pack_transposed_bf16_sapphireamx_(&source_tile, &transposed_tile);
             for (nk_size_t i = 0; i < tile_bytes; i += 64)
                 _mm512_storeu_si512((nk_byte_t *)tile_output + i,
                                     _mm512_load_si512((nk_byte_t const *)&transposed_tile + i));
@@ -1244,8 +1255,8 @@ NUMKONG_API nk_status_t nk_dots_pack_e5m2_graniteamx(            //
                 _mm512_store_si512(&source_tile.data[row_idx][0], f16_i16x32);
             }
 
-            nk_dots_bf16_b32x16_sapphireamx_t transposed_tile;
-            nk_dots_pack_bf16_transposed_sapphireamx_(&source_tile, &transposed_tile);
+            nk_dots_b32x16_bf16_sapphireamx_t transposed_tile;
+            nk_dots_pack_transposed_bf16_sapphireamx_(&source_tile, &transposed_tile);
             for (nk_size_t i = 0; i < tile_bytes; i += 64)
                 _mm512_storeu_si512((nk_byte_t *)tile_output + i,
                                     _mm512_load_si512((nk_byte_t const *)&transposed_tile + i));

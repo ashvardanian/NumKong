@@ -48,7 +48,7 @@
 #if NUMKONG_ARCH_X8664_SAPPHIREAMX_
 
 #include "numkong/types.h"            // `nk_u32_t`
-#include "numkong/dots/sapphireamx.h" // `nk_dots_i8_a16x64_sapphireamx_t`
+#include "numkong/dots/sapphireamx.h" // `nk_dots_a16x64_i8_sapphireamx_t`
 #include "numkong/dot/skylake.h"      // `nk_dot_f32_through_f64_skylake_`, `nk_dot_f16_through_f32_skylake_`
 #include "numkong/maxsim/serial.h"    // `nk_maxsim_screen_error_serial_`, `nk_maxsim_screen_candidates_serial_`
 #include "numkong/maxsim/icelake.h"   // `nk_maxsim_pack_vector_f32_icelake_`
@@ -580,11 +580,11 @@ NUMKONG_API nk_status_t nk_maxsim_pack_f32_sapphireamx( //
 
     // Transpose each A-side tile to B-side (both are 64B-aligned via header padding)
     for (nk_size_t tile_flat_index = 0; tile_flat_index < column_tile_count * depth_tile_count; tile_flat_index++) {
-        nk_dots_i8_a16x64_sapphireamx_t const *a_tile =
-            (nk_dots_i8_a16x64_sapphireamx_t const *)(a_side_base + tile_flat_index * 1024);
-        nk_dots_i8_b64x16_sapphireamx_t *b_tile = (nk_dots_i8_b64x16_sapphireamx_t *)(b_side_base +
+        nk_dots_a16x64_i8_sapphireamx_t const *a_tile =
+            (nk_dots_a16x64_i8_sapphireamx_t const *)(a_side_base + tile_flat_index * 1024);
+        nk_dots_b64x16_i8_sapphireamx_t *b_tile = (nk_dots_b64x16_i8_sapphireamx_t *)(b_side_base +
                                                                                       tile_flat_index * 1024);
-        nk_dots_pack_i8_transposed_sapphireamx_(a_tile, b_tile);
+        nk_dots_pack_transposed_i8_sapphireamx_(a_tile, b_tile);
     }
     return nk_success_k;
 }
@@ -670,11 +670,11 @@ NUMKONG_API nk_status_t nk_maxsim_pack_f16_sapphireamx( //
 
     // Transpose each A-side tile to B-side (both are 64B-aligned via header padding)
     for (nk_size_t tile_flat_index = 0; tile_flat_index < column_tile_count * depth_tile_count; tile_flat_index++) {
-        nk_dots_i8_a16x64_sapphireamx_t const *a_tile =
-            (nk_dots_i8_a16x64_sapphireamx_t const *)(a_side_base + tile_flat_index * 1024);
-        nk_dots_i8_b64x16_sapphireamx_t *b_tile = (nk_dots_i8_b64x16_sapphireamx_t *)(b_side_base +
+        nk_dots_a16x64_i8_sapphireamx_t const *a_tile =
+            (nk_dots_a16x64_i8_sapphireamx_t const *)(a_side_base + tile_flat_index * 1024);
+        nk_dots_b64x16_i8_sapphireamx_t *b_tile = (nk_dots_b64x16_i8_sapphireamx_t *)(b_side_base +
                                                                                       tile_flat_index * 1024);
-        nk_dots_pack_i8_transposed_sapphireamx_(a_tile, b_tile);
+        nk_dots_pack_transposed_i8_sapphireamx_(a_tile, b_tile);
     }
     return nk_success_k;
 }
@@ -755,13 +755,13 @@ NUMKONG_API nk_status_t nk_maxsim_pack_bf16_sapphireamx( //
 
             // Load source vectors into A-side tile (row-major, zero-padded)
             nk_dots_a16x32_bf16_sapphireamx_t a_tile;
-            nk_dots_bf16_load_a_sapphireamx_(
+            nk_dots_load_a_bf16_sapphireamx_(
                 &a_tile, (nk_bf16_t const *)nk_advance_bytes_const_(vectors, row_start * stride) + depth_start, stride,
                 valid_rows, valid_columns);
 
             // Transpose to the pair-interleaved B-side tile, then store both 64-byte aligned tiles
-            nk_dots_bf16_b32x16_sapphireamx_t b_tile;
-            nk_dots_pack_bf16_transposed_sapphireamx_(&a_tile, &b_tile);
+            nk_dots_b32x16_bf16_sapphireamx_t b_tile;
+            nk_dots_pack_transposed_bf16_sapphireamx_(&a_tile, &b_tile);
             for (nk_size_t row = 0; row < 16; row++) {
                 _mm512_store_si512(a_side_base + tile_flat_index * tile_bytes + row * 64,
                                    _mm512_load_si512(a_tile.data[row]));

@@ -96,24 +96,23 @@ StatementMacros:
   - nk_define_sparse_intersect_entries_
   - nk_define_sparse_dot_
   - nk_define_sparse_dot_entries_
-  - nk_define_each_scale_
-  - nk_define_each_sum_
-  - nk_define_each_blend_
-  - nk_define_each_fma_
-  - nk_define_each_swiglu_
-  - nk_define_each_rmsnorm_
+  - nk_define_each_scale_entries_
+  - nk_define_each_add_entries_
+  - nk_define_each_blend_entries_
+  - nk_define_each_fma_entries_
+  - nk_define_each_swiglu_entries_
+  - nk_define_each_rmsnorm_entries_
   - nk_define_spatial_sqeuclidean_
   - nk_define_spatial_sqeuclidean_entries_
   - nk_define_spatial_euclidean_entries_
   - nk_define_spatial_angular_entries_
-  - nk_define_cond_swap_
-  - nk_define_conditional_negating_swap_
+  - nk_define_alignments_swaps_
   - nk_define_alignments_jacobi_
   - nk_define_alignments_quaternion_to_mat3x3_
   - nk_define_alignments_qr_givens_quaternion_
   - nk_define_alignments_sort_singular_values_
   - nk_define_alignments_qr_orthogonal_factor_
-  - nk_define_svd3x3_
+  - nk_define_alignments_svd3x3_
   - nk_define_alignments_det3x3_
   - nk_define_alignments_sum_two_products_
   - nk_define_shapes_settle_
@@ -138,8 +137,8 @@ StatementMacros:
   - nk_define_shapes_wassersteinprocrustes_finalize_simt_
   - nk_define_shapes_points_simt_
   - nk_define_dots_norms_simt_
-  - nk_define_dots_baseline_tile_simt_
-  - nk_define_dots_block_scales_simt_
+  - nk_define_dots_tile_baseline_simt_
+  - nk_define_dots_block_scaled_simt_
   - nk_define_shapes_point_cost_simt_
   - nk_define_shapes_costs_simt_
   - nk_define_shapes_gromov_simt_
@@ -153,85 +152,65 @@ StatementMacros:
   - nk_define_shapes_transport_
   - nk_define_shapes_entries_
   - nk_define_shapes_sizes_
-  - nk_define_cross_pack_size_
-  - nk_define_cross_packed_shape_
-  - nk_define_cross_pack_
-  - nk_define_cross_pack_rows_
-  - nk_define_cross_packed_
-  - nk_define_cross_packed_tile_
-  - nk_define_cross_symmetric_
-  - nk_define_cross_compensated_pack_size_
-  - nk_define_cross_compensated_pack_
-  - nk_define_cross_compensated_packed_
-  - nk_define_cross_compensated_packed_tile_
-  - nk_define_cross_compensated_symmetric_
-  - nk_define_cross_normalized_packed_
-  - nk_define_cross_normalized_symmetric_
-  - nk_define_cross_scaled_exact_
-  - nk_define_cross_scaled_serial_
-  - nk_define_cross_scaled_packed_
-  - nk_define_cross_scaled_packed_tile_
-  - nk_define_cross_scaled_symmetric_
-  - nk_define_cross_pack_size_simt_
-  - nk_define_cross_packed_shape_cuda_
-  - nk_define_cross_pack_rows_cuda_
-  - nk_define_cross_pack_cuda_
-  - nk_define_cross_pack_rocm_
-  - nk_define_cross_pack_transposed_simt_
-  - nk_define_cross_packed_cuda_
-  - nk_define_cross_symmetric_cuda_
-  - nk_define_cross_cuda_
-  - nk_define_cross_rocm_
-  - nk_define_cross_tma_blackwell_
-  - nk_define_cross_metal_
-  - nk_define_spatials_metal_
-  - nk_define_cross_tile_metal_
+  - nk_define_dots_pack_
+  - nk_define_dots_pack_compensated_
+  - nk_define_dots_pack_entries_
+  - nk_define_dots_tile_
+  - nk_define_dots_tile_compensated_
+  - nk_define_dots_tile_block_scaled_
+  - nk_define_dots_packed_
+  - nk_define_dots_packed_block_scaled_
+  - nk_define_dots_symmetric_
+  - nk_define_dots_symmetric_block_scaled_
+  - nk_define_dots_sumsq_block_scaled_
+  - nk_define_dots_recompute_block_scaled_
+  - nk_define_dots_entries_
+  - nk_define_dots_normalized_entries_
+  - nk_define_dots_pack_entries_cuda_
+  - nk_define_dots_pack_entries_rocm_
+  - nk_define_dots_pack_transposed_entries_simt_
+  - nk_define_dots_entries_simt_
+  - nk_define_dots_entries_cuda_
+  - nk_define_dots_entries_rocm_
+  - nk_define_dots_tma_entries_blackwell_
+  - nk_define_dots_entries_metal_
+  - nk_define_dots_tile_metal_
+  - nk_define_dots_pack_rows_metal_
+  - nk_define_spatials_entries_metal_
   - nk_define_dots_sumsq_lane_metal_
-  - nk_define_cross_pack_rows_metal_
-  - nk_define_each_sum_metal_
   - nk_define_each_swiglu_metal_
   - nk_define_each_rmsnorm_metal_
   - nk_define_each_rmscast_block_scaled_metal_
   - nk_define_attention_packed_metal_
   - nk_define_attention_rope_metal_
+  - nk_define_attention_fallback_block_scaled_simt_
   - nk_define_attention_pack_metal_
   - nk_define_attention_baseline_metal_
   - nk_define_attention_backward_metal_
-  - nk_define_lane_sumsq_simt_
-  - nk_define_each_sum_simt_
+  - nk_define_dots_sumsq_lane_simt_
+  - nk_define_each_add_entries_simt_
   - nk_define_each_add_saturating_entries_simt_
-  - nk_define_each_complex_simt_
+  - nk_define_each_complex_entries_simt_
   - nk_define_each_rmsnorm_simt_
-  - nk_define_each_rmsnorm_kernel_simt_
+  - nk_define_each_rmsnorm_entries_simt_
   - nk_define_each_rmscast_block_scaled_simt_
-  - nk_define_each_rmscast_block_scaled_kernel_simt_
+  - nk_define_each_rmscast_block_scaled_entries_simt_
   - nk_define_each_rmscast_block_scaled_entries_
-  - nk_define_each_swiglu_simt_
-  - nk_define_each_scale_simt_
-  - nk_define_each_blend_simt_
-  - nk_define_each_fma_simt_
-  - nk_define_each_elementwise_kernel_simt_
-  - nk_define_attention_pack_size_simt_
-  - nk_define_attention_packed_shape_cuda_
-  - nk_define_attention_packed_shape_rocm_
-  - nk_define_attention_pack_cuda_
-  - nk_define_attention_pack_rocm_
-  - nk_define_attention_append_cuda_
-  - nk_define_attention_append_rocm_
-  - nk_define_attention_baseline_cuda_
-  - nk_define_attention_baseline_rocm_
-  - nk_define_attention_packed_simt_
-  - nk_define_attention_packed_scaled_simt_
-  - nk_define_attention_pack_blackwell_
-  - nk_define_attention_append_blackwell_
-  - nk_define_attention_tma_blackwell_
-  - nk_define_attention_backward_cuda_
-  - nk_define_attention_backward_rocm_
-  - nk_define_attention_rope_rocm_
-  - nk_define_attention_rope_cuda_
-  - nk_define_attention_rope_
-  - nk_define_reduce_moments_simt_
-  - nk_define_reduce_minmax_simt_
+  - nk_define_each_swiglu_entries_simt_
+  - nk_define_each_scale_entries_simt_
+  - nk_define_each_blend_entries_simt_
+  - nk_define_each_fma_entries_simt_
+  - nk_define_each_elementwise_simt_
+  - nk_define_attention_packed_entries_simt_
+  - nk_define_attention_entries_simt_
+  - nk_define_attention_baseline_entries_simt_
+  - nk_define_attention_tile_blackwell_
+  - nk_define_attention_tma_entries_blackwell_
+  - nk_define_attention_gradients_entries_simt_
+  - nk_define_attention_rope_entries_simt_
+  - nk_define_attention_rope_entries_
+  - nk_define_reduce_moments_entries_simt_
+  - nk_define_reduce_minmax_entries_simt_
 
 # Align consecutive macro definitions (useful for NUMKONG_TARGET_* flags)
 AlignConsecutiveMacros:

@@ -18,37 +18,46 @@
 #if NUMKONG_ARCH_CUDA_
 #if NUMKONG_ARCH_CUDA_ADA_
 
-#include "numkong/each/cuda.cuh" // `nk_each_elementwise_launch_cuda_`, `nk_define_each_sum_simt_`
+#include "numkong/each/cuda.cuh" // `nk_each_elementwise_launch_cuda_`, `nk_define_each_add_entries_simt_`
 #include "numkong/cast/ada.cuh"  // `nk_e4m3_to_f32_ada_`, `nk_f32_to_e4m3_ada_`, `nk_f32_to_e5m2_ada_`
 
 #if defined(__cplusplus)
 extern "C" {
 #endif
 
-nk_define_each_rmsnorm_simt_(rmsnorm, e4m3, e4m3, f32, f32, nk_each_inverse_rms_f32_simt_, ada, cuda,
-                             nk_e4m3_to_f32_ada_, nk_f32_to_e4m3_ada_)
-nk_define_each_rmsnorm_simt_(rmscast, f32, e4m3, f32, f32, nk_each_inverse_rms_f32_simt_, ada, cuda, nk_assign_from_to_,
-                             nk_f32_to_e4m3_ada_)
-nk_define_each_rmsnorm_simt_(rmscast, f32, e5m2, f32, f32, nk_each_inverse_rms_f32_simt_, ada, cuda, nk_assign_from_to_,
-                             nk_f32_to_e5m2_ada_)
+nk_define_each_rmsnorm_simt_(nk_each_rmsnorm_chunk_e4m3_ada_, nk_e4m3_to_f32_ada_, nk_f32_to_e4m3_ada_, nk_e4m3_t,
+                             nk_e4m3_t, nk_f32_t)
+nk_define_each_rmsnorm_simt_(nk_each_rmscast_chunk_e4m3_ada_, nk_assign_from_to_, nk_f32_to_e4m3_ada_, nk_f32_t,
+                             nk_e4m3_t, nk_f32_t)
+nk_define_each_rmsnorm_simt_(nk_each_rmscast_chunk_e5m2_ada_, nk_assign_from_to_, nk_f32_to_e5m2_ada_, nk_f32_t,
+                             nk_e5m2_t, nk_f32_t)
 
 #if NUMKONG_TARGET_ADA
 #if NUMKONG_FAMILY_EACH
 #if NUMKONG_DTYPE_E4M3
-nk_define_each_sum_simt_(e4m3, f32, ada, cuda, nk_e4m3_to_f32_ada_, nk_f32_to_e4m3_ada_)
-nk_define_each_scale_simt_(e4m3, f32, ada, cuda, nk_e4m3_to_f32_ada_, nk_f32_to_e4m3_ada_)
-nk_define_each_blend_simt_(e4m3, f32, ada, cuda, nk_e4m3_to_f32_ada_, nk_f32_to_e4m3_ada_)
-nk_define_each_fma_simt_(e4m3, f32, ada, cuda, nk_e4m3_to_f32_ada_, nk_f32_to_e4m3_ada_)
-nk_define_each_swiglu_simt_(e4m3, ada, cuda, nk_e4m3_to_f32_ada_, nk_f32_to_e4m3_ada_)
-nk_define_each_rmsnorm_kernel_simt_(rmsnorm, e4m3, e4m3, ada, cuda)
-nk_define_each_rmsnorm_kernel_simt_(rmscast, f32, e4m3, ada, cuda)
+nk_define_each_add_entries_simt_(e4m3, f32, ada, cuda, nk_e4m3_to_f32_ada_, nk_f32_to_e4m3_ada_)
+nk_define_each_scale_entries_simt_(e4m3, f32, ada, cuda, nk_e4m3_to_f32_ada_, nk_f32_to_e4m3_ada_)
+nk_define_each_blend_entries_simt_(e4m3, f32, ada, cuda, nk_e4m3_to_f32_ada_, nk_f32_to_e4m3_ada_)
+nk_define_each_fma_entries_simt_(e4m3, f32, ada, cuda, nk_e4m3_to_f32_ada_, nk_f32_to_e4m3_ada_)
+nk_define_each_swiglu_entries_simt_(e4m3, ada, cuda, nk_e4m3_to_f32_ada_, nk_f32_to_e4m3_ada_)
+nk_define_each_rmsnorm_entries_simt_(rmsnorm, e4m3, e4m3, nk_f32_t, nk_f32_t, ada, cuda, nk_f32_mul_rn_cuda_,
+                                     nk_shuffle_xor_f32_cuda_, nk_each_rms_scale_f32_simt_,
+                                     nk_each_inverse_rms_f32_simt_, nk_each_rmsnorm_chunk_e4m3_ada_,
+                                     nk_e4m3_to_f32_ada_, nk_f32_to_e4m3_ada_)
+nk_define_each_rmsnorm_entries_simt_(rmscast, f32, e4m3, nk_f32_t, nk_f32_t, ada, cuda, nk_f32_mul_rn_cuda_,
+                                     nk_shuffle_xor_f32_cuda_, nk_each_rms_scale_f32_simt_,
+                                     nk_each_inverse_rms_f32_simt_, nk_each_rmscast_chunk_e4m3_ada_, nk_assign_from_to_,
+                                     nk_f32_to_e4m3_ada_)
 #endif
 #if NUMKONG_DTYPE_E5M2
-nk_define_each_sum_simt_(e5m2, f32, ada, cuda, nk_e5m2_to_f32_simt_, nk_f32_to_e5m2_ada_)
-nk_define_each_scale_simt_(e5m2, f32, ada, cuda, nk_e5m2_to_f32_simt_, nk_f32_to_e5m2_ada_)
-nk_define_each_blend_simt_(e5m2, f32, ada, cuda, nk_e5m2_to_f32_simt_, nk_f32_to_e5m2_ada_)
-nk_define_each_fma_simt_(e5m2, f32, ada, cuda, nk_e5m2_to_f32_simt_, nk_f32_to_e5m2_ada_)
-nk_define_each_rmsnorm_kernel_simt_(rmscast, f32, e5m2, ada, cuda)
+nk_define_each_add_entries_simt_(e5m2, f32, ada, cuda, nk_e5m2_to_f32_simt_, nk_f32_to_e5m2_ada_)
+nk_define_each_scale_entries_simt_(e5m2, f32, ada, cuda, nk_e5m2_to_f32_simt_, nk_f32_to_e5m2_ada_)
+nk_define_each_blend_entries_simt_(e5m2, f32, ada, cuda, nk_e5m2_to_f32_simt_, nk_f32_to_e5m2_ada_)
+nk_define_each_fma_entries_simt_(e5m2, f32, ada, cuda, nk_e5m2_to_f32_simt_, nk_f32_to_e5m2_ada_)
+nk_define_each_rmsnorm_entries_simt_(rmscast, f32, e5m2, nk_f32_t, nk_f32_t, ada, cuda, nk_f32_mul_rn_cuda_,
+                                     nk_shuffle_xor_f32_cuda_, nk_each_rms_scale_f32_simt_,
+                                     nk_each_inverse_rms_f32_simt_, nk_each_rmscast_chunk_e5m2_ada_, nk_assign_from_to_,
+                                     nk_f32_to_e5m2_ada_)
 #endif
 #endif // NUMKONG_FAMILY_EACH
 #endif // NUMKONG_TARGET_ADA

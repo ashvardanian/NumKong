@@ -177,45 +177,6 @@ NUMKONG_INLINE void nk_dot_finalize_u8x16_v128(                                 
     result->u32s[3] = nk_reduce_add_u32x4_v128_(state_d->sum_u32x4);
 }
 
-typedef struct nk_sum_state_u8x16_v128_t {
-    v128_t sum_u32x4;
-} nk_sum_state_u8x16_v128_t;
-
-NUMKONG_INLINE void nk_sum_init_u8x16_v128(nk_sum_state_u8x16_v128_t *state) { state->sum_u32x4 = wasm_i32x4_splat(0); }
-
-NUMKONG_INLINE void nk_sum_update_u8x16_v128(nk_sum_state_u8x16_v128_t *state, nk_b128_vec_t v) {
-    v128_t sum_u16x8 = wasm_u16x8_extadd_pairwise_u8x16(v.v128);
-    v128_t sum_u32x4 = wasm_u32x4_extadd_pairwise_u16x8(sum_u16x8);
-    state->sum_u32x4 = wasm_i32x4_add(state->sum_u32x4, sum_u32x4);
-}
-
-NUMKONG_INLINE nk_u32_t nk_sum_finalize_u8x16_v128(nk_sum_state_u8x16_v128_t const *state, nk_size_t count) {
-    nk_unused_(count);
-    return nk_reduce_add_u32x4_v128_(state->sum_u32x4);
-}
-
-typedef struct nk_sum_state_i4x32_v128_t {
-    v128_t sum_i32x4;
-} nk_sum_state_i4x32_v128_t;
-
-NUMKONG_INLINE void nk_sum_init_i4x32_v128(nk_sum_state_i4x32_v128_t *state) { state->sum_i32x4 = wasm_i32x4_splat(0); }
-
-NUMKONG_INLINE void nk_sum_update_i4x32_v128(nk_sum_state_i4x32_v128_t *state, nk_b128_vec_t v) {
-    v128_t nibble_mask_u8x16 = wasm_u8x16_splat(0x0F);
-    v128_t bias_mask_u8x16 = wasm_u8x16_splat(0x08);
-    v128_t low_u8x16 = wasm_v128_xor(wasm_v128_and(v.v128, nibble_mask_u8x16), bias_mask_u8x16);
-    v128_t high_u8x16 = wasm_v128_xor(wasm_v128_and(wasm_u16x8_shr(v.v128, 4), nibble_mask_u8x16), bias_mask_u8x16);
-    v128_t sum_low_u32x4 = wasm_u32x4_extadd_pairwise_u16x8(wasm_u16x8_extadd_pairwise_u8x16(low_u8x16));
-    v128_t sum_high_u32x4 = wasm_u32x4_extadd_pairwise_u16x8(wasm_u16x8_extadd_pairwise_u8x16(high_u8x16));
-    v128_t signed_sum_i32x4 = wasm_i32x4_sub(wasm_i32x4_add(sum_low_u32x4, sum_high_u32x4), wasm_i32x4_splat(64));
-    state->sum_i32x4 = wasm_i32x4_add(state->sum_i32x4, signed_sum_i32x4);
-}
-
-NUMKONG_INLINE nk_i32_t nk_sum_finalize_i4x32_v128(nk_sum_state_i4x32_v128_t const *state, nk_size_t count) {
-    nk_unused_(count);
-    return nk_reduce_add_i32x4_v128_(state->sum_i32x4);
-}
-
 typedef struct nk_dot_state_u1x128_v128_t {
     v128_t dot_count_u32x4;
 } nk_dot_state_u1x128_v128_t;

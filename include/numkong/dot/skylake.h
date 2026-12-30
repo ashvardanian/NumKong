@@ -26,9 +26,9 @@
  *  To build memory-optimal tiled algorithms, this file defines following structures and
  *  force-inlined @c NUMKONG_INLINE functions:
  *
- *  - nk_dot_f64x8 state with Dot2 stable dot-products,
- *  - nk_dot_f32x8 state with double-precision numerics,
- *  - nk_dot_through_f32 state for 16-bit float inputs with single-precision numerics.
+ *  - nk_dot_state_f64x8 with Dot2 stable dot-products,
+ *  - nk_dot_state_f32x8 with double-precision numerics,
+ *  - nk_dot_state_through_f32 for 16-bit float inputs with single-precision numerics.
  *
  *  @code{.c}
  *  nk_dot_state_f64x8_skylake_t state_first, state_second, state_third, state_fourth;
@@ -53,7 +53,7 @@
  *  @endcode
  *
  *  Smaller float types like f16 and bf16 on Skylake use ISA-specific upcasting to f32 combined with
- *  native FMA instructions, sharing the @c nk_dot_through_f32 accumulation logic:
+ *  native FMA instructions, sharing the @c nk_dot_update_through_f32 accumulation logic:
  *
  *  @code{.c}
  *  nk_dot_state_through_f32_skylake_t_ state_first, state_second, state_third, state_fourth;

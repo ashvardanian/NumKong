@@ -20,5 +20,5 @@
 #include "numkong/each/skylake.h"         // `nk_each_fma_i8_skylake`
 #include "numkong/trigonometry/skylake.h" // `nk_trig_sin_f32_skylake`
 #include "numkong/dots/skylake.h"         // `nk_dots_pack_transposed_f32_skylake`
-#include "numkong/spatials/skylake.h"     // `nk_define_cross_normalized_packed_`
+#include "numkong/spatials/skylake.h"     // `nk_define_dots_normalized_entries_`
 #include "numkong/attention/skylake.h"    // `nk_attention_rope_f32_skylake`

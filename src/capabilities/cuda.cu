@@ -6,12 +6,12 @@
  */
 #include "numkong/numkong.h" // `nk_status_t`
 
-#include "numkong/dots/cuda.cuh"       // `nk_define_cross_cuda_`
-#include "numkong/spatials/cuda.cuh"   // `nk_define_cross_cuda_`
-#include "numkong/attention/cuda.cuh"  // `nk_define_attention_baseline_cuda_`
-#include "numkong/each/cuda.cuh"       // `nk_define_each_scale_simt_`
+#include "numkong/dots/cuda.cuh"       // `nk_define_dots_entries_cuda_`
+#include "numkong/spatials/cuda.cuh"   // `nk_define_dots_entries_cuda_`
+#include "numkong/attention/cuda.cuh"  // `nk_define_attention_baseline_entries_simt_`
+#include "numkong/each/cuda.cuh"       // `nk_define_each_scale_entries_simt_`
 #include "numkong/cast/cuda.cuh"       // `nk_cast_cuda`
-#include "numkong/reduce/cuda.cuh"     // `nk_define_reduce_moments_simt_`
+#include "numkong/reduce/cuda.cuh"     // `nk_define_reduce_moments_entries_simt_`
 #include "numkong/geospatial/cuda.cuh" // `nk_terrain_pack_f32_cuda`
 #include "numkong/shapes/cuda.cuh"     // `nk_rmsds_packed_f64_cuda`
 #include "numkong/alignments/cuda.cuh" // `nk_alignment_f64_cuda`

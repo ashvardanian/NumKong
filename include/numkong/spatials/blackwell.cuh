@@ -19,7 +19,7 @@
 #if NUMKONG_ARCH_CUDA_
 #if NUMKONG_ARCH_CUDA_BLACKWELL_
 
-#include "numkong/dots/blackwell.cuh" // `nk_define_cross_tma_blackwell_`
+#include "numkong/dots/blackwell.cuh" // `nk_define_dots_tma_entries_blackwell_`
 #include "numkong/spatials/ampere.cuh" // `NUMKONG_FAMILY_SPATIALS`
 
 #if defined(__cplusplus)
@@ -28,13 +28,56 @@ extern "C" {
 
 #if NUMKONG_TARGET_BLACKWELL
 #if NUMKONG_FAMILY_SPATIALS
+
+/*  Kernels several dtypes launch to join split depths. */
+#if NUMKONG_DTYPE_F16 || NUMKONG_DTYPE_E5M2 || NUMKONG_DTYPE_E4M3 || NUMKONG_DTYPE_E3M2 || NUMKONG_DTYPE_E2M3 || \
+    NUMKONG_DTYPE_E2M1
+static __global__ void __launch_bounds__(nk_dots_threads_simt_k, 1)
+    nk_angulars_join_f32_blackwell_kernel_(nk_dots_tile_arguments_t arguments, nk_diagonal_band_t band) {
+    nk_dots_join_metric_cuda_(nk_dots_metric_angular_k, nk_dots_norm_f32_k, /*bf16=*/0, band, &arguments);
+}
+static __global__ void __launch_bounds__(nk_dots_threads_simt_k, 1)
+    nk_euclideans_join_f32_blackwell_kernel_(nk_dots_tile_arguments_t arguments, nk_diagonal_band_t band) {
+    nk_dots_join_metric_cuda_(nk_dots_metric_euclidean_k, nk_dots_norm_f32_k, /*bf16=*/0, band, &arguments);
+}
+#endif
+#if NUMKONG_DTYPE_BF16
+static __global__ void __launch_bounds__(nk_dots_threads_simt_k, 1)
+    nk_angulars_join_bf16_blackwell_kernel_(nk_dots_tile_arguments_t arguments, nk_diagonal_band_t band) {
+    nk_dots_join_metric_cuda_(nk_dots_metric_angular_k, nk_dots_norm_f32_k, /*bf16=*/1, band, &arguments);
+}
+static __global__ void __launch_bounds__(nk_dots_threads_simt_k, 1)
+    nk_euclideans_join_bf16_blackwell_kernel_(nk_dots_tile_arguments_t arguments, nk_diagonal_band_t band) {
+    nk_dots_join_metric_cuda_(nk_dots_metric_euclidean_k, nk_dots_norm_f32_k, /*bf16=*/1, band, &arguments);
+}
+#endif
+#if NUMKONG_DTYPE_I8 || NUMKONG_DTYPE_I4
+static __global__ void __launch_bounds__(nk_dots_threads_simt_k, 1)
+    nk_angulars_join_i32_blackwell_kernel_(nk_dots_tile_arguments_t arguments, nk_diagonal_band_t band) {
+    nk_dots_join_metric_cuda_(nk_dots_metric_angular_k, nk_dots_norm_i32_k, /*bf16=*/0, band, &arguments);
+}
+static __global__ void __launch_bounds__(nk_dots_threads_simt_k, 1)
+    nk_euclideans_join_i32_blackwell_kernel_(nk_dots_tile_arguments_t arguments, nk_diagonal_band_t band) {
+    nk_dots_join_metric_cuda_(nk_dots_metric_euclidean_k, nk_dots_norm_i32_k, /*bf16=*/0, band, &arguments);
+}
+#endif
+#if NUMKONG_DTYPE_U8 || NUMKONG_DTYPE_U4
+static __global__ void __launch_bounds__(nk_dots_threads_simt_k, 1)
+    nk_angulars_join_u32_blackwell_kernel_(nk_dots_tile_arguments_t arguments, nk_diagonal_band_t band) {
+    nk_dots_join_metric_cuda_(nk_dots_metric_angular_k, nk_dots_norm_u32_k, /*bf16=*/0, band, &arguments);
+}
+static __global__ void __launch_bounds__(nk_dots_threads_simt_k, 1)
+    nk_euclideans_join_u32_blackwell_kernel_(nk_dots_tile_arguments_t arguments, nk_diagonal_band_t band) {
+    nk_dots_join_metric_cuda_(nk_dots_metric_euclidean_k, nk_dots_norm_u32_k, /*bf16=*/0, band, &arguments);
+}
+#endif
 #pragma region BF16
 
 #if NUMKONG_DTYPE_BF16
-nk_define_cross_tma_blackwell_(angular, bf16, blackwell, bf16, bf16, f32, /*depth_simd_dimensions=*/8,
-                               /*dimensions_per_value=*/1, /*box_bytes=*/128, /*paired_dot=*/1)
-nk_define_cross_tma_blackwell_(euclidean, bf16, blackwell, bf16, bf16, f32, /*depth_simd_dimensions=*/8,
-                               /*dimensions_per_value=*/1, /*box_bytes=*/128, /*paired_dot=*/1)
+nk_define_dots_tma_entries_blackwell_(angular, bf16, f32, nk_dots_tile_bf16_blackwell_,
+                                      nk_angulars_join_bf16_blackwell_kernel_, 128, 256)
+nk_define_dots_tma_entries_blackwell_(euclidean, bf16, f32, nk_dots_tile_bf16_blackwell_,
+                                      nk_euclideans_join_bf16_blackwell_kernel_, 128, 256)
 #endif
 
 #pragma endregion BF16
@@ -42,10 +85,10 @@ nk_define_cross_tma_blackwell_(euclidean, bf16, blackwell, bf16, bf16, f32, /*de
 #pragma region F16
 
 #if NUMKONG_DTYPE_F16
-nk_define_cross_tma_blackwell_(angular, f16, blackwell, f16, f16, f32, /*depth_simd_dimensions=*/8,
-                               /*dimensions_per_value=*/1, /*box_bytes=*/128, /*paired_dot=*/1)
-nk_define_cross_tma_blackwell_(euclidean, f16, blackwell, f16, f16, f32, /*depth_simd_dimensions=*/8,
-                               /*dimensions_per_value=*/1, /*box_bytes=*/128, /*paired_dot=*/1)
+nk_define_dots_tma_entries_blackwell_(angular, f16, f32, nk_dots_tile_f16_blackwell_,
+                                      nk_angulars_join_f32_blackwell_kernel_, 128, 256)
+nk_define_dots_tma_entries_blackwell_(euclidean, f16, f32, nk_dots_tile_f16_blackwell_,
+                                      nk_euclideans_join_f32_blackwell_kernel_, 128, 256)
 #endif
 
 #pragma endregion F16
@@ -53,10 +96,10 @@ nk_define_cross_tma_blackwell_(euclidean, f16, blackwell, f16, f16, f32, /*depth
 #pragma region E5M2
 
 #if NUMKONG_DTYPE_E5M2
-nk_define_cross_tma_blackwell_(angular, e5m2, blackwell, e5m2, e5m2, f32, /*depth_simd_dimensions=*/16,
-                               /*dimensions_per_value=*/1, /*box_bytes=*/128, /*paired_dot=*/1)
-nk_define_cross_tma_blackwell_(euclidean, e5m2, blackwell, e5m2, e5m2, f32, /*depth_simd_dimensions=*/16,
-                               /*dimensions_per_value=*/1, /*box_bytes=*/128, /*paired_dot=*/1)
+nk_define_dots_tma_entries_blackwell_(angular, e5m2, f32, nk_dots_tile_e5m2_blackwell_,
+                                      nk_angulars_join_f32_blackwell_kernel_, 128, 256)
+nk_define_dots_tma_entries_blackwell_(euclidean, e5m2, f32, nk_dots_tile_e5m2_blackwell_,
+                                      nk_euclideans_join_f32_blackwell_kernel_, 128, 256)
 #endif
 
 #pragma endregion E5M2
@@ -64,10 +107,10 @@ nk_define_cross_tma_blackwell_(euclidean, e5m2, blackwell, e5m2, e5m2, f32, /*de
 #pragma region E4M3
 
 #if NUMKONG_DTYPE_E4M3
-nk_define_cross_tma_blackwell_(angular, e4m3, blackwell, e4m3, e4m3, f32, /*depth_simd_dimensions=*/16,
-                               /*dimensions_per_value=*/1, /*box_bytes=*/128, /*paired_dot=*/1)
-nk_define_cross_tma_blackwell_(euclidean, e4m3, blackwell, e4m3, e4m3, f32, /*depth_simd_dimensions=*/16,
-                               /*dimensions_per_value=*/1, /*box_bytes=*/128, /*paired_dot=*/1)
+nk_define_dots_tma_entries_blackwell_(angular, e4m3, f32, nk_dots_tile_e4m3_blackwell_,
+                                      nk_angulars_join_f32_blackwell_kernel_, 128, 256)
+nk_define_dots_tma_entries_blackwell_(euclidean, e4m3, f32, nk_dots_tile_e4m3_blackwell_,
+                                      nk_euclideans_join_f32_blackwell_kernel_, 128, 256)
 #endif
 
 #pragma endregion E4M3
@@ -75,10 +118,10 @@ nk_define_cross_tma_blackwell_(euclidean, e4m3, blackwell, e4m3, e4m3, f32, /*de
 #pragma region E3M2
 
 #if NUMKONG_DTYPE_E3M2
-nk_define_cross_tma_blackwell_(angular, e3m2, blackwell, e3m2, e5m2, f32, /*depth_simd_dimensions=*/16,
-                               /*dimensions_per_value=*/1, /*box_bytes=*/128, /*paired_dot=*/0)
-nk_define_cross_tma_blackwell_(euclidean, e3m2, blackwell, e3m2, e5m2, f32, /*depth_simd_dimensions=*/16,
-                               /*dimensions_per_value=*/1, /*box_bytes=*/128, /*paired_dot=*/0)
+nk_define_dots_tma_entries_blackwell_(angular, e3m2, f32, nk_dots_tile_e3m2_blackwell_,
+                                      nk_angulars_join_f32_blackwell_kernel_, 128, 256)
+nk_define_dots_tma_entries_blackwell_(euclidean, e3m2, f32, nk_dots_tile_e3m2_blackwell_,
+                                      nk_euclideans_join_f32_blackwell_kernel_, 128, 256)
 #endif
 
 #pragma endregion E3M2
@@ -86,10 +129,10 @@ nk_define_cross_tma_blackwell_(euclidean, e3m2, blackwell, e3m2, e5m2, f32, /*de
 #pragma region E2M3
 
 #if NUMKONG_DTYPE_E2M3
-nk_define_cross_tma_blackwell_(angular, e2m3, blackwell, e2m3, e4m3, f32, /*depth_simd_dimensions=*/16,
-                               /*dimensions_per_value=*/1, /*box_bytes=*/128, /*paired_dot=*/0)
-nk_define_cross_tma_blackwell_(euclidean, e2m3, blackwell, e2m3, e4m3, f32, /*depth_simd_dimensions=*/16,
-                               /*dimensions_per_value=*/1, /*box_bytes=*/128, /*paired_dot=*/0)
+nk_define_dots_tma_entries_blackwell_(angular, e2m3, f32, nk_dots_tile_e2m3_blackwell_,
+                                      nk_angulars_join_f32_blackwell_kernel_, 128, 256)
+nk_define_dots_tma_entries_blackwell_(euclidean, e2m3, f32, nk_dots_tile_e2m3_blackwell_,
+                                      nk_euclideans_join_f32_blackwell_kernel_, 128, 256)
 #endif
 
 #pragma endregion E2M3
@@ -97,10 +140,10 @@ nk_define_cross_tma_blackwell_(euclidean, e2m3, blackwell, e2m3, e4m3, f32, /*de
 #pragma region E2M1
 
 #if NUMKONG_DTYPE_E2M1
-nk_define_cross_tma_blackwell_(angular, e2m1, blackwell, e2m1x2, e2m1x2, f32, /*depth_simd_dimensions=*/32,
-                               /*dimensions_per_value=*/2, /*box_bytes=*/128, /*paired_dot=*/0)
-nk_define_cross_tma_blackwell_(euclidean, e2m1, blackwell, e2m1x2, e2m1x2, f32, /*depth_simd_dimensions=*/32,
-                               /*dimensions_per_value=*/2, /*box_bytes=*/128, /*paired_dot=*/0)
+nk_define_dots_tma_entries_blackwell_(angular, e2m1, f32, nk_dots_tile_e2m1_blackwell_,
+                                      nk_angulars_join_f32_blackwell_kernel_, 128, 224)
+nk_define_dots_tma_entries_blackwell_(euclidean, e2m1, f32, nk_dots_tile_e2m1_blackwell_,
+                                      nk_euclideans_join_f32_blackwell_kernel_, 128, 224)
 #endif
 
 #pragma endregion E2M1
@@ -108,10 +151,10 @@ nk_define_cross_tma_blackwell_(euclidean, e2m1, blackwell, e2m1x2, e2m1x2, f32, 
 #pragma region I8
 
 #if NUMKONG_DTYPE_I8
-nk_define_cross_tma_blackwell_(angular, i8, blackwell, i8, f16, f32, /*depth_simd_dimensions=*/64,
-                               /*dimensions_per_value=*/1, /*box_bytes=*/64, /*paired_dot=*/0)
-nk_define_cross_tma_blackwell_(euclidean, i8, blackwell, i8, f16, f32, /*depth_simd_dimensions=*/64,
-                               /*dimensions_per_value=*/1, /*box_bytes=*/64, /*paired_dot=*/0)
+nk_define_dots_tma_entries_blackwell_(angular, i8, f32, nk_dots_tile_i8_blackwell_,
+                                      nk_angulars_join_i32_blackwell_kernel_, 64, 128)
+nk_define_dots_tma_entries_blackwell_(euclidean, i8, f32, nk_dots_tile_i8_blackwell_,
+                                      nk_euclideans_join_i32_blackwell_kernel_, 64, 128)
 #endif
 
 #pragma endregion I8
@@ -119,10 +162,10 @@ nk_define_cross_tma_blackwell_(euclidean, i8, blackwell, i8, f16, f32, /*depth_s
 #pragma region I4
 
 #if NUMKONG_DTYPE_I4
-nk_define_cross_tma_blackwell_(angular, i4, blackwell, i4x2, i4x2, f32, /*depth_simd_dimensions=*/32,
-                               /*dimensions_per_value=*/2, /*box_bytes=*/32, /*paired_dot=*/0)
-nk_define_cross_tma_blackwell_(euclidean, i4, blackwell, i4x2, i4x2, f32, /*depth_simd_dimensions=*/32,
-                               /*dimensions_per_value=*/2, /*box_bytes=*/32, /*paired_dot=*/0)
+nk_define_dots_tma_entries_blackwell_(angular, i4, f32, nk_dots_tile_i4_blackwell_,
+                                      nk_angulars_join_i32_blackwell_kernel_, 32, 128)
+nk_define_dots_tma_entries_blackwell_(euclidean, i4, f32, nk_dots_tile_i4_blackwell_,
+                                      nk_euclideans_join_i32_blackwell_kernel_, 32, 128)
 #endif
 
 #pragma endregion I4
@@ -130,10 +173,10 @@ nk_define_cross_tma_blackwell_(euclidean, i4, blackwell, i4x2, i4x2, f32, /*dept
 #pragma region U8
 
 #if NUMKONG_DTYPE_U8
-nk_define_cross_tma_blackwell_(angular, u8, blackwell, u8, f16, f32, /*depth_simd_dimensions=*/64,
-                               /*dimensions_per_value=*/1, /*box_bytes=*/64, /*paired_dot=*/0)
-nk_define_cross_tma_blackwell_(euclidean, u8, blackwell, u8, f16, f32, /*depth_simd_dimensions=*/64,
-                               /*dimensions_per_value=*/1, /*box_bytes=*/64, /*paired_dot=*/0)
+nk_define_dots_tma_entries_blackwell_(angular, u8, f32, nk_dots_tile_u8_blackwell_,
+                                      nk_angulars_join_u32_blackwell_kernel_, 64, 128)
+nk_define_dots_tma_entries_blackwell_(euclidean, u8, f32, nk_dots_tile_u8_blackwell_,
+                                      nk_euclideans_join_u32_blackwell_kernel_, 64, 128)
 #endif
 
 #pragma endregion U8
@@ -141,10 +184,10 @@ nk_define_cross_tma_blackwell_(euclidean, u8, blackwell, u8, f16, f32, /*depth_s
 #pragma region U4
 
 #if NUMKONG_DTYPE_U4
-nk_define_cross_tma_blackwell_(angular, u4, blackwell, u4x2, u4x2, f32, /*depth_simd_dimensions=*/32,
-                               /*dimensions_per_value=*/2, /*box_bytes=*/32, /*paired_dot=*/0)
-nk_define_cross_tma_blackwell_(euclidean, u4, blackwell, u4x2, u4x2, f32, /*depth_simd_dimensions=*/32,
-                               /*dimensions_per_value=*/2, /*box_bytes=*/32, /*paired_dot=*/0)
+nk_define_dots_tma_entries_blackwell_(angular, u4, f32, nk_dots_tile_u4_blackwell_,
+                                      nk_angulars_join_u32_blackwell_kernel_, 32, 128)
+nk_define_dots_tma_entries_blackwell_(euclidean, u4, f32, nk_dots_tile_u4_blackwell_,
+                                      nk_euclideans_join_u32_blackwell_kernel_, 32, 128)
 #endif
 
 #pragma endregion U4
@@ -152,40 +195,36 @@ nk_define_cross_tma_blackwell_(euclidean, u4, blackwell, u4x2, u4x2, f32, /*dept
 #pragma region Block Scaled Floats
 
 #if NUMKONG_DTYPE_NVFP4
-nk_define_cross_tma_blackwell_(angular, nvfp4, blackwell, e2m1x2, e2m1x2, f32, /*depth_simd_dimensions=*/32,
-                               /*dimensions_per_value=*/2, /*box_bytes=*/128, /*paired_dot=*/0)
-nk_define_cross_tma_blackwell_(euclidean, nvfp4, blackwell, e2m1x2, e2m1x2, f32, /*depth_simd_dimensions=*/32,
-                               /*dimensions_per_value=*/2, /*box_bytes=*/128, /*paired_dot=*/0)
+nk_define_dots_tma_entries_blackwell_(angular, nvfp4, f32, nk_dots_tile_nvfp4_blackwell_, NUMKONG_NULL, 128, 224)
+nk_define_dots_tma_entries_blackwell_(euclidean, nvfp4, f32, nk_dots_tile_nvfp4_blackwell_, NUMKONG_NULL, 128, 224)
 #endif
 #if NUMKONG_DTYPE_MXFP4
-nk_define_cross_tma_blackwell_(angular, mxfp4, blackwell, e2m1x2, e2m1x2, f32, /*depth_simd_dimensions=*/32,
-                               /*dimensions_per_value=*/2, /*box_bytes=*/128, /*paired_dot=*/0)
-nk_define_cross_tma_blackwell_(euclidean, mxfp4, blackwell, e2m1x2, e2m1x2, f32, /*depth_simd_dimensions=*/32,
-                               /*dimensions_per_value=*/2, /*box_bytes=*/128, /*paired_dot=*/0)
+nk_define_dots_tma_entries_blackwell_(angular, mxfp4, f32, nk_dots_tile_mxfp4_blackwell_, NUMKONG_NULL, 128, 224)
+nk_define_dots_tma_entries_blackwell_(euclidean, mxfp4, f32, nk_dots_tile_mxfp4_blackwell_, NUMKONG_NULL, 128, 224)
 #endif
 #if NUMKONG_DTYPE_MXFP8E4M3
-nk_define_cross_tma_blackwell_(angular, mxfp8e4m3, blackwell, e4m3, e4m3, f32, /*depth_simd_dimensions=*/16,
-                               /*dimensions_per_value=*/1, /*box_bytes=*/128, /*paired_dot=*/0)
-nk_define_cross_tma_blackwell_(euclidean, mxfp8e4m3, blackwell, e4m3, e4m3, f32, /*depth_simd_dimensions=*/16,
-                               /*dimensions_per_value=*/1, /*box_bytes=*/128, /*paired_dot=*/0)
+nk_define_dots_tma_entries_blackwell_(angular, mxfp8e4m3, f32, nk_dots_tile_mxfp8e4m3_blackwell_, NUMKONG_NULL, 128,
+                                      224)
+nk_define_dots_tma_entries_blackwell_(euclidean, mxfp8e4m3, f32, nk_dots_tile_mxfp8e4m3_blackwell_, NUMKONG_NULL, 128,
+                                      224)
 #endif
 #if NUMKONG_DTYPE_MXFP8E5M2
-nk_define_cross_tma_blackwell_(angular, mxfp8e5m2, blackwell, e5m2, e5m2, f32, /*depth_simd_dimensions=*/16,
-                               /*dimensions_per_value=*/1, /*box_bytes=*/128, /*paired_dot=*/0)
-nk_define_cross_tma_blackwell_(euclidean, mxfp8e5m2, blackwell, e5m2, e5m2, f32, /*depth_simd_dimensions=*/16,
-                               /*dimensions_per_value=*/1, /*box_bytes=*/128, /*paired_dot=*/0)
+nk_define_dots_tma_entries_blackwell_(angular, mxfp8e5m2, f32, nk_dots_tile_mxfp8e5m2_blackwell_, NUMKONG_NULL, 128,
+                                      224)
+nk_define_dots_tma_entries_blackwell_(euclidean, mxfp8e5m2, f32, nk_dots_tile_mxfp8e5m2_blackwell_, NUMKONG_NULL, 128,
+                                      224)
 #endif
 #if NUMKONG_DTYPE_MXFP6E2M3
-nk_define_cross_tma_blackwell_(angular, mxfp6e2m3, blackwell, e2m3, e2m3, f32, /*depth_simd_dimensions=*/16,
-                               /*dimensions_per_value=*/1, /*box_bytes=*/128, /*paired_dot=*/0)
-nk_define_cross_tma_blackwell_(euclidean, mxfp6e2m3, blackwell, e2m3, e2m3, f32, /*depth_simd_dimensions=*/16,
-                               /*dimensions_per_value=*/1, /*box_bytes=*/128, /*paired_dot=*/0)
+nk_define_dots_tma_entries_blackwell_(angular, mxfp6e2m3, f32, nk_dots_tile_mxfp6e2m3_blackwell_, NUMKONG_NULL, 128,
+                                      224)
+nk_define_dots_tma_entries_blackwell_(euclidean, mxfp6e2m3, f32, nk_dots_tile_mxfp6e2m3_blackwell_, NUMKONG_NULL, 128,
+                                      224)
 #endif
 #if NUMKONG_DTYPE_MXFP6E3M2
-nk_define_cross_tma_blackwell_(angular, mxfp6e3m2, blackwell, e3m2, e3m2, f32, /*depth_simd_dimensions=*/16,
-                               /*dimensions_per_value=*/1, /*box_bytes=*/128, /*paired_dot=*/0)
-nk_define_cross_tma_blackwell_(euclidean, mxfp6e3m2, blackwell, e3m2, e3m2, f32, /*depth_simd_dimensions=*/16,
-                               /*dimensions_per_value=*/1, /*box_bytes=*/128, /*paired_dot=*/0)
+nk_define_dots_tma_entries_blackwell_(angular, mxfp6e3m2, f32, nk_dots_tile_mxfp6e3m2_blackwell_, NUMKONG_NULL, 128,
+                                      224)
+nk_define_dots_tma_entries_blackwell_(euclidean, mxfp6e3m2, f32, nk_dots_tile_mxfp6e3m2_blackwell_, NUMKONG_NULL, 128,
+                                      224)
 #endif
 
 #pragma endregion Block Scaled Floats

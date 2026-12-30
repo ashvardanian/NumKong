@@ -203,23 +203,6 @@ NUMKONG_DEVICE void nk_reduce_minmax_offer_simt_(nk_dtype_t dtype, nk_reduce_arg
     }
 }
 
-/** Writes the values of the indices the grid settled on, a side whose key never beat the
- *  @p min_sentinel or @p max_sentinel reporting the sentinel itself, as the serial kernels do. */
-NUMKONG_DEVICE void nk_reduce_minmax_finish_simt_(nk_dtype_t dtype, nk_u64_t min_sentinel, nk_u64_t max_sentinel,
-                                                  nk_reduce_arguments_t const *arguments) {
-    nk_size_t const min_index = *arguments->first_index, max_index = *arguments->second_index;
-    nk_i64_t min_key = 0, max_key = 0, min_sentinel_key, max_sentinel_key;
-    nk_reduce_order_simt_(dtype, min_sentinel, &min_sentinel_key);
-    nk_reduce_order_simt_(dtype, max_sentinel, &max_sentinel_key);
-    nk_u64_t const min_raw = min_index == NUMKONG_SIZE_MAX ? min_sentinel
-                                                           : nk_reduce_raw_simt_(dtype, arguments, min_index);
-    nk_u64_t const max_raw = max_index == NUMKONG_SIZE_MAX ? max_sentinel
-                                                           : nk_reduce_raw_simt_(dtype, arguments, max_index);
-    nk_reduce_order_simt_(dtype, min_raw, &min_key), nk_reduce_order_simt_(dtype, max_raw, &max_key);
-    nk_reduce_store_raw_simt_(dtype, min_key == min_sentinel_key ? min_sentinel : min_raw, arguments->first);
-    nk_reduce_store_raw_simt_(dtype, max_key == max_sentinel_key ? max_sentinel : max_raw, arguments->second);
-}
-
 /** Offers the block's first minimum and maximum of @p dtype values to the output indices. */
 NUMKONG_DEVICE void nk_reduce_minmax_simt_(nk_dtype_t dtype, nk_reduce_arguments_t const *arguments) {
     __shared__ nk_reduce_minmax_state_t states[nk_reduce_threads_simt_k];
@@ -277,21 +260,21 @@ NUMKONG_DEVICE void nk_u1x8_to_u64x8_simt_(nk_u1x8_t const *src, nk_u64_t *dest)
 typedef struct {
     nk_f32_t sum;
     nk_f32_t sumsq;
-} nk_reduce_f32_moments_t;
+} nk_reduce_moments_f32_t;
 
 /** Adds @p value and its square to the sums in @p state. */
-NUMKONG_DEVICE void nk_reduce_f32_moments_add_simt_(nk_reduce_f32_moments_t *state, nk_f32_t value) {
+NUMKONG_DEVICE void nk_reduce_moments_add_f32_simt_(nk_reduce_moments_f32_t *state, nk_f32_t value) {
     state->sum += value, state->sumsq += value * value;
 }
 
 /** Adds the sums in @p other to those in @p state. */
-NUMKONG_DEVICE void nk_reduce_f32_moments_merge_simt_(nk_reduce_f32_moments_t *state,
-                                                      nk_reduce_f32_moments_t const *other) {
+NUMKONG_DEVICE void nk_reduce_moments_merge_f32_simt_(nk_reduce_moments_f32_t *state,
+                                                      nk_reduce_moments_f32_t const *other) {
     state->sum += other->sum, state->sumsq += other->sumsq;
 }
 
 /** Adds the block's sums in @p state to the outputs. */
-NUMKONG_DEVICE void nk_reduce_f32_moments_store_simt_(nk_reduce_f32_moments_t const *state,
+NUMKONG_DEVICE void nk_reduce_moments_store_f32_simt_(nk_reduce_moments_f32_t const *state,
                                                       nk_reduce_arguments_t const *arguments) {
     atomicAdd((nk_f32_t *)arguments->first, state->sum), atomicAdd((nk_f32_t *)arguments->second, state->sumsq);
 }
@@ -300,21 +283,21 @@ NUMKONG_DEVICE void nk_reduce_f32_moments_store_simt_(nk_reduce_f32_moments_t co
 typedef struct {
     nk_f64_t sum;
     nk_f64_t sumsq;
-} nk_reduce_f64_moments_t;
+} nk_reduce_moments_f64_t;
 
 /** Adds @p value and its square to the sums in @p state. */
-NUMKONG_DEVICE void nk_reduce_f64_moments_add_simt_(nk_reduce_f64_moments_t *state, nk_f64_t value) {
+NUMKONG_DEVICE void nk_reduce_moments_add_f64_simt_(nk_reduce_moments_f64_t *state, nk_f64_t value) {
     state->sum += value, state->sumsq += value * value;
 }
 
 /** Adds the sums in @p other to those in @p state. */
-NUMKONG_DEVICE void nk_reduce_f64_moments_merge_simt_(nk_reduce_f64_moments_t *state,
-                                                      nk_reduce_f64_moments_t const *other) {
+NUMKONG_DEVICE void nk_reduce_moments_merge_f64_simt_(nk_reduce_moments_f64_t *state,
+                                                      nk_reduce_moments_f64_t const *other) {
     state->sum += other->sum, state->sumsq += other->sumsq;
 }
 
 /** Adds the block's sums in @p state to the outputs. */
-NUMKONG_DEVICE void nk_reduce_f64_moments_store_simt_(nk_reduce_f64_moments_t const *state,
+NUMKONG_DEVICE void nk_reduce_moments_store_f64_simt_(nk_reduce_moments_f64_t const *state,
                                                       nk_reduce_arguments_t const *arguments) {
     atomicAdd((nk_f64_t *)arguments->first, state->sum), atomicAdd((nk_f64_t *)arguments->second, state->sumsq);
 }
@@ -363,25 +346,25 @@ typedef struct {
     nk_u64_t sum_low;
     nk_i64_t sum_high;
     nk_u64_t sumsq;
-} nk_reduce_i64_moments_t;
+} nk_reduce_moments_i64_t;
 
 /** Adds the 128-bit sum and the sum of squares in @p other to those in @p state. */
-NUMKONG_DEVICE void nk_reduce_i64_moments_merge_simt_(nk_reduce_i64_moments_t *state,
-                                                      nk_reduce_i64_moments_t const *other) {
+NUMKONG_DEVICE void nk_reduce_moments_merge_i64_simt_(nk_reduce_moments_i64_t *state,
+                                                      nk_reduce_moments_i64_t const *other) {
     nk_u64_t const sum_low = state->sum_low + other->sum_low;
     state->sum_high += other->sum_high + (sum_low < other->sum_low);
     state->sum_low = sum_low, state->sumsq = nk_saturating_add_u64_serial_(state->sumsq, other->sumsq);
 }
 
 /** Adds @p value and its square, saturating at I64 like the serial kernels, to @p state. */
-NUMKONG_DEVICE void nk_reduce_i64_moments_add_simt_(nk_reduce_i64_moments_t *state, nk_i64_t value) {
-    nk_reduce_i64_moments_t const single = {(nk_u64_t)value, value >> 63,
+NUMKONG_DEVICE void nk_reduce_moments_add_i64_simt_(nk_reduce_moments_i64_t *state, nk_i64_t value) {
+    nk_reduce_moments_i64_t const single = {(nk_u64_t)value, value >> 63,
                                             (nk_u64_t)nk_saturating_mul_i64_serial_(value, value)};
-    nk_reduce_i64_moments_merge_simt_(state, &single);
+    nk_reduce_moments_merge_i64_simt_(state, &single);
 }
 
 /** Adds the block's sums in @p state to the outputs, its 128-bit sum saturated into I64. */
-NUMKONG_DEVICE void nk_reduce_i64_moments_store_simt_(nk_reduce_i64_moments_t const *state,
+NUMKONG_DEVICE void nk_reduce_moments_store_i64_simt_(nk_reduce_moments_i64_t const *state,
                                                       nk_reduce_arguments_t const *arguments) {
     nk_i64_t const sum_low = (nk_i64_t)state->sum_low;
     nk_reduce_add_i64_simt_((nk_i64_t *)arguments->first, state->sum_high == (sum_low >> 63) ? sum_low
@@ -395,23 +378,23 @@ NUMKONG_DEVICE void nk_reduce_i64_moments_store_simt_(nk_reduce_i64_moments_t co
 typedef struct {
     nk_u64_t sum;
     nk_u64_t sumsq;
-} nk_reduce_u64_moments_t;
+} nk_reduce_moments_u64_t;
 
 /** Adds @p value and its square to the saturating sums in @p state. */
-NUMKONG_DEVICE void nk_reduce_u64_moments_add_simt_(nk_reduce_u64_moments_t *state, nk_u64_t value) {
+NUMKONG_DEVICE void nk_reduce_moments_add_u64_simt_(nk_reduce_moments_u64_t *state, nk_u64_t value) {
     state->sum = nk_saturating_add_u64_serial_(state->sum, value);
     state->sumsq = nk_saturating_add_u64_serial_(state->sumsq, nk_saturating_mul_u64_serial_(value, value));
 }
 
 /** Adds the saturating sums in @p other to those in @p state. */
-NUMKONG_DEVICE void nk_reduce_u64_moments_merge_simt_(nk_reduce_u64_moments_t *state,
-                                                      nk_reduce_u64_moments_t const *other) {
+NUMKONG_DEVICE void nk_reduce_moments_merge_u64_simt_(nk_reduce_moments_u64_t *state,
+                                                      nk_reduce_moments_u64_t const *other) {
     state->sum = nk_saturating_add_u64_serial_(state->sum, other->sum);
     state->sumsq = nk_saturating_add_u64_serial_(state->sumsq, other->sumsq);
 }
 
 /** Adds the block's saturating sums in @p state to the outputs. */
-NUMKONG_DEVICE void nk_reduce_u64_moments_store_simt_(nk_reduce_u64_moments_t const *state,
+NUMKONG_DEVICE void nk_reduce_moments_store_u64_simt_(nk_reduce_moments_u64_t const *state,
                                                       nk_reduce_arguments_t const *arguments) {
     nk_reduce_add_u64_simt_((nk_u64_t *)arguments->first, state->sum);
     nk_reduce_add_u64_simt_((nk_u64_t *)arguments->second, state->sumsq);
@@ -422,22 +405,22 @@ NUMKONG_DEVICE void nk_reduce_u64_moments_store_simt_(nk_reduce_u64_moments_t co
 typedef struct {
     nk_i64_t doubled_sum;
     nk_i64_t quadrupled_sumsq;
-} nk_reduce_e2m1_moments_t;
+} nk_reduce_moments_e2m1_t;
 
 /** Adds the E2M1 @p value, widened to F32, and its square to the integer sums in @p state. */
-NUMKONG_DEVICE void nk_reduce_e2m1_moments_add_simt_(nk_reduce_e2m1_moments_t *state, nk_f32_t value) {
+NUMKONG_DEVICE void nk_reduce_moments_add_e2m1_simt_(nk_reduce_moments_e2m1_t *state, nk_f32_t value) {
     nk_i64_t const doubled = (nk_i64_t)(value * 2);
     state->doubled_sum += doubled, state->quadrupled_sumsq += doubled * doubled;
 }
 
 /** Adds the integer sums in @p other to those in @p state. */
-NUMKONG_DEVICE void nk_reduce_e2m1_moments_merge_simt_(nk_reduce_e2m1_moments_t *state,
-                                                       nk_reduce_e2m1_moments_t const *other) {
+NUMKONG_DEVICE void nk_reduce_moments_merge_e2m1_simt_(nk_reduce_moments_e2m1_t *state,
+                                                       nk_reduce_moments_e2m1_t const *other) {
     state->doubled_sum += other->doubled_sum, state->quadrupled_sumsq += other->quadrupled_sumsq;
 }
 
 /** Adds the block's integer sums in @p state, halved and quartered into F32, to the outputs. */
-NUMKONG_DEVICE void nk_reduce_e2m1_moments_store_simt_(nk_reduce_e2m1_moments_t const *state,
+NUMKONG_DEVICE void nk_reduce_moments_store_e2m1_simt_(nk_reduce_moments_e2m1_t const *state,
                                                        nk_reduce_arguments_t const *arguments) {
     atomicAdd((nk_f32_t *)arguments->first, (nk_f32_t)state->doubled_sum * 0.5f);
     atomicAdd((nk_f32_t *)arguments->second, (nk_f32_t)state->quadrupled_sumsq * 0.25f);
@@ -446,9 +429,9 @@ NUMKONG_DEVICE void nk_reduce_e2m1_moments_store_simt_(nk_reduce_e2m1_moments_t 
 /** Rescans the BF16 moments of @p arguments in fixed point as one block, whose threads that read
  *  values merge them in shared memory, and writes them over the outputs. Outlined, so the finishing
  *  kernel's early return never reserves the fixed-point digits of every thread. */
-static __device__ __noinline__ void nk_reduce_moments_rescan_bf16_simt_(nk_reduce_arguments_t const *arguments) {
-    __shared__ nk_reduce_bf16_fixed_moments_t merged;
-    nk_reduce_bf16_fixed_moments_t moments = {{0}, {0}, 0, 0, 0};
+static __device__ __noinline__ void nk_reduce_moments_recompute_bf16_simt_(nk_reduce_arguments_t const *arguments) {
+    __shared__ nk_reduce_fixed_moments_bf16_t merged;
+    nk_reduce_fixed_moments_bf16_t moments = {{0}, {0}, 0, 0, 0};
     if (!threadIdx.x) merged = moments;
     __syncthreads();
     if (threadIdx.x < arguments->count) {
@@ -476,15 +459,15 @@ static __device__ __noinline__ void nk_reduce_moments_rescan_bf16_simt_(nk_reduc
 
 /** Rescans the BF16 moments of @p arguments in fixed point once every block added its F32 sums,
  *  when their sum of squares nears F32's range, which BF16 values share. */
-NUMKONG_DEVICE void nk_reduce_moments_finish_bf16_simt_(nk_reduce_arguments_t const *arguments) {
+NUMKONG_DEVICE void nk_reduce_moments_finalize_bf16_simt_(nk_reduce_arguments_t const *arguments) {
     if (nk_reduce_moments_in_range_bf16_serial_(*(nk_f32_t const *)arguments->second, arguments->count)) return;
-    nk_reduce_moments_rescan_bf16_simt_(arguments);
+    nk_reduce_moments_recompute_bf16_simt_(arguments);
 }
 
 /** Sums every F64 value of @p arguments again as one block, each scaled by 2⁻⁶⁴ and compensated
  *  like the serial kernel, whose threads merge in shared memory, and writes the sum, scaled back,
  *  over the first output. Outlined, so the finishing kernel's early return stays short. */
-static __device__ __noinline__ void nk_reduce_moments_rescan_f64_simt_(nk_reduce_arguments_t const *arguments) {
+static __device__ __noinline__ void nk_reduce_moments_recompute_f64_simt_(nk_reduce_arguments_t const *arguments) {
     __shared__ nk_reduce_compensated_moments_t states[nk_reduce_threads_simt_k];
     nk_reduce_compensated_moments_t state = {0};
     for (nk_size_t index = threadIdx.x; index < arguments->count; index += blockDim.x) {
@@ -510,30 +493,31 @@ static __device__ __noinline__ void nk_reduce_moments_rescan_f64_simt_(nk_reduce
 NUMKONG_DEVICE void nk_reduce_moments_finalize_f64_simt_(nk_reduce_arguments_t const *arguments) {
     nk_f64_t const sum = *(nk_f64_t const *)arguments->first;
     if (!nk_f64_is_nan_simt_(sum - sum)) return;
-    nk_reduce_moments_rescan_f64_simt_(arguments);
+    nk_reduce_moments_recompute_f64_simt_(arguments);
 }
 
-/** Generates the moments kernel of @p input_type for @p isa_suffix and its entry point, launched
- *  through the helpers of @p vendor, @c cuda or @c rocm . Each thread loads @p input_value_type
- *  values a grid apart, widens each to @p dimensions_per_value values of @p sum_type through
- *  @p load_and_convert, and adds them to its @c nk_reduce_<accumulator>_moments_t , which the
- *  block merges in shared memory before thread 0 adds it to the outputs. A non-null
- *  @p finish_kernel, BF16's or F64's, runs as one block after the grid. */
-#define nk_define_reduce_moments_simt_(input_type, input_value_type, dimensions_per_value, accumulator, sum_type,      \
-                                       sumsq_type, isa_suffix, vendor, load_and_convert, finish_kernel)                \
+/** Generates the moments kernel of @p input_type for @p vendor , @c cuda or @c rocm , and its entry
+ *  point. Each thread loads @p value_type values a grid apart, widens each to
+ *  @p dimensions_per_value values of @p sum_type through @p load_and_convert, and adds them to its
+ *  @p state_type with @p add_fn , which the block merges in shared memory with @p merge_fn before
+ *  thread 0 adds it to the outputs with @p store_fn . A non-null @p finish_kernel, BF16's or F64's,
+ *  runs as one block after the grid. */
+#define nk_define_reduce_moments_entries_simt_(input_type, value_type, dimensions_per_value, sum_type, sumsq_type,     \
+                                               vendor, state_type, add_fn, merge_fn, store_fn, load_and_convert,       \
+                                               finish_kernel)                                                          \
     static __global__ void __launch_bounds__(nk_reduce_threads_simt_k, 1)                                              \
-        nk_reduce_moments_##input_type##_##isa_suffix##_kernel_(nk_reduce_arguments_t arguments) {                     \
-        __shared__ nk_reduce_##accumulator##_moments_t states[nk_reduce_threads_simt_k];                               \
-        nk_reduce_##accumulator##_moments_t state = {0};                                                               \
+        nk_reduce_moments_##input_type##_##vendor##_kernel_(nk_reduce_arguments_t arguments) {                         \
+        __shared__ state_type states[nk_reduce_threads_simt_k];                                                        \
+        state_type state = {0};                                                                                        \
         nk_size_t const lanes = nk_reduce_lanes_simt_();                                                               \
         nk_size_t const values = nk_size_divide_round_up_(arguments.count, dimensions_per_value);                      \
         unsigned const value_dimensions = dimensions_per_value;                                                        \
         for (nk_size_t first = nk_reduce_lane_simt_(); first < values; first += lanes * nk_reduce_batch_simt_k) {      \
-            nk_##input_value_type##_t batch[nk_reduce_batch_simt_k];                                                   \
+            nk_##value_type##_t batch[nk_reduce_batch_simt_k];                                                         \
             _Pragma("unroll nk_reduce_batch_simt_k") for (unsigned slot = 0; slot != nk_reduce_batch_simt_k; ++slot) { \
                 if (first + slot * lanes >= values) continue;                                                          \
                 nk_byte_t const *address = arguments.data + (first + slot * lanes) * arguments.stride;                 \
-                if (arguments.aligned) batch[slot] = *(nk_##input_value_type##_t const *)address;                      \
+                if (arguments.aligned) batch[slot] = *(nk_##value_type##_t const *)address;                            \
                 else nk_reduce_copy_simt_(batch + slot, address, sizeof(*batch));                                      \
             }                                                                                                          \
             _Pragma("unroll nk_reduce_batch_simt_k") for (unsigned slot = 0; slot != nk_reduce_batch_simt_k; ++slot) { \
@@ -544,52 +528,63 @@ NUMKONG_DEVICE void nk_reduce_moments_finalize_f64_simt_(nk_reduce_arguments_t c
                 _Pragma("unroll value_dimensions") for (unsigned dimension = 0; dimension != value_dimensions;         \
                                                         ++dimension) {                                                 \
                     if (index * dimensions_per_value + dimension < arguments.count)                                    \
-                        nk_reduce_##accumulator##_moments_add_simt_(&state, dimensions[dimension]);                    \
+                        add_fn(&state, dimensions[dimension]);                                                         \
                 }                                                                                                      \
             }                                                                                                          \
         }                                                                                                              \
         states[threadIdx.x] = state;                                                                                   \
         __syncthreads();                                                                                               \
         for (unsigned half = blockDim.x / 2; half; half >>= 1) {                                                       \
-            if (threadIdx.x < half)                                                                                    \
-                nk_reduce_##accumulator##_moments_merge_simt_(&states[threadIdx.x], &states[threadIdx.x + half]);      \
+            if (threadIdx.x < half) merge_fn(&states[threadIdx.x], &states[threadIdx.x + half]);                       \
             __syncthreads();                                                                                           \
         }                                                                                                              \
         if (threadIdx.x) return;                                                                                       \
-        nk_reduce_##accumulator##_moments_store_simt_(&states[0], &arguments);                                         \
+        store_fn(&states[0], &arguments);                                                                              \
     }                                                                                                                  \
-    NUMKONG_API nk_status_t nk_reduce_moments_##input_type##_##isa_suffix(                                             \
-        nk_##input_value_type##_t const *data, nk_size_t count, nk_size_t stride, nk_##sum_type##_t *sum,              \
+    NUMKONG_API nk_status_t nk_reduce_moments_##input_type##_##vendor(                                                 \
+        nk_##value_type##_t const *data, nk_size_t count, nk_size_t stride, nk_##sum_type##_t *sum,                    \
         nk_##sumsq_type##_t *sumsq, nk_stream_t stream) {                                                              \
         return nk_reduce_moments_launch_##vendor##_(                                                                   \
-            (void const *)&nk_reduce_moments_##input_type##_##isa_suffix##_kernel_, finish_kernel,                     \
-            nk_reduce_arguments_simt_(sizeof(nk_##input_value_type##_t), data, count, stride, sum, NUMKONG_NULL,       \
-                                      sumsq, NUMKONG_NULL),                                                            \
+            (void const *)&nk_reduce_moments_##input_type##_##vendor##_kernel_, finish_kernel,                         \
+            nk_reduce_arguments_simt_(sizeof(nk_##value_type##_t), data, count, stride, sum, NUMKONG_NULL, sumsq,      \
+                                      NUMKONG_NULL),                                                                   \
             sizeof(nk_##sum_type##_t), sizeof(nk_##sumsq_type##_t), stream);                                           \
     }
 
-/** Generates the entry point and the min/max and finishing kernels of @p input_type for
- *  @p isa_suffix, their sides starting from the serial kernels' @p min_sentinel and
- *  @p max_sentinel bits, launched through the helpers of @p vendor. */
-#define nk_define_reduce_minmax_simt_(input_type, input_value_type, output_type, min_sentinel, max_sentinel,        \
-                                      isa_suffix, vendor)                                                           \
-    static __global__ void __launch_bounds__(nk_reduce_threads_simt_k, 1)                                           \
-        nk_reduce_minmax_##input_type##_##isa_suffix##_kernel_(nk_reduce_arguments_t arguments) {                   \
-        nk_reduce_minmax_simt_(nk_##input_type##_k, &arguments);                                                    \
-    }                                                                                                               \
-    static __global__ void __launch_bounds__(nk_reduce_finalize_threads_simt_k, 1)                                  \
-        nk_reduce_minmax_##input_type##_finish_##isa_suffix##_kernel_(nk_reduce_arguments_t arguments) {            \
-        nk_reduce_minmax_finish_simt_(nk_##input_type##_k, min_sentinel, max_sentinel, &arguments);                 \
-    }                                                                                                               \
-    NUMKONG_API nk_status_t nk_reduce_minmax_##input_type##_##isa_suffix(                                           \
-        nk_##input_value_type##_t const *data, nk_size_t count, nk_size_t stride, nk_##output_type##_t *min_value,  \
-        nk_size_t *min_index, nk_##output_type##_t *max_value, nk_size_t *max_index, nk_stream_t stream) {          \
-        return nk_reduce_minmax_launch_##vendor##_(                                                                 \
-            (void const *)&nk_reduce_minmax_##input_type##_##isa_suffix##_kernel_,                                  \
-            (void const *)&nk_reduce_minmax_##input_type##_finish_##isa_suffix##_kernel_,                           \
-            nk_reduce_arguments_simt_(sizeof(nk_##input_value_type##_t), data, count, stride, min_value, min_index, \
-                                      max_value, max_index),                                                        \
-            stream);                                                                                                \
+/** Generates the entry point and the min/max and finishing kernels of @p input_type for @p vendor ,
+ *  @c cuda or @c rocm , their sides starting from the serial kernels' @p min_sentinel and
+ *  @p max_sentinel bits. */
+#define nk_define_reduce_minmax_entries_simt_(input_type, value_type, output_type, min_sentinel, max_sentinel, vendor) \
+    static __global__ void __launch_bounds__(nk_reduce_threads_simt_k, 1)                                              \
+        nk_reduce_minmax_##input_type##_##vendor##_kernel_(nk_reduce_arguments_t arguments) {                          \
+        nk_reduce_minmax_simt_(nk_##input_type##_k, &arguments);                                                       \
+    }                                                                                                                  \
+    static __global__ void __launch_bounds__(nk_reduce_finalize_threads_simt_k, 1)                                     \
+        nk_reduce_minmax_finalize_##input_type##_##vendor##_kernel_(nk_reduce_arguments_t arguments) {                 \
+        /* A side whose key never beat its sentinel reports that sentinel, as serial does */                           \
+        nk_size_t const min_index = *arguments.first_index, max_index = *arguments.second_index;                       \
+        nk_u64_t min_raw = min_sentinel, max_raw = max_sentinel;                                                       \
+        nk_i64_t min_key = 0, max_key = 0, min_sentinel_key, max_sentinel_key;                                         \
+        if (min_index != NUMKONG_SIZE_MAX) min_raw = nk_reduce_raw_simt_(nk_##input_type##_k, &arguments, min_index);  \
+        if (max_index != NUMKONG_SIZE_MAX) max_raw = nk_reduce_raw_simt_(nk_##input_type##_k, &arguments, max_index);  \
+        nk_reduce_order_simt_(nk_##input_type##_k, min_sentinel, &min_sentinel_key);                                   \
+        nk_reduce_order_simt_(nk_##input_type##_k, max_sentinel, &max_sentinel_key);                                   \
+        nk_reduce_order_simt_(nk_##input_type##_k, min_raw, &min_key);                                                 \
+        nk_reduce_order_simt_(nk_##input_type##_k, max_raw, &max_key);                                                 \
+        if (min_key == min_sentinel_key) min_raw = min_sentinel;                                                       \
+        if (max_key == max_sentinel_key) max_raw = max_sentinel;                                                       \
+        nk_reduce_store_raw_simt_(nk_##input_type##_k, min_raw, arguments.first);                                      \
+        nk_reduce_store_raw_simt_(nk_##input_type##_k, max_raw, arguments.second);                                     \
+    }                                                                                                                  \
+    NUMKONG_API nk_status_t nk_reduce_minmax_##input_type##_##vendor(                                                  \
+        nk_##value_type##_t const *data, nk_size_t count, nk_size_t stride, nk_##output_type##_t *min_value,           \
+        nk_size_t *min_index, nk_##output_type##_t *max_value, nk_size_t *max_index, nk_stream_t stream) {             \
+        return nk_reduce_minmax_launch_##vendor##_(                                                                    \
+            (void const *)&nk_reduce_minmax_##input_type##_##vendor##_kernel_,                                         \
+            (void const *)&nk_reduce_minmax_finalize_##input_type##_##vendor##_kernel_,                                \
+            nk_reduce_arguments_simt_(sizeof(nk_##value_type##_t), data, count, stride, min_value, min_index,          \
+                                      max_value, max_index),                                                           \
+            stream);                                                                                                   \
     }
 
 #if defined(__cplusplus)

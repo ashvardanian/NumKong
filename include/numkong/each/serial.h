@@ -19,22 +19,22 @@
 extern "C" {
 #endif
 
-#define nk_define_each_scale_(input_type, accumulator_type, load_and_convert, convert_and_store)  \
-    NUMKONG_API nk_status_t nk_each_scale_##input_type##_serial(                                  \
-        nk_##input_type##_t const *a, nk_size_t n, nk_##accumulator_type##_t const *alpha,        \
-        nk_##accumulator_type##_t const *beta, nk_##input_type##_t *result, nk_stream_t stream) { \
-        if (stream) return nk_device_memory_mismatch_k;                                           \
-        nk_##accumulator_type##_t alpha_val = *alpha;                                             \
-        nk_##accumulator_type##_t beta_val = *beta;                                               \
-        nk_##accumulator_type##_t ai, sum;                                                        \
-        for (nk_size_t i = 0; i != n; ++i) {                                                      \
-            load_and_convert(a + i, &ai);                                                         \
-            sum = (nk_##accumulator_type##_t)(alpha_val * ai + beta_val);                         \
-            convert_and_store(&sum, result + i);                                                  \
-        }                                                                                         \
-        return nk_success_k;                                                                      \
+#define nk_define_each_scale_entries_(input_type, accumulator_type, load_and_convert, convert_and_store) \
+    NUMKONG_API nk_status_t nk_each_scale_##input_type##_serial(                                         \
+        nk_##input_type##_t const *a, nk_size_t n, nk_##accumulator_type##_t const *alpha,               \
+        nk_##accumulator_type##_t const *beta, nk_##input_type##_t *result, nk_stream_t stream) {        \
+        if (stream) return nk_device_memory_mismatch_k;                                                  \
+        nk_##accumulator_type##_t alpha_val = *alpha;                                                    \
+        nk_##accumulator_type##_t beta_val = *beta;                                                      \
+        nk_##accumulator_type##_t ai, sum;                                                               \
+        for (nk_size_t i = 0; i != n; ++i) {                                                             \
+            load_and_convert(a + i, &ai);                                                                \
+            sum = (nk_##accumulator_type##_t)(alpha_val * ai + beta_val);                                \
+            convert_and_store(&sum, result + i);                                                         \
+        }                                                                                                \
+        return nk_success_k;                                                                             \
     }
-#define nk_define_each_sum_(input_type, accumulator_type, load_and_convert, convert_and_store)                   \
+#define nk_define_each_add_entries_(input_type, accumulator_type, load_and_convert, convert_and_store)           \
     NUMKONG_API nk_status_t nk_each_add_##input_type##_serial(nk_##input_type##_t const *a,                      \
                                                               nk_##input_type##_t const *b, nk_size_t n,         \
                                                               nk_##input_type##_t *result, nk_stream_t stream) { \
@@ -49,7 +49,7 @@ extern "C" {
         return nk_success_k;                                                                                     \
     }
 
-#define nk_define_each_blend_(input_type, accumulator_type, load_and_convert, convert_and_store)                    \
+#define nk_define_each_blend_entries_(input_type, accumulator_type, load_and_convert, convert_and_store)            \
     NUMKONG_API nk_status_t nk_each_blend_##input_type##_serial(                                                    \
         nk_##input_type##_t const *a, nk_##input_type##_t const *b, nk_size_t n,                                    \
         nk_##accumulator_type##_t const *alpha, nk_##accumulator_type##_t const *beta, nk_##input_type##_t *result, \
@@ -69,7 +69,7 @@ extern "C" {
         return nk_success_k;                                                                                        \
     }
 
-#define nk_define_each_fma_(input_type, accumulator_type, load_and_convert, convert_and_store)                      \
+#define nk_define_each_fma_entries_(input_type, accumulator_type, load_and_convert, convert_and_store)              \
     NUMKONG_API nk_status_t nk_each_fma_##input_type##_serial(                                                      \
         nk_##input_type##_t const *a, nk_##input_type##_t const *b, nk_##input_type##_t const *c, nk_size_t n,      \
         nk_##accumulator_type##_t const *alpha, nk_##accumulator_type##_t const *beta, nk_##input_type##_t *result, \
@@ -313,46 +313,46 @@ NUMKONG_INLINE void nk_each_crossentropy_saturate_bf16_serial_(nk_bf16_t const *
 #endif
 
 #if NUMKONG_DTYPE_F64
-nk_define_each_sum_(f64, f64, nk_assign_from_to_, nk_assign_from_to_) // nk_each_add_f64_serial
+nk_define_each_add_entries_(f64, f64, nk_assign_from_to_, nk_assign_from_to_) // nk_each_add_f64_serial
 #endif
 #if NUMKONG_DTYPE_F32
-nk_define_each_sum_(f32, f32, nk_assign_from_to_, nk_assign_from_to_) // nk_each_add_f32_serial
+nk_define_each_add_entries_(f32, f32, nk_assign_from_to_, nk_assign_from_to_) // nk_each_add_f32_serial
 #endif
 #if NUMKONG_DTYPE_F16
-nk_define_each_sum_(f16, f32, nk_f16_to_f32_serial_, nk_f32_to_f16_serial_) // nk_each_add_f16_serial
+nk_define_each_add_entries_(f16, f32, nk_f16_to_f32_serial_, nk_f32_to_f16_serial_) // nk_each_add_f16_serial
 #endif
 #if NUMKONG_DTYPE_BF16
-nk_define_each_sum_(bf16, f32, nk_bf16_to_f32_serial_, nk_f32_to_bf16_serial_) // nk_each_add_bf16_serial
+nk_define_each_add_entries_(bf16, f32, nk_bf16_to_f32_serial_, nk_f32_to_bf16_serial_) // nk_each_add_bf16_serial
 #endif
 #if NUMKONG_DTYPE_E4M3
-nk_define_each_sum_(e4m3, f32, nk_e4m3_to_f32_serial_, nk_f32_to_e4m3_serial_) // nk_each_add_e4m3_serial
+nk_define_each_add_entries_(e4m3, f32, nk_e4m3_to_f32_serial_, nk_f32_to_e4m3_serial_) // nk_each_add_e4m3_serial
 #endif
 #if NUMKONG_DTYPE_E5M2
-nk_define_each_sum_(e5m2, f32, nk_e5m2_to_f32_serial_, nk_f32_to_e5m2_serial_) // nk_each_add_e5m2_serial
+nk_define_each_add_entries_(e5m2, f32, nk_e5m2_to_f32_serial_, nk_f32_to_e5m2_serial_) // nk_each_add_e5m2_serial
 #endif
 #if NUMKONG_DTYPE_E2M3
-nk_define_each_sum_(e2m3, f32, nk_e2m3_to_f32_serial_, nk_f32_to_e2m3_serial_) // nk_each_add_e2m3_serial
+nk_define_each_add_entries_(e2m3, f32, nk_e2m3_to_f32_serial_, nk_f32_to_e2m3_serial_) // nk_each_add_e2m3_serial
 #endif
 #if NUMKONG_DTYPE_E3M2
-nk_define_each_sum_(e3m2, f32, nk_e3m2_to_f32_serial_, nk_f32_to_e3m2_serial_) // nk_each_add_e3m2_serial
+nk_define_each_add_entries_(e3m2, f32, nk_e3m2_to_f32_serial_, nk_f32_to_e3m2_serial_) // nk_each_add_e3m2_serial
 #endif
 #if NUMKONG_DTYPE_I8
-nk_define_each_sum_(i8, i64, nk_assign_from_to_, nk_i64_to_i8_serial_) // nk_each_add_i8_serial
+nk_define_each_add_entries_(i8, i64, nk_assign_from_to_, nk_i64_to_i8_serial_) // nk_each_add_i8_serial
 #endif
 #if NUMKONG_DTYPE_U8
-nk_define_each_sum_(u8, i64, nk_assign_from_to_, nk_i64_to_u8_serial_) // nk_each_add_u8_serial
+nk_define_each_add_entries_(u8, i64, nk_assign_from_to_, nk_i64_to_u8_serial_) // nk_each_add_u8_serial
 #endif
 #if NUMKONG_DTYPE_I16
-nk_define_each_sum_(i16, i64, nk_assign_from_to_, nk_i64_to_i16_serial_) // nk_each_add_i16_serial
+nk_define_each_add_entries_(i16, i64, nk_assign_from_to_, nk_i64_to_i16_serial_) // nk_each_add_i16_serial
 #endif
 #if NUMKONG_DTYPE_U16
-nk_define_each_sum_(u16, i64, nk_assign_from_to_, nk_i64_to_u16_serial_) // nk_each_add_u16_serial
+nk_define_each_add_entries_(u16, i64, nk_assign_from_to_, nk_i64_to_u16_serial_) // nk_each_add_u16_serial
 #endif
 #if NUMKONG_DTYPE_I32
-nk_define_each_sum_(i32, i64, nk_assign_from_to_, nk_i64_to_i32_serial_) // nk_each_add_i32_serial
+nk_define_each_add_entries_(i32, i64, nk_assign_from_to_, nk_i64_to_i32_serial_) // nk_each_add_i32_serial
 #endif
 #if NUMKONG_DTYPE_U32
-nk_define_each_sum_(u32, i64, nk_assign_from_to_, nk_i64_to_u32_serial_) // nk_each_add_u32_serial
+nk_define_each_add_entries_(u32, i64, nk_assign_from_to_, nk_i64_to_u32_serial_) // nk_each_add_u32_serial
 #endif
 
 NUMKONG_API nk_status_t nk_each_add_i64_serial(nk_i64_t const *a, nk_i64_t const *b, nk_size_t n, nk_i64_t *result,
@@ -372,156 +372,156 @@ NUMKONG_API nk_status_t nk_each_add_u64_serial(nk_u64_t const *a, nk_u64_t const
 }
 
 #if NUMKONG_DTYPE_F64
-nk_define_each_scale_(f64, f64, nk_assign_from_to_, nk_assign_from_to_)          // nk_each_scale_f64_serial
+nk_define_each_scale_entries_(f64, f64, nk_assign_from_to_, nk_assign_from_to_) // nk_each_scale_f64_serial
 #endif
 #if NUMKONG_DTYPE_F32
-nk_define_each_scale_(f32, f32, nk_assign_from_to_, nk_assign_from_to_)          // nk_each_scale_f32_serial
+nk_define_each_scale_entries_(f32, f32, nk_assign_from_to_, nk_assign_from_to_) // nk_each_scale_f32_serial
 #endif
 #if NUMKONG_DTYPE_F16
-nk_define_each_scale_(f16, f32, nk_f16_to_f32_serial_, nk_f32_to_f16_serial_)    // nk_each_scale_f16_serial
+nk_define_each_scale_entries_(f16, f32, nk_f16_to_f32_serial_, nk_f32_to_f16_serial_) // nk_each_scale_f16_serial
 #endif
 #if NUMKONG_DTYPE_BF16
-nk_define_each_scale_(bf16, f32, nk_bf16_to_f32_serial_, nk_f32_to_bf16_serial_) // nk_each_scale_bf16_serial
+nk_define_each_scale_entries_(bf16, f32, nk_bf16_to_f32_serial_, nk_f32_to_bf16_serial_) // nk_each_scale_bf16_serial
 #endif
 #if NUMKONG_DTYPE_E4M3
-nk_define_each_scale_(e4m3, f32, nk_e4m3_to_f32_serial_, nk_f32_to_e4m3_serial_) // nk_each_scale_e4m3_serial
+nk_define_each_scale_entries_(e4m3, f32, nk_e4m3_to_f32_serial_, nk_f32_to_e4m3_serial_) // nk_each_scale_e4m3_serial
 #endif
 #if NUMKONG_DTYPE_E5M2
-nk_define_each_scale_(e5m2, f32, nk_e5m2_to_f32_serial_, nk_f32_to_e5m2_serial_) // nk_each_scale_e5m2_serial
+nk_define_each_scale_entries_(e5m2, f32, nk_e5m2_to_f32_serial_, nk_f32_to_e5m2_serial_) // nk_each_scale_e5m2_serial
 #endif
 #if NUMKONG_DTYPE_E2M3
-nk_define_each_scale_(e2m3, f32, nk_e2m3_to_f32_serial_, nk_f32_to_e2m3_serial_) // nk_each_scale_e2m3_serial
+nk_define_each_scale_entries_(e2m3, f32, nk_e2m3_to_f32_serial_, nk_f32_to_e2m3_serial_) // nk_each_scale_e2m3_serial
 #endif
 #if NUMKONG_DTYPE_E3M2
-nk_define_each_scale_(e3m2, f32, nk_e3m2_to_f32_serial_, nk_f32_to_e3m2_serial_) // nk_each_scale_e3m2_serial
+nk_define_each_scale_entries_(e3m2, f32, nk_e3m2_to_f32_serial_, nk_f32_to_e3m2_serial_) // nk_each_scale_e3m2_serial
 #endif
 #if NUMKONG_DTYPE_I8
-nk_define_each_scale_(i8, f32, nk_assign_from_to_, nk_f32_to_i8_serial_)         // nk_each_scale_i8_serial
+nk_define_each_scale_entries_(i8, f32, nk_assign_from_to_, nk_f32_to_i8_serial_) // nk_each_scale_i8_serial
 #endif
 #if NUMKONG_DTYPE_U8
-nk_define_each_scale_(u8, f32, nk_assign_from_to_, nk_f32_to_u8_serial_)         // nk_each_scale_u8_serial
+nk_define_each_scale_entries_(u8, f32, nk_assign_from_to_, nk_f32_to_u8_serial_) // nk_each_scale_u8_serial
 #endif
 #if NUMKONG_DTYPE_I16
-nk_define_each_scale_(i16, f32, nk_assign_from_to_, nk_f32_to_i16_serial_)       // nk_each_scale_i16_serial
+nk_define_each_scale_entries_(i16, f32, nk_assign_from_to_, nk_f32_to_i16_serial_) // nk_each_scale_i16_serial
 #endif
 #if NUMKONG_DTYPE_U16
-nk_define_each_scale_(u16, f32, nk_assign_from_to_, nk_f32_to_u16_serial_)       // nk_each_scale_u16_serial
+nk_define_each_scale_entries_(u16, f32, nk_assign_from_to_, nk_f32_to_u16_serial_) // nk_each_scale_u16_serial
 #endif
 #if NUMKONG_DTYPE_I32
-nk_define_each_scale_(i32, f64, nk_assign_from_to_, nk_f64_to_i32_serial_)       // nk_each_scale_i32_serial
+nk_define_each_scale_entries_(i32, f64, nk_assign_from_to_, nk_f64_to_i32_serial_) // nk_each_scale_i32_serial
 #endif
 #if NUMKONG_DTYPE_U32
-nk_define_each_scale_(u32, f64, nk_assign_from_to_, nk_f64_to_u32_serial_)       // nk_each_scale_u32_serial
+nk_define_each_scale_entries_(u32, f64, nk_assign_from_to_, nk_f64_to_u32_serial_) // nk_each_scale_u32_serial
 #endif
 #if NUMKONG_DTYPE_I64
-nk_define_each_scale_(i64, f64, nk_f64_from_i64_, nk_f64_to_i64_serial_)         // nk_each_scale_i64_serial
+nk_define_each_scale_entries_(i64, f64, nk_f64_from_i64_, nk_f64_to_i64_serial_) // nk_each_scale_i64_serial
 #endif
 #if NUMKONG_DTYPE_U64
-nk_define_each_scale_(u64, f64, nk_f64_from_u64_, nk_f64_to_u64_serial_)         // nk_each_scale_u64_serial
+nk_define_each_scale_entries_(u64, f64, nk_f64_from_u64_, nk_f64_to_u64_serial_) // nk_each_scale_u64_serial
 #endif
 
 #if NUMKONG_DTYPE_F64
-nk_define_each_blend_(f64, f64, nk_assign_from_to_, nk_assign_from_to_)          // nk_each_blend_f64_serial
+nk_define_each_blend_entries_(f64, f64, nk_assign_from_to_, nk_assign_from_to_) // nk_each_blend_f64_serial
 #endif
 #if NUMKONG_DTYPE_F32
-nk_define_each_blend_(f32, f32, nk_assign_from_to_, nk_assign_from_to_)          // nk_each_blend_f32_serial
+nk_define_each_blend_entries_(f32, f32, nk_assign_from_to_, nk_assign_from_to_) // nk_each_blend_f32_serial
 #endif
 #if NUMKONG_DTYPE_F16
-nk_define_each_blend_(f16, f32, nk_f16_to_f32_serial_, nk_f32_to_f16_serial_)    // nk_each_blend_f16_serial
+nk_define_each_blend_entries_(f16, f32, nk_f16_to_f32_serial_, nk_f32_to_f16_serial_) // nk_each_blend_f16_serial
 #endif
 #if NUMKONG_DTYPE_BF16
-nk_define_each_blend_(bf16, f32, nk_bf16_to_f32_serial_, nk_f32_to_bf16_serial_) // nk_each_blend_bf16_serial
+nk_define_each_blend_entries_(bf16, f32, nk_bf16_to_f32_serial_, nk_f32_to_bf16_serial_) // nk_each_blend_bf16_serial
 #endif
 #if NUMKONG_DTYPE_E4M3
-nk_define_each_blend_(e4m3, f32, nk_e4m3_to_f32_serial_, nk_f32_to_e4m3_serial_) // nk_each_blend_e4m3_serial
+nk_define_each_blend_entries_(e4m3, f32, nk_e4m3_to_f32_serial_, nk_f32_to_e4m3_serial_) // nk_each_blend_e4m3_serial
 #endif
 #if NUMKONG_DTYPE_E5M2
-nk_define_each_blend_(e5m2, f32, nk_e5m2_to_f32_serial_, nk_f32_to_e5m2_serial_) // nk_each_blend_e5m2_serial
+nk_define_each_blend_entries_(e5m2, f32, nk_e5m2_to_f32_serial_, nk_f32_to_e5m2_serial_) // nk_each_blend_e5m2_serial
 #endif
 #if NUMKONG_DTYPE_E2M3
-nk_define_each_blend_(e2m3, f32, nk_e2m3_to_f32_serial_, nk_f32_to_e2m3_serial_) // nk_each_blend_e2m3_serial
+nk_define_each_blend_entries_(e2m3, f32, nk_e2m3_to_f32_serial_, nk_f32_to_e2m3_serial_) // nk_each_blend_e2m3_serial
 #endif
 #if NUMKONG_DTYPE_E3M2
-nk_define_each_blend_(e3m2, f32, nk_e3m2_to_f32_serial_, nk_f32_to_e3m2_serial_) // nk_each_blend_e3m2_serial
+nk_define_each_blend_entries_(e3m2, f32, nk_e3m2_to_f32_serial_, nk_f32_to_e3m2_serial_) // nk_each_blend_e3m2_serial
 #endif
 #if NUMKONG_DTYPE_I8
-nk_define_each_blend_(i8, f32, nk_assign_from_to_, nk_f32_to_i8_serial_)         // nk_each_blend_i8_serial
+nk_define_each_blend_entries_(i8, f32, nk_assign_from_to_, nk_f32_to_i8_serial_) // nk_each_blend_i8_serial
 #endif
 #if NUMKONG_DTYPE_U8
-nk_define_each_blend_(u8, f32, nk_assign_from_to_, nk_f32_to_u8_serial_)         // nk_each_blend_u8_serial
+nk_define_each_blend_entries_(u8, f32, nk_assign_from_to_, nk_f32_to_u8_serial_) // nk_each_blend_u8_serial
 #endif
 #if NUMKONG_DTYPE_I16
-nk_define_each_blend_(i16, f32, nk_assign_from_to_, nk_f32_to_i16_serial_)       // nk_each_blend_i16_serial
+nk_define_each_blend_entries_(i16, f32, nk_assign_from_to_, nk_f32_to_i16_serial_) // nk_each_blend_i16_serial
 #endif
 #if NUMKONG_DTYPE_U16
-nk_define_each_blend_(u16, f32, nk_assign_from_to_, nk_f32_to_u16_serial_)       // nk_each_blend_u16_serial
+nk_define_each_blend_entries_(u16, f32, nk_assign_from_to_, nk_f32_to_u16_serial_) // nk_each_blend_u16_serial
 #endif
 #if NUMKONG_DTYPE_I32
-nk_define_each_blend_(i32, f64, nk_assign_from_to_, nk_f64_to_i32_serial_)       // nk_each_blend_i32_serial
+nk_define_each_blend_entries_(i32, f64, nk_assign_from_to_, nk_f64_to_i32_serial_) // nk_each_blend_i32_serial
 #endif
 #if NUMKONG_DTYPE_U32
-nk_define_each_blend_(u32, f64, nk_assign_from_to_, nk_f64_to_u32_serial_)       // nk_each_blend_u32_serial
+nk_define_each_blend_entries_(u32, f64, nk_assign_from_to_, nk_f64_to_u32_serial_) // nk_each_blend_u32_serial
 #endif
 #if NUMKONG_DTYPE_I64
-nk_define_each_blend_(i64, f64, nk_f64_from_i64_, nk_f64_to_i64_serial_)         // nk_each_blend_i64_serial
+nk_define_each_blend_entries_(i64, f64, nk_f64_from_i64_, nk_f64_to_i64_serial_) // nk_each_blend_i64_serial
 #endif
 #if NUMKONG_DTYPE_U64
-nk_define_each_blend_(u64, f64, nk_f64_from_u64_, nk_f64_to_u64_serial_)         // nk_each_blend_u64_serial
+nk_define_each_blend_entries_(u64, f64, nk_f64_from_u64_, nk_f64_to_u64_serial_) // nk_each_blend_u64_serial
 #endif
 
 #if NUMKONG_DTYPE_F64
-nk_define_each_fma_(f64, f64, nk_assign_from_to_, nk_assign_from_to_)          // nk_each_fma_f64_serial
+nk_define_each_fma_entries_(f64, f64, nk_assign_from_to_, nk_assign_from_to_) // nk_each_fma_f64_serial
 #endif
 #if NUMKONG_DTYPE_F32
-nk_define_each_fma_(f32, f32, nk_assign_from_to_, nk_assign_from_to_)          // nk_each_fma_f32_serial
+nk_define_each_fma_entries_(f32, f32, nk_assign_from_to_, nk_assign_from_to_) // nk_each_fma_f32_serial
 #endif
 #if NUMKONG_DTYPE_F16
-nk_define_each_fma_(f16, f32, nk_f16_to_f32_serial_, nk_f32_to_f16_serial_)    // nk_each_fma_f16_serial
+nk_define_each_fma_entries_(f16, f32, nk_f16_to_f32_serial_, nk_f32_to_f16_serial_) // nk_each_fma_f16_serial
 #endif
 #if NUMKONG_DTYPE_BF16
-nk_define_each_fma_(bf16, f32, nk_bf16_to_f32_serial_, nk_f32_to_bf16_serial_) // nk_each_fma_bf16_serial
+nk_define_each_fma_entries_(bf16, f32, nk_bf16_to_f32_serial_, nk_f32_to_bf16_serial_) // nk_each_fma_bf16_serial
 #endif
 #if NUMKONG_DTYPE_E4M3
-nk_define_each_fma_(e4m3, f32, nk_e4m3_to_f32_serial_, nk_f32_to_e4m3_serial_) // nk_each_fma_e4m3_serial
+nk_define_each_fma_entries_(e4m3, f32, nk_e4m3_to_f32_serial_, nk_f32_to_e4m3_serial_) // nk_each_fma_e4m3_serial
 #endif
 #if NUMKONG_DTYPE_E5M2
-nk_define_each_fma_(e5m2, f32, nk_e5m2_to_f32_serial_, nk_f32_to_e5m2_serial_) // nk_each_fma_e5m2_serial
+nk_define_each_fma_entries_(e5m2, f32, nk_e5m2_to_f32_serial_, nk_f32_to_e5m2_serial_) // nk_each_fma_e5m2_serial
 #endif
 #if NUMKONG_DTYPE_E2M3
-nk_define_each_fma_(e2m3, f32, nk_e2m3_to_f32_serial_, nk_f32_to_e2m3_serial_) // nk_each_fma_e2m3_serial
+nk_define_each_fma_entries_(e2m3, f32, nk_e2m3_to_f32_serial_, nk_f32_to_e2m3_serial_) // nk_each_fma_e2m3_serial
 #endif
 #if NUMKONG_DTYPE_E3M2
-nk_define_each_fma_(e3m2, f32, nk_e3m2_to_f32_serial_, nk_f32_to_e3m2_serial_) // nk_each_fma_e3m2_serial
+nk_define_each_fma_entries_(e3m2, f32, nk_e3m2_to_f32_serial_, nk_f32_to_e3m2_serial_) // nk_each_fma_e3m2_serial
 #endif
 #if NUMKONG_DTYPE_I8
-nk_define_each_fma_(i8, f32, nk_assign_from_to_, nk_f32_to_i8_serial_)         // nk_each_fma_i8_serial
+nk_define_each_fma_entries_(i8, f32, nk_assign_from_to_, nk_f32_to_i8_serial_) // nk_each_fma_i8_serial
 #endif
 #if NUMKONG_DTYPE_U8
-nk_define_each_fma_(u8, f32, nk_assign_from_to_, nk_f32_to_u8_serial_)         // nk_each_fma_u8_serial
+nk_define_each_fma_entries_(u8, f32, nk_assign_from_to_, nk_f32_to_u8_serial_) // nk_each_fma_u8_serial
 #endif
 #if NUMKONG_DTYPE_I16
-nk_define_each_fma_(i16, f32, nk_assign_from_to_, nk_f32_to_i16_serial_)       // nk_each_fma_i16_serial
+nk_define_each_fma_entries_(i16, f32, nk_assign_from_to_, nk_f32_to_i16_serial_) // nk_each_fma_i16_serial
 #endif
 #if NUMKONG_DTYPE_U16
-nk_define_each_fma_(u16, f32, nk_assign_from_to_, nk_f32_to_u16_serial_)       // nk_each_fma_u16_serial
+nk_define_each_fma_entries_(u16, f32, nk_assign_from_to_, nk_f32_to_u16_serial_) // nk_each_fma_u16_serial
 #endif
 #if NUMKONG_DTYPE_I32
-nk_define_each_fma_(i32, f64, nk_assign_from_to_, nk_f64_to_i32_serial_)       // nk_each_fma_i32_serial
+nk_define_each_fma_entries_(i32, f64, nk_assign_from_to_, nk_f64_to_i32_serial_) // nk_each_fma_i32_serial
 #endif
 #if NUMKONG_DTYPE_U32
-nk_define_each_fma_(u32, f64, nk_assign_from_to_, nk_f64_to_u32_serial_)       // nk_each_fma_u32_serial
+nk_define_each_fma_entries_(u32, f64, nk_assign_from_to_, nk_f64_to_u32_serial_) // nk_each_fma_u32_serial
 #endif
 #if NUMKONG_DTYPE_I64
-nk_define_each_fma_(i64, f64, nk_f64_from_i64_, nk_f64_to_i64_serial_)         // nk_each_fma_i64_serial
+nk_define_each_fma_entries_(i64, f64, nk_f64_from_i64_, nk_f64_to_i64_serial_) // nk_each_fma_i64_serial
 #endif
 #if NUMKONG_DTYPE_U64
-nk_define_each_fma_(u64, f64, nk_f64_from_u64_, nk_f64_to_u64_serial_)         // nk_each_fma_u64_serial
+nk_define_each_fma_entries_(u64, f64, nk_f64_from_u64_, nk_f64_to_u64_serial_) // nk_each_fma_u64_serial
 #endif
 
-#undef nk_define_each_scale_
-#undef nk_define_each_sum_
-#undef nk_define_each_blend_
-#undef nk_define_each_fma_
+#undef nk_define_each_scale_entries_
+#undef nk_define_each_add_entries_
+#undef nk_define_each_blend_entries_
+#undef nk_define_each_fma_entries_
 
 NUMKONG_API nk_status_t nk_each_add_f32c_serial(nk_f32c_t const *a, nk_f32c_t const *b, nk_size_t n, nk_f32c_t *result,
                                                 nk_stream_t stream) {
@@ -672,7 +672,7 @@ NUMKONG_API nk_status_t nk_each_fma_f64c_serial(nk_f64c_t const *a, nk_f64c_t co
  *  byte row-strides let UForm's fused @b [rows,2×ffn] output pass gate = base and up = base + ffn,
  *  let other split-weight models fit without a v2, and let the FFN head's fc1 → SiLU → fc2 pass a
  *  NULL @c up. The scales fold an E4M3 descale and requantization. */
-#define nk_define_each_swiglu_(input_type, load_and_convert, convert_and_store)                                 \
+#define nk_define_each_swiglu_entries_(input_type, load_and_convert, convert_and_store)                         \
     NUMKONG_API nk_status_t nk_each_swiglu_##input_type##_serial(                                               \
         nk_##input_type##_t const *gate, nk_##input_type##_t const *up, nk_##input_type##_t *y, nk_size_t rows, \
         nk_size_t columns, nk_size_t gate_stride, nk_size_t up_stride, nk_size_t y_stride, nk_f32_t gate_scale, \
@@ -697,32 +697,31 @@ NUMKONG_API nk_status_t nk_each_fma_f64c_serial(nk_f64c_t const *a, nk_f64c_t co
     }
 
 #if NUMKONG_DTYPE_E4M3
-nk_define_each_swiglu_(e4m3, nk_e4m3_to_f32_serial_, nk_f32_to_e4m3_serial_)
+nk_define_each_swiglu_entries_(e4m3, nk_e4m3_to_f32_serial_, nk_f32_to_e4m3_serial_)
 #endif
 #if NUMKONG_DTYPE_F16
-nk_define_each_swiglu_(f16, nk_f16_to_f32_serial_, nk_f32_to_f16_serial_)
+nk_define_each_swiglu_entries_(f16, nk_f16_to_f32_serial_, nk_f32_to_f16_serial_)
 #endif
 #if NUMKONG_DTYPE_BF16
-nk_define_each_swiglu_(bf16, nk_bf16_to_f32_serial_, nk_f32_to_bf16_serial_)
+nk_define_each_swiglu_entries_(bf16, nk_bf16_to_f32_serial_, nk_f32_to_bf16_serial_)
 #endif
 #if NUMKONG_DTYPE_F32
-nk_define_each_swiglu_(f32, nk_assign_from_to_, nk_assign_from_to_)
+nk_define_each_swiglu_entries_(f32, nk_assign_from_to_, nk_assign_from_to_)
 #endif
-#undef nk_define_each_swiglu_
+#undef nk_define_each_swiglu_entries_
 
 /** RMSNorm: y = x × rsqrt(mean(x²) + epsilon) × γ, where a NULL γ means unit scale. Each row, with
  *  byte strides @c x_stride and @c y_stride, holds @c groups independent vectors of
  *  @c columns elements, each normalized separately. One group with a learned γ covers the pre,
  *  post, final and head norms, while groups = heads, columns = depth and a NULL γ give the in-place
  *  unit QK-norm over the strided sections of a fused @b [tokens,3×hidden] QKV buffer. Pass 1 sums
- *  squares in @p reduction_type, F32 for every input narrower than F64, and rounds their mean
- *  square to F32, where epsilon adds and the inverse root is taken. Pass 2 widens every value to
- *  F32 and multiplies it there by the inverse RMS and γ, rounding once into the output. A row whose
- *  squares leave the normal range sums them again under a power of two s, dividing s · x by
- *  √(mean((s · x)²) + s² · ε).
+ *  squares in F32, where epsilon adds to their mean and the inverse root is taken. Pass 2 widens
+ *  every value to F32 and multiplies it there by the inverse RMS and γ, rounding once into the
+ *  output. A row whose squares leave the normal range sums them again under a power of two s,
+ *  dividing s · x by √(mean((s · x)²) + s² · ε).
  *  The @c rmscast verb reads what a dot product of the output type writes, F32 or a 32-bit integer,
  *  and rounds like the cast into that type. */
-#define nk_define_each_rmsnorm_(verb, input_type, output_type, reduction_type, load_and_convert, convert_and_store)   \
+#define nk_define_each_rmsnorm_entries_(verb, input_type, output_type, load_and_convert, convert_and_store)           \
     NUMKONG_API nk_status_t nk_each_##verb##_##output_type##_serial(                                                  \
         nk_##input_type##_t const *x, nk_f32_t const *gamma, nk_##output_type##_t *y, nk_size_t rows,                 \
         nk_size_t groups, nk_size_t columns, nk_size_t x_stride, nk_size_t y_stride, nk_f32_t epsilon,                \
@@ -734,9 +733,9 @@ nk_define_each_swiglu_(f32, nk_assign_from_to_, nk_assign_from_to_)
             for (nk_size_t group = 0; group != groups; ++group) {                                                     \
                 nk_##input_type##_t const *group_input = x_row + group * columns;                                     \
                 nk_##output_type##_t *group_output = y_row + group * columns;                                         \
-                reduction_type sumsq = 0;                                                                             \
+                nk_f32_t sumsq = 0;                                                                                   \
                 for (nk_size_t c = 0; c != columns; ++c) {                                                            \
-                    reduction_type value;                                                                             \
+                    nk_f32_t value;                                                                                   \
                     load_and_convert(group_input + c, &value);                                                        \
                     sumsq += value * value;                                                                           \
                 }                                                                                                     \
@@ -765,43 +764,43 @@ nk_define_each_swiglu_(f32, nk_assign_from_to_, nk_assign_from_to_)
     }
 
 #if NUMKONG_DTYPE_E4M3
-nk_define_each_rmsnorm_(rmsnorm, e4m3, e4m3, nk_f32_t, nk_e4m3_to_f32_serial_, nk_f32_to_e4m3_serial_)
+nk_define_each_rmsnorm_entries_(rmsnorm, e4m3, e4m3, nk_e4m3_to_f32_serial_, nk_f32_to_e4m3_serial_)
 #endif
 #if NUMKONG_DTYPE_F16
-nk_define_each_rmsnorm_(rmsnorm, f16, f16, nk_f32_t, nk_f16_to_f32_serial_, nk_f32_to_f16_serial_)
+nk_define_each_rmsnorm_entries_(rmsnorm, f16, f16, nk_f16_to_f32_serial_, nk_f32_to_f16_serial_)
 #endif
 #if NUMKONG_DTYPE_BF16
-nk_define_each_rmsnorm_(rmsnorm, bf16, bf16, nk_f32_t, nk_bf16_to_f32_serial_, nk_f32_to_bf16_serial_)
-nk_define_each_rmsnorm_(rmscast, f32, bf16, nk_f32_t, nk_assign_from_to_, nk_f32_to_bf16_serial_)
+nk_define_each_rmsnorm_entries_(rmsnorm, bf16, bf16, nk_bf16_to_f32_serial_, nk_f32_to_bf16_serial_)
+nk_define_each_rmsnorm_entries_(rmscast, f32, bf16, nk_assign_from_to_, nk_f32_to_bf16_serial_)
 #endif
 #if NUMKONG_DTYPE_F16
-nk_define_each_rmsnorm_(rmscast, f32, f16, nk_f32_t, nk_assign_from_to_, nk_f32_to_f16_serial_)
+nk_define_each_rmsnorm_entries_(rmscast, f32, f16, nk_assign_from_to_, nk_f32_to_f16_serial_)
 #endif
 #if NUMKONG_DTYPE_E4M3
-nk_define_each_rmsnorm_(rmscast, f32, e4m3, nk_f32_t, nk_assign_from_to_, nk_f32_to_e4m3_serial_)
+nk_define_each_rmsnorm_entries_(rmscast, f32, e4m3, nk_assign_from_to_, nk_f32_to_e4m3_serial_)
 #endif
 #if NUMKONG_DTYPE_E5M2
-nk_define_each_rmsnorm_(rmscast, f32, e5m2, nk_f32_t, nk_assign_from_to_, nk_f32_to_e5m2_serial_)
+nk_define_each_rmsnorm_entries_(rmscast, f32, e5m2, nk_assign_from_to_, nk_f32_to_e5m2_serial_)
 #endif
 #if NUMKONG_DTYPE_E2M3
-nk_define_each_rmsnorm_(rmscast, f32, e2m3, nk_f32_t, nk_assign_from_to_, nk_f32_to_e2m3_serial_)
+nk_define_each_rmsnorm_entries_(rmscast, f32, e2m3, nk_assign_from_to_, nk_f32_to_e2m3_serial_)
 #endif
 #if NUMKONG_DTYPE_E3M2
-nk_define_each_rmsnorm_(rmscast, f32, e3m2, nk_f32_t, nk_assign_from_to_, nk_f32_to_e3m2_serial_)
+nk_define_each_rmsnorm_entries_(rmscast, f32, e3m2, nk_assign_from_to_, nk_f32_to_e3m2_serial_)
 #endif
 #if NUMKONG_DTYPE_I8
-nk_define_each_rmsnorm_(rmscast, i32, i8, nk_f32_t, nk_assign_from_to_, nk_f32_to_i8_serial_)
+nk_define_each_rmsnorm_entries_(rmscast, i32, i8, nk_assign_from_to_, nk_f32_to_i8_serial_)
 #endif
 #if NUMKONG_DTYPE_U8
-nk_define_each_rmsnorm_(rmscast, u32, u8, nk_f32_t, nk_assign_from_to_, nk_f32_to_u8_serial_)
+nk_define_each_rmsnorm_entries_(rmscast, u32, u8, nk_assign_from_to_, nk_f32_to_u8_serial_)
 #endif
-#undef nk_define_each_rmsnorm_
+#undef nk_define_each_rmsnorm_entries_
 
 /** Generates RMSCast from F32 into the block-scaled @p output_type, the sibling of
- *  @c nk_define_each_rmsnorm_ that stores per block: every vector normalizes like it, then encodes
- *  32 values at a time through the serial cast's encoder of the type, with the codes of each row
- *  @c y_stride bytes apart, its scales that over the block's code bytes, and @p tensor_scale a
- *  field of @c y or NULL. */
+ *  @c nk_define_each_rmsnorm_entries_ that stores per block: every vector normalizes like it, then
+ *  encodes 32 values at a time through the serial cast's encoder of the type, with the codes of
+ *  each row @c y_stride bytes apart, its scales that over the block's code bytes, and
+ *  @p tensor_scale a field of @c y or NULL. */
 #define nk_define_each_rmscast_block_scaled_entries_(output_type, tensor_scale)                                        \
     NUMKONG_API nk_status_t nk_each_rmscast_##output_type##_serial(                                                    \
         nk_f32_t const *x, nk_f32_t const *gamma, nk_##output_type##_ref_t const *y, nk_size_t rows, nk_size_t groups, \

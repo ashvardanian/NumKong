@@ -18,7 +18,7 @@
 
 #if NUMKONG_ARCH_CUDA_
 
-#include "numkong/dots/cuda.cuh" // `nk_define_cross_cuda_`
+#include "numkong/dots/cuda.cuh" // `nk_define_dots_entries_cuda_`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -26,81 +26,132 @@ extern "C" {
 
 #if NUMKONG_TARGET_CUDA
 #if NUMKONG_FAMILY_SPATIALS
-#if NUMKONG_DTYPE_F64
-nk_define_cross_cuda_(angular, f64, cuda, f64_cuda, f64, f64, f64, 2, 1)
-nk_define_cross_cuda_(euclidean, f64, cuda, f64_cuda, f64, f64, f64, 2, 1)
-#endif
-#if NUMKONG_DTYPE_F32
-nk_define_cross_cuda_(angular, f32, cuda, f32_cuda, f32, f32, f64, 4, 1)
-nk_define_cross_cuda_(euclidean, f32, cuda, f32_cuda, f32, f32, f64, 4, 1)
+
+/*  Kernels several dtypes launch to join split depths. */
+#if NUMKONG_DTYPE_F16 || NUMKONG_DTYPE_E5M2 || NUMKONG_DTYPE_E4M3 || NUMKONG_DTYPE_E3M2 || NUMKONG_DTYPE_E2M3 || \
+    NUMKONG_DTYPE_E2M1
+static __global__ void __launch_bounds__(nk_dots_threads_simt_k, 1)
+    nk_angulars_join_f32_cuda_kernel_(nk_dots_tile_arguments_t arguments, nk_diagonal_band_t band) {
+    nk_dots_join_metric_cuda_(nk_dots_metric_angular_k, nk_dots_norm_f32_k, /*bf16=*/0, band, &arguments);
+}
+static __global__ void __launch_bounds__(nk_dots_threads_simt_k, 1)
+    nk_euclideans_join_f32_cuda_kernel_(nk_dots_tile_arguments_t arguments, nk_diagonal_band_t band) {
+    nk_dots_join_metric_cuda_(nk_dots_metric_euclidean_k, nk_dots_norm_f32_k, /*bf16=*/0, band, &arguments);
+}
 #endif
 #if NUMKONG_DTYPE_BF16
-nk_define_cross_cuda_(angular, bf16, cuda, bf16_cuda, bf16, bf16, f32, 8, 1)
-nk_define_cross_cuda_(euclidean, bf16, cuda, bf16_cuda, bf16, bf16, f32, 8, 1)
+static __global__ void __launch_bounds__(nk_dots_threads_simt_k, 1)
+    nk_angulars_join_bf16_cuda_kernel_(nk_dots_tile_arguments_t arguments, nk_diagonal_band_t band) {
+    nk_dots_join_metric_cuda_(nk_dots_metric_angular_k, nk_dots_norm_f32_k, /*bf16=*/1, band, &arguments);
+}
+static __global__ void __launch_bounds__(nk_dots_threads_simt_k, 1)
+    nk_euclideans_join_bf16_cuda_kernel_(nk_dots_tile_arguments_t arguments, nk_diagonal_band_t band) {
+    nk_dots_join_metric_cuda_(nk_dots_metric_euclidean_k, nk_dots_norm_f32_k, /*bf16=*/1, band, &arguments);
+}
+#endif
+#if NUMKONG_DTYPE_I8 || NUMKONG_DTYPE_I4
+static __global__ void __launch_bounds__(nk_dots_threads_simt_k, 1)
+    nk_angulars_join_i32_cuda_kernel_(nk_dots_tile_arguments_t arguments, nk_diagonal_band_t band) {
+    nk_dots_join_metric_cuda_(nk_dots_metric_angular_k, nk_dots_norm_i32_k, /*bf16=*/0, band, &arguments);
+}
+static __global__ void __launch_bounds__(nk_dots_threads_simt_k, 1)
+    nk_euclideans_join_i32_cuda_kernel_(nk_dots_tile_arguments_t arguments, nk_diagonal_band_t band) {
+    nk_dots_join_metric_cuda_(nk_dots_metric_euclidean_k, nk_dots_norm_i32_k, /*bf16=*/0, band, &arguments);
+}
+#endif
+#if NUMKONG_DTYPE_U8 || NUMKONG_DTYPE_U4
+static __global__ void __launch_bounds__(nk_dots_threads_simt_k, 1)
+    nk_angulars_join_u32_cuda_kernel_(nk_dots_tile_arguments_t arguments, nk_diagonal_band_t band) {
+    nk_dots_join_metric_cuda_(nk_dots_metric_angular_k, nk_dots_norm_u32_k, /*bf16=*/0, band, &arguments);
+}
+static __global__ void __launch_bounds__(nk_dots_threads_simt_k, 1)
+    nk_euclideans_join_u32_cuda_kernel_(nk_dots_tile_arguments_t arguments, nk_diagonal_band_t band) {
+    nk_dots_join_metric_cuda_(nk_dots_metric_euclidean_k, nk_dots_norm_u32_k, /*bf16=*/0, band, &arguments);
+}
+#endif
+#if NUMKONG_DTYPE_F64
+nk_define_dots_entries_cuda_(angular, f64, cuda, f64, nk_dots_tile_f64_cuda_, NUMKONG_NULL, simt)
+nk_define_dots_entries_cuda_(euclidean, f64, cuda, f64, nk_dots_tile_f64_cuda_, NUMKONG_NULL, simt)
+#endif
+#if NUMKONG_DTYPE_F32
+nk_define_dots_entries_cuda_(angular, f32, cuda, f64, nk_dots_tile_f32_cuda_, NUMKONG_NULL, simt)
+nk_define_dots_entries_cuda_(euclidean, f32, cuda, f64, nk_dots_tile_f32_cuda_, NUMKONG_NULL, simt)
+#endif
+#if NUMKONG_DTYPE_BF16
+nk_define_dots_entries_cuda_(angular, bf16, cuda, f32, nk_dots_tile_bf16_cuda_, nk_angulars_join_bf16_cuda_kernel_,
+                             simt)
+nk_define_dots_entries_cuda_(euclidean, bf16, cuda, f32, nk_dots_tile_bf16_cuda_, nk_euclideans_join_bf16_cuda_kernel_,
+                             simt)
 #endif
 #if NUMKONG_DTYPE_F16
-nk_define_cross_cuda_(angular, f16, cuda, f16_cuda, f16, f16, f32, 8, 1)
-nk_define_cross_cuda_(euclidean, f16, cuda, f16_cuda, f16, f16, f32, 8, 1)
+nk_define_dots_entries_cuda_(angular, f16, cuda, f32, nk_dots_tile_f16_cuda_, nk_angulars_join_f32_cuda_kernel_, simt)
+nk_define_dots_entries_cuda_(euclidean, f16, cuda, f32, nk_dots_tile_f16_cuda_, nk_euclideans_join_f32_cuda_kernel_,
+                             simt)
 #endif
 #if NUMKONG_DTYPE_E5M2
-nk_define_cross_cuda_(angular, e5m2, cuda, e5m2_cuda, e5m2, e5m2, f32, 16, 1)
-nk_define_cross_cuda_(euclidean, e5m2, cuda, e5m2_cuda, e5m2, e5m2, f32, 16, 1)
+nk_define_dots_entries_cuda_(angular, e5m2, cuda, f32, nk_dots_tile_e5m2_cuda_, nk_angulars_join_f32_cuda_kernel_, simt)
+nk_define_dots_entries_cuda_(euclidean, e5m2, cuda, f32, nk_dots_tile_e5m2_cuda_, nk_euclideans_join_f32_cuda_kernel_,
+                             simt)
 #endif
 #if NUMKONG_DTYPE_E4M3
-nk_define_cross_cuda_(angular, e4m3, cuda, e4m3_cuda, e4m3, e4m3, f32, 16, 1)
-nk_define_cross_cuda_(euclidean, e4m3, cuda, e4m3_cuda, e4m3, e4m3, f32, 16, 1)
+nk_define_dots_entries_cuda_(angular, e4m3, cuda, f32, nk_dots_tile_e4m3_cuda_, nk_angulars_join_f32_cuda_kernel_, simt)
+nk_define_dots_entries_cuda_(euclidean, e4m3, cuda, f32, nk_dots_tile_e4m3_cuda_, nk_euclideans_join_f32_cuda_kernel_,
+                             simt)
 #endif
 #if NUMKONG_DTYPE_E3M2
-nk_define_cross_cuda_(angular, e3m2, cuda, e3m2_cuda, e3m2, e3m2, f32, 16, 1)
-nk_define_cross_cuda_(euclidean, e3m2, cuda, e3m2_cuda, e3m2, e3m2, f32, 16, 1)
+nk_define_dots_entries_cuda_(angular, e3m2, cuda, f32, nk_dots_tile_e3m2_cuda_, nk_angulars_join_f32_cuda_kernel_, simt)
+nk_define_dots_entries_cuda_(euclidean, e3m2, cuda, f32, nk_dots_tile_e3m2_cuda_, nk_euclideans_join_f32_cuda_kernel_,
+                             simt)
 #endif
 #if NUMKONG_DTYPE_E2M3
-nk_define_cross_cuda_(angular, e2m3, cuda, e2m3_cuda, e2m3, e2m3, f32, 16, 1)
-nk_define_cross_cuda_(euclidean, e2m3, cuda, e2m3_cuda, e2m3, e2m3, f32, 16, 1)
+nk_define_dots_entries_cuda_(angular, e2m3, cuda, f32, nk_dots_tile_e2m3_cuda_, nk_angulars_join_f32_cuda_kernel_, simt)
+nk_define_dots_entries_cuda_(euclidean, e2m3, cuda, f32, nk_dots_tile_e2m3_cuda_, nk_euclideans_join_f32_cuda_kernel_,
+                             simt)
 #endif
 #if NUMKONG_DTYPE_E2M1
-nk_define_cross_cuda_(angular, e2m1, cuda, e2m1_cuda, e2m1x2, e2m1x2, f32, 32, 2)
-nk_define_cross_cuda_(euclidean, e2m1, cuda, e2m1_cuda, e2m1x2, e2m1x2, f32, 32, 2)
+nk_define_dots_entries_cuda_(angular, e2m1, cuda, f32, nk_dots_tile_e2m1_cuda_, nk_angulars_join_f32_cuda_kernel_, simt)
+nk_define_dots_entries_cuda_(euclidean, e2m1, cuda, f32, nk_dots_tile_e2m1_cuda_, nk_euclideans_join_f32_cuda_kernel_,
+                             simt)
 #endif
 #if NUMKONG_DTYPE_I8
-nk_define_cross_cuda_(angular, i8, cuda, i8_cuda, i8, i8, f32, 16, 1)
-nk_define_cross_cuda_(euclidean, i8, cuda, i8_cuda, i8, i8, f32, 16, 1)
+nk_define_dots_entries_cuda_(angular, i8, cuda, f32, nk_dots_tile_i8_cuda_, nk_angulars_join_i32_cuda_kernel_, simt)
+nk_define_dots_entries_cuda_(euclidean, i8, cuda, f32, nk_dots_tile_i8_cuda_, nk_euclideans_join_i32_cuda_kernel_, simt)
 #endif
 #if NUMKONG_DTYPE_U8
-nk_define_cross_cuda_(angular, u8, cuda, u8_cuda, u8, u8, f32, 16, 1)
-nk_define_cross_cuda_(euclidean, u8, cuda, u8_cuda, u8, u8, f32, 16, 1)
+nk_define_dots_entries_cuda_(angular, u8, cuda, f32, nk_dots_tile_u8_cuda_, nk_angulars_join_u32_cuda_kernel_, simt)
+nk_define_dots_entries_cuda_(euclidean, u8, cuda, f32, nk_dots_tile_u8_cuda_, nk_euclideans_join_u32_cuda_kernel_, simt)
 #endif
 #if NUMKONG_DTYPE_I4
-nk_define_cross_cuda_(angular, i4, cuda, i4_cuda, i4x2, i4x2, f32, 32, 2)
-nk_define_cross_cuda_(euclidean, i4, cuda, i4_cuda, i4x2, i4x2, f32, 32, 2)
+nk_define_dots_entries_cuda_(angular, i4, cuda, f32, nk_dots_tile_i4_cuda_, nk_angulars_join_i32_cuda_kernel_, simt)
+nk_define_dots_entries_cuda_(euclidean, i4, cuda, f32, nk_dots_tile_i4_cuda_, nk_euclideans_join_i32_cuda_kernel_, simt)
 #endif
 #if NUMKONG_DTYPE_U4
-nk_define_cross_cuda_(angular, u4, cuda, u4_cuda, u4x2, u4x2, f32, 32, 2)
-nk_define_cross_cuda_(euclidean, u4, cuda, u4_cuda, u4x2, u4x2, f32, 32, 2)
+nk_define_dots_entries_cuda_(angular, u4, cuda, f32, nk_dots_tile_u4_cuda_, nk_angulars_join_u32_cuda_kernel_, simt)
+nk_define_dots_entries_cuda_(euclidean, u4, cuda, f32, nk_dots_tile_u4_cuda_, nk_euclideans_join_u32_cuda_kernel_, simt)
 #endif
 #if NUMKONG_DTYPE_NVFP4
-nk_define_cross_cuda_(angular, nvfp4, cuda, nvfp4_cuda, e2m1x2, e2m1x2, f32, 32, 2)
-nk_define_cross_cuda_(euclidean, nvfp4, cuda, nvfp4_cuda, e2m1x2, e2m1x2, f32, 32, 2)
+nk_define_dots_entries_cuda_(angular, nvfp4, cuda, f32, nk_dots_tile_nvfp4_cuda_, NUMKONG_NULL, simt)
+nk_define_dots_entries_cuda_(euclidean, nvfp4, cuda, f32, nk_dots_tile_nvfp4_cuda_, NUMKONG_NULL, simt)
 #endif
 #if NUMKONG_DTYPE_MXFP4
-nk_define_cross_cuda_(angular, mxfp4, cuda, mxfp4_cuda, e2m1x2, e2m1x2, f32, 32, 2)
-nk_define_cross_cuda_(euclidean, mxfp4, cuda, mxfp4_cuda, e2m1x2, e2m1x2, f32, 32, 2)
+nk_define_dots_entries_cuda_(angular, mxfp4, cuda, f32, nk_dots_tile_mxfp4_cuda_, NUMKONG_NULL, simt)
+nk_define_dots_entries_cuda_(euclidean, mxfp4, cuda, f32, nk_dots_tile_mxfp4_cuda_, NUMKONG_NULL, simt)
 #endif
 #if NUMKONG_DTYPE_MXFP8E4M3
-nk_define_cross_cuda_(angular, mxfp8e4m3, cuda, mxfp8e4m3_cuda, e4m3, e4m3, f32, 16, 1)
-nk_define_cross_cuda_(euclidean, mxfp8e4m3, cuda, mxfp8e4m3_cuda, e4m3, e4m3, f32, 16, 1)
+nk_define_dots_entries_cuda_(angular, mxfp8e4m3, cuda, f32, nk_dots_tile_mxfp8e4m3_cuda_, NUMKONG_NULL, simt)
+nk_define_dots_entries_cuda_(euclidean, mxfp8e4m3, cuda, f32, nk_dots_tile_mxfp8e4m3_cuda_, NUMKONG_NULL, simt)
 #endif
 #if NUMKONG_DTYPE_MXFP8E5M2
-nk_define_cross_cuda_(angular, mxfp8e5m2, cuda, mxfp8e5m2_cuda, e5m2, e5m2, f32, 16, 1)
-nk_define_cross_cuda_(euclidean, mxfp8e5m2, cuda, mxfp8e5m2_cuda, e5m2, e5m2, f32, 16, 1)
+nk_define_dots_entries_cuda_(angular, mxfp8e5m2, cuda, f32, nk_dots_tile_mxfp8e5m2_cuda_, NUMKONG_NULL, simt)
+nk_define_dots_entries_cuda_(euclidean, mxfp8e5m2, cuda, f32, nk_dots_tile_mxfp8e5m2_cuda_, NUMKONG_NULL, simt)
 #endif
 #if NUMKONG_DTYPE_MXFP6E2M3
-nk_define_cross_cuda_(angular, mxfp6e2m3, cuda, mxfp6e2m3_cuda, e2m3, e2m3, f32, 16, 1)
-nk_define_cross_cuda_(euclidean, mxfp6e2m3, cuda, mxfp6e2m3_cuda, e2m3, e2m3, f32, 16, 1)
+nk_define_dots_entries_cuda_(angular, mxfp6e2m3, cuda, f32, nk_dots_tile_mxfp6e2m3_cuda_, NUMKONG_NULL, simt)
+nk_define_dots_entries_cuda_(euclidean, mxfp6e2m3, cuda, f32, nk_dots_tile_mxfp6e2m3_cuda_, NUMKONG_NULL, simt)
 #endif
 #if NUMKONG_DTYPE_MXFP6E3M2
-nk_define_cross_cuda_(angular, mxfp6e3m2, cuda, mxfp6e3m2_cuda, e3m2, e3m2, f32, 16, 1)
-nk_define_cross_cuda_(euclidean, mxfp6e3m2, cuda, mxfp6e3m2_cuda, e3m2, e3m2, f32, 16, 1)
+nk_define_dots_entries_cuda_(angular, mxfp6e3m2, cuda, f32, nk_dots_tile_mxfp6e3m2_cuda_, NUMKONG_NULL, simt)
+nk_define_dots_entries_cuda_(euclidean, mxfp6e3m2, cuda, f32, nk_dots_tile_mxfp6e3m2_cuda_, NUMKONG_NULL, simt)
 #endif
 #endif // NUMKONG_FAMILY_SPATIALS
 #endif // NUMKONG_TARGET_CUDA

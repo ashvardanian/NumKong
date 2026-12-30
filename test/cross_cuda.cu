@@ -548,6 +548,8 @@ void run_cross_cuda_cases() {
                     nk_dots_pack_size_bf16_cuda, nk_dots_packed_shape_bf16_cuda, nk_dots_pack_bf16_cuda,
                     with_workspace(nk_dots_packed_bf16_cuda, nk_dots_packed_workspace_bf16_cuda),
                     nk_dots_pack_transposed_bf16_cuda, nk_angulars_packed_bf16_cuda);
+    run_kernel_case("nk_dots_packed_gradients_bf16_cuda", test_dots_packed_gradients<bf16_t, cuda_backend_t>, cuda,
+                    with_workspace(nk_dots_packed_gradients_bf16_cuda, nk_dots_packed_gradients_workspace_bf16_cuda));
     run_kernel_case("test_dots_launch_contract<bf16_t, cuda_backend_t>(nk_dots_packed_bf16_cuda)",
                     test_dots_launch_contract<bf16_t, cuda_backend_t>, cuda, nk_dots_pack_size_bf16_cuda,
                     nk_dots_pack_bf16_cuda, nk_dots_packed_bf16_cuda, nk_dots_symmetric_bf16_cuda);
@@ -557,6 +559,8 @@ void run_cross_cuda_cases() {
                     nk_dots_pack_size_f16_cuda, nk_dots_packed_shape_f16_cuda, nk_dots_pack_f16_cuda,
                     with_workspace(nk_dots_packed_f16_cuda, nk_dots_packed_workspace_f16_cuda),
                     nk_dots_pack_transposed_f16_cuda, nk_angulars_packed_f16_cuda);
+    run_kernel_case("nk_dots_packed_gradients_f16_cuda", test_dots_packed_gradients<f16_t, cuda_backend_t>, cuda,
+                    with_workspace(nk_dots_packed_gradients_f16_cuda, nk_dots_packed_gradients_workspace_f16_cuda));
     run_kernel_case("test_dots_launch_contract<f16_t, cuda_backend_t>(nk_dots_packed_f16_cuda)",
                     test_dots_launch_contract<f16_t, cuda_backend_t>, cuda, nk_dots_pack_size_f16_cuda,
                     nk_dots_pack_f16_cuda, nk_dots_packed_f16_cuda, nk_dots_symmetric_f16_cuda);
@@ -893,6 +897,21 @@ void run_cross_cuda_cases() {
     run_kernel_case("nk_attention_append_nvfp4_cuda", test_attention_append<nvfp4_t, cuda_backend_t>, cuda,
                     nk_attention_pack_size_nvfp4_cuda, nk_attention_packed_shape_nvfp4_cuda,
                     nk_attention_pack_nvfp4_cuda, nk_attention_append_nvfp4_cuda);
+    run_kernel_case("nk_attention_append_mxfp4_cuda", test_attention_append<mxfp4_t, cuda_backend_t>, cuda,
+                    nk_attention_pack_size_mxfp4_cuda, nk_attention_packed_shape_mxfp4_cuda,
+                    nk_attention_pack_mxfp4_cuda, nk_attention_append_mxfp4_cuda);
+    run_kernel_case("nk_attention_append_mxfp6e2m3_cuda", test_attention_append<mxfp6e2m3_t, cuda_backend_t>, cuda,
+                    nk_attention_pack_size_mxfp6e2m3_cuda, nk_attention_packed_shape_mxfp6e2m3_cuda,
+                    nk_attention_pack_mxfp6e2m3_cuda, nk_attention_append_mxfp6e2m3_cuda);
+    run_kernel_case("nk_attention_append_mxfp6e3m2_cuda", test_attention_append<mxfp6e3m2_t, cuda_backend_t>, cuda,
+                    nk_attention_pack_size_mxfp6e3m2_cuda, nk_attention_packed_shape_mxfp6e3m2_cuda,
+                    nk_attention_pack_mxfp6e3m2_cuda, nk_attention_append_mxfp6e3m2_cuda);
+    run_kernel_case("nk_attention_append_mxfp8e4m3_cuda", test_attention_append<mxfp8e4m3_t, cuda_backend_t>, cuda,
+                    nk_attention_pack_size_mxfp8e4m3_cuda, nk_attention_packed_shape_mxfp8e4m3_cuda,
+                    nk_attention_pack_mxfp8e4m3_cuda, nk_attention_append_mxfp8e4m3_cuda);
+    run_kernel_case("nk_attention_append_mxfp8e5m2_cuda", test_attention_append<mxfp8e5m2_t, cuda_backend_t>, cuda,
+                    nk_attention_pack_size_mxfp8e5m2_cuda, nk_attention_packed_shape_mxfp8e5m2_cuda,
+                    nk_attention_pack_mxfp8e5m2_cuda, nk_attention_append_mxfp8e5m2_cuda);
     run_kernel_case("nk_attention_append_f16_cuda", test_attention_append<f16_t, cuda_backend_t>, cuda,
                     nk_attention_pack_size_f16_cuda, nk_attention_packed_shape_f16_cuda, nk_attention_pack_f16_cuda,
                     nk_attention_append_f16_cuda);
@@ -917,6 +936,21 @@ void run_cross_cuda_cases() {
     run_kernel_case("nk_attention_packed_nvfp4_cuda", test_attention_packed<nvfp4_t, cuda_backend_t>, cuda,
                     nk_attention_pack_size_nvfp4_cuda, nk_attention_pack_nvfp4_cuda,
                     with_workspace(nk_attention_packed_nvfp4_cuda, nk_attention_packed_workspace_nvfp4_cuda));
+    run_kernel_case("nk_attention_packed_mxfp4_cuda", test_attention_packed<mxfp4_t, cuda_backend_t>, cuda,
+                    nk_attention_pack_size_mxfp4_cuda, nk_attention_pack_mxfp4_cuda,
+                    with_workspace(nk_attention_packed_mxfp4_cuda, nk_attention_packed_workspace_mxfp4_cuda));
+    run_kernel_case("nk_attention_packed_mxfp6e2m3_cuda", test_attention_packed<mxfp6e2m3_t, cuda_backend_t>, cuda,
+                    nk_attention_pack_size_mxfp6e2m3_cuda, nk_attention_pack_mxfp6e2m3_cuda,
+                    with_workspace(nk_attention_packed_mxfp6e2m3_cuda, nk_attention_packed_workspace_mxfp6e2m3_cuda));
+    run_kernel_case("nk_attention_packed_mxfp6e3m2_cuda", test_attention_packed<mxfp6e3m2_t, cuda_backend_t>, cuda,
+                    nk_attention_pack_size_mxfp6e3m2_cuda, nk_attention_pack_mxfp6e3m2_cuda,
+                    with_workspace(nk_attention_packed_mxfp6e3m2_cuda, nk_attention_packed_workspace_mxfp6e3m2_cuda));
+    run_kernel_case("nk_attention_packed_mxfp8e4m3_cuda", test_attention_packed<mxfp8e4m3_t, cuda_backend_t>, cuda,
+                    nk_attention_pack_size_mxfp8e4m3_cuda, nk_attention_pack_mxfp8e4m3_cuda,
+                    with_workspace(nk_attention_packed_mxfp8e4m3_cuda, nk_attention_packed_workspace_mxfp8e4m3_cuda));
+    run_kernel_case("nk_attention_packed_mxfp8e5m2_cuda", test_attention_packed<mxfp8e5m2_t, cuda_backend_t>, cuda,
+                    nk_attention_pack_size_mxfp8e5m2_cuda, nk_attention_pack_mxfp8e5m2_cuda,
+                    with_workspace(nk_attention_packed_mxfp8e5m2_cuda, nk_attention_packed_workspace_mxfp8e5m2_cuda));
     run_kernel_case("nk_attention_packed_i8_cuda",
                     test_attention_packed<i8_t, cuda_backend_t, attention_weights_t::bits_8_k>, cuda,
                     nk_attention_pack_size_i8_cuda, nk_attention_pack_i8_cuda,

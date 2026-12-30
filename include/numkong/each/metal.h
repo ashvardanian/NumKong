@@ -2,8 +2,8 @@
  *  @file include/numkong/each/metal.h
  *  @author Ash Vardanian
  *  @date October 5, 2026
- *  @brief Element-wise sums, SwiGLU, grouped RMSNorm and its downcasting form on the SIMT cores of
- *      every Apple GPU, launched from C.
+ *  @brief Element-wise scales, sums, blends, FMAs, SwiGLU, grouped RMSNorm and its downcasting form
+ *      on the SIMT cores of every Apple GPU, launched from C.
  *
  *  @sa c/numkong/each.h
  *  @sa include/numkong/each/metal.metal, the kernels this embeds
@@ -66,30 +66,37 @@ typedef struct {
     nk_u64_t y_scales, y_scales_stride, y_tensor_scale;
 } nk_each_rmsnorm_arguments_metal_t;
 
-/** The launch record of an element-wise sum, laid out as the kernels' record of the same name,
- *  opening with the GPU addresses of the operands. */
+/** The launch record of an element-wise sum, scale, blend or FMA, laid out as the kernels' record
+ *  of the same name, with 0 for the address of an operand the verb doesn't take. */
 typedef struct {
-    nk_u64_t a, b, result;
+    nk_u64_t a, b, c, alpha, beta, result;
     nk_u64_t count;
-} nk_each_sum_arguments_metal_t;
+} nk_each_elementwise_arguments_metal_t;
 
 nk_static_assert_(sizeof(nk_each_swiglu_arguments_metal_t) == 64, nk_each_swiglu_arguments_metal_must_be_64_bytes);
 nk_static_assert_(sizeof(nk_each_rmsnorm_arguments_metal_t) == 72, nk_each_rmsnorm_arguments_metal_must_be_72_bytes);
-nk_static_assert_(sizeof(nk_each_sum_arguments_metal_t) == 32, nk_each_sum_arguments_metal_must_be_32_bytes);
+nk_static_assert_(sizeof(nk_each_elementwise_arguments_metal_t) == 56,
+                  nk_each_elementwise_arguments_metal_must_be_56_bytes);
 nk_static_assert_(offsetof(nk_each_swiglu_arguments_metal_t, gate_stride) == 24,
                   nk_each_swiglu_arguments_metal_must_open_with_3_addresses);
 nk_static_assert_(offsetof(nk_each_rmsnorm_arguments_metal_t, x_stride) == 24,
                   nk_each_rmsnorm_arguments_metal_must_open_with_3_addresses);
 nk_static_assert_(offsetof(nk_each_rmsnorm_arguments_metal_t, y_scales) == 48,
                   nk_each_rmsnorm_arguments_metal_must_follow_the_plain_record_with_the_scales);
-nk_static_assert_(offsetof(nk_each_sum_arguments_metal_t, count) == 24,
-                  nk_each_sum_arguments_metal_must_open_with_3_addresses);
+nk_static_assert_(offsetof(nk_each_elementwise_arguments_metal_t, count) == 48,
+                  nk_each_elementwise_arguments_metal_must_open_with_6_addresses);
 
-/** Validates the contract and encodes the sum of @p n values of @p value_bytes each through
- *  @p kernel, one thread per 16-byte chunk. */
-NUMKONG_INLINE nk_status_t nk_each_sum_launch_metal_(char const *kernel, nk_size_t value_bytes, void const *a,
-                                                     void const *b, nk_size_t n, void *result, nk_stream_t stream) {
-    if ((((nk_size_t)a) | ((nk_size_t)b) | ((nk_size_t)result)) & (value_bytes - 1)) return nk_misaligned_k;
+/** Validates the contract and encodes @p kernel over @p n values of @p value_bytes each, aligned to
+ *  @p part_bytes, from the first @p inputs of @p a, @p b and @p c, one thread per 16-byte chunk.
+ *  α and β take @p scale_bytes each, or 0 for a verb without them. */
+NUMKONG_INLINE nk_status_t nk_each_elementwise_launch_metal_(char const *kernel, nk_size_t value_bytes,
+                                                             nk_size_t part_bytes, nk_size_t inputs,
+                                                             nk_size_t scale_bytes, void const *a, void const *b,
+                                                             void const *c, void const *alpha, void const *beta,
+                                                             nk_size_t n, void *result, nk_stream_t stream) {
+    if (((((nk_size_t)a) | ((nk_size_t)b) | ((nk_size_t)c) | ((nk_size_t)result)) & (part_bytes - 1)) ||
+        (((nk_size_t)alpha) | ((nk_size_t)beta)) & 3)
+        return nk_misaligned_k;
     if (n == 0) return nk_success_k;
     nk_size_t bytes;
     nk_size_t const chunks = nk_size_divide_round_up_(n, 16 / value_bytes);
@@ -98,19 +105,23 @@ NUMKONG_INLINE nk_status_t nk_each_sum_launch_metal_(char const *kernel, nk_size
     nk_metal_call_t call;
     nk_status_t const status = nk_enter_metal_(stream, &call);
     if (status != nk_success_k) return status;
-    nk_size_t a_offset = 0, b_offset = 0, result_offset = 0;
-    void *const a_buffer = nk_resolve_metal_(&call, a, bytes, &a_offset);
-    void *const b_buffer = nk_resolve_metal_(&call, b, bytes, &b_offset);
-    void *const result_buffer = nk_resolve_metal_(&call, result, bytes, &result_offset);
-    if (!a_buffer || !b_buffer || !result_buffer) return nk_abort_metal_(&call, nk_device_memory_mismatch_k);
+    void const *const operands[6] = {a, b, c, alpha, beta, result};
+    nk_size_t const spans[6] = {bytes, inputs > 1 ? bytes : 0, inputs > 2 ? bytes : 0, scale_bytes, scale_bytes, bytes};
+    nk_u64_t addresses[6] = {0, 0, 0, 0, 0, 0};
+    for (nk_size_t index = 0; index != 6; ++index) {
+        if (!spans[index]) continue;
+        nk_size_t offset = 0;
+        void *const buffer = nk_resolve_metal_(&call, operands[index], spans[index], &offset);
+        if (!buffer) return nk_abort_metal_(&call, nk_device_memory_mismatch_k);
+        addresses[index] = nk_count_metal_(buffer, "gpuAddress") + offset;
+    }
     void *const pipeline = nk_pipeline_metal_(call.context, nk_each_source_metal_, kernel);
     if (!pipeline) return nk_abort_metal_(&call, nk_device_code_mismatch_k);
     nk_encoder_metal_(&call, pipeline);
 
-    nk_each_sum_arguments_metal_t arguments;
-    arguments.a = nk_count_metal_(a_buffer, "gpuAddress") + a_offset;
-    arguments.b = nk_count_metal_(b_buffer, "gpuAddress") + b_offset;
-    arguments.result = nk_count_metal_(result_buffer, "gpuAddress") + result_offset;
+    nk_each_elementwise_arguments_metal_t arguments;
+    arguments.a = addresses[0], arguments.b = addresses[1], arguments.c = addresses[2];
+    arguments.alpha = addresses[3], arguments.beta = addresses[4], arguments.result = addresses[5];
     arguments.count = n;
     nk_bind_bytes_metal_(call.encoder, &arguments, sizeof(arguments), 0);
     nk_metal_size_t const grid = {nk_size_divide_round_up_(chunks, nk_each_threads_metal_k), 1, 1};
@@ -235,21 +246,342 @@ NUMKONG_INLINE nk_status_t nk_each_rmsnorm_launch_metal_(char const *scaled_kern
 #if NUMKONG_DTYPE_F32
 NUMKONG_API nk_status_t nk_each_add_f32_metal(nk_f32_t const *a, nk_f32_t const *b, nk_size_t n, nk_f32_t *result,
                                               nk_stream_t stream) {
-    return nk_each_sum_launch_metal_("nk_each_sum_f32_metal_kernel_", sizeof(nk_f32_t), a, b, n, result, stream);
+    return nk_each_elementwise_launch_metal_("nk_each_add_f32_metal_kernel_", sizeof(nk_f32_t), sizeof(nk_f32_t), 2, 0,
+                                             a, b, NUMKONG_NULL, NUMKONG_NULL, NUMKONG_NULL, n, result, stream);
+}
+NUMKONG_API nk_status_t nk_each_scale_f32_metal(nk_f32_t const *a, nk_size_t n, nk_f32_t const *alpha,
+                                                nk_f32_t const *beta, nk_f32_t *result, nk_stream_t stream) {
+    return nk_each_elementwise_launch_metal_("nk_each_scale_f32_metal_kernel_", sizeof(nk_f32_t), sizeof(nk_f32_t), 1,
+                                             sizeof(nk_f32_t), a, NUMKONG_NULL, NUMKONG_NULL, alpha, beta, n, result,
+                                             stream);
+}
+NUMKONG_API nk_status_t nk_each_blend_f32_metal(nk_f32_t const *a, nk_f32_t const *b, nk_size_t n,
+                                                nk_f32_t const *alpha, nk_f32_t const *beta, nk_f32_t *result,
+                                                nk_stream_t stream) {
+    return nk_each_elementwise_launch_metal_("nk_each_blend_f32_metal_kernel_", sizeof(nk_f32_t), sizeof(nk_f32_t), 2,
+                                             sizeof(nk_f32_t), a, b, NUMKONG_NULL, alpha, beta, n, result, stream);
+}
+NUMKONG_API nk_status_t nk_each_fma_f32_metal(nk_f32_t const *a, nk_f32_t const *b, nk_f32_t const *c, nk_size_t n,
+                                              nk_f32_t const *alpha, nk_f32_t const *beta, nk_f32_t *result,
+                                              nk_stream_t stream) {
+    return nk_each_elementwise_launch_metal_("nk_each_fma_f32_metal_kernel_", sizeof(nk_f32_t), sizeof(nk_f32_t), 3,
+                                             sizeof(nk_f32_t), a, b, c, alpha, beta, n, result, stream);
 }
 #endif
 
 #if NUMKONG_DTYPE_F16
 NUMKONG_API nk_status_t nk_each_add_f16_metal(nk_f16_t const *a, nk_f16_t const *b, nk_size_t n, nk_f16_t *result,
                                               nk_stream_t stream) {
-    return nk_each_sum_launch_metal_("nk_each_sum_f16_metal_kernel_", sizeof(nk_f16_t), a, b, n, result, stream);
+    return nk_each_elementwise_launch_metal_("nk_each_add_f16_metal_kernel_", sizeof(nk_f16_t), sizeof(nk_f16_t), 2, 0,
+                                             a, b, NUMKONG_NULL, NUMKONG_NULL, NUMKONG_NULL, n, result, stream);
+}
+NUMKONG_API nk_status_t nk_each_scale_f16_metal(nk_f16_t const *a, nk_size_t n, nk_f32_t const *alpha,
+                                                nk_f32_t const *beta, nk_f16_t *result, nk_stream_t stream) {
+    return nk_each_elementwise_launch_metal_("nk_each_scale_f16_metal_kernel_", sizeof(nk_f16_t), sizeof(nk_f16_t), 1,
+                                             sizeof(nk_f32_t), a, NUMKONG_NULL, NUMKONG_NULL, alpha, beta, n, result,
+                                             stream);
+}
+NUMKONG_API nk_status_t nk_each_blend_f16_metal(nk_f16_t const *a, nk_f16_t const *b, nk_size_t n,
+                                                nk_f32_t const *alpha, nk_f32_t const *beta, nk_f16_t *result,
+                                                nk_stream_t stream) {
+    return nk_each_elementwise_launch_metal_("nk_each_blend_f16_metal_kernel_", sizeof(nk_f16_t), sizeof(nk_f16_t), 2,
+                                             sizeof(nk_f32_t), a, b, NUMKONG_NULL, alpha, beta, n, result, stream);
+}
+NUMKONG_API nk_status_t nk_each_fma_f16_metal(nk_f16_t const *a, nk_f16_t const *b, nk_f16_t const *c, nk_size_t n,
+                                              nk_f32_t const *alpha, nk_f32_t const *beta, nk_f16_t *result,
+                                              nk_stream_t stream) {
+    return nk_each_elementwise_launch_metal_("nk_each_fma_f16_metal_kernel_", sizeof(nk_f16_t), sizeof(nk_f16_t), 3,
+                                             sizeof(nk_f32_t), a, b, c, alpha, beta, n, result, stream);
 }
 #endif
 
 #if NUMKONG_DTYPE_BF16
 NUMKONG_API nk_status_t nk_each_add_bf16_metal(nk_bf16_t const *a, nk_bf16_t const *b, nk_size_t n, nk_bf16_t *result,
                                                nk_stream_t stream) {
-    return nk_each_sum_launch_metal_("nk_each_sum_bf16_metal_kernel_", sizeof(nk_bf16_t), a, b, n, result, stream);
+    return nk_each_elementwise_launch_metal_("nk_each_add_bf16_metal_kernel_", sizeof(nk_bf16_t), sizeof(nk_bf16_t), 2,
+                                             0, a, b, NUMKONG_NULL, NUMKONG_NULL, NUMKONG_NULL, n, result, stream);
+}
+NUMKONG_API nk_status_t nk_each_scale_bf16_metal(nk_bf16_t const *a, nk_size_t n, nk_f32_t const *alpha,
+                                                 nk_f32_t const *beta, nk_bf16_t *result, nk_stream_t stream) {
+    return nk_each_elementwise_launch_metal_("nk_each_scale_bf16_metal_kernel_", sizeof(nk_bf16_t), sizeof(nk_bf16_t),
+                                             1, sizeof(nk_f32_t), a, NUMKONG_NULL, NUMKONG_NULL, alpha, beta, n, result,
+                                             stream);
+}
+NUMKONG_API nk_status_t nk_each_blend_bf16_metal(nk_bf16_t const *a, nk_bf16_t const *b, nk_size_t n,
+                                                 nk_f32_t const *alpha, nk_f32_t const *beta, nk_bf16_t *result,
+                                                 nk_stream_t stream) {
+    return nk_each_elementwise_launch_metal_("nk_each_blend_bf16_metal_kernel_", sizeof(nk_bf16_t), sizeof(nk_bf16_t),
+                                             2, sizeof(nk_f32_t), a, b, NUMKONG_NULL, alpha, beta, n, result, stream);
+}
+NUMKONG_API nk_status_t nk_each_fma_bf16_metal(nk_bf16_t const *a, nk_bf16_t const *b, nk_bf16_t const *c, nk_size_t n,
+                                               nk_f32_t const *alpha, nk_f32_t const *beta, nk_bf16_t *result,
+                                               nk_stream_t stream) {
+    return nk_each_elementwise_launch_metal_("nk_each_fma_bf16_metal_kernel_", sizeof(nk_bf16_t), sizeof(nk_bf16_t), 3,
+                                             sizeof(nk_f32_t), a, b, c, alpha, beta, n, result, stream);
+}
+#endif
+
+#if NUMKONG_DTYPE_E4M3
+NUMKONG_API nk_status_t nk_each_add_e4m3_metal(nk_e4m3_t const *a, nk_e4m3_t const *b, nk_size_t n, nk_e4m3_t *result,
+                                               nk_stream_t stream) {
+    return nk_each_elementwise_launch_metal_("nk_each_add_e4m3_metal_kernel_", sizeof(nk_e4m3_t), sizeof(nk_e4m3_t), 2,
+                                             0, a, b, NUMKONG_NULL, NUMKONG_NULL, NUMKONG_NULL, n, result, stream);
+}
+NUMKONG_API nk_status_t nk_each_scale_e4m3_metal(nk_e4m3_t const *a, nk_size_t n, nk_f32_t const *alpha,
+                                                 nk_f32_t const *beta, nk_e4m3_t *result, nk_stream_t stream) {
+    return nk_each_elementwise_launch_metal_("nk_each_scale_e4m3_metal_kernel_", sizeof(nk_e4m3_t), sizeof(nk_e4m3_t),
+                                             1, sizeof(nk_f32_t), a, NUMKONG_NULL, NUMKONG_NULL, alpha, beta, n, result,
+                                             stream);
+}
+NUMKONG_API nk_status_t nk_each_blend_e4m3_metal(nk_e4m3_t const *a, nk_e4m3_t const *b, nk_size_t n,
+                                                 nk_f32_t const *alpha, nk_f32_t const *beta, nk_e4m3_t *result,
+                                                 nk_stream_t stream) {
+    return nk_each_elementwise_launch_metal_("nk_each_blend_e4m3_metal_kernel_", sizeof(nk_e4m3_t), sizeof(nk_e4m3_t),
+                                             2, sizeof(nk_f32_t), a, b, NUMKONG_NULL, alpha, beta, n, result, stream);
+}
+NUMKONG_API nk_status_t nk_each_fma_e4m3_metal(nk_e4m3_t const *a, nk_e4m3_t const *b, nk_e4m3_t const *c, nk_size_t n,
+                                               nk_f32_t const *alpha, nk_f32_t const *beta, nk_e4m3_t *result,
+                                               nk_stream_t stream) {
+    return nk_each_elementwise_launch_metal_("nk_each_fma_e4m3_metal_kernel_", sizeof(nk_e4m3_t), sizeof(nk_e4m3_t), 3,
+                                             sizeof(nk_f32_t), a, b, c, alpha, beta, n, result, stream);
+}
+#endif
+
+#if NUMKONG_DTYPE_E5M2
+NUMKONG_API nk_status_t nk_each_add_e5m2_metal(nk_e5m2_t const *a, nk_e5m2_t const *b, nk_size_t n, nk_e5m2_t *result,
+                                               nk_stream_t stream) {
+    return nk_each_elementwise_launch_metal_("nk_each_add_e5m2_metal_kernel_", sizeof(nk_e5m2_t), sizeof(nk_e5m2_t), 2,
+                                             0, a, b, NUMKONG_NULL, NUMKONG_NULL, NUMKONG_NULL, n, result, stream);
+}
+NUMKONG_API nk_status_t nk_each_scale_e5m2_metal(nk_e5m2_t const *a, nk_size_t n, nk_f32_t const *alpha,
+                                                 nk_f32_t const *beta, nk_e5m2_t *result, nk_stream_t stream) {
+    return nk_each_elementwise_launch_metal_("nk_each_scale_e5m2_metal_kernel_", sizeof(nk_e5m2_t), sizeof(nk_e5m2_t),
+                                             1, sizeof(nk_f32_t), a, NUMKONG_NULL, NUMKONG_NULL, alpha, beta, n, result,
+                                             stream);
+}
+NUMKONG_API nk_status_t nk_each_blend_e5m2_metal(nk_e5m2_t const *a, nk_e5m2_t const *b, nk_size_t n,
+                                                 nk_f32_t const *alpha, nk_f32_t const *beta, nk_e5m2_t *result,
+                                                 nk_stream_t stream) {
+    return nk_each_elementwise_launch_metal_("nk_each_blend_e5m2_metal_kernel_", sizeof(nk_e5m2_t), sizeof(nk_e5m2_t),
+                                             2, sizeof(nk_f32_t), a, b, NUMKONG_NULL, alpha, beta, n, result, stream);
+}
+NUMKONG_API nk_status_t nk_each_fma_e5m2_metal(nk_e5m2_t const *a, nk_e5m2_t const *b, nk_e5m2_t const *c, nk_size_t n,
+                                               nk_f32_t const *alpha, nk_f32_t const *beta, nk_e5m2_t *result,
+                                               nk_stream_t stream) {
+    return nk_each_elementwise_launch_metal_("nk_each_fma_e5m2_metal_kernel_", sizeof(nk_e5m2_t), sizeof(nk_e5m2_t), 3,
+                                             sizeof(nk_f32_t), a, b, c, alpha, beta, n, result, stream);
+}
+#endif
+
+#if NUMKONG_DTYPE_E2M3
+NUMKONG_API nk_status_t nk_each_add_e2m3_metal(nk_e2m3_t const *a, nk_e2m3_t const *b, nk_size_t n, nk_e2m3_t *result,
+                                               nk_stream_t stream) {
+    return nk_each_elementwise_launch_metal_("nk_each_add_e2m3_metal_kernel_", sizeof(nk_e2m3_t), sizeof(nk_e2m3_t), 2,
+                                             0, a, b, NUMKONG_NULL, NUMKONG_NULL, NUMKONG_NULL, n, result, stream);
+}
+NUMKONG_API nk_status_t nk_each_scale_e2m3_metal(nk_e2m3_t const *a, nk_size_t n, nk_f32_t const *alpha,
+                                                 nk_f32_t const *beta, nk_e2m3_t *result, nk_stream_t stream) {
+    return nk_each_elementwise_launch_metal_("nk_each_scale_e2m3_metal_kernel_", sizeof(nk_e2m3_t), sizeof(nk_e2m3_t),
+                                             1, sizeof(nk_f32_t), a, NUMKONG_NULL, NUMKONG_NULL, alpha, beta, n, result,
+                                             stream);
+}
+NUMKONG_API nk_status_t nk_each_blend_e2m3_metal(nk_e2m3_t const *a, nk_e2m3_t const *b, nk_size_t n,
+                                                 nk_f32_t const *alpha, nk_f32_t const *beta, nk_e2m3_t *result,
+                                                 nk_stream_t stream) {
+    return nk_each_elementwise_launch_metal_("nk_each_blend_e2m3_metal_kernel_", sizeof(nk_e2m3_t), sizeof(nk_e2m3_t),
+                                             2, sizeof(nk_f32_t), a, b, NUMKONG_NULL, alpha, beta, n, result, stream);
+}
+NUMKONG_API nk_status_t nk_each_fma_e2m3_metal(nk_e2m3_t const *a, nk_e2m3_t const *b, nk_e2m3_t const *c, nk_size_t n,
+                                               nk_f32_t const *alpha, nk_f32_t const *beta, nk_e2m3_t *result,
+                                               nk_stream_t stream) {
+    return nk_each_elementwise_launch_metal_("nk_each_fma_e2m3_metal_kernel_", sizeof(nk_e2m3_t), sizeof(nk_e2m3_t), 3,
+                                             sizeof(nk_f32_t), a, b, c, alpha, beta, n, result, stream);
+}
+#endif
+
+#if NUMKONG_DTYPE_E3M2
+NUMKONG_API nk_status_t nk_each_add_e3m2_metal(nk_e3m2_t const *a, nk_e3m2_t const *b, nk_size_t n, nk_e3m2_t *result,
+                                               nk_stream_t stream) {
+    return nk_each_elementwise_launch_metal_("nk_each_add_e3m2_metal_kernel_", sizeof(nk_e3m2_t), sizeof(nk_e3m2_t), 2,
+                                             0, a, b, NUMKONG_NULL, NUMKONG_NULL, NUMKONG_NULL, n, result, stream);
+}
+NUMKONG_API nk_status_t nk_each_scale_e3m2_metal(nk_e3m2_t const *a, nk_size_t n, nk_f32_t const *alpha,
+                                                 nk_f32_t const *beta, nk_e3m2_t *result, nk_stream_t stream) {
+    return nk_each_elementwise_launch_metal_("nk_each_scale_e3m2_metal_kernel_", sizeof(nk_e3m2_t), sizeof(nk_e3m2_t),
+                                             1, sizeof(nk_f32_t), a, NUMKONG_NULL, NUMKONG_NULL, alpha, beta, n, result,
+                                             stream);
+}
+NUMKONG_API nk_status_t nk_each_blend_e3m2_metal(nk_e3m2_t const *a, nk_e3m2_t const *b, nk_size_t n,
+                                                 nk_f32_t const *alpha, nk_f32_t const *beta, nk_e3m2_t *result,
+                                                 nk_stream_t stream) {
+    return nk_each_elementwise_launch_metal_("nk_each_blend_e3m2_metal_kernel_", sizeof(nk_e3m2_t), sizeof(nk_e3m2_t),
+                                             2, sizeof(nk_f32_t), a, b, NUMKONG_NULL, alpha, beta, n, result, stream);
+}
+NUMKONG_API nk_status_t nk_each_fma_e3m2_metal(nk_e3m2_t const *a, nk_e3m2_t const *b, nk_e3m2_t const *c, nk_size_t n,
+                                               nk_f32_t const *alpha, nk_f32_t const *beta, nk_e3m2_t *result,
+                                               nk_stream_t stream) {
+    return nk_each_elementwise_launch_metal_("nk_each_fma_e3m2_metal_kernel_", sizeof(nk_e3m2_t), sizeof(nk_e3m2_t), 3,
+                                             sizeof(nk_f32_t), a, b, c, alpha, beta, n, result, stream);
+}
+#endif
+
+#if NUMKONG_DTYPE_I8
+NUMKONG_API nk_status_t nk_each_add_i8_metal(nk_i8_t const *a, nk_i8_t const *b, nk_size_t n, nk_i8_t *result,
+                                             nk_stream_t stream) {
+    return nk_each_elementwise_launch_metal_("nk_each_add_i8_metal_kernel_", sizeof(nk_i8_t), sizeof(nk_i8_t), 2, 0, a,
+                                             b, NUMKONG_NULL, NUMKONG_NULL, NUMKONG_NULL, n, result, stream);
+}
+NUMKONG_API nk_status_t nk_each_scale_i8_metal(nk_i8_t const *a, nk_size_t n, nk_f32_t const *alpha,
+                                               nk_f32_t const *beta, nk_i8_t *result, nk_stream_t stream) {
+    return nk_each_elementwise_launch_metal_("nk_each_scale_i8_metal_kernel_", sizeof(nk_i8_t), sizeof(nk_i8_t), 1,
+                                             sizeof(nk_f32_t), a, NUMKONG_NULL, NUMKONG_NULL, alpha, beta, n, result,
+                                             stream);
+}
+NUMKONG_API nk_status_t nk_each_blend_i8_metal(nk_i8_t const *a, nk_i8_t const *b, nk_size_t n, nk_f32_t const *alpha,
+                                               nk_f32_t const *beta, nk_i8_t *result, nk_stream_t stream) {
+    return nk_each_elementwise_launch_metal_("nk_each_blend_i8_metal_kernel_", sizeof(nk_i8_t), sizeof(nk_i8_t), 2,
+                                             sizeof(nk_f32_t), a, b, NUMKONG_NULL, alpha, beta, n, result, stream);
+}
+NUMKONG_API nk_status_t nk_each_fma_i8_metal(nk_i8_t const *a, nk_i8_t const *b, nk_i8_t const *c, nk_size_t n,
+                                             nk_f32_t const *alpha, nk_f32_t const *beta, nk_i8_t *result,
+                                             nk_stream_t stream) {
+    return nk_each_elementwise_launch_metal_("nk_each_fma_i8_metal_kernel_", sizeof(nk_i8_t), sizeof(nk_i8_t), 3,
+                                             sizeof(nk_f32_t), a, b, c, alpha, beta, n, result, stream);
+}
+#endif
+
+#if NUMKONG_DTYPE_U8
+NUMKONG_API nk_status_t nk_each_add_u8_metal(nk_u8_t const *a, nk_u8_t const *b, nk_size_t n, nk_u8_t *result,
+                                             nk_stream_t stream) {
+    return nk_each_elementwise_launch_metal_("nk_each_add_u8_metal_kernel_", sizeof(nk_u8_t), sizeof(nk_u8_t), 2, 0, a,
+                                             b, NUMKONG_NULL, NUMKONG_NULL, NUMKONG_NULL, n, result, stream);
+}
+NUMKONG_API nk_status_t nk_each_scale_u8_metal(nk_u8_t const *a, nk_size_t n, nk_f32_t const *alpha,
+                                               nk_f32_t const *beta, nk_u8_t *result, nk_stream_t stream) {
+    return nk_each_elementwise_launch_metal_("nk_each_scale_u8_metal_kernel_", sizeof(nk_u8_t), sizeof(nk_u8_t), 1,
+                                             sizeof(nk_f32_t), a, NUMKONG_NULL, NUMKONG_NULL, alpha, beta, n, result,
+                                             stream);
+}
+NUMKONG_API nk_status_t nk_each_blend_u8_metal(nk_u8_t const *a, nk_u8_t const *b, nk_size_t n, nk_f32_t const *alpha,
+                                               nk_f32_t const *beta, nk_u8_t *result, nk_stream_t stream) {
+    return nk_each_elementwise_launch_metal_("nk_each_blend_u8_metal_kernel_", sizeof(nk_u8_t), sizeof(nk_u8_t), 2,
+                                             sizeof(nk_f32_t), a, b, NUMKONG_NULL, alpha, beta, n, result, stream);
+}
+NUMKONG_API nk_status_t nk_each_fma_u8_metal(nk_u8_t const *a, nk_u8_t const *b, nk_u8_t const *c, nk_size_t n,
+                                             nk_f32_t const *alpha, nk_f32_t const *beta, nk_u8_t *result,
+                                             nk_stream_t stream) {
+    return nk_each_elementwise_launch_metal_("nk_each_fma_u8_metal_kernel_", sizeof(nk_u8_t), sizeof(nk_u8_t), 3,
+                                             sizeof(nk_f32_t), a, b, c, alpha, beta, n, result, stream);
+}
+#endif
+
+#if NUMKONG_DTYPE_I16
+NUMKONG_API nk_status_t nk_each_add_i16_metal(nk_i16_t const *a, nk_i16_t const *b, nk_size_t n, nk_i16_t *result,
+                                              nk_stream_t stream) {
+    return nk_each_elementwise_launch_metal_("nk_each_add_i16_metal_kernel_", sizeof(nk_i16_t), sizeof(nk_i16_t), 2, 0,
+                                             a, b, NUMKONG_NULL, NUMKONG_NULL, NUMKONG_NULL, n, result, stream);
+}
+NUMKONG_API nk_status_t nk_each_scale_i16_metal(nk_i16_t const *a, nk_size_t n, nk_f32_t const *alpha,
+                                                nk_f32_t const *beta, nk_i16_t *result, nk_stream_t stream) {
+    return nk_each_elementwise_launch_metal_("nk_each_scale_i16_metal_kernel_", sizeof(nk_i16_t), sizeof(nk_i16_t), 1,
+                                             sizeof(nk_f32_t), a, NUMKONG_NULL, NUMKONG_NULL, alpha, beta, n, result,
+                                             stream);
+}
+NUMKONG_API nk_status_t nk_each_blend_i16_metal(nk_i16_t const *a, nk_i16_t const *b, nk_size_t n,
+                                                nk_f32_t const *alpha, nk_f32_t const *beta, nk_i16_t *result,
+                                                nk_stream_t stream) {
+    return nk_each_elementwise_launch_metal_("nk_each_blend_i16_metal_kernel_", sizeof(nk_i16_t), sizeof(nk_i16_t), 2,
+                                             sizeof(nk_f32_t), a, b, NUMKONG_NULL, alpha, beta, n, result, stream);
+}
+NUMKONG_API nk_status_t nk_each_fma_i16_metal(nk_i16_t const *a, nk_i16_t const *b, nk_i16_t const *c, nk_size_t n,
+                                              nk_f32_t const *alpha, nk_f32_t const *beta, nk_i16_t *result,
+                                              nk_stream_t stream) {
+    return nk_each_elementwise_launch_metal_("nk_each_fma_i16_metal_kernel_", sizeof(nk_i16_t), sizeof(nk_i16_t), 3,
+                                             sizeof(nk_f32_t), a, b, c, alpha, beta, n, result, stream);
+}
+#endif
+
+#if NUMKONG_DTYPE_U16
+NUMKONG_API nk_status_t nk_each_add_u16_metal(nk_u16_t const *a, nk_u16_t const *b, nk_size_t n, nk_u16_t *result,
+                                              nk_stream_t stream) {
+    return nk_each_elementwise_launch_metal_("nk_each_add_u16_metal_kernel_", sizeof(nk_u16_t), sizeof(nk_u16_t), 2, 0,
+                                             a, b, NUMKONG_NULL, NUMKONG_NULL, NUMKONG_NULL, n, result, stream);
+}
+NUMKONG_API nk_status_t nk_each_scale_u16_metal(nk_u16_t const *a, nk_size_t n, nk_f32_t const *alpha,
+                                                nk_f32_t const *beta, nk_u16_t *result, nk_stream_t stream) {
+    return nk_each_elementwise_launch_metal_("nk_each_scale_u16_metal_kernel_", sizeof(nk_u16_t), sizeof(nk_u16_t), 1,
+                                             sizeof(nk_f32_t), a, NUMKONG_NULL, NUMKONG_NULL, alpha, beta, n, result,
+                                             stream);
+}
+NUMKONG_API nk_status_t nk_each_blend_u16_metal(nk_u16_t const *a, nk_u16_t const *b, nk_size_t n,
+                                                nk_f32_t const *alpha, nk_f32_t const *beta, nk_u16_t *result,
+                                                nk_stream_t stream) {
+    return nk_each_elementwise_launch_metal_("nk_each_blend_u16_metal_kernel_", sizeof(nk_u16_t), sizeof(nk_u16_t), 2,
+                                             sizeof(nk_f32_t), a, b, NUMKONG_NULL, alpha, beta, n, result, stream);
+}
+NUMKONG_API nk_status_t nk_each_fma_u16_metal(nk_u16_t const *a, nk_u16_t const *b, nk_u16_t const *c, nk_size_t n,
+                                              nk_f32_t const *alpha, nk_f32_t const *beta, nk_u16_t *result,
+                                              nk_stream_t stream) {
+    return nk_each_elementwise_launch_metal_("nk_each_fma_u16_metal_kernel_", sizeof(nk_u16_t), sizeof(nk_u16_t), 3,
+                                             sizeof(nk_f32_t), a, b, c, alpha, beta, n, result, stream);
+}
+#endif
+
+#if NUMKONG_DTYPE_I32
+NUMKONG_API nk_status_t nk_each_add_i32_metal(nk_i32_t const *a, nk_i32_t const *b, nk_size_t n, nk_i32_t *result,
+                                              nk_stream_t stream) {
+    return nk_each_elementwise_launch_metal_("nk_each_add_i32_metal_kernel_", sizeof(nk_i32_t), sizeof(nk_i32_t), 2, 0,
+                                             a, b, NUMKONG_NULL, NUMKONG_NULL, NUMKONG_NULL, n, result, stream);
+}
+#endif
+
+#if NUMKONG_DTYPE_U32
+NUMKONG_API nk_status_t nk_each_add_u32_metal(nk_u32_t const *a, nk_u32_t const *b, nk_size_t n, nk_u32_t *result,
+                                              nk_stream_t stream) {
+    return nk_each_elementwise_launch_metal_("nk_each_add_u32_metal_kernel_", sizeof(nk_u32_t), sizeof(nk_u32_t), 2, 0,
+                                             a, b, NUMKONG_NULL, NUMKONG_NULL, NUMKONG_NULL, n, result, stream);
+}
+#endif
+
+#if NUMKONG_DTYPE_I64
+NUMKONG_API nk_status_t nk_each_add_i64_metal(nk_i64_t const *a, nk_i64_t const *b, nk_size_t n, nk_i64_t *result,
+                                              nk_stream_t stream) {
+    return nk_each_elementwise_launch_metal_("nk_each_add_i64_metal_kernel_", sizeof(nk_i64_t), sizeof(nk_i64_t), 2, 0,
+                                             a, b, NUMKONG_NULL, NUMKONG_NULL, NUMKONG_NULL, n, result, stream);
+}
+#endif
+
+#if NUMKONG_DTYPE_U64
+NUMKONG_API nk_status_t nk_each_add_u64_metal(nk_u64_t const *a, nk_u64_t const *b, nk_size_t n, nk_u64_t *result,
+                                              nk_stream_t stream) {
+    return nk_each_elementwise_launch_metal_("nk_each_add_u64_metal_kernel_", sizeof(nk_u64_t), sizeof(nk_u64_t), 2, 0,
+                                             a, b, NUMKONG_NULL, NUMKONG_NULL, NUMKONG_NULL, n, result, stream);
+}
+#endif
+
+#if NUMKONG_DTYPE_F32C
+NUMKONG_API nk_status_t nk_each_add_f32c_metal(nk_f32c_t const *a, nk_f32c_t const *b, nk_size_t n, nk_f32c_t *result,
+                                               nk_stream_t stream) {
+    return nk_each_elementwise_launch_metal_("nk_each_add_f32_metal_kernel_", sizeof(nk_f32_t), sizeof(nk_f32_t), 2, 0,
+                                             a, b, NUMKONG_NULL, NUMKONG_NULL, NUMKONG_NULL, 2 * n, result, stream);
+}
+NUMKONG_API nk_status_t nk_each_scale_f32c_metal(nk_f32c_t const *a, nk_size_t n, nk_f32c_t const *alpha,
+                                                 nk_f32c_t const *beta, nk_f32c_t *result, nk_stream_t stream) {
+    return nk_each_elementwise_launch_metal_("nk_each_scale_f32c_metal_kernel_", sizeof(nk_f32c_t), sizeof(nk_f32_t), 1,
+                                             sizeof(nk_f32c_t), a, NUMKONG_NULL, NUMKONG_NULL, alpha, beta, n, result,
+                                             stream);
+}
+NUMKONG_API nk_status_t nk_each_blend_f32c_metal(nk_f32c_t const *a, nk_f32c_t const *b, nk_size_t n,
+                                                 nk_f32c_t const *alpha, nk_f32c_t const *beta, nk_f32c_t *result,
+                                                 nk_stream_t stream) {
+    return nk_each_elementwise_launch_metal_("nk_each_blend_f32c_metal_kernel_", sizeof(nk_f32c_t), sizeof(nk_f32_t), 2,
+                                             sizeof(nk_f32c_t), a, b, NUMKONG_NULL, alpha, beta, n, result, stream);
+}
+NUMKONG_API nk_status_t nk_each_fma_f32c_metal(nk_f32c_t const *a, nk_f32c_t const *b, nk_f32c_t const *c, nk_size_t n,
+                                               nk_f32c_t const *alpha, nk_f32c_t const *beta, nk_f32c_t *result,
+                                               nk_stream_t stream) {
+    return nk_each_elementwise_launch_metal_("nk_each_fma_f32c_metal_kernel_", sizeof(nk_f32c_t), sizeof(nk_f32_t), 3,
+                                             sizeof(nk_f32c_t), a, b, c, alpha, beta, n, result, stream);
 }
 #endif
 

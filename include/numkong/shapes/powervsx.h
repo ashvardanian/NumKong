@@ -1348,8 +1348,8 @@ NUMKONG_INLINE void nk_shapes_pack_f16_powervsx_(nk_f16_t const *points, nk_size
     nk_jacobi_eigenanalysis_f32_powervsx_(moments, quaternion);
     largest_f32x4 = vec_max(largest_f32x4, vec_sld(largest_f32x4, largest_f32x4, 8));
     largest_f32x4 = vec_max(largest_f32x4, vec_sld(largest_f32x4, largest_f32x4, 4));
-    nk_shapes_close_pack_f32_serial_(header, count, centroid, moments,
-                                     nk_sqrt_f32_powervsx_(vec_extract(largest_f32x4, 0)));
+    nk_shapes_finalize_pack_f32_serial_(header, count, centroid, moments,
+                                        nk_sqrt_f32_powervsx_(vec_extract(largest_f32x4, 0)));
 }
 
 /** The next two @c f32 points of the @p left remaining, each axis in f64 lanes, with @p valid_u64x2
@@ -1484,8 +1484,8 @@ NUMKONG_INLINE void nk_shapes_pack_f32_powervsx_(nk_f32_t const *points, nk_size
         moments[entry] = nk_hsum_f64x2_powervsx_(moments_f64x2[entry]) / (nk_f64_t)count;
     nk_jacobi_eigenanalysis_f64_powervsx_(moments, quaternion);
     largest_f64x2 = vec_max(largest_f64x2, vec_mergel(largest_f64x2, largest_f64x2));
-    nk_shapes_close_pack_f64_serial_(header, count, centroid, moments,
-                                     nk_sqrt_f64_powervsx_(vec_extract(largest_f64x2, 0)));
+    nk_shapes_finalize_pack_f64_serial_(header, count, centroid, moments,
+                                        nk_sqrt_f64_powervsx_(vec_extract(largest_f64x2, 0)));
 }
 
 NUMKONG_INLINE nk_status_t nk_shapes_pack_cloud_f16_powervsx_(nk_f16_t const *points, nk_size_t count, void *packed) {
@@ -2498,7 +2498,7 @@ NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f64_powervsx(void const *a_h
                                                             results_row + column, rotation, &pair))
                 continue;
             nk_warpingprocrustes_search_f64_powervsx_(&views, &pair);
-            nk_warpingprocrustes_pair_close_f64_serial_(&pair, results_row + column, rotation);
+            nk_warpingprocrustes_pair_finalize_f64_serial_(&pair, results_row + column, rotation);
         }
     }
     return nk_success_k;
@@ -2537,7 +2537,7 @@ NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f32_powervsx(void const *a_h
                                                             results_row + column, rotation, &pair))
                 continue;
             nk_warpingprocrustes_search_f64_powervsx_(&views, &pair);
-            nk_warpingprocrustes_pair_close_f64_serial_(&pair, results_row + column, rotation);
+            nk_warpingprocrustes_pair_finalize_f64_serial_(&pair, results_row + column, rotation);
         }
     }
     return nk_success_k;
@@ -2576,7 +2576,7 @@ NUMKONG_API nk_status_t nk_warpingprocrustes_packed_f16_powervsx(void const *a_h
                                                             results_row + column, rotation, &pair))
                 continue;
             nk_warpingprocrustes_search_f32_powervsx_(&views, &pair);
-            nk_warpingprocrustes_pair_close_f32_serial_(&pair, results_row + column, rotation);
+            nk_warpingprocrustes_pair_finalize_f32_serial_(&pair, results_row + column, rotation);
         }
     }
     return nk_success_k;

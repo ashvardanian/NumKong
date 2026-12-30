@@ -105,62 +105,64 @@ typedef struct {
     nk_size_t count;
 } nk_each_elementwise_arguments_t;
 
-/** Generates the kernel of the element-wise @p verb over @p operands inputs of @p input_type for
- *  @p isa_suffix, calling for every value the helper that the verb's own generator defines. Its
- *  chunk loop stays rolled, as unrolled copies cannot load before the stores they follow and only
- *  add registers, which cost the F64 kernels the occupancy that B300's FP64 pipe needs. */
-#define nk_define_each_elementwise_kernel_simt_(verb, operands, input_type, accumulator_type, isa_suffix)         \
-    static __global__ void __launch_bounds__(nk_each_threads_simt_k, 1)                                           \
-        nk_each_##verb##_##input_type##_##isa_suffix##_kernel_(nk_each_elementwise_arguments_t arguments) {       \
-        nk_##input_type##_t const *a = (nk_##input_type##_t const *)arguments.a;                                  \
-        nk_##input_type##_t const *b = operands > 1 ? (nk_##input_type##_t const *)arguments.b : a;               \
-        nk_##input_type##_t const *c = operands > 2 ? (nk_##input_type##_t const *)arguments.c : a;               \
-        nk_##input_type##_t *result = (nk_##input_type##_t *)arguments.result;                                    \
-        nk_##accumulator_type##_t const *alpha_address = (nk_##accumulator_type##_t const *)arguments.alpha;      \
-        nk_##accumulator_type##_t const *beta_address = (nk_##accumulator_type##_t const *)arguments.beta;        \
-        nk_##accumulator_type##_t const alpha = alpha_address ? *alpha_address : 0;                               \
-        nk_##accumulator_type##_t const beta = beta_address ? *beta_address : 0;                                  \
-        unsigned const chunk_values = 16 / sizeof(nk_##input_type##_t);                                           \
-        nk_size_t const threads = (nk_size_t)gridDim.x * blockDim.x;                                              \
-        nk_size_t const first = (nk_size_t)blockIdx.x * blockDim.x + threadIdx.x;                                 \
-        int const aligned = !(((nk_size_t)a | (nk_size_t)b | (nk_size_t)c | (nk_size_t)result) & 15);             \
-        nk_size_t const chunks = aligned ? arguments.count / chunk_values : 0;                                    \
-        uint4 inputs[3], output;                                                                                  \
-        nk_b128_vec_t const *const input_vectors = (nk_b128_vec_t const *)inputs;                                 \
-        nk_b128_vec_t *const output_vector = (nk_b128_vec_t *)&output;                                            \
-        uint4 const *a_chunks = (uint4 const *)a;                                                                 \
-        uint4 const *b_chunks = (uint4 const *)b;                                                                 \
-        uint4 const *c_chunks = (uint4 const *)c;                                                                 \
-        uint4 *result_chunks = (uint4 *)result;                                                                   \
-        _Pragma("unroll 1") for (nk_size_t chunk = first; chunk < chunks; chunk += threads) {                     \
-            inputs[0] = a_chunks[chunk];                                                                          \
-            inputs[1] = operands > 1 ? b_chunks[chunk] : inputs[0];                                               \
-            inputs[2] = operands > 2 ? c_chunks[chunk] : inputs[0];                                               \
-            _Pragma("unroll chunk_values") for (unsigned offset = 0; offset != chunk_values; ++offset)            \
-                nk_each_##verb##_##input_type##_##isa_suffix##_value_(                                            \
-                    input_vectors[0].input_type##s + offset, input_vectors[1].input_type##s + offset,             \
-                    input_vectors[2].input_type##s + offset, alpha, beta, output_vector->input_type##s + offset); \
-            result_chunks[chunk] = output;                                                                        \
-        }                                                                                                         \
-        for (nk_size_t index = chunks * chunk_values + first; index < arguments.count; index += threads)          \
-            nk_each_##verb##_##input_type##_##isa_suffix##_value_(a + index, b + index, c + index, alpha, beta,   \
-                                                                  result + index);                                \
+/** Generates @p kernel_fn , an element-wise verb over @p operands inputs of @p input_type , each
+ *  widened to @p accumulator_type , whose @p expression reads them as @c a_value , @c b_value and
+ *  @c c_value beside @c alpha and @c beta . */
+#define nk_define_each_elementwise_simt_(kernel_fn, operands, expression, load_and_convert, convert_and_store, \
+                                         input_type, accumulator_type)                                         \
+    static __global__ void __launch_bounds__(nk_each_threads_simt_k, 1)                                        \
+        kernel_fn(nk_each_elementwise_arguments_t arguments) {                                                 \
+        input_type const *a = (input_type const *)arguments.a;                                                 \
+        input_type const *b = operands > 1 ? (input_type const *)arguments.b : a;                              \
+        input_type const *c = operands > 2 ? (input_type const *)arguments.c : a;                              \
+        input_type *result = (input_type *)arguments.result;                                                   \
+        accumulator_type const *alpha_address = (accumulator_type const *)arguments.alpha;                     \
+        accumulator_type const *beta_address = (accumulator_type const *)arguments.beta;                       \
+        NUMKONG_MAYBE_UNUSED_ accumulator_type const alpha = alpha_address ? *alpha_address : 0,               \
+                                                     beta = beta_address ? *beta_address : 0;                  \
+        NUMKONG_MAYBE_UNUSED_ accumulator_type b_value, c_value;                                               \
+        accumulator_type a_value, combined;                                                                    \
+        unsigned const chunk_values = 16 / sizeof(input_type);                                                 \
+        nk_size_t const threads = (nk_size_t)gridDim.x * blockDim.x;                                           \
+        nk_size_t const first = (nk_size_t)blockIdx.x * blockDim.x + threadIdx.x;                              \
+        int const aligned = !(((nk_size_t)a | (nk_size_t)b | (nk_size_t)c | (nk_size_t)result) & 15);          \
+        nk_size_t const chunks = aligned ? arguments.count / chunk_values : 0;                                 \
+        uint4 inputs[3], output;                                                                               \
+        input_type const *const input_values = (input_type const *)inputs;                                     \
+        input_type *const output_values = (input_type *)&output;                                               \
+        uint4 const *a_chunks = (uint4 const *)a;                                                              \
+        uint4 const *b_chunks = (uint4 const *)b;                                                              \
+        uint4 const *c_chunks = (uint4 const *)c;                                                              \
+        uint4 *result_chunks = (uint4 *)result;                                                                \
+        /* Rolled, as unrolled copies cannot load before the stores they follow and only add */                \
+        /* registers, which cost the F64 kernels the occupancy that B300's FP64 pipe needs */                  \
+        _Pragma("unroll 1") for (nk_size_t chunk = first; chunk < chunks; chunk += threads) {                  \
+            inputs[0] = a_chunks[chunk];                                                                       \
+            inputs[1] = operands > 1 ? b_chunks[chunk] : inputs[0];                                            \
+            inputs[2] = operands > 2 ? c_chunks[chunk] : inputs[0];                                            \
+            _Pragma("unroll chunk_values") for (unsigned offset = 0; offset != chunk_values; ++offset) {       \
+                load_and_convert(input_values + offset, &a_value);                                             \
+                if (operands > 1) load_and_convert(input_values + chunk_values + offset, &b_value);            \
+                if (operands > 2) load_and_convert(input_values + 2 * chunk_values + offset, &c_value);        \
+                combined = expression;                                                                         \
+                convert_and_store(&combined, output_values + offset);                                          \
+            }                                                                                                  \
+            result_chunks[chunk] = output;                                                                     \
+        }                                                                                                      \
+        for (nk_size_t index = chunks * chunk_values + first; index < arguments.count; index += threads) {     \
+            load_and_convert(a + index, &a_value);                                                             \
+            if (operands > 1) load_and_convert(b + index, &b_value);                                           \
+            if (operands > 2) load_and_convert(c + index, &c_value);                                           \
+            combined = expression;                                                                             \
+            convert_and_store(&combined, result + index);                                                      \
+        }                                                                                                      \
     }
 
 /** Generates SwiGLU of @p input_type for @p isa_suffix, launched through the host side of
- *  @p vendor, after @c nk_define_each_swiglu_ of the serial backend: the entry point, the kernel
- *  with one team per row, and the helper for every value. The helper multiplies SiLU of the scaled
- *  gate by the up value, unless @c up is NULL, and by the output scale. */
-#define nk_define_each_swiglu_simt_(input_type, isa_suffix, vendor, load_and_convert, convert_and_store)               \
-    NUMKONG_DEVICE void nk_each_swiglu_##input_type##_##isa_suffix##_value_(                                           \
-        nk_##input_type##_t const *gate, nk_##input_type##_t const *up, nk_f32_t gate_scale, nk_f32_t output_scale,    \
-        nk_##input_type##_t *y) {                                                                                      \
-        nk_f32_t gate_value, up_value = 1.0f;                                                                          \
-        load_and_convert(gate, &gate_value);                                                                           \
-        if (up) load_and_convert(up, &up_value);                                                                       \
-        nk_f32_t const result = nk_swiglu_scaled_##vendor##_(gate_value, gate_scale, up_value, output_scale);          \
-        convert_and_store(&result, y);                                                                                 \
-    }                                                                                                                  \
+ *  @p vendor, after @c nk_define_each_swiglu_entries_ of the serial backend: the entry point and
+ *  the kernel with one team per row. Every value multiplies SiLU of the scaled gate by the up
+ *  value, one when @c up is NULL, and by the output scale. */
+#define nk_define_each_swiglu_entries_simt_(input_type, isa_suffix, vendor, load_and_convert, convert_and_store)       \
     static __global__ void __launch_bounds__(nk_each_threads_simt_k, 1)                                                \
         nk_each_swiglu_##input_type##_##isa_suffix##_kernel_(nk_each_swiglu_arguments_t arguments) {                   \
         unsigned const chunk_values = 16 / sizeof(nk_##input_type##_t),                                                \
@@ -172,8 +174,9 @@ typedef struct {
                               15);                                                                                     \
         nk_size_t const chunks = aligned ? arguments.columns / chunk_values : 0;                                       \
         uint4 inputs[2], output;                                                                                       \
-        nk_b128_vec_t const *const input_vectors = (nk_b128_vec_t const *)inputs;                                      \
-        nk_b128_vec_t *const output_vector = (nk_b128_vec_t *)&output;                                                 \
+        nk_##input_type##_t const *const input_values = (nk_##input_type##_t const *)inputs;                           \
+        nk_##input_type##_t *const output_values = (nk_##input_type##_t *)&output;                                     \
+        nk_f32_t gate_value, up_value = 1.0f, activated;                                                               \
         for (nk_size_t row = blockIdx.x * block_teams + threadIdx.x / nk_each_team_lanes_simt_k; row < arguments.rows; \
              row += teams) {                                                                                           \
             nk_byte_t const *gate_row = arguments.gate + row * arguments.gate_stride;                                  \
@@ -187,18 +190,23 @@ typedef struct {
             for (nk_size_t chunk = lane; chunk < chunks; chunk += nk_each_team_lanes_simt_k) {                         \
                 inputs[0] = gate_chunks[chunk];                                                                        \
                 if (up) inputs[1] = up_chunks[chunk];                                                                  \
-                _Pragma("unroll chunk_values") for (unsigned offset = 0; offset != chunk_values; ++offset)             \
-                    nk_each_swiglu_##input_type##_##isa_suffix##_value_(                                               \
-                        input_vectors[0].input_type##s + offset,                                                       \
-                        up ? input_vectors[1].input_type##s + offset : NUMKONG_NULL, arguments.gate_scale,             \
-                        arguments.output_scale, output_vector->input_type##s + offset);                                \
+                _Pragma("unroll chunk_values") for (unsigned offset = 0; offset != chunk_values; ++offset) {           \
+                    load_and_convert(input_values + offset, &gate_value);                                              \
+                    if (up) load_and_convert(input_values + chunk_values + offset, &up_value);                         \
+                    activated = nk_swiglu_scaled_##vendor##_(gate_value, arguments.gate_scale, up_value,               \
+                                                             arguments.output_scale);                                  \
+                    convert_and_store(&activated, output_values + offset);                                             \
+                }                                                                                                      \
                 y_chunks[chunk] = output;                                                                              \
             }                                                                                                          \
             for (nk_size_t column = chunks * chunk_values + lane; column < arguments.columns;                          \
-                 column += nk_each_team_lanes_simt_k)                                                                  \
-                nk_each_swiglu_##input_type##_##isa_suffix##_value_(gate + column, up ? up + column : NUMKONG_NULL,    \
-                                                                    arguments.gate_scale, arguments.output_scale,      \
-                                                                    y + column);                                       \
+                 column += nk_each_team_lanes_simt_k) {                                                                \
+                load_and_convert(gate + column, &gate_value);                                                          \
+                if (up) load_and_convert(up + column, &up_value);                                                      \
+                activated = nk_swiglu_scaled_##vendor##_(gate_value, arguments.gate_scale, up_value,                   \
+                                                         arguments.output_scale);                                      \
+                convert_and_store(&activated, y + column);                                                             \
+            }                                                                                                          \
         }                                                                                                              \
     }                                                                                                                  \
     NUMKONG_API nk_status_t nk_each_swiglu_##input_type##_##isa_suffix(                                                \
@@ -210,64 +218,43 @@ typedef struct {
                                                  up_stride, y_stride, gate_scale, output_scale, stream);               \
     }
 
-/** Generates the element-wise sum of @p input_type for @p isa_suffix, after @c nk_define_each_sum_
- *  of the serial backend: the helper for every value, its kernel and the entry point. */
-#define nk_define_each_sum_simt_(input_type, accumulator_type, isa_suffix, vendor, load_and_convert,                   \
-                                 convert_and_store)                                                                    \
-    NUMKONG_DEVICE void nk_each_sum_##input_type##_##isa_suffix##_value_(                                              \
-        nk_##input_type##_t const *a, nk_##input_type##_t const *b, nk_##input_type##_t const *c,                      \
-        nk_##accumulator_type##_t alpha, nk_##accumulator_type##_t beta, nk_##input_type##_t *result) {                \
-        nk_##accumulator_type##_t a_value, b_value;                                                                    \
-        nk_unused_(c), nk_unused_(alpha), nk_unused_(beta);                                                            \
-        load_and_convert(a, &a_value), load_and_convert(b, &b_value);                                                  \
-        nk_##accumulator_type##_t const sum = a_value + b_value;                                                       \
-        convert_and_store(&sum, result);                                                                               \
-    }                                                                                                                  \
-    nk_define_each_elementwise_kernel_simt_(sum, 2, input_type, accumulator_type, isa_suffix)                          \
+/** Generates the element-wise sum of @p input_type for @p isa_suffix, after
+ *  @c nk_define_each_add_entries_ of the serial backend: its kernel and the entry point. */
+#define nk_define_each_add_entries_simt_(input_type, accumulator_type, isa_suffix, vendor, load_and_convert,           \
+                                         convert_and_store)                                                            \
+    nk_define_each_elementwise_simt_(nk_each_add_##input_type##_##isa_suffix##_kernel_, 2, a_value + b_value,          \
+                                     load_and_convert, convert_and_store, nk_##input_type##_t,                         \
+                                     nk_##accumulator_type##_t)                                                        \
     NUMKONG_API nk_status_t nk_each_add_##input_type##_##isa_suffix(nk_##input_type##_t const *a,                      \
                                                                     nk_##input_type##_t const *b, nk_size_t n,         \
                                                                     nk_##input_type##_t *result, nk_stream_t stream) { \
         return nk_each_elementwise_launch_##vendor##_(                                                                 \
-            (void const *)&nk_each_sum_##input_type##_##isa_suffix##_kernel_, sizeof(nk_##input_type##_t), 1, a, b,    \
+            (void const *)&nk_each_add_##input_type##_##isa_suffix##_kernel_, sizeof(nk_##input_type##_t), 1, a, b,    \
             NUMKONG_NULL, NUMKONG_NULL, NUMKONG_NULL, n, result, stream);                                              \
     }
 
 /** Generates the element-wise scale of @p input_type, α · a + β, for @p isa_suffix, after
- *  @c nk_define_each_scale_ of the serial backend: the entry point, its kernel and the helper. */
-#define nk_define_each_scale_simt_(input_type, accumulator_type, isa_suffix, vendor, load_and_convert,         \
-                                   convert_and_store)                                                          \
-    NUMKONG_DEVICE void nk_each_scale_##input_type##_##isa_suffix##_value_(                                    \
-        nk_##input_type##_t const *a, nk_##input_type##_t const *b, nk_##input_type##_t const *c,              \
-        nk_##accumulator_type##_t alpha, nk_##accumulator_type##_t beta, nk_##input_type##_t *result) {        \
-        nk_##accumulator_type##_t a_value;                                                                     \
-        nk_unused_(b), nk_unused_(c);                                                                          \
-        load_and_convert(a, &a_value);                                                                         \
-        nk_##accumulator_type##_t const scaled = alpha * a_value + beta;                                       \
-        convert_and_store(&scaled, result);                                                                    \
-    }                                                                                                          \
-    nk_define_each_elementwise_kernel_simt_(scale, 1, input_type, accumulator_type, isa_suffix)                \
-    NUMKONG_API nk_status_t nk_each_scale_##input_type##_##isa_suffix(                                         \
-        nk_##input_type##_t const *a, nk_size_t n, nk_##accumulator_type##_t const *alpha,                     \
-        nk_##accumulator_type##_t const *beta, nk_##input_type##_t *result, nk_stream_t stream) {              \
-        return nk_each_elementwise_launch_##vendor##_(                                                         \
-            (void const *)&nk_each_scale_##input_type##_##isa_suffix##_kernel_, sizeof(nk_##input_type##_t),   \
-            sizeof(nk_##accumulator_type##_t), a, NUMKONG_NULL, NUMKONG_NULL, alpha, beta, n, result, stream); \
+ *  @c nk_define_each_scale_entries_ of the serial backend: its kernel and the entry point. */
+#define nk_define_each_scale_entries_simt_(input_type, accumulator_type, isa_suffix, vendor, load_and_convert,         \
+                                           convert_and_store)                                                          \
+    nk_define_each_elementwise_simt_(nk_each_scale_##input_type##_##isa_suffix##_kernel_, 1, (alpha * a_value + beta), \
+                                     load_and_convert, convert_and_store, nk_##input_type##_t,                         \
+                                     nk_##accumulator_type##_t)                                                        \
+    NUMKONG_API nk_status_t nk_each_scale_##input_type##_##isa_suffix(                                                 \
+        nk_##input_type##_t const *a, nk_size_t n, nk_##accumulator_type##_t const *alpha,                             \
+        nk_##accumulator_type##_t const *beta, nk_##input_type##_t *result, nk_stream_t stream) {                      \
+        return nk_each_elementwise_launch_##vendor##_(                                                                 \
+            (void const *)&nk_each_scale_##input_type##_##isa_suffix##_kernel_, sizeof(nk_##input_type##_t),           \
+            sizeof(nk_##accumulator_type##_t), a, NUMKONG_NULL, NUMKONG_NULL, alpha, beta, n, result, stream);         \
     }
 
 /** Generates the element-wise blend of @p input_type, α · a + β · b, for @p isa_suffix, after
- *  @c nk_define_each_blend_ of the serial backend: the entry point, its kernel and the helper. */
-#define nk_define_each_blend_simt_(input_type, accumulator_type, isa_suffix, vendor, load_and_convert,              \
-                                   convert_and_store)                                                               \
-    NUMKONG_DEVICE void nk_each_blend_##input_type##_##isa_suffix##_value_(                                         \
-        nk_##input_type##_t const *a, nk_##input_type##_t const *b, nk_##input_type##_t const *c,                   \
-        nk_##accumulator_type##_t alpha, nk_##accumulator_type##_t beta, nk_##input_type##_t *result) {             \
-        nk_##accumulator_type##_t a_value, b_value;                                                                 \
-        nk_unused_(c);                                                                                              \
-        load_and_convert(a, &a_value), load_and_convert(b, &b_value);                                               \
-        nk_##accumulator_type##_t const blended = a_value * alpha + b_value * beta;                                 \
-        convert_and_store(&blended, result);                                                                        \
-    }                                                                                                               \
-    nk_define_each_elementwise_kernel_simt_(blend, 2, input_type, accumulator_type, isa_suffix)                     \
+ *  @c nk_define_each_blend_entries_ of the serial backend: its kernel and the entry point. */
+#define nk_define_each_blend_entries_simt_(input_type, accumulator_type, isa_suffix, vendor, load_and_convert,      \
+                                           convert_and_store)                                                       \
+    nk_define_each_elementwise_simt_(nk_each_blend_##input_type##_##isa_suffix##_kernel_, 2,                        \
+                                     (a_value * alpha + b_value * beta), load_and_convert, convert_and_store,       \
+                                     nk_##input_type##_t, nk_##accumulator_type##_t)                                \
     NUMKONG_API nk_status_t nk_each_blend_##input_type##_##isa_suffix(                                              \
         nk_##input_type##_t const *a, nk_##input_type##_t const *b, nk_size_t n,                                    \
         nk_##accumulator_type##_t const *alpha, nk_##accumulator_type##_t const *beta, nk_##input_type##_t *result, \
@@ -278,32 +265,26 @@ typedef struct {
     }
 
 /** Generates the element-wise FMA of @p input_type, α · a · b + β · c, for @p isa_suffix, after
- *  @c nk_define_each_fma_ of the serial backend: the entry point, its kernel and the helper. */
-#define nk_define_each_fma_simt_(input_type, accumulator_type, isa_suffix, vendor, load_and_convert,                \
-                                 convert_and_store)                                                                 \
-    NUMKONG_DEVICE void nk_each_fma_##input_type##_##isa_suffix##_value_(                                           \
-        nk_##input_type##_t const *a, nk_##input_type##_t const *b, nk_##input_type##_t const *c,                   \
-        nk_##accumulator_type##_t alpha, nk_##accumulator_type##_t beta, nk_##input_type##_t *result) {             \
-        nk_##accumulator_type##_t a_value, b_value, c_value;                                                        \
-        load_and_convert(a, &a_value), load_and_convert(b, &b_value), load_and_convert(c, &c_value);                \
-        nk_##accumulator_type##_t const fused = a_value * b_value * alpha + c_value * beta;                         \
-        convert_and_store(&fused, result);                                                                          \
-    }                                                                                                               \
-    nk_define_each_elementwise_kernel_simt_(fma, 3, input_type, accumulator_type, isa_suffix)                       \
-    NUMKONG_API nk_status_t nk_each_fma_##input_type##_##isa_suffix(                                                \
-        nk_##input_type##_t const *a, nk_##input_type##_t const *b, nk_##input_type##_t const *c, nk_size_t n,      \
-        nk_##accumulator_type##_t const *alpha, nk_##accumulator_type##_t const *beta, nk_##input_type##_t *result, \
-        nk_stream_t stream) {                                                                                       \
-        return nk_each_elementwise_launch_##vendor##_(                                                              \
-            (void const *)&nk_each_fma_##input_type##_##isa_suffix##_kernel_, sizeof(nk_##input_type##_t),          \
-            sizeof(nk_##accumulator_type##_t), a, b, c, alpha, beta, n, result, stream);                            \
+ *  @c nk_define_each_fma_entries_ of the serial backend: its kernel and the entry point. */
+#define nk_define_each_fma_entries_simt_(input_type, accumulator_type, isa_suffix, vendor, load_and_convert,          \
+                                         convert_and_store)                                                           \
+    nk_define_each_elementwise_simt_(nk_each_fma_##input_type##_##isa_suffix##_kernel_, 3,                            \
+                                     a_value * b_value * alpha + c_value * beta, load_and_convert, convert_and_store, \
+                                     nk_##input_type##_t, nk_##accumulator_type##_t)                                  \
+    NUMKONG_API nk_status_t nk_each_fma_##input_type##_##isa_suffix(                                                  \
+        nk_##input_type##_t const *a, nk_##input_type##_t const *b, nk_##input_type##_t const *c, nk_size_t n,        \
+        nk_##accumulator_type##_t const *alpha, nk_##accumulator_type##_t const *beta, nk_##input_type##_t *result,   \
+        nk_stream_t stream) {                                                                                         \
+        return nk_each_elementwise_launch_##vendor##_(                                                                \
+            (void const *)&nk_each_fma_##input_type##_##isa_suffix##_kernel_, sizeof(nk_##input_type##_t),            \
+            sizeof(nk_##accumulator_type##_t), a, b, c, alpha, beta, n, result, stream);                              \
     }
 
 /** Generates the saturating element-wise sum of 64-bit @p input_type for @p isa_suffix, launched
  *  through the host side of @p vendor, as no wider accumulator holds the sums. */
 #define nk_define_each_add_saturating_entries_simt_(input_type, isa_suffix, vendor)                                    \
     static __global__ void __launch_bounds__(nk_each_threads_simt_k, 1)                                                \
-        nk_each_sum_##input_type##_##isa_suffix##_kernel_(nk_each_elementwise_arguments_t arguments) {                 \
+        nk_each_add_##input_type##_##isa_suffix##_kernel_(nk_each_elementwise_arguments_t arguments) {                 \
         nk_##input_type##_t const *a = (nk_##input_type##_t const *)arguments.a,                                       \
                                   *b = (nk_##input_type##_t const *)arguments.b;                                       \
         nk_size_t const stride = (nk_size_t)gridDim.x * blockDim.x;                                                    \
@@ -316,34 +297,41 @@ typedef struct {
                                                                     nk_##input_type##_t const *b, nk_size_t n,         \
                                                                     nk_##input_type##_t *result, nk_stream_t stream) { \
         return nk_each_elementwise_launch_##vendor##_(                                                                 \
-            (void const *)&nk_each_sum_##input_type##_##isa_suffix##_kernel_, sizeof(nk_##input_type##_t), 1, a, b,    \
+            (void const *)&nk_each_add_##input_type##_##isa_suffix##_kernel_, sizeof(nk_##input_type##_t), 1, a, b,    \
             NUMKONG_NULL, NUMKONG_NULL, NUMKONG_NULL, n, result, stream);                                              \
     }
 
+/** The product of two complex numbers. */
+NUMKONG_DEVICE nk_f32c_t nk_each_product_f32c_simt_(nk_f32c_t a, nk_f32c_t b) {
+    nk_f32c_t const product = {a.real * b.real - a.imag * b.imag, a.real * b.imag + a.imag * b.real};
+    return product;
+}
+NUMKONG_DEVICE nk_f64c_t nk_each_product_f64c_simt_(nk_f64c_t a, nk_f64c_t b) {
+    nk_f64c_t const product = {a.real * b.real - a.imag * b.imag, a.real * b.imag + a.imag * b.real};
+    return product;
+}
+
 /** Generates the element-wise sum, scale, blend and FMA of @p complex_type, with @p real_type
  *  parts, for @p isa_suffix, launched through the host side of @p vendor. The sum runs the
- *  @p real_type kernel over twice the values, and the rest multiply as complex numbers. */
-#define nk_define_each_complex_simt_(complex_type, real_type, isa_suffix, vendor)                                      \
+ *  @p real_type kernel over twice the values, and the rest multiply through @p product_fn . */
+#define nk_define_each_complex_entries_simt_(complex_type, real_type, isa_suffix, vendor, product_fn)                  \
     NUMKONG_API nk_status_t nk_each_add_##complex_type##_##isa_suffix(                                                 \
         nk_##complex_type##_t const *a, nk_##complex_type##_t const *b, nk_size_t n, nk_##complex_type##_t *result,    \
         nk_stream_t stream) {                                                                                          \
-        return nk_each_elementwise_launch_##vendor##_((void const *)&nk_each_sum_##real_type##_##isa_suffix##_kernel_, \
+        return nk_each_elementwise_launch_##vendor##_((void const *)&nk_each_add_##real_type##_##isa_suffix##_kernel_, \
                                                       sizeof(nk_##real_type##_t), 1, a, b, NUMKONG_NULL, NUMKONG_NULL, \
                                                       NUMKONG_NULL, 2 * n, result, stream);                            \
     }                                                                                                                  \
     static __global__ void __launch_bounds__(nk_each_threads_simt_k, 1)                                                \
         nk_each_scale_##complex_type##_##isa_suffix##_kernel_(nk_each_elementwise_arguments_t arguments) {             \
-        nk_##complex_type##_t const *a = (nk_##complex_type##_t const *)arguments.a,                                   \
-                                    *alpha = (nk_##complex_type##_t const *)arguments.alpha;                           \
-        nk_##complex_type##_t const *beta = (nk_##complex_type##_t const *)arguments.beta;                             \
+        nk_##complex_type##_t const *a = (nk_##complex_type##_t const *)arguments.a;                                   \
+        nk_##complex_type##_t const alpha = *(nk_##complex_type##_t const *)arguments.alpha,                           \
+                                    beta = *(nk_##complex_type##_t const *)arguments.beta;                             \
         nk_##complex_type##_t *result = (nk_##complex_type##_t *)arguments.result;                                     \
-        nk_##real_type##_t alpha_real = alpha->real, alpha_imag = alpha->imag;                                         \
-        nk_##real_type##_t beta_real = beta->real, beta_imag = beta->imag;                                             \
         nk_size_t const stride = (nk_size_t)gridDim.x * blockDim.x;                                                    \
         for (nk_size_t i = (nk_size_t)blockIdx.x * blockDim.x + threadIdx.x; i < arguments.count; i += stride) {       \
-            nk_##real_type##_t a_real = a[i].real, a_imag = a[i].imag;                                                 \
-            result[i].real = alpha_real * a_real - alpha_imag * a_imag + beta_real;                                    \
-            result[i].imag = alpha_real * a_imag + alpha_imag * a_real + beta_imag;                                    \
+            nk_##complex_type##_t const scaled = product_fn(alpha, a[i]), added = beta;                                \
+            result[i].real = scaled.real + added.real, result[i].imag = scaled.imag + added.imag;                      \
         }                                                                                                              \
     }                                                                                                                  \
     NUMKONG_API nk_status_t nk_each_scale_##complex_type##_##isa_suffix(                                               \
@@ -355,23 +343,15 @@ typedef struct {
     }                                                                                                                  \
     static __global__ void __launch_bounds__(nk_each_threads_simt_k, 1)                                                \
         nk_each_blend_##complex_type##_##isa_suffix##_kernel_(nk_each_elementwise_arguments_t arguments) {             \
-        nk_##complex_type##_t const *a = (nk_##complex_type##_t const *)arguments.a,                                   \
-                                    *b = (nk_##complex_type##_t const *)arguments.b;                                   \
-        nk_##complex_type##_t const *alpha = (nk_##complex_type##_t const *)arguments.alpha,                           \
-                                    *beta = (nk_##complex_type##_t const *)arguments.beta;                             \
+        nk_##complex_type##_t const *a = (nk_##complex_type##_t const *)arguments.a;                                   \
+        nk_##complex_type##_t const *b = (nk_##complex_type##_t const *)arguments.b;                                   \
+        nk_##complex_type##_t const alpha = *(nk_##complex_type##_t const *)arguments.alpha,                           \
+                                    beta = *(nk_##complex_type##_t const *)arguments.beta;                             \
         nk_##complex_type##_t *result = (nk_##complex_type##_t *)arguments.result;                                     \
-        nk_##real_type##_t alpha_real = alpha->real, alpha_imag = alpha->imag;                                         \
-        nk_##real_type##_t beta_real = beta->real, beta_imag = beta->imag;                                             \
         nk_size_t const stride = (nk_size_t)gridDim.x * blockDim.x;                                                    \
         for (nk_size_t i = (nk_size_t)blockIdx.x * blockDim.x + threadIdx.x; i < arguments.count; i += stride) {       \
-            nk_##real_type##_t a_real = a[i].real, a_imag = a[i].imag;                                                 \
-            nk_##real_type##_t b_real = b[i].real, b_imag = b[i].imag;                                                 \
-            nk_##real_type##_t alpha_a_real = alpha_real * a_real - alpha_imag * a_imag;                               \
-            nk_##real_type##_t alpha_a_imag = alpha_real * a_imag + alpha_imag * a_real;                               \
-            nk_##real_type##_t beta_b_real = beta_real * b_real - beta_imag * b_imag;                                  \
-            nk_##real_type##_t beta_b_imag = beta_real * b_imag + beta_imag * b_real;                                  \
-            result[i].real = alpha_a_real + beta_b_real;                                                               \
-            result[i].imag = alpha_a_imag + beta_b_imag;                                                               \
+            nk_##complex_type##_t const scaled = product_fn(alpha, a[i]), added = product_fn(beta, b[i]);              \
+            result[i].real = scaled.real + added.real, result[i].imag = scaled.imag + added.imag;                      \
         }                                                                                                              \
     }                                                                                                                  \
     NUMKONG_API nk_status_t nk_each_blend_##complex_type##_##isa_suffix(                                               \
@@ -384,27 +364,17 @@ typedef struct {
     }                                                                                                                  \
     static __global__ void __launch_bounds__(nk_each_threads_simt_k, 1)                                                \
         nk_each_fma_##complex_type##_##isa_suffix##_kernel_(nk_each_elementwise_arguments_t arguments) {               \
-        nk_##complex_type##_t const *a = (nk_##complex_type##_t const *)arguments.a,                                   \
-                                    *b = (nk_##complex_type##_t const *)arguments.b;                                   \
+        nk_##complex_type##_t const *a = (nk_##complex_type##_t const *)arguments.a;                                   \
+        nk_##complex_type##_t const *b = (nk_##complex_type##_t const *)arguments.b;                                   \
         nk_##complex_type##_t const *c = (nk_##complex_type##_t const *)arguments.c;                                   \
-        nk_##complex_type##_t const *alpha = (nk_##complex_type##_t const *)arguments.alpha,                           \
-                                    *beta = (nk_##complex_type##_t const *)arguments.beta;                             \
+        nk_##complex_type##_t const alpha = *(nk_##complex_type##_t const *)arguments.alpha,                           \
+                                    beta = *(nk_##complex_type##_t const *)arguments.beta;                             \
         nk_##complex_type##_t *result = (nk_##complex_type##_t *)arguments.result;                                     \
-        nk_##real_type##_t alpha_real = alpha->real, alpha_imag = alpha->imag;                                         \
-        nk_##real_type##_t beta_real = beta->real, beta_imag = beta->imag;                                             \
         nk_size_t const stride = (nk_size_t)gridDim.x * blockDim.x;                                                    \
         for (nk_size_t i = (nk_size_t)blockIdx.x * blockDim.x + threadIdx.x; i < arguments.count; i += stride) {       \
-            nk_##real_type##_t a_real = a[i].real, a_imag = a[i].imag;                                                 \
-            nk_##real_type##_t b_real = b[i].real, b_imag = b[i].imag;                                                 \
-            nk_##real_type##_t c_real = c[i].real, c_imag = c[i].imag;                                                 \
-            nk_##real_type##_t product_real = a_real * b_real - a_imag * b_imag;                                       \
-            nk_##real_type##_t product_imag = a_real * b_imag + a_imag * b_real;                                       \
-            nk_##real_type##_t alpha_product_real = alpha_real * product_real - alpha_imag * product_imag;             \
-            nk_##real_type##_t alpha_product_imag = alpha_real * product_imag + alpha_imag * product_real;             \
-            nk_##real_type##_t beta_c_real = beta_real * c_real - beta_imag * c_imag;                                  \
-            nk_##real_type##_t beta_c_imag = beta_real * c_imag + beta_imag * c_real;                                  \
-            result[i].real = alpha_product_real + beta_c_real;                                                         \
-            result[i].imag = alpha_product_imag + beta_c_imag;                                                         \
+            nk_##complex_type##_t const scaled = product_fn(alpha, product_fn(a[i], b[i])),                            \
+                                        added = product_fn(beta, c[i]);                                                \
+            result[i].real = scaled.real + added.real, result[i].imag = scaled.imag + added.imag;                      \
         }                                                                                                              \
     }                                                                                                                  \
     NUMKONG_API nk_status_t nk_each_fma_##complex_type##_##isa_suffix(                                                 \
@@ -466,42 +436,72 @@ NUMKONG_DEVICE void nk_each_inverse_rms_f64_to_f32_simt_(nk_f64_t sum, nk_size_t
     *scale = (nk_f32_t)power, *factor = (nk_f32_t)(inverse_rms * remainder);
 }
 
-/** Generates the device bodies of @p verb for @p isa_suffix, an RMSNorm of @p input_type vectors
- *  into @p output_type ones after @c nk_define_each_rmsnorm_ of the serial backend: the helper that
- *  normalizes one chunk out of its 16-byte @c pieces, and the body that normalizes every vector of
- *  a launch, one block per vector, which @c nk_define_each_rmsnorm_kernel_simt_ launches.
- *  Squares sum in @p reduction_type, rounded and shuffled through the primitives of @p vendor,
- *  @c cuda or @c rocm, the @p inverse_rms helper turns them into a scale and a factor of
- *  @p element_type, and every value scales in that @p element_type. Extreme sums retry with the
- *  same power of two in every lane before squaring and before normalization. */
-#define nk_define_each_rmsnorm_simt_(verb, input_type, output_type, reduction_type, element_type, inverse_rms,         \
-                                     isa_suffix, vendor, load_and_convert, convert_and_store)                          \
-    NUMKONG_DEVICE void nk_each_##verb##_##output_type##_##isa_suffix##_chunk_(                                        \
-        nk_b128_vec_t const *pieces, nk_f32_t const *gamma, nk_##element_type##_t scale, nk_##element_type##_t factor, \
-        nk_##output_type##_t *y) {                                                                                     \
-        unsigned const piece_values = 16 / sizeof(nk_##input_type##_t);                                                \
-        unsigned const chunk_values = 16 / sizeof(nk_##output_type##_t) < piece_values                                 \
-                                          ? piece_values                                                               \
-                                          : 16 / sizeof(nk_##output_type##_t);                                         \
-        uint4 gains[4], normalized;                                                                                    \
-        nk_b128_vec_t const *const gain_vectors = (nk_b128_vec_t const *)gains;                                        \
-        nk_##output_type##_t *const outputs = ((nk_b128_vec_t *)&normalized)->output_type##s;                          \
-        nk_##element_type##_t value, result;                                                                           \
-        uint4 const *gamma_chunks = (uint4 const *)gamma;                                                              \
-        if (gamma) {                                                                                                   \
-            _Pragma("unroll chunk_values / 4") for (unsigned quad = 0; quad != chunk_values / 4; ++quad)               \
-                gains[quad] = gamma_chunks[quad];                                                                      \
-        }                                                                                                              \
-        _Pragma("unroll chunk_values") for (unsigned offset = 0; offset != chunk_values; ++offset) {                   \
-            load_and_convert(pieces[offset / piece_values].input_type##s + offset % piece_values, &value);             \
-            result = value * scale * factor * (gamma ? gain_vectors[offset / 4].f32s[offset % 4] : 1.0f);              \
-            convert_and_store(&result, outputs + offset);                                                              \
-        }                                                                                                              \
-        *(uint4 *)y = normalized;                                                                                      \
-    }                                                                                                                  \
-    NUMKONG_DEVICE void nk_each_##verb##_##output_type##_##isa_suffix##_vectors_(                                      \
-        nk_each_rmsnorm_arguments_t arguments) {                                                                       \
-        __shared__ nk_##reduction_type##_t partials[nk_each_threads_simt_k / nk_each_team_lanes_simt_k];               \
+/** Generates @p chunk_fn , which normalizes one chunk out of its 16-byte @c pieces for a kernel of
+ *  @c nk_define_each_rmsnorm_entries_simt_ , every value scaling in @p element_type . */
+#define nk_define_each_rmsnorm_simt_(chunk_fn, load_and_convert, convert_and_store, input_type, output_type,      \
+                                     element_type)                                                                \
+    NUMKONG_DEVICE void chunk_fn(nk_b128_vec_t const *pieces, nk_f32_t const *gamma, element_type scale,          \
+                                 element_type factor, output_type *y) {                                           \
+        unsigned const piece_values = 16 / sizeof(input_type);                                                    \
+        unsigned const chunk_values = 16 / sizeof(output_type) < piece_values ? piece_values                      \
+                                                                              : 16 / sizeof(output_type);         \
+        uint4 gains[4], normalized;                                                                               \
+        nk_b128_vec_t const *const gain_vectors = (nk_b128_vec_t const *)gains;                                   \
+        output_type *const outputs = (output_type *)&normalized;                                                  \
+        element_type value, result;                                                                               \
+        uint4 const *gamma_chunks = (uint4 const *)gamma;                                                         \
+        if (gamma) {                                                                                              \
+            _Pragma("unroll chunk_values / 4") for (unsigned quad = 0; quad != chunk_values / 4; ++quad)          \
+                gains[quad] = gamma_chunks[quad];                                                                 \
+        }                                                                                                         \
+        _Pragma("unroll chunk_values") for (unsigned offset = 0; offset != chunk_values; ++offset) {              \
+            load_and_convert((input_type const *)&pieces[offset / piece_values] + offset % piece_values, &value); \
+            result = value * scale * factor * (gamma ? gain_vectors[offset / 4].f32s[offset % 4] : 1.0f);         \
+            convert_and_store(&result, outputs + offset);                                                         \
+        }                                                                                                         \
+        *(uint4 *)y = normalized;                                                                                 \
+    }
+
+nk_define_each_rmsnorm_simt_(nk_each_rmsnorm_chunk_f32_simt_, nk_assign_from_to_, nk_assign_from_to_, nk_f32_t,
+                             nk_f32_t, nk_f32_t)
+nk_define_each_rmsnorm_simt_(nk_each_rmsnorm_chunk_f16_simt_, nk_f16_to_f32_simt_, nk_f32_to_f16_simt_, nk_f16_t,
+                             nk_f16_t, nk_f32_t)
+nk_define_each_rmsnorm_simt_(nk_each_rmsnorm_chunk_bf16_simt_, nk_bf16_to_f32_simt_, nk_f32_to_bf16_simt_, nk_bf16_t,
+                             nk_bf16_t, nk_f32_t)
+nk_define_each_rmsnorm_simt_(nk_each_rmsnorm_chunk_e4m3_simt_, nk_e4m3_to_f32_simt_, nk_f32_to_e4m3_simt_, nk_e4m3_t,
+                             nk_e4m3_t, nk_f32_t)
+nk_define_each_rmsnorm_simt_(nk_each_rmscast_chunk_bf16_simt_, nk_assign_from_to_, nk_f32_to_bf16_simt_, nk_f32_t,
+                             nk_bf16_t, nk_f32_t)
+nk_define_each_rmsnorm_simt_(nk_each_rmscast_chunk_f16_simt_, nk_assign_from_to_, nk_f32_to_f16_simt_, nk_f32_t,
+                             nk_f16_t, nk_f32_t)
+nk_define_each_rmsnorm_simt_(nk_each_rmscast_chunk_e4m3_simt_, nk_assign_from_to_, nk_f32_to_e4m3_simt_, nk_f32_t,
+                             nk_e4m3_t, nk_f32_t)
+nk_define_each_rmsnorm_simt_(nk_each_rmscast_chunk_e5m2_simt_, nk_assign_from_to_, nk_f32_to_e5m2_simt_, nk_f32_t,
+                             nk_e5m2_t, nk_f32_t)
+nk_define_each_rmsnorm_simt_(nk_each_rmscast_chunk_e2m3_simt_, nk_assign_from_to_, nk_f32_to_e2m3_simt_, nk_f32_t,
+                             nk_e2m3_t, nk_f32_t)
+nk_define_each_rmsnorm_simt_(nk_each_rmscast_chunk_e3m2_simt_, nk_assign_from_to_, nk_f32_to_e3m2_simt_, nk_f32_t,
+                             nk_e3m2_t, nk_f32_t)
+nk_define_each_rmsnorm_simt_(nk_each_rmscast_chunk_f32_simt_, nk_assign_from_to_, nk_f64_to_f32_simt_, nk_f64_t,
+                             nk_f32_t, nk_f64_t)
+nk_define_each_rmsnorm_simt_(nk_each_rmscast_chunk_i8_simt_, nk_assign_from_to_, nk_f32_to_i8_simt_, nk_i32_t, nk_i8_t,
+                             nk_f32_t)
+nk_define_each_rmsnorm_simt_(nk_each_rmscast_chunk_u8_simt_, nk_assign_from_to_, nk_f32_to_u8_simt_, nk_u32_t, nk_u8_t,
+                             nk_f32_t)
+
+/** Generates the kernel of @p verb for @p isa_suffix, an RMSNorm of @p input_type vectors into
+ *  @p output_type ones after @c nk_define_each_rmsnorm_entries_ of the serial backend, one block
+ *  per vector, and the entry point that launches it through the host side of @p vendor. Squares sum
+ *  in @p reduction_type through the vendor's rounded @p multiply_fn and @p shuffle_xor_fn , the
+ *  @p inverse_rms helper turns them into a scale and a factor of @p element_type, and and
+ *  @p chunk_fn scales by both. Extreme sums retry with the same power of two from @p rms_scale_fn
+ *  in every lane before squaring and before normalization. */
+#define nk_define_each_rmsnorm_entries_simt_(verb, input_type, output_type, reduction_type, element_type, isa_suffix,  \
+                                             vendor, multiply_fn, shuffle_xor_fn, rms_scale_fn, inverse_rms, chunk_fn, \
+                                             load_and_convert, convert_and_store)                                      \
+    static __global__ void __launch_bounds__(nk_each_threads_simt_k, 1)                                                \
+        nk_each_##verb##_##output_type##_##isa_suffix##_kernel_(nk_each_rmsnorm_arguments_t arguments) {               \
+        __shared__ reduction_type partials[nk_each_threads_simt_k / nk_each_team_lanes_simt_k];                        \
         unsigned const piece_values = 16 / sizeof(nk_##input_type##_t);                                                \
         unsigned const chunk_values = 16 / sizeof(nk_##output_type##_t) < piece_values                                 \
                                           ? piece_values                                                               \
@@ -521,8 +521,8 @@ NUMKONG_DEVICE void nk_each_inverse_rms_f64_to_f32_simt_(nk_f64_t sum, nk_size_t
             nk_##input_type##_t const *x = (nk_##input_type##_t const *)(arguments.x + row * arguments.x_stride) +     \
                                            first;                                                                      \
             nk_##output_type##_t *y = (nk_##output_type##_t *)(arguments.y + row * arguments.y_stride) + first;        \
-            nk_##reduction_type##_t sum = 0;                                                                           \
-            nk_##element_type##_t value;                                                                               \
+            reduction_type sum = 0;                                                                                    \
+            element_type value;                                                                                        \
             _Pragma("unroll nk_each_kept_pieces_simt_k") for (unsigned piece = 0; piece != nk_each_kept_pieces_simt_k; \
                                                               ++piece) {                                               \
                 nk_size_t const chunk = threadIdx.x + piece / chunk_pieces * blockDim.x;                               \
@@ -535,8 +535,8 @@ NUMKONG_DEVICE void nk_each_inverse_rms_f64_to_f32_simt_(nk_f64_t sum, nk_size_t
                                                               ++piece) {                                               \
                 if (threadIdx.x + piece / chunk_pieces * blockDim.x >= chunks) continue;                               \
                 _Pragma("unroll piece_values") for (unsigned offset = 0; offset != piece_values; ++offset) {           \
-                    load_and_convert(kept[piece].input_type##s + offset, &value);                                      \
-                    sum += nk_##reduction_type##_mul_rn_##vendor##_(value, value);                                     \
+                    load_and_convert((nk_##input_type##_t const *)&kept[piece] + offset, &value);                      \
+                    sum += multiply_fn(value, value);                                                                  \
                 }                                                                                                      \
             }                                                                                                          \
             for (nk_size_t chunk = threadIdx.x + kept_chunks * blockDim.x; chunk < chunks; chunk += blockDim.x)        \
@@ -545,19 +545,19 @@ NUMKONG_DEVICE void nk_each_inverse_rms_f64_to_f32_simt_(nk_f64_t sum, nk_size_t
                     nk_b128_vec_t const vector = {.u32s = {bits.x, bits.y, bits.z, bits.w}};                           \
                     loaded[0] = vector;                                                                                \
                     _Pragma("unroll piece_values") for (unsigned offset = 0; offset != piece_values; ++offset) {       \
-                        load_and_convert(loaded[0].input_type##s + offset, &value);                                    \
-                        sum += nk_##reduction_type##_mul_rn_##vendor##_(value, value);                                 \
+                        load_and_convert((nk_##input_type##_t const *)&loaded[0] + offset, &value);                    \
+                        sum += multiply_fn(value, value);                                                              \
                     }                                                                                                  \
                 }                                                                                                      \
             for (nk_size_t column = chunks * chunk_values + threadIdx.x; column < arguments.columns;                   \
                  column += blockDim.x) {                                                                               \
                 load_and_convert(x + column, &value);                                                                  \
-                sum += nk_##reduction_type##_mul_rn_##vendor##_(value, value);                                         \
+                sum += multiply_fn(value, value);                                                                      \
             }                                                                                                          \
-            nk_##reduction_type##_t power = 1;                                                                         \
+            reduction_type power = 1;                                                                                  \
             for (;;) {                                                                                                 \
                 for (unsigned offset = nk_each_team_lanes_simt_k / 2; offset; offset >>= 1)                            \
-                    sum += nk_shuffle_xor_##reduction_type##_##vendor##_(sum, offset);                                 \
+                    sum += shuffle_xor_fn(sum, offset);                                                                \
                 if (teams > 1) {                                                                                       \
                     if (threadIdx.x % nk_each_team_lanes_simt_k == 0)                                                  \
                         partials[threadIdx.x / nk_each_team_lanes_simt_k] = sum;                                       \
@@ -567,25 +567,24 @@ NUMKONG_DEVICE void nk_each_inverse_rms_f64_to_f32_simt_(nk_f64_t sum, nk_size_t
                     __syncthreads();                                                                                   \
                 }                                                                                                      \
                 if (power != 1) break;                                                                                 \
-                power = nk_each_rms_scale_##reduction_type##_simt_(sum, arguments.epsilon);                            \
+                power = rms_scale_fn(sum, arguments.epsilon);                                                          \
                 if (power == 1) break;                                                                                 \
                 sum = 0;                                                                                               \
                 for (nk_size_t column = threadIdx.x; column < arguments.columns; column += blockDim.x) {               \
                     load_and_convert(x + column, &value);                                                              \
-                    nk_##reduction_type##_t const scaled = (nk_##reduction_type##_t)value * power;                     \
-                    sum += nk_##reduction_type##_mul_rn_##vendor##_(scaled, scaled);                                   \
+                    reduction_type const scaled = (reduction_type)value * power;                                       \
+                    sum += multiply_fn(scaled, scaled);                                                                \
                 }                                                                                                      \
             }                                                                                                          \
-            nk_##element_type##_t scale, factor;                                                                       \
+            element_type scale, factor;                                                                                \
             nk_f32_t const epsilon = (nk_f32_t)(arguments.epsilon * power * power);                                    \
             inverse_rms(sum, arguments.columns, epsilon, &scale, &factor);                                             \
-            scale *= (nk_##element_type##_t)power;                                                                     \
+            scale *= (element_type)power;                                                                              \
             _Pragma("unroll kept_chunks") for (unsigned slot = 0; slot != kept_chunks; ++slot) {                       \
                 nk_size_t const chunk = threadIdx.x + slot * blockDim.x;                                               \
                 if (chunk >= chunks) continue;                                                                         \
-                nk_each_##verb##_##output_type##_##isa_suffix##_chunk_(                                                \
-                    kept + slot * chunk_pieces, gamma ? gamma + chunk * chunk_values : NUMKONG_NULL, scale, factor,    \
-                    y + chunk * chunk_values);                                                                         \
+                chunk_fn(kept + slot * chunk_pieces, gamma ? gamma + chunk * chunk_values : NUMKONG_NULL, scale,       \
+                         factor, y + chunk * chunk_values);                                                            \
             }                                                                                                          \
             for (nk_size_t chunk = threadIdx.x + kept_chunks * blockDim.x; chunk < chunks; chunk += blockDim.x) {      \
                 _Pragma("unroll chunk_pieces") for (unsigned piece = 0; piece != chunk_pieces; ++piece) {              \
@@ -593,43 +592,32 @@ NUMKONG_DEVICE void nk_each_inverse_rms_f64_to_f32_simt_(nk_f64_t sum, nk_size_t
                     nk_b128_vec_t const vector = {.u32s = {bits.x, bits.y, bits.z, bits.w}};                           \
                     loaded[piece] = vector;                                                                            \
                 }                                                                                                      \
-                nk_each_##verb##_##output_type##_##isa_suffix##_chunk_(                                                \
-                    loaded, gamma ? gamma + chunk * chunk_values : NUMKONG_NULL, scale, factor,                        \
-                    y + chunk * chunk_values);                                                                         \
+                chunk_fn(loaded, gamma ? gamma + chunk * chunk_values : NUMKONG_NULL, scale, factor,                   \
+                         y + chunk * chunk_values);                                                                    \
             }                                                                                                          \
             for (nk_size_t column = chunks * chunk_values + threadIdx.x; column < arguments.columns;                   \
                  column += blockDim.x) {                                                                               \
                 load_and_convert(x + column, &value);                                                                  \
-                nk_##element_type##_t const result = value * scale * factor * (gamma ? gamma[column] : 1.0f);          \
+                element_type const result = value * scale * factor * (gamma ? gamma[column] : 1.0f);                   \
                 convert_and_store(&result, y + column);                                                                \
             }                                                                                                          \
         }                                                                                                              \
-    }
-
-/** Generates the kernel of @p verb for @p isa_suffix over the body @c nk_define_each_rmsnorm_simt_
- *  defines, and the entry point that launches it through the host side of @p vendor. */
-#define nk_define_each_rmsnorm_kernel_simt_(verb, input_type, output_type, isa_suffix, vendor)                      \
-    static __global__ void __launch_bounds__(nk_each_threads_simt_k, 1)                                             \
-        nk_each_##verb##_##output_type##_##isa_suffix##_kernel_(nk_each_rmsnorm_arguments_t arguments) {            \
-        nk_each_##verb##_##output_type##_##isa_suffix##_vectors_(arguments);                                        \
-    }                                                                                                               \
-    NUMKONG_API nk_status_t nk_each_##verb##_##output_type##_##isa_suffix(                                          \
-        nk_##input_type##_t const *x, nk_f32_t const *gamma, nk_##output_type##_t *y, nk_size_t rows,               \
-        nk_size_t groups, nk_size_t columns, nk_size_t x_stride, nk_size_t y_stride, nk_f32_t epsilon,              \
-        nk_stream_t stream) {                                                                                       \
-        return nk_each_rmsnorm_launch_##vendor##_(                                                                  \
-            (void const *)&nk_each_##verb##_##output_type##_##isa_suffix##_kernel_, sizeof(nk_##input_type##_t),    \
-            sizeof(nk_##output_type##_t), x, gamma, y, rows, groups, columns, x_stride, y_stride, epsilon, stream); \
+    }                                                                                                                  \
+    NUMKONG_API nk_status_t nk_each_##verb##_##output_type##_##isa_suffix(                                             \
+        nk_##input_type##_t const *x, nk_f32_t const *gamma, nk_##output_type##_t *y, nk_size_t rows,                  \
+        nk_size_t groups, nk_size_t columns, nk_size_t x_stride, nk_size_t y_stride, nk_f32_t epsilon,                 \
+        nk_stream_t stream) {                                                                                          \
+        return nk_each_rmsnorm_launch_##vendor##_(                                                                     \
+            (void const *)&nk_each_##verb##_##output_type##_##isa_suffix##_kernel_, sizeof(nk_##input_type##_t),       \
+            sizeof(nk_##output_type##_t), x, gamma, y, rows, groups, columns, x_stride, y_stride, epsilon, stream);    \
     }
 
 /** Generates the device body of RMSCast from F32 into the block-scaled @p output_type for
- *  @p isa_suffix, the sibling of @c nk_define_each_rmsnorm_simt_ that stores per block, not per
- *  element: one block of threads per vector sums its squares through the primitives of @p vendor,
- *  and each thread normalizes whole blocks of the output, encoding each through the block-scaled
- *  chunk encoder of @p vendor . */
-#define nk_define_each_rmscast_block_scaled_simt_(output_type, isa_suffix, vendor)                                     \
-    NUMKONG_DEVICE void nk_each_rmscast_##output_type##_##isa_suffix##_vectors_(                                       \
-        nk_each_rmsnorm_arguments_t arguments) {                                                                       \
+ *  @p vendor, the sibling of @c nk_define_each_rmsnorm_entries_simt_ that stores per block, not per
+ *  element: one block of threads per vector sums its squares through the primitives of that vendor,
+ *  and each thread normalizes and encodes whole blocks of the output. */
+#define nk_define_each_rmscast_block_scaled_simt_(output_type, vendor)                                                 \
+    NUMKONG_DEVICE void nk_each_rmscast_vectors_##output_type##_##vendor##_(nk_each_rmsnorm_arguments_t arguments) {   \
         __shared__ nk_f32_t partials[nk_each_threads_simt_k / nk_each_team_lanes_simt_k];                              \
         nk_block_scaled_format_t const format = nk_block_scaled_format_of_dtype(nk_##output_type##_k);                 \
         unsigned const teams = blockDim.x / nk_each_team_lanes_simt_k;                                                 \
@@ -686,10 +674,10 @@ NUMKONG_DEVICE void nk_each_inverse_rms_f64_to_f32_simt_(nk_f64_t sum, nk_size_t
  *  entry point that launches it through the host side of @p vendor, reading the block scales and
  *  @p tensor_scale, a field of @c y or NULL, off the reference it takes and striding rows of scales
  *  as the planar layout does. */
-#define nk_define_each_rmscast_block_scaled_kernel_simt_(output_type, isa_suffix, vendor, tensor_scale)                \
+#define nk_define_each_rmscast_block_scaled_entries_simt_(output_type, isa_suffix, vendor, tensor_scale)               \
     static __global__ void __launch_bounds__(nk_each_threads_simt_k, 1)                                                \
         nk_each_rmscast_##output_type##_##isa_suffix##_kernel_(nk_each_rmsnorm_arguments_t arguments) {                \
-        nk_each_rmscast_##output_type##_##isa_suffix##_vectors_(arguments);                                            \
+        nk_each_rmscast_vectors_##output_type##_##vendor##_(arguments);                                                \
     }                                                                                                                  \
     NUMKONG_API nk_status_t nk_each_rmscast_##output_type##_##isa_suffix(                                              \
         nk_f32_t const *x, nk_f32_t const *gamma, nk_##output_type##_ref_t const *y, nk_size_t rows, nk_size_t groups, \

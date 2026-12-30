@@ -3303,6 +3303,175 @@ NUMKONG_API nk_status_t nk_each_add_f16_metal(nk_f16_t const *a, nk_f16_t const 
 /** @copydoc nk_each_add_bf16_best */
 NUMKONG_API nk_status_t nk_each_add_bf16_metal(nk_bf16_t const *a, nk_bf16_t const *b, nk_size_t n, nk_bf16_t *result,
                                                nk_stream_t stream);
+/** @copydoc nk_each_add_e4m3_best */
+NUMKONG_API nk_status_t nk_each_add_e4m3_metal(nk_e4m3_t const *a, nk_e4m3_t const *b, nk_size_t n, nk_e4m3_t *result,
+                                               nk_stream_t stream);
+/** @copydoc nk_each_add_e5m2_best */
+NUMKONG_API nk_status_t nk_each_add_e5m2_metal(nk_e5m2_t const *a, nk_e5m2_t const *b, nk_size_t n, nk_e5m2_t *result,
+                                               nk_stream_t stream);
+/** @copydoc nk_each_add_e2m3_best */
+NUMKONG_API nk_status_t nk_each_add_e2m3_metal(nk_e2m3_t const *a, nk_e2m3_t const *b, nk_size_t n, nk_e2m3_t *result,
+                                               nk_stream_t stream);
+/** @copydoc nk_each_add_e3m2_best */
+NUMKONG_API nk_status_t nk_each_add_e3m2_metal(nk_e3m2_t const *a, nk_e3m2_t const *b, nk_size_t n, nk_e3m2_t *result,
+                                               nk_stream_t stream);
+/** @copydoc nk_each_add_i8_best */
+NUMKONG_API nk_status_t nk_each_add_i8_metal(nk_i8_t const *a, nk_i8_t const *b, nk_size_t n, nk_i8_t *result,
+                                             nk_stream_t stream);
+/** @copydoc nk_each_add_u8_best */
+NUMKONG_API nk_status_t nk_each_add_u8_metal(nk_u8_t const *a, nk_u8_t const *b, nk_size_t n, nk_u8_t *result,
+                                             nk_stream_t stream);
+/** @copydoc nk_each_add_i16_best */
+NUMKONG_API nk_status_t nk_each_add_i16_metal(nk_i16_t const *a, nk_i16_t const *b, nk_size_t n, nk_i16_t *result,
+                                              nk_stream_t stream);
+/** @copydoc nk_each_add_u16_best */
+NUMKONG_API nk_status_t nk_each_add_u16_metal(nk_u16_t const *a, nk_u16_t const *b, nk_size_t n, nk_u16_t *result,
+                                              nk_stream_t stream);
+/** @copydoc nk_each_add_i32_best */
+NUMKONG_API nk_status_t nk_each_add_i32_metal(nk_i32_t const *a, nk_i32_t const *b, nk_size_t n, nk_i32_t *result,
+                                              nk_stream_t stream);
+/** @copydoc nk_each_add_u32_best */
+NUMKONG_API nk_status_t nk_each_add_u32_metal(nk_u32_t const *a, nk_u32_t const *b, nk_size_t n, nk_u32_t *result,
+                                              nk_stream_t stream);
+/** @copydoc nk_each_add_i64_best */
+NUMKONG_API nk_status_t nk_each_add_i64_metal(nk_i64_t const *a, nk_i64_t const *b, nk_size_t n, nk_i64_t *result,
+                                              nk_stream_t stream);
+/** @copydoc nk_each_add_u64_best */
+NUMKONG_API nk_status_t nk_each_add_u64_metal(nk_u64_t const *a, nk_u64_t const *b, nk_size_t n, nk_u64_t *result,
+                                              nk_stream_t stream);
+/** @copydoc nk_each_add_f32c_best */
+NUMKONG_API nk_status_t nk_each_add_f32c_metal(nk_f32c_t const *a, nk_f32c_t const *b, nk_size_t n, nk_f32c_t *result,
+                                               nk_stream_t stream);
+/** @copydoc nk_each_scale_f32_best */
+NUMKONG_API nk_status_t nk_each_scale_f32_metal(nk_f32_t const *a, nk_size_t n, nk_f32_t const *alpha,
+                                                nk_f32_t const *beta, nk_f32_t *result, nk_stream_t stream);
+/** @copydoc nk_each_scale_f16_best */
+NUMKONG_API nk_status_t nk_each_scale_f16_metal(nk_f16_t const *a, nk_size_t n, nk_f32_t const *alpha,
+                                                nk_f32_t const *beta, nk_f16_t *result, nk_stream_t stream);
+/** @copydoc nk_each_scale_bf16_best */
+NUMKONG_API nk_status_t nk_each_scale_bf16_metal(nk_bf16_t const *a, nk_size_t n, nk_f32_t const *alpha,
+                                                 nk_f32_t const *beta, nk_bf16_t *result, nk_stream_t stream);
+/** @copydoc nk_each_scale_e4m3_best */
+NUMKONG_API nk_status_t nk_each_scale_e4m3_metal(nk_e4m3_t const *a, nk_size_t n, nk_f32_t const *alpha,
+                                                 nk_f32_t const *beta, nk_e4m3_t *result, nk_stream_t stream);
+/** @copydoc nk_each_scale_e5m2_best */
+NUMKONG_API nk_status_t nk_each_scale_e5m2_metal(nk_e5m2_t const *a, nk_size_t n, nk_f32_t const *alpha,
+                                                 nk_f32_t const *beta, nk_e5m2_t *result, nk_stream_t stream);
+/** @copydoc nk_each_scale_e2m3_best */
+NUMKONG_API nk_status_t nk_each_scale_e2m3_metal(nk_e2m3_t const *a, nk_size_t n, nk_f32_t const *alpha,
+                                                 nk_f32_t const *beta, nk_e2m3_t *result, nk_stream_t stream);
+/** @copydoc nk_each_scale_e3m2_best */
+NUMKONG_API nk_status_t nk_each_scale_e3m2_metal(nk_e3m2_t const *a, nk_size_t n, nk_f32_t const *alpha,
+                                                 nk_f32_t const *beta, nk_e3m2_t *result, nk_stream_t stream);
+/** @copydoc nk_each_scale_i8_best */
+NUMKONG_API nk_status_t nk_each_scale_i8_metal(nk_i8_t const *a, nk_size_t n, nk_f32_t const *alpha,
+                                               nk_f32_t const *beta, nk_i8_t *result, nk_stream_t stream);
+/** @copydoc nk_each_scale_u8_best */
+NUMKONG_API nk_status_t nk_each_scale_u8_metal(nk_u8_t const *a, nk_size_t n, nk_f32_t const *alpha,
+                                               nk_f32_t const *beta, nk_u8_t *result, nk_stream_t stream);
+/** @copydoc nk_each_scale_i16_best */
+NUMKONG_API nk_status_t nk_each_scale_i16_metal(nk_i16_t const *a, nk_size_t n, nk_f32_t const *alpha,
+                                                nk_f32_t const *beta, nk_i16_t *result, nk_stream_t stream);
+/** @copydoc nk_each_scale_u16_best */
+NUMKONG_API nk_status_t nk_each_scale_u16_metal(nk_u16_t const *a, nk_size_t n, nk_f32_t const *alpha,
+                                                nk_f32_t const *beta, nk_u16_t *result, nk_stream_t stream);
+/** @copydoc nk_each_scale_f32c_best */
+NUMKONG_API nk_status_t nk_each_scale_f32c_metal(nk_f32c_t const *a, nk_size_t n, nk_f32c_t const *alpha,
+                                                 nk_f32c_t const *beta, nk_f32c_t *result, nk_stream_t stream);
+/** @copydoc nk_each_blend_f32_best */
+NUMKONG_API nk_status_t nk_each_blend_f32_metal(nk_f32_t const *a, nk_f32_t const *b, nk_size_t n,
+                                                nk_f32_t const *alpha, nk_f32_t const *beta, nk_f32_t *result,
+                                                nk_stream_t stream);
+/** @copydoc nk_each_blend_f16_best */
+NUMKONG_API nk_status_t nk_each_blend_f16_metal(nk_f16_t const *a, nk_f16_t const *b, nk_size_t n,
+                                                nk_f32_t const *alpha, nk_f32_t const *beta, nk_f16_t *result,
+                                                nk_stream_t stream);
+/** @copydoc nk_each_blend_bf16_best */
+NUMKONG_API nk_status_t nk_each_blend_bf16_metal(nk_bf16_t const *a, nk_bf16_t const *b, nk_size_t n,
+                                                 nk_f32_t const *alpha, nk_f32_t const *beta, nk_bf16_t *result,
+                                                 nk_stream_t stream);
+/** @copydoc nk_each_blend_e4m3_best */
+NUMKONG_API nk_status_t nk_each_blend_e4m3_metal(nk_e4m3_t const *a, nk_e4m3_t const *b, nk_size_t n,
+                                                 nk_f32_t const *alpha, nk_f32_t const *beta, nk_e4m3_t *result,
+                                                 nk_stream_t stream);
+/** @copydoc nk_each_blend_e5m2_best */
+NUMKONG_API nk_status_t nk_each_blend_e5m2_metal(nk_e5m2_t const *a, nk_e5m2_t const *b, nk_size_t n,
+                                                 nk_f32_t const *alpha, nk_f32_t const *beta, nk_e5m2_t *result,
+                                                 nk_stream_t stream);
+/** @copydoc nk_each_blend_e2m3_best */
+NUMKONG_API nk_status_t nk_each_blend_e2m3_metal(nk_e2m3_t const *a, nk_e2m3_t const *b, nk_size_t n,
+                                                 nk_f32_t const *alpha, nk_f32_t const *beta, nk_e2m3_t *result,
+                                                 nk_stream_t stream);
+/** @copydoc nk_each_blend_e3m2_best */
+NUMKONG_API nk_status_t nk_each_blend_e3m2_metal(nk_e3m2_t const *a, nk_e3m2_t const *b, nk_size_t n,
+                                                 nk_f32_t const *alpha, nk_f32_t const *beta, nk_e3m2_t *result,
+                                                 nk_stream_t stream);
+/** @copydoc nk_each_blend_i8_best */
+NUMKONG_API nk_status_t nk_each_blend_i8_metal(nk_i8_t const *a, nk_i8_t const *b, nk_size_t n, nk_f32_t const *alpha,
+                                               nk_f32_t const *beta, nk_i8_t *result, nk_stream_t stream);
+/** @copydoc nk_each_blend_u8_best */
+NUMKONG_API nk_status_t nk_each_blend_u8_metal(nk_u8_t const *a, nk_u8_t const *b, nk_size_t n, nk_f32_t const *alpha,
+                                               nk_f32_t const *beta, nk_u8_t *result, nk_stream_t stream);
+/** @copydoc nk_each_blend_i16_best */
+NUMKONG_API nk_status_t nk_each_blend_i16_metal(nk_i16_t const *a, nk_i16_t const *b, nk_size_t n,
+                                                nk_f32_t const *alpha, nk_f32_t const *beta, nk_i16_t *result,
+                                                nk_stream_t stream);
+/** @copydoc nk_each_blend_u16_best */
+NUMKONG_API nk_status_t nk_each_blend_u16_metal(nk_u16_t const *a, nk_u16_t const *b, nk_size_t n,
+                                                nk_f32_t const *alpha, nk_f32_t const *beta, nk_u16_t *result,
+                                                nk_stream_t stream);
+/** @copydoc nk_each_blend_f32c_best */
+NUMKONG_API nk_status_t nk_each_blend_f32c_metal(nk_f32c_t const *a, nk_f32c_t const *b, nk_size_t n,
+                                                 nk_f32c_t const *alpha, nk_f32c_t const *beta, nk_f32c_t *result,
+                                                 nk_stream_t stream);
+/** @copydoc nk_each_fma_f32_best */
+NUMKONG_API nk_status_t nk_each_fma_f32_metal(nk_f32_t const *a, nk_f32_t const *b, nk_f32_t const *c, nk_size_t n,
+                                              nk_f32_t const *alpha, nk_f32_t const *beta, nk_f32_t *result,
+                                              nk_stream_t stream);
+/** @copydoc nk_each_fma_f16_best */
+NUMKONG_API nk_status_t nk_each_fma_f16_metal(nk_f16_t const *a, nk_f16_t const *b, nk_f16_t const *c, nk_size_t n,
+                                              nk_f32_t const *alpha, nk_f32_t const *beta, nk_f16_t *result,
+                                              nk_stream_t stream);
+/** @copydoc nk_each_fma_bf16_best */
+NUMKONG_API nk_status_t nk_each_fma_bf16_metal(nk_bf16_t const *a, nk_bf16_t const *b, nk_bf16_t const *c, nk_size_t n,
+                                               nk_f32_t const *alpha, nk_f32_t const *beta, nk_bf16_t *result,
+                                               nk_stream_t stream);
+/** @copydoc nk_each_fma_e4m3_best */
+NUMKONG_API nk_status_t nk_each_fma_e4m3_metal(nk_e4m3_t const *a, nk_e4m3_t const *b, nk_e4m3_t const *c, nk_size_t n,
+                                               nk_f32_t const *alpha, nk_f32_t const *beta, nk_e4m3_t *result,
+                                               nk_stream_t stream);
+/** @copydoc nk_each_fma_e5m2_best */
+NUMKONG_API nk_status_t nk_each_fma_e5m2_metal(nk_e5m2_t const *a, nk_e5m2_t const *b, nk_e5m2_t const *c, nk_size_t n,
+                                               nk_f32_t const *alpha, nk_f32_t const *beta, nk_e5m2_t *result,
+                                               nk_stream_t stream);
+/** @copydoc nk_each_fma_e2m3_best */
+NUMKONG_API nk_status_t nk_each_fma_e2m3_metal(nk_e2m3_t const *a, nk_e2m3_t const *b, nk_e2m3_t const *c, nk_size_t n,
+                                               nk_f32_t const *alpha, nk_f32_t const *beta, nk_e2m3_t *result,
+                                               nk_stream_t stream);
+/** @copydoc nk_each_fma_e3m2_best */
+NUMKONG_API nk_status_t nk_each_fma_e3m2_metal(nk_e3m2_t const *a, nk_e3m2_t const *b, nk_e3m2_t const *c, nk_size_t n,
+                                               nk_f32_t const *alpha, nk_f32_t const *beta, nk_e3m2_t *result,
+                                               nk_stream_t stream);
+/** @copydoc nk_each_fma_i8_best */
+NUMKONG_API nk_status_t nk_each_fma_i8_metal(nk_i8_t const *a, nk_i8_t const *b, nk_i8_t const *c, nk_size_t n,
+                                             nk_f32_t const *alpha, nk_f32_t const *beta, nk_i8_t *result,
+                                             nk_stream_t stream);
+/** @copydoc nk_each_fma_u8_best */
+NUMKONG_API nk_status_t nk_each_fma_u8_metal(nk_u8_t const *a, nk_u8_t const *b, nk_u8_t const *c, nk_size_t n,
+                                             nk_f32_t const *alpha, nk_f32_t const *beta, nk_u8_t *result,
+                                             nk_stream_t stream);
+/** @copydoc nk_each_fma_i16_best */
+NUMKONG_API nk_status_t nk_each_fma_i16_metal(nk_i16_t const *a, nk_i16_t const *b, nk_i16_t const *c, nk_size_t n,
+                                              nk_f32_t const *alpha, nk_f32_t const *beta, nk_i16_t *result,
+                                              nk_stream_t stream);
+/** @copydoc nk_each_fma_u16_best */
+NUMKONG_API nk_status_t nk_each_fma_u16_metal(nk_u16_t const *a, nk_u16_t const *b, nk_u16_t const *c, nk_size_t n,
+                                              nk_f32_t const *alpha, nk_f32_t const *beta, nk_u16_t *result,
+                                              nk_stream_t stream);
+/** @copydoc nk_each_fma_f32c_best */
+NUMKONG_API nk_status_t nk_each_fma_f32c_metal(nk_f32c_t const *a, nk_f32c_t const *b, nk_f32c_t const *c, nk_size_t n,
+                                               nk_f32c_t const *alpha, nk_f32c_t const *beta, nk_f32c_t *result,
+                                               nk_stream_t stream);
 /** @copydoc nk_each_swiglu_f32_best */
 NUMKONG_API nk_status_t nk_each_swiglu_f32_metal(nk_f32_t const *gate, nk_f32_t const *up, nk_f32_t *y, nk_size_t rows,
                                                  nk_size_t columns, nk_size_t gate_stride, nk_size_t up_stride,
@@ -3529,8 +3698,8 @@ NUMKONG_API nk_status_t nk_each_find_kernel(nk_kernel_kind_t kind, nk_dtype_t dt
 #include "numkong/each/rvv.h"         // `nk_each_add_f64_rvv`
 #include "numkong/each/v128.h"        // `nk_each_add_f32_v128`
 #include "numkong/each/v128relaxed.h" // `nk_each_scale_f32_v128relaxed`
-#include "numkong/each/cuda.cuh"      // `nk_define_each_scale_simt_`
-#include "numkong/each/rocm.cuh"      // `nk_define_each_scale_simt_`
+#include "numkong/each/cuda.cuh"      // `nk_define_each_scale_entries_simt_`
+#include "numkong/each/rocm.cuh"      // `nk_define_each_scale_entries_simt_`
 #include "numkong/each/ampere.cuh"    // `nk_define_each_rmsnorm_simt_`
 #include "numkong/each/ada.cuh"       // `nk_define_each_rmsnorm_simt_`
 #include "numkong/each/metal.h"       // `nk_each_add_f32_metal`

@@ -75,7 +75,7 @@
 #include "numkong/scalar/serial.h"      // `nk_f32_exp2_serial_`, `NUMKONG_F32_LOG2E_`
 #include "numkong/cast/serial.h"        // `nk_bf16_to_f32_serial_`, `nk_e4m3_to_f32_serial_`
 #include "numkong/probability/serial.h" // `nk_f32_log_serial_`
-#include "numkong/dots/serial.h"        // `nk_cross_wide_add_serial_`, `nk_cross_scaled_exact_wide_mxfp4_serial_`
+#include "numkong/dots/serial.h"        // `nk_dot_wide_add_serial_`, `nk_dots_recompute_mxfp4_serial_`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -482,25 +482,6 @@ NUMKONG_INLINE nk_u8_t *nk_attention_plane_sources_serial_(void *key_value_packe
     return (nk_u8_t *)key_value_packed + sources_offset + rows_before * (codes_bytes + blocks);
 }
 
-/** Copies @p rows source rows into slot rows @p begin onward of a plane's sources, taking
- *  @p codes_bytes of codes from @p codes and @p blocks scale codes from @p scales per row, with
- *  rows @p stride and <tt>stride · blocks / codes_bytes</tt> bytes apart. Returns the plane's exponent
- *  entry over its first <tt>begin + rows</tt> rows. */
-NUMKONG_INLINE nk_i8_t nk_attention_plane_sources_copy_serial_(nk_u8_t const *codes, nk_u8_t const *scales,
-                                                               nk_size_t stride, nk_size_t begin, nk_size_t rows,
-                                                               nk_size_t slot_positions, nk_size_t codes_bytes,
-                                                               nk_size_t blocks, nk_u8_t *sources) {
-    nk_size_t const scales_stride = stride * blocks / codes_bytes;
-    nk_u8_t *source_scales = sources + slot_positions * codes_bytes;
-    for (nk_size_t row = 0; row < rows; row++) {
-        for (nk_size_t byte = 0; byte < codes_bytes; byte++)
-            sources[(begin + row) * codes_bytes + byte] = codes[row * stride + byte];
-        for (nk_size_t block = 0; block < blocks; block++)
-            source_scales[(begin + row) * blocks + block] = scales[row * scales_stride + block];
-    }
-    return nk_attention_plane_exponent_ue8m0_(source_scales, blocks, begin + rows, blocks);
-}
-
 /** Fills a @p row_bytes long row of a raw plane with @p codes_bytes of @p codes, then @p blocks
  *  scale codes, then zeros. */
 NUMKONG_INLINE void nk_attention_raw_row_serial_(nk_u8_t const *codes, nk_size_t codes_bytes, nk_u8_t const *scales,
@@ -561,11 +542,11 @@ NUMKONG_INLINE nk_f32_t nk_attention_plane_mxfp4_serial_(nk_u8_t const *row, nk_
 NUMKONG_INLINE nk_f32_t nk_attention_score_mxfp4_serial_(nk_u8_t const *query_row, nk_u8_t const *query_scales,
                                                          nk_u8_t const *key_row, nk_i8_t exponent, nk_size_t depth,
                                                          nk_f32_t scale2) {
-    nk_cross_wide_sum_t dot = {0, 0};
+    nk_dot_wide_sum_t dot = {0, 0};
     if (exponent == nk_attention_raw_plane_k) {
-        nk_cross_wide_sum_t query_sumsq, key_sumsq;
-        dot = nk_cross_scaled_exact_wide_mxfp4_serial_(query_row, query_scales, key_row, key_row + depth / 2, depth,
-                                                       &query_sumsq, &key_sumsq);
+        nk_dot_wide_sum_t query_sumsq, key_sumsq;
+        dot = nk_dots_recompute_mxfp4_serial_(query_row, query_scales, key_row, key_row + depth / 2, depth,
+                                              &query_sumsq, &key_sumsq);
     }
     else
         for (nk_size_t block = 0; block * 32 < depth; block++) {
@@ -575,8 +556,7 @@ NUMKONG_INLINE nk_f32_t nk_attention_score_mxfp4_serial_(nk_u8_t const *query_ro
             for (nk_size_t index = block * 32; index != (block + 1) * 32; index++)
                 block_sum += nk_e2m1_load_f32_serial_(query_row, index) *
                              nk_attention_plane_mxfp4_serial_(key_row, exponent, depth, index);
-            nk_cross_wide_add_serial_(&dot, block_sum * mantissa,
-                                      query_exponent + exponent - nk_dots_scaled_headroom_k);
+            nk_dot_wide_add_serial_(&dot, block_sum * mantissa, query_exponent + exponent - nk_dots_scaled_headroom_k);
         }
     return nk_scale_f32_serial_(dot.sum * scale2, dot.exponent);
 }
@@ -603,11 +583,11 @@ NUMKONG_INLINE nk_f32_t nk_attention_plane_mxfp6e2m3_serial_(nk_u8_t const *row,
 NUMKONG_INLINE nk_f32_t nk_attention_score_mxfp6e2m3_serial_(nk_u8_t const *query_row, nk_u8_t const *query_scales,
                                                              nk_u8_t const *key_row, nk_i8_t exponent, nk_size_t depth,
                                                              nk_f32_t scale2) {
-    nk_cross_wide_sum_t dot = {0, 0};
+    nk_dot_wide_sum_t dot = {0, 0};
     if (exponent == nk_attention_raw_plane_k) {
-        nk_cross_wide_sum_t query_sumsq, key_sumsq;
-        dot = nk_cross_scaled_exact_wide_mxfp6e2m3_serial_(query_row, query_scales, key_row, key_row + depth, depth,
-                                                           &query_sumsq, &key_sumsq);
+        nk_dot_wide_sum_t query_sumsq, key_sumsq;
+        dot = nk_dots_recompute_mxfp6e2m3_serial_(query_row, query_scales, key_row, key_row + depth, depth,
+                                                  &query_sumsq, &key_sumsq);
     }
     else
         for (nk_size_t block = 0; block * 32 < depth; block++) {
@@ -617,8 +597,7 @@ NUMKONG_INLINE nk_f32_t nk_attention_score_mxfp6e2m3_serial_(nk_u8_t const *quer
             for (nk_size_t index = block * 32; index != (block + 1) * 32; index++)
                 block_sum += nk_e2m3_load_f32_serial_(query_row, index) *
                              nk_attention_plane_mxfp6e2m3_serial_(key_row, exponent, depth, index);
-            nk_cross_wide_add_serial_(&dot, block_sum * mantissa,
-                                      query_exponent + exponent - nk_dots_scaled_headroom_k);
+            nk_dot_wide_add_serial_(&dot, block_sum * mantissa, query_exponent + exponent - nk_dots_scaled_headroom_k);
         }
     return nk_scale_f32_serial_(dot.sum * scale2, dot.exponent);
 }
@@ -645,11 +624,11 @@ NUMKONG_INLINE nk_f32_t nk_attention_plane_mxfp6e3m2_serial_(nk_u8_t const *row,
 NUMKONG_INLINE nk_f32_t nk_attention_score_mxfp6e3m2_serial_(nk_u8_t const *query_row, nk_u8_t const *query_scales,
                                                              nk_u8_t const *key_row, nk_i8_t exponent, nk_size_t depth,
                                                              nk_f32_t scale2) {
-    nk_cross_wide_sum_t dot = {0, 0};
+    nk_dot_wide_sum_t dot = {0, 0};
     if (exponent == nk_attention_raw_plane_k) {
-        nk_cross_wide_sum_t query_sumsq, key_sumsq;
-        dot = nk_cross_scaled_exact_wide_mxfp6e3m2_serial_(query_row, query_scales, key_row, key_row + depth, depth,
-                                                           &query_sumsq, &key_sumsq);
+        nk_dot_wide_sum_t query_sumsq, key_sumsq;
+        dot = nk_dots_recompute_mxfp6e3m2_serial_(query_row, query_scales, key_row, key_row + depth, depth,
+                                                  &query_sumsq, &key_sumsq);
     }
     else
         for (nk_size_t block = 0; block * 32 < depth; block++) {
@@ -659,8 +638,7 @@ NUMKONG_INLINE nk_f32_t nk_attention_score_mxfp6e3m2_serial_(nk_u8_t const *quer
             for (nk_size_t index = block * 32; index != (block + 1) * 32; index++)
                 block_sum += nk_e3m2_load_f32_serial_(query_row, index) *
                              nk_attention_plane_mxfp6e3m2_serial_(key_row, exponent, depth, index);
-            nk_cross_wide_add_serial_(&dot, block_sum * mantissa,
-                                      query_exponent + exponent - nk_dots_scaled_headroom_k);
+            nk_dot_wide_add_serial_(&dot, block_sum * mantissa, query_exponent + exponent - nk_dots_scaled_headroom_k);
         }
     return nk_scale_f32_serial_(dot.sum * scale2, dot.exponent);
 }
@@ -687,11 +665,11 @@ NUMKONG_INLINE nk_f32_t nk_attention_plane_mxfp8e4m3_serial_(nk_u8_t const *row,
 NUMKONG_INLINE nk_f32_t nk_attention_score_mxfp8e4m3_serial_(nk_u8_t const *query_row, nk_u8_t const *query_scales,
                                                              nk_u8_t const *key_row, nk_i8_t exponent, nk_size_t depth,
                                                              nk_f32_t scale2) {
-    nk_cross_wide_sum_t dot = {0, 0};
+    nk_dot_wide_sum_t dot = {0, 0};
     if (exponent == nk_attention_raw_plane_k) {
-        nk_cross_wide_sum_t query_sumsq, key_sumsq;
-        dot = nk_cross_scaled_exact_wide_mxfp8e4m3_serial_(query_row, query_scales, key_row, key_row + depth, depth,
-                                                           &query_sumsq, &key_sumsq);
+        nk_dot_wide_sum_t query_sumsq, key_sumsq;
+        dot = nk_dots_recompute_mxfp8e4m3_serial_(query_row, query_scales, key_row, key_row + depth, depth,
+                                                  &query_sumsq, &key_sumsq);
     }
     else
         for (nk_size_t block = 0; block * 32 < depth; block++) {
@@ -701,8 +679,7 @@ NUMKONG_INLINE nk_f32_t nk_attention_score_mxfp8e4m3_serial_(nk_u8_t const *quer
             for (nk_size_t index = block * 32; index != (block + 1) * 32; index++)
                 block_sum += nk_e4m3_load_f32_serial_(query_row, index) *
                              nk_attention_plane_mxfp8e4m3_serial_(key_row, exponent, depth, index);
-            nk_cross_wide_add_serial_(&dot, block_sum * mantissa,
-                                      query_exponent + exponent - nk_dots_scaled_headroom_k);
+            nk_dot_wide_add_serial_(&dot, block_sum * mantissa, query_exponent + exponent - nk_dots_scaled_headroom_k);
         }
     return nk_scale_f32_serial_(dot.sum * scale2, dot.exponent);
 }
@@ -729,11 +706,11 @@ NUMKONG_INLINE nk_f32_t nk_attention_plane_mxfp8e5m2_serial_(nk_u8_t const *row,
 NUMKONG_INLINE nk_f32_t nk_attention_score_mxfp8e5m2_serial_(nk_u8_t const *query_row, nk_u8_t const *query_scales,
                                                              nk_u8_t const *key_row, nk_i8_t exponent, nk_size_t depth,
                                                              nk_f32_t scale2) {
-    nk_cross_wide_sum_t dot = {0, 0};
+    nk_dot_wide_sum_t dot = {0, 0};
     if (exponent == nk_attention_raw_plane_k) {
-        nk_cross_wide_sum_t query_sumsq, key_sumsq;
-        dot = nk_cross_scaled_exact_wide_mxfp8e5m2_serial_(query_row, query_scales, key_row, key_row + depth, depth,
-                                                           &query_sumsq, &key_sumsq);
+        nk_dot_wide_sum_t query_sumsq, key_sumsq;
+        dot = nk_dots_recompute_mxfp8e5m2_serial_(query_row, query_scales, key_row, key_row + depth, depth,
+                                                  &query_sumsq, &key_sumsq);
     }
     else
         for (nk_size_t block = 0; block * 32 < depth; block++) {
@@ -743,8 +720,7 @@ NUMKONG_INLINE nk_f32_t nk_attention_score_mxfp8e5m2_serial_(nk_u8_t const *quer
             for (nk_size_t index = block * 32; index != (block + 1) * 32; index++)
                 block_sum += nk_e5m2_load_f32_serial_(query_row, index) *
                              nk_attention_plane_mxfp8e5m2_serial_(key_row, exponent, depth, index);
-            nk_cross_wide_add_serial_(&dot, block_sum * mantissa,
-                                      query_exponent + exponent - nk_dots_scaled_headroom_k);
+            nk_dot_wide_add_serial_(&dot, block_sum * mantissa, query_exponent + exponent - nk_dots_scaled_headroom_k);
         }
     return nk_scale_f32_serial_(dot.sum * scale2, dot.exponent);
 }
@@ -5098,7 +5074,7 @@ NUMKONG_API nk_status_t nk_attention_packed_gradients_mxfp8e5m2_serial(
  *  across heads, exactly a complex multiply by (cos, sin). The whole head is written, so the output
  *  @c y, @c y_stride bytes per row, may alias @c x for in-place rotation, and the caller bakes
  *  position lookup and M-RoPE axis assignment into the grids. */
-#define nk_define_attention_rope_(input_type, load_and_convert, convert_and_store)                                    \
+#define nk_define_attention_rope_entries_(input_type, load_and_convert, convert_and_store)                            \
     NUMKONG_API nk_status_t nk_attention_rope_##input_type##_serial(                                                  \
         nk_##input_type##_t const *x, nk_f32_t const *cos, nk_f32_t const *sin, nk_##input_type##_t *y,               \
         nk_size_t rows, nk_size_t head_count, nk_size_t depth, nk_size_t x_stride, nk_size_t y_stride,                \
@@ -5130,15 +5106,15 @@ NUMKONG_API nk_status_t nk_attention_packed_gradients_mxfp8e5m2_serial(
     }
 
 #if NUMKONG_DTYPE_E4M3
-nk_define_attention_rope_(e4m3, nk_e4m3_to_f32_serial_, nk_f32_to_e4m3_serial_)
+nk_define_attention_rope_entries_(e4m3, nk_e4m3_to_f32_serial_, nk_f32_to_e4m3_serial_)
 #endif
 #if NUMKONG_DTYPE_BF16
-nk_define_attention_rope_(bf16, nk_bf16_to_f32_serial_, nk_f32_to_bf16_serial_)
+nk_define_attention_rope_entries_(bf16, nk_bf16_to_f32_serial_, nk_f32_to_bf16_serial_)
 #endif
 #if NUMKONG_DTYPE_F32
-nk_define_attention_rope_(f32, nk_assign_from_to_, nk_assign_from_to_)
+nk_define_attention_rope_entries_(f32, nk_assign_from_to_, nk_assign_from_to_)
 #endif
-#undef nk_define_attention_rope_
+#undef nk_define_attention_rope_entries_
 
 #if defined(__clang__)
 #pragma clang attribute pop

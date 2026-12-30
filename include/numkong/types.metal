@@ -264,7 +264,7 @@ inline int nk_i4_load_i32_metal_(device uchar const *row, uint index) {
 inline uint nk_u4_load_u32_metal_(device uchar const *row, uint index) { return nk_b4_load_metal_(row, index); }
 
 /*  How the kernels read each dtype, named as in `types.hpp`: its stored @c raw_t, the dimensions
- *  one value holds, the @c dot_result_t the @c metal tile sums it in, and @c squared_norm_t for
+ *  one value holds, the @c dot_output_t the @c metal tile sums it in, and @c squared_norm_t for
  *  squares. A float also names the @c stage_t its codes widen into for multiplying. Every dtype the
  *  tiles stage counts the dimensions of a 16-byte chunk in @c chunk_values and widens the four from
  *  dimension 4 × @c index of one with @c quad, and every dtype a kernel writes stores a single
@@ -273,9 +273,24 @@ namespace nk {
 
 struct f32_t {
     using raw_t = float;
+    using number_t = float;
     static constant constexpr uint chunk_values = 4;
     static float load(device uchar const *row, uint index) { return ((device float const *)row)[index]; }
     static void store(device uchar *row, uint index, float value) { ((device float *)row)[index] = value; }
+};
+
+/** Complex pairs of F32, aligned to one part. */
+struct f32c_t {
+    using raw_t = packed_float2;
+    using number_t = float2;
+    static float2 load(device uchar const *row, uint index) {
+        device packed_float2 const *values = (device packed_float2 const *)row;
+        return float2(values[index]);
+    }
+    static void store(device uchar *row, uint index, float2 value) {
+        device packed_float2 *values = (device packed_float2 *)row;
+        values[index] = packed_float2(value);
+    }
 };
 
 struct i32_t {
@@ -290,9 +305,35 @@ struct u32_t {
     static uint load(device uchar const *row, uint index) { return ((device uint const *)row)[index]; }
 };
 
+struct i16_t {
+    using raw_t = short;
+    static constant constexpr uint chunk_values = 8;
+    static int load(device uchar const *row, uint index) {
+        device short const *values = (device short const *)row;
+        return values[index];
+    }
+    static void store(device uchar *row, uint index, float value) {
+        device short *values = (device short *)row;
+        values[index] = (short)nk_rint_saturated_metal_(value, -32768.0f, 32767.0f);
+    }
+};
+
+struct u16_t {
+    using raw_t = ushort;
+    static constant constexpr uint chunk_values = 8;
+    static uint load(device uchar const *row, uint index) {
+        device ushort const *values = (device ushort const *)row;
+        return values[index];
+    }
+    static void store(device uchar *row, uint index, float value) {
+        device ushort *values = (device ushort *)row;
+        values[index] = (ushort)nk_rint_saturated_metal_(value, 0.0f, 65535.0f);
+    }
+};
+
 struct i8_t {
     using raw_t = int8_t;
-    using dot_result_t = int;
+    using dot_output_t = int;
     using squared_norm_t = uint;
     static constant constexpr uint dimensions_per_value = 1;
     static constant constexpr uint chunk_values = 16;
@@ -305,7 +346,7 @@ struct i8_t {
 
 struct u8_t {
     using raw_t = uchar;
-    using dot_result_t = uint;
+    using dot_output_t = uint;
     using squared_norm_t = uint;
     static constant constexpr uint dimensions_per_value = 1;
     static constant constexpr uint chunk_values = 16;
@@ -318,7 +359,7 @@ struct u8_t {
 
 struct i4x2_t {
     using raw_t = uchar;
-    using dot_result_t = int;
+    using dot_output_t = int;
     using squared_norm_t = uint;
     static constant constexpr uint dimensions_per_value = 2;
     static constant constexpr uint chunk_values = 32;
@@ -328,7 +369,7 @@ struct i4x2_t {
 
 struct u4x2_t {
     using raw_t = uchar;
-    using dot_result_t = uint;
+    using dot_output_t = uint;
     using squared_norm_t = uint;
     static constant constexpr uint dimensions_per_value = 2;
     static constant constexpr uint chunk_values = 32;
@@ -339,7 +380,7 @@ struct u4x2_t {
 /** Eight bits to a byte, the lowest first, whose products and squared norms count set bits. */
 struct u1x8_t {
     using raw_t = uchar;
-    using dot_result_t = uint;
+    using dot_output_t = uint;
     using squared_norm_t = uint;
     static constant constexpr uint dimensions_per_value = 8;
 };
@@ -347,7 +388,7 @@ struct u1x8_t {
 struct f16_t {
     using raw_t = half;
     using stage_t = half;
-    using dot_result_t = float;
+    using dot_output_t = float;
     using squared_norm_t = float;
     static constant constexpr uint dimensions_per_value = 1;
     static constant constexpr uint chunk_values = 8;
@@ -364,7 +405,7 @@ struct f16_t {
 struct bf16_t {
     using raw_t = bfloat;
     using stage_t = bfloat;
-    using dot_result_t = float;
+    using dot_output_t = float;
     using squared_norm_t = float;
     static constant constexpr uint dimensions_per_value = 1;
     static constant constexpr uint chunk_values = 8;
@@ -383,7 +424,7 @@ struct bf16_t {
 struct e4m3_t {
     using raw_t = uchar;
     using stage_t = half;
-    using dot_result_t = float;
+    using dot_output_t = float;
     using squared_norm_t = float;
     static constant constexpr uint dimensions_per_value = 1;
     static constant constexpr uint chunk_values = 16;
@@ -400,7 +441,7 @@ struct e4m3_t {
 struct e5m2_t {
     using raw_t = uchar;
     using stage_t = half;
-    using dot_result_t = float;
+    using dot_output_t = float;
     using squared_norm_t = float;
     static constant constexpr uint dimensions_per_value = 1;
     static constant constexpr uint chunk_values = 16;
@@ -417,7 +458,7 @@ struct e5m2_t {
 struct e3m2_t {
     using raw_t = uchar;
     using stage_t = half;
-    using dot_result_t = float;
+    using dot_output_t = float;
     using squared_norm_t = float;
     static constant constexpr uint dimensions_per_value = 1;
     static constant constexpr uint chunk_values = 16;
@@ -434,7 +475,7 @@ struct e3m2_t {
 struct e2m3_t {
     using raw_t = uchar;
     using stage_t = half;
-    using dot_result_t = float;
+    using dot_output_t = float;
     using squared_norm_t = float;
     static constant constexpr uint dimensions_per_value = 1;
     static constant constexpr uint chunk_values = 16;
@@ -452,7 +493,7 @@ struct e2m3_t {
 struct e2m1x2_t {
     using raw_t = uchar;
     using stage_t = half;
-    using dot_result_t = float;
+    using dot_output_t = float;
     using squared_norm_t = float;
     static constant constexpr uint dimensions_per_value = 2;
     static constant constexpr uint chunk_values = 32;
@@ -475,7 +516,7 @@ struct nvfp4_t {
         uchar elements_[8];
         uchar scale_;
     };
-    using dot_result_t = float;
+    using dot_output_t = float;
     using squared_norm_t = float;
     static constant constexpr uint dimensions_per_value = 16;
 };
@@ -484,7 +525,7 @@ struct nvfp4_t {
 
 /** A compensated F32 pair scaled by 2 to the power of @c exponent, which block products of any
  *  scales add into, rounding once at the end. */
-struct nk_cross_wide_sum_t {
+struct nk_dot_wide_sum_t {
     float2 sum;
     int exponent;
 };
@@ -509,7 +550,7 @@ float nk_dots_float_mantissa_metal_(float value, thread int &exponent) {
 
 /** Adds @p value times 2 to the power of @p exponent into @p state, keeping what the sum sheds in
  *  its low half; a non-finite term or sum leaves a plain F32 sum. */
-void nk_cross_wide_add_metal_(thread nk_cross_wide_sum_t *state, float value, int exponent) {
+void nk_dots_wide_add_metal_(thread nk_dot_wide_sum_t *state, float value, int exponent) {
 #pragma clang fp contract(off) reassociate(off)
     if (!isfinite(value) || !isfinite(state->sum.x)) {
         state->sum = float2(state->sum.x + value, 0);
@@ -556,7 +597,7 @@ uint nk_dots_wide_bits_metal_(float2 sum, int exponent) {
 }
 
 /** @p state rounded to F32, times the F32 whose bits are @p tensor_product, rounded again. */
-float nk_dots_wide_dot_metal_(nk_cross_wide_sum_t state, uint tensor_product) {
+float nk_dots_wide_dot_metal_(nk_dot_wide_sum_t state, uint tensor_product) {
 #pragma clang fp contract(off) reassociate(off)
     uint const dot_bits = nk_dots_wide_bits_metal_(state.sum, state.exponent);
     if (tensor_product == 0x3f800000) return as_type<float>(dot_bits);
@@ -584,7 +625,7 @@ float nk_dots_block_scale_ue8m0_metal_(uchar a, uchar b, thread int &exponent) {
 
 /** Adds an NVFP4 block's F32 @p dot times its two UE4M3 scales into @p state. Block products fit
  *  in 20 significant bits and cannot overflow F32, so a plain compensated sum carries them. */
-void nk_dots_wide_block_ue4m3_metal_(thread nk_cross_wide_sum_t *state, float dot, uchar a_scale, uchar b_scale) {
+void nk_dots_wide_block_ue4m3_metal_(thread nk_dot_wide_sum_t *state, float dot, uchar a_scale, uchar b_scale) {
 #pragma clang fp contract(off) reassociate(off)
     float const product = dot * nk_dots_block_scale_ue4m3_metal_(a_scale, b_scale);
     float const sum = state->sum.x + product, split = sum - state->sum.x;
@@ -595,9 +636,9 @@ void nk_dots_wide_block_ue4m3_metal_(thread nk_cross_wide_sum_t *state, float do
 }
 
 /** Adds an MX block's F32 @p dot times its two UE8M0 scales into @p state. */
-void nk_dots_wide_block_ue8m0_metal_(thread nk_cross_wide_sum_t *state, float dot, uchar a_scale, uchar b_scale) {
+void nk_dots_wide_block_ue8m0_metal_(thread nk_dot_wide_sum_t *state, float dot, uchar a_scale, uchar b_scale) {
 #pragma clang fp contract(off) reassociate(off)
     int exponent;
     float const scale = nk_dots_block_scale_ue8m0_metal_(a_scale, b_scale, exponent);
-    nk_cross_wide_add_metal_(state, dot * scale, exponent);
+    nk_dots_wide_add_metal_(state, dot * scale, exponent);
 }

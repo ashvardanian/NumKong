@@ -539,14 +539,14 @@ NUMKONG_API nk_status_t nk_sets_find_kernel(nk_kernel_kind_t kind, nk_dtype_t dt
 #endif
 
 #if NUMKONG_HEADER_ONLY
-#include "numkong/sets/serial.h"      // `nk_define_cross_normalized_packed_`
-#include "numkong/sets/neon.h"        // `nk_define_cross_normalized_packed_`
-#include "numkong/sets/icelake.h"     // `nk_define_cross_normalized_packed_`
-#include "numkong/sets/haswell.h"     // `nk_define_cross_normalized_packed_`
+#include "numkong/sets/serial.h"      // `nk_define_dots_normalized_entries_`
+#include "numkong/sets/neon.h"        // `nk_define_dots_normalized_entries_`
+#include "numkong/sets/icelake.h"     // `nk_define_dots_normalized_entries_`
+#include "numkong/sets/haswell.h"     // `nk_define_dots_normalized_entries_`
 #include "numkong/sets/smebi32.h"     // `nk_hammings_packed_workspace_u1_smebi32`
-#include "numkong/sets/v128.h"        // `nk_define_cross_normalized_packed_`
-#include "numkong/sets/powervsx.h"    // `nk_define_cross_normalized_packed_`
-#include "numkong/sets/loongsonasx.h" // `nk_define_cross_normalized_packed_`
+#include "numkong/sets/v128.h"        // `nk_define_dots_normalized_entries_`
+#include "numkong/sets/powervsx.h"    // `nk_define_dots_normalized_entries_`
+#include "numkong/sets/loongsonasx.h" // `nk_define_dots_normalized_entries_`
 
 #if defined(__cplusplus)
 extern "C" {

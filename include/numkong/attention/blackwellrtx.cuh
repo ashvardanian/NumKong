@@ -262,7 +262,7 @@ NUMKONG_DEVICE void nk_attention_block_e4m3_blackwellrtx_(nk_attention_width_t w
             nk_attention_chunk_scores_e4m3_blackwellrtx_(&frame, groups, queries_in_registers, query_registers,
                                                          query_row, tile_scores);
 
-            nk_attention_softmax_ampere_(nk_cross_epilogue_f32_k, tile_scores, &frame, groups, work, scale2, coverage,
+            nk_attention_softmax_ampere_(nk_dots_epilogue_f32_k, tile_scores, &frame, groups, work, scale2, coverage,
                                          chunk_begin, row_max, row_sum, correction);
 #pragma unroll nk_attention_position_groups_ampere_k
             for (unsigned position_group = 0; position_group != nk_attention_position_groups_ampere_k;
@@ -340,16 +340,13 @@ NUMKONG_DEVICE void nk_attention_tile_e4m3_blackwellrtx_(nk_attention_width_t wi
 }
 
 /** The launch for native E4M3 MMAs. */
-NUMKONG_INLINE nk_status_t nk_attention_launch_e4m3_blackwellrtx_(
-    void const *narrow_kernel, void const *wide_kernel, void const *fallback_kernel, void const *queries,
-    void const *packed, nk_f32_t *output, nk_f32_t *log_sum_exp, nk_size_t head_count, nk_size_t key_value_head_count,
-    nk_size_t depth, nk_u32_t const *query_offsets, nk_size_t query_token_count, nk_size_t query_stride,
-    nk_size_t output_stride, nk_f32_t scale, nk_size_t keys_before, nk_size_t keys_after, nk_size_t tasks_begin,
-    nk_size_t tasks_end, nk_stream_t stream) {
-    return nk_attention_launch_ampere_(
-        narrow_kernel, wide_kernel, fallback_kernel, 1, nk_attention_row_bytes_simt_(nk_e4m3_k, depth), 1, queries,
-        packed, output, log_sum_exp, head_count, key_value_head_count, depth, query_offsets, query_token_count,
-        query_stride, output_stride, scale, 1.0f, 1.0f, keys_before, keys_after, tasks_begin, tasks_end, stream);
+NUMKONG_INLINE nk_status_t nk_attention_launch_e4m3_blackwellrtx_(void const *narrow_kernel, void const *wide_kernel,
+                                                                  void const *fallback_kernel,
+                                                                  nk_attention_arguments_t arguments,
+                                                                  nk_stream_t stream) {
+    return nk_attention_launch_ampere_(narrow_kernel, wide_kernel, fallback_kernel, 1,
+                                       nk_attention_row_bytes_simt_(nk_e4m3_k, arguments.depth), 1, 1.0f, 1.0f,
+                                       arguments, stream);
 }
 
 /** Adds one 64-element depth step of Q · Kᵀ to @p tile_scores over every position group, from
@@ -641,7 +638,7 @@ NUMKONG_DEVICE void nk_attention_block_nvfp4_blackwellrtx_(nk_attention_width_t 
                                                           query_scale_registers, query_row, query_scales_row,
                                                           score_multiplier, score_powers, tile_scores);
             nk_f32_t correction[2] = {1.0f, 1.0f};
-            nk_attention_softmax_ampere_(nk_cross_epilogue_f32_k, tile_scores, &frame, groups, work, 1.0f, coverage,
+            nk_attention_softmax_ampere_(nk_dots_epilogue_f32_k, tile_scores, &frame, groups, work, 1.0f, coverage,
                                          chunk_begin, row_max, row_sum, correction);
             nk_attention_pack_weights_f16_ampere_(tile_scores, groups, row_sum, probabilities);
             nk_attention_rescale_ampere_(output, max_tiles, frame.depth_tiles, correction);
@@ -721,18 +718,14 @@ static __global__ void __launch_bounds__(nk_attention_threads_k, 1)
 #pragma region Instantiations
 
 #if NUMKONG_DTYPE_E4M3
-nk_define_attention_pack_size_simt_(e4m3, blackwellrtx)
-nk_define_attention_packed_shape_cuda_(e4m3, blackwellrtx)
-nk_define_attention_pack_cuda_(e4m3, blackwellrtx, e4m3)
-nk_define_attention_append_cuda_(e4m3, blackwellrtx, e4m3)
-nk_define_attention_packed_simt_(e4m3, blackwellrtx, cuda)
+nk_define_attention_packed_entries_simt_(e4m3, blackwellrtx, cuda, nk_attention_tile_e4m3_blackwellrtx_,
+                                         nk_attention_fallback_e4m3_cuda_, nk_attention_launch_e4m3_blackwellrtx_,
+                                         nk_attention_pack_directory_blackwellrtx_kernel_)
 #endif
 #if NUMKONG_DTYPE_NVFP4
-nk_define_attention_pack_size_simt_(nvfp4, blackwellrtx)
-nk_define_attention_packed_shape_cuda_(nvfp4, blackwellrtx)
-nk_define_attention_pack_cuda_(nvfp4, blackwellrtx, nvfp4)
-nk_define_attention_append_cuda_(nvfp4, blackwellrtx, nvfp4)
-nk_define_attention_packed_scaled_simt_(nvfp4, blackwellrtx, cuda, nk_attention_launch_nvfp4_ampere_)
+nk_define_attention_packed_entries_simt_(nvfp4, blackwellrtx, cuda, nk_attention_tile_nvfp4_blackwellrtx_,
+                                         nk_attention_fallback_nvfp4_cuda_, nk_attention_launch_nvfp4_ampere_,
+                                         nk_attention_pack_directory_blackwellrtx_kernel_)
 #endif
 
 #pragma endregion Instantiations

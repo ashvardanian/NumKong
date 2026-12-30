@@ -13,7 +13,7 @@
 #include "numkong/numkong.h" // `nk_status_t`
 
 #include "numkong/dots/blackwell.cuh"      // `nk_dots_pack_i8_blackwell`
-#include "numkong/spatials/blackwell.cuh"  // `nk_define_cross_tma_blackwell_`
+#include "numkong/spatials/blackwell.cuh"  // `nk_define_dots_tma_entries_blackwell_`
 #include "numkong/attention/blackwell.cuh" // `nk_attention_pack_i8_blackwell`
 #include "numkong/shapes/blackwell.cuh"    // `nk_rmsds_packed_f16_blackwell`
 

@@ -343,7 +343,7 @@ typedef struct {
     int saw_nan;
     int saw_positive_infinity;
     int saw_negative_infinity;
-} nk_reduce_bf16_fixed_moments_t;
+} nk_reduce_fixed_moments_bf16_t;
 
 /** Adds @p significand, shifted left by @p shift bits, to the 32-bit @p digits, or subtracts it if
  *  @p negative is set. */
@@ -406,7 +406,7 @@ NUMKONG_CONSTEXPR nk_f32_t nk_reduce_fixed_to_f32_serial_(nk_i64_t *digits, nk_s
 }
 
 /** Adds the BF16 value with the given @p bits, and its square, to the fixed-point @p moments. */
-NUMKONG_CONSTEXPR void nk_reduce_fixed_moments_add_bf16_serial_(nk_reduce_bf16_fixed_moments_t *moments,
+NUMKONG_CONSTEXPR void nk_reduce_fixed_moments_add_bf16_serial_(nk_reduce_fixed_moments_bf16_t *moments,
                                                                 nk_u16_t bits) {
     nk_u32_t const exponent = (bits >> 7) & 0xFFu, mantissa = bits & 0x7Fu;
     int const negative = bits >> 15;
@@ -423,14 +423,14 @@ NUMKONG_CONSTEXPR void nk_reduce_fixed_moments_add_bf16_serial_(nk_reduce_bf16_f
 }
 
 /** Carries the fixed-point @p moments, which then absorb another 2^30 values at least. */
-NUMKONG_CONSTEXPR void nk_reduce_fixed_moments_carry_bf16_serial_(nk_reduce_bf16_fixed_moments_t *moments) {
+NUMKONG_CONSTEXPR void nk_reduce_fixed_moments_carry_bf16_serial_(nk_reduce_fixed_moments_bf16_t *moments) {
     nk_reduce_fixed_carry_serial_(moments->sum_digits, 11);
     nk_reduce_fixed_carry_serial_(moments->sumsq_digits, 19);
 }
 
 /** Rounds the fixed-point @p moments into @p sum_ptr and @p sumsq_ptr, with IEEE results for the
  *  non-finite values seen. */
-NUMKONG_CONSTEXPR void nk_reduce_fixed_moments_round_bf16_serial_(nk_reduce_bf16_fixed_moments_t *moments,
+NUMKONG_CONSTEXPR void nk_reduce_fixed_moments_round_bf16_serial_(nk_reduce_fixed_moments_bf16_t *moments,
                                                                   nk_f32_t *sum_ptr, nk_f32_t *sumsq_ptr) {
     nk_fui32_t sum, sumsq;
     sum.f = nk_reduce_fixed_to_f32_serial_(moments->sum_digits, 11, 133);
@@ -457,7 +457,7 @@ NUMKONG_CONSTEXPR int nk_reduce_moments_in_range_bf16_serial_(nk_f32_t sumsq, nk
 
 /** Adds BF16 values @p stride apart, and their squares, to the fixed-point @p moments value by
  *  value, for sums F32 can't hold. */
-NUMKONG_OUTLINED void nk_reduce_moments_fixed_bf16_serial_(nk_reduce_bf16_fixed_moments_t *moments, //
+NUMKONG_OUTLINED void nk_reduce_moments_fixed_bf16_serial_(nk_reduce_fixed_moments_bf16_t *moments, //
                                                            nk_bf16_t const *data, nk_size_t count, nk_size_t stride) {
     nk_byte_t const *bytes = (nk_byte_t const *)data;
     for (nk_size_t i = 0; i < count; ++i) {
@@ -470,7 +470,7 @@ NUMKONG_OUTLINED void nk_reduce_moments_fixed_bf16_serial_(nk_reduce_bf16_fixed_
 
 /** Adds a chunk's F32 sum and sum of squares of BF16 values to the fixed-point @p moments without
  *  rounding: the sum is a multiple of 2^-133, and an in-range sum of squares one of 2^-266. */
-NUMKONG_CONSTEXPR void nk_reduce_fixed_moments_add_f32_serial_(nk_reduce_bf16_fixed_moments_t *moments, nk_f32_t sum,
+NUMKONG_CONSTEXPR void nk_reduce_fixed_moments_add_f32_serial_(nk_reduce_fixed_moments_bf16_t *moments, nk_f32_t sum,
                                                                nk_f32_t sumsq) {
     nk_fui32_t sum_bits, sumsq_bits;
     sum_bits.f = sum, sumsq_bits.f = sumsq;
@@ -493,7 +493,7 @@ NUMKONG_CONSTEXPR void nk_reduce_fixed_moments_add_f32_serial_(nk_reduce_bf16_fi
  *  @p sumsq when they stay in range, else its values one by one in fixed point, then carries the
  *  digits, so no number of chunks overflows them. */
 NUMKONG_INLINE void nk_reduce_fixed_moments_add_chunk_bf16_serial_(                  //
-    nk_reduce_bf16_fixed_moments_t *moments, nk_bf16_t const *data, nk_size_t count, //
+    nk_reduce_fixed_moments_bf16_t *moments, nk_bf16_t const *data, nk_size_t count, //
     nk_size_t stride, nk_f32_t sum, nk_f32_t sumsq) {
     if (nk_reduce_moments_in_range_bf16_serial_(sumsq, count))
         nk_reduce_fixed_moments_add_f32_serial_(moments, sum, sumsq);
@@ -507,16 +507,16 @@ NUMKONG_INLINE void nk_reduce_moments_recompute_bf16_serial_( //
     nk_bf16_t const *data, nk_size_t count, nk_size_t stride, //
     nk_f32_t *sum_ptr, nk_f32_t *sumsq_ptr) NUMKONG_STREAMABLE_ {
     if (nk_reduce_moments_in_range_bf16_serial_(*sumsq_ptr, count)) return;
-    nk_reduce_bf16_fixed_moments_t moments = {{0}, {0}, 0, 0, 0};
+    nk_reduce_fixed_moments_bf16_t moments = {{0}, {0}, 0, 0, 0};
     nk_reduce_moments_fixed_bf16_serial_(&moments, data, count, stride);
     nk_reduce_fixed_moments_round_bf16_serial_(&moments, sum_ptr, sumsq_ptr);
 }
 
 /** Rounds the fixed-point @p moments of the @p count BF16 values @p stride apart into @p sum_ptr
  *  and @p sumsq_ptr, rescanning every value in fixed point when the F32 sums of in-range chunks add
- *  up near F32's upper end, as @c nk_reduce_moments_finish_bf16_simt_ does after the GPU blocks. */
-NUMKONG_INLINE void nk_reduce_moments_finish_bf16_serial_(                           //
-    nk_reduce_bf16_fixed_moments_t *moments, nk_bf16_t const *data, nk_size_t count, //
+ *  up near F32's upper end, as @c nk_reduce_moments_finalize_bf16_simt_ does after GPU blocks. */
+NUMKONG_INLINE void nk_reduce_moments_finalize_bf16_serial_(                         //
+    nk_reduce_fixed_moments_bf16_t *moments, nk_bf16_t const *data, nk_size_t count, //
     nk_size_t stride, nk_f32_t *sum_ptr, nk_f32_t *sumsq_ptr) {
     nk_reduce_fixed_moments_round_bf16_serial_(moments, sum_ptr, sumsq_ptr);
     // Sums of in-range chunks never fall below 2^-100, so only the upper end needs the rescan
@@ -1137,7 +1137,7 @@ NUMKONG_API nk_status_t nk_reduce_moments_bf16_serial(        //
     if (!NUMKONG_DTYPE_BF16) return nk_unsupported_k;
     if (stream) return nk_device_memory_mismatch_k;
     nk_size_t const chunk_limit = (nk_size_t)(NUMKONG_U16_MAX + 1);
-    nk_reduce_bf16_fixed_moments_t moments = {{0}, {0}, 0, 0, 0};
+    nk_reduce_fixed_moments_bf16_t moments = {{0}, {0}, 0, 0, 0};
     for (nk_size_t start = 0; start < count; start += chunk_limit) {
         nk_bf16_t const *chunk_ptr = (nk_bf16_t const *)nk_advance_bytes_const_(data, start * stride);
         nk_size_t chunk_count = count - start < chunk_limit ? count - start : chunk_limit;
@@ -1149,7 +1149,7 @@ NUMKONG_API nk_status_t nk_reduce_moments_bf16_serial(        //
         }
         nk_reduce_fixed_moments_add_chunk_bf16_serial_(&moments, chunk_ptr, chunk_count, stride, sum, sumsq);
     }
-    nk_reduce_moments_finish_bf16_serial_(&moments, data, count, stride, sum_ptr, sumsq_ptr);
+    nk_reduce_moments_finalize_bf16_serial_(&moments, data, count, stride, sum_ptr, sumsq_ptr);
     return nk_success_k;
 }
 

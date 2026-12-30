@@ -584,6 +584,7 @@ static nk::status_t run_device_cases(gpu_t gpu) {
             gpu.ordinal);
         run_cast_metal_cases();
         run_each_metal_cases();
+        run_reduce_metal_cases();
         run_shapes_metal_cases();
         run_alignments_metal_cases();
         run_cross_metal_cases();

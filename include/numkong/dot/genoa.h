@@ -24,8 +24,8 @@
  *  To build memory-optimal tiled algorithms, this file defines following structures and
  *  force-inlined @c NUMKONG_INLINE functions:
  *
- *  - nk_dot_bf16x32 state with native BF16 dot-products using VDPBF16PS,
- *  - nk_dot_through_bf16 state for FP8 inputs (e4m3, e5m2) converted to BF16.
+ *  - nk_dot_state_bf16x32 with native BF16 dot-products using VDPBF16PS,
+ *  - nk_dot_state_through_bf16 for FP8 inputs (e4m3, e5m2) converted to BF16.
  *
  *  @code{.c}
  *  nk_dot_state_bf16x32_genoa_t state_first, state_second, state_third, state_fourth;

@@ -723,6 +723,30 @@ static nk_capability_kernels_t const *nk_attention_pack_size_mxfp4_capabilities(
 #endif
     };
     enum {
+        cuda_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_CUDA    ? nk_cap_cuda_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const cuda[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_CUDA
+        cuda_best_k > nk_cap_cuda_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_pack_size_mxfp4_cuda,
+#endif
+    };
+    enum {
+        rocm_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_ROCM    ? nk_cap_rocm_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const rocm[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_ROCM
+        rocm_best_k > nk_cap_rocm_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_pack_size_mxfp4_rocm,
+#endif
+    };
+    enum {
         metal_best_k = !kept_k                  ? nk_cap_end_index_k
                        : NUMKONG_MULTIVERSIONED ? 0
                        : NUMKONG_TARGET_APPLE10 ? nk_cap_apple10_index_k
@@ -747,8 +771,8 @@ static nk_capability_kernels_t const *nk_attention_pack_size_mxfp4_capabilities(
         {nk_cap_serial_k | nk_cap_neon_k * NUMKONG_TARGET_NEON | nk_cap_neonbfdot_k * NUMKONG_TARGET_NEONBFDOT |
              nk_cap_sme_k * NUMKONG_TARGET_SME,
          cpu},
-        {0, nk_no_kernels_},
-        {0, nk_no_kernels_},
+        {nk_cap_cuda_k * NUMKONG_TARGET_CUDA, cuda},
+        {nk_cap_rocm_k * NUMKONG_TARGET_ROCM, rocm},
         {nk_cap_metal_k * NUMKONG_TARGET_METAL | nk_cap_apple9_k * NUMKONG_TARGET_APPLE9 |
              nk_cap_apple10_k * NUMKONG_TARGET_APPLE10,
          metal},
@@ -792,6 +816,30 @@ static nk_capability_kernels_t const *nk_attention_pack_size_mxfp6e2m3_capabilit
 #endif
     };
     enum {
+        cuda_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_CUDA    ? nk_cap_cuda_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const cuda[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_CUDA
+        cuda_best_k > nk_cap_cuda_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_pack_size_mxfp6e2m3_cuda,
+#endif
+    };
+    enum {
+        rocm_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_ROCM    ? nk_cap_rocm_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const rocm[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_ROCM
+        rocm_best_k > nk_cap_rocm_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_pack_size_mxfp6e2m3_rocm,
+#endif
+    };
+    enum {
         metal_best_k = !kept_k                  ? nk_cap_end_index_k
                        : NUMKONG_MULTIVERSIONED ? 0
                        : NUMKONG_TARGET_APPLE10 ? nk_cap_apple10_index_k
@@ -818,8 +866,8 @@ static nk_capability_kernels_t const *nk_attention_pack_size_mxfp6e2m3_capabilit
         {nk_cap_serial_k | nk_cap_neon_k * NUMKONG_TARGET_NEON | nk_cap_neonbfdot_k * NUMKONG_TARGET_NEONBFDOT |
              nk_cap_sme_k * NUMKONG_TARGET_SME,
          cpu},
-        {0, nk_no_kernels_},
-        {0, nk_no_kernels_},
+        {nk_cap_cuda_k * NUMKONG_TARGET_CUDA, cuda},
+        {nk_cap_rocm_k * NUMKONG_TARGET_ROCM, rocm},
         {nk_cap_metal_k * NUMKONG_TARGET_METAL | nk_cap_apple9_k * NUMKONG_TARGET_APPLE9 |
              nk_cap_apple10_k * NUMKONG_TARGET_APPLE10,
          metal},
@@ -863,6 +911,30 @@ static nk_capability_kernels_t const *nk_attention_pack_size_mxfp6e3m2_capabilit
 #endif
     };
     enum {
+        cuda_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_CUDA    ? nk_cap_cuda_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const cuda[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_CUDA
+        cuda_best_k > nk_cap_cuda_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_pack_size_mxfp6e3m2_cuda,
+#endif
+    };
+    enum {
+        rocm_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_ROCM    ? nk_cap_rocm_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const rocm[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_ROCM
+        rocm_best_k > nk_cap_rocm_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_pack_size_mxfp6e3m2_rocm,
+#endif
+    };
+    enum {
         metal_best_k = !kept_k                  ? nk_cap_end_index_k
                        : NUMKONG_MULTIVERSIONED ? 0
                        : NUMKONG_TARGET_APPLE10 ? nk_cap_apple10_index_k
@@ -889,8 +961,8 @@ static nk_capability_kernels_t const *nk_attention_pack_size_mxfp6e3m2_capabilit
         {nk_cap_serial_k | nk_cap_neon_k * NUMKONG_TARGET_NEON | nk_cap_neonbfdot_k * NUMKONG_TARGET_NEONBFDOT |
              nk_cap_sme_k * NUMKONG_TARGET_SME,
          cpu},
-        {0, nk_no_kernels_},
-        {0, nk_no_kernels_},
+        {nk_cap_cuda_k * NUMKONG_TARGET_CUDA, cuda},
+        {nk_cap_rocm_k * NUMKONG_TARGET_ROCM, rocm},
         {nk_cap_metal_k * NUMKONG_TARGET_METAL | nk_cap_apple9_k * NUMKONG_TARGET_APPLE9 |
              nk_cap_apple10_k * NUMKONG_TARGET_APPLE10,
          metal},
@@ -934,6 +1006,30 @@ static nk_capability_kernels_t const *nk_attention_pack_size_mxfp8e4m3_capabilit
 #endif
     };
     enum {
+        cuda_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_CUDA    ? nk_cap_cuda_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const cuda[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_CUDA
+        cuda_best_k > nk_cap_cuda_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_pack_size_mxfp8e4m3_cuda,
+#endif
+    };
+    enum {
+        rocm_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_ROCM    ? nk_cap_rocm_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const rocm[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_ROCM
+        rocm_best_k > nk_cap_rocm_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_pack_size_mxfp8e4m3_rocm,
+#endif
+    };
+    enum {
         metal_best_k = !kept_k                  ? nk_cap_end_index_k
                        : NUMKONG_MULTIVERSIONED ? 0
                        : NUMKONG_TARGET_APPLE10 ? nk_cap_apple10_index_k
@@ -960,8 +1056,8 @@ static nk_capability_kernels_t const *nk_attention_pack_size_mxfp8e4m3_capabilit
         {nk_cap_serial_k | nk_cap_neon_k * NUMKONG_TARGET_NEON | nk_cap_neonbfdot_k * NUMKONG_TARGET_NEONBFDOT |
              nk_cap_sme_k * NUMKONG_TARGET_SME,
          cpu},
-        {0, nk_no_kernels_},
-        {0, nk_no_kernels_},
+        {nk_cap_cuda_k * NUMKONG_TARGET_CUDA, cuda},
+        {nk_cap_rocm_k * NUMKONG_TARGET_ROCM, rocm},
         {nk_cap_metal_k * NUMKONG_TARGET_METAL | nk_cap_apple9_k * NUMKONG_TARGET_APPLE9 |
              nk_cap_apple10_k * NUMKONG_TARGET_APPLE10,
          metal},
@@ -1005,6 +1101,30 @@ static nk_capability_kernels_t const *nk_attention_pack_size_mxfp8e5m2_capabilit
 #endif
     };
     enum {
+        cuda_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_CUDA    ? nk_cap_cuda_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const cuda[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_CUDA
+        cuda_best_k > nk_cap_cuda_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_pack_size_mxfp8e5m2_cuda,
+#endif
+    };
+    enum {
+        rocm_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_ROCM    ? nk_cap_rocm_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const rocm[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_ROCM
+        rocm_best_k > nk_cap_rocm_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_pack_size_mxfp8e5m2_rocm,
+#endif
+    };
+    enum {
         metal_best_k = !kept_k                  ? nk_cap_end_index_k
                        : NUMKONG_MULTIVERSIONED ? 0
                        : NUMKONG_TARGET_APPLE10 ? nk_cap_apple10_index_k
@@ -1031,8 +1151,8 @@ static nk_capability_kernels_t const *nk_attention_pack_size_mxfp8e5m2_capabilit
         {nk_cap_serial_k | nk_cap_neon_k * NUMKONG_TARGET_NEON | nk_cap_neonbfdot_k * NUMKONG_TARGET_NEONBFDOT |
              nk_cap_sme_k * NUMKONG_TARGET_SME,
          cpu},
-        {0, nk_no_kernels_},
-        {0, nk_no_kernels_},
+        {nk_cap_cuda_k * NUMKONG_TARGET_CUDA, cuda},
+        {nk_cap_rocm_k * NUMKONG_TARGET_ROCM, rocm},
         {nk_cap_metal_k * NUMKONG_TARGET_METAL | nk_cap_apple9_k * NUMKONG_TARGET_APPLE9 |
              nk_cap_apple10_k * NUMKONG_TARGET_APPLE10,
          metal},
@@ -1788,6 +1908,30 @@ static nk_capability_kernels_t const *nk_attention_packed_shape_mxfp4_capabiliti
 #endif
     };
     enum {
+        cuda_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_CUDA    ? nk_cap_cuda_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const cuda[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_CUDA
+        cuda_best_k > nk_cap_cuda_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_packed_shape_mxfp4_cuda,
+#endif
+    };
+    enum {
+        rocm_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_ROCM    ? nk_cap_rocm_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const rocm[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_ROCM
+        rocm_best_k > nk_cap_rocm_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_packed_shape_mxfp4_rocm,
+#endif
+    };
+    enum {
         metal_best_k = !kept_k                  ? nk_cap_end_index_k
                        : NUMKONG_MULTIVERSIONED ? 0
                        : NUMKONG_TARGET_APPLE10 ? nk_cap_apple10_index_k
@@ -1813,8 +1957,8 @@ static nk_capability_kernels_t const *nk_attention_packed_shape_mxfp4_capabiliti
         {nk_cap_serial_k | nk_cap_neon_k * NUMKONG_TARGET_NEON | nk_cap_neonbfdot_k * NUMKONG_TARGET_NEONBFDOT |
              nk_cap_sme_k * NUMKONG_TARGET_SME,
          cpu},
-        {0, nk_no_kernels_},
-        {0, nk_no_kernels_},
+        {nk_cap_cuda_k * NUMKONG_TARGET_CUDA, cuda},
+        {nk_cap_rocm_k * NUMKONG_TARGET_ROCM, rocm},
         {nk_cap_metal_k * NUMKONG_TARGET_METAL | nk_cap_apple9_k * NUMKONG_TARGET_APPLE9 |
              nk_cap_apple10_k * NUMKONG_TARGET_APPLE10,
          metal},
@@ -1859,6 +2003,32 @@ static nk_capability_kernels_t const *nk_attention_packed_shape_mxfp6e2m3_capabi
 #endif
     };
     enum {
+        cuda_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_CUDA    ? nk_cap_cuda_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const cuda[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_CUDA
+        cuda_best_k > nk_cap_cuda_index_k ? NUMKONG_NULL
+                                          : (nk_kernel_punned_t)&nk_attention_packed_shape_mxfp6e2m3_cuda,
+#endif
+    };
+    enum {
+        rocm_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_ROCM    ? nk_cap_rocm_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const rocm[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_ROCM
+        rocm_best_k > nk_cap_rocm_index_k ? NUMKONG_NULL
+                                          : (nk_kernel_punned_t)&nk_attention_packed_shape_mxfp6e2m3_rocm,
+#endif
+    };
+    enum {
         metal_best_k = !kept_k                  ? nk_cap_end_index_k
                        : NUMKONG_MULTIVERSIONED ? 0
                        : NUMKONG_TARGET_APPLE10 ? nk_cap_apple10_index_k
@@ -1885,8 +2055,8 @@ static nk_capability_kernels_t const *nk_attention_packed_shape_mxfp6e2m3_capabi
         {nk_cap_serial_k | nk_cap_neon_k * NUMKONG_TARGET_NEON | nk_cap_neonbfdot_k * NUMKONG_TARGET_NEONBFDOT |
              nk_cap_sme_k * NUMKONG_TARGET_SME,
          cpu},
-        {0, nk_no_kernels_},
-        {0, nk_no_kernels_},
+        {nk_cap_cuda_k * NUMKONG_TARGET_CUDA, cuda},
+        {nk_cap_rocm_k * NUMKONG_TARGET_ROCM, rocm},
         {nk_cap_metal_k * NUMKONG_TARGET_METAL | nk_cap_apple9_k * NUMKONG_TARGET_APPLE9 |
              nk_cap_apple10_k * NUMKONG_TARGET_APPLE10,
          metal},
@@ -1931,6 +2101,32 @@ static nk_capability_kernels_t const *nk_attention_packed_shape_mxfp6e3m2_capabi
 #endif
     };
     enum {
+        cuda_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_CUDA    ? nk_cap_cuda_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const cuda[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_CUDA
+        cuda_best_k > nk_cap_cuda_index_k ? NUMKONG_NULL
+                                          : (nk_kernel_punned_t)&nk_attention_packed_shape_mxfp6e3m2_cuda,
+#endif
+    };
+    enum {
+        rocm_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_ROCM    ? nk_cap_rocm_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const rocm[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_ROCM
+        rocm_best_k > nk_cap_rocm_index_k ? NUMKONG_NULL
+                                          : (nk_kernel_punned_t)&nk_attention_packed_shape_mxfp6e3m2_rocm,
+#endif
+    };
+    enum {
         metal_best_k = !kept_k                  ? nk_cap_end_index_k
                        : NUMKONG_MULTIVERSIONED ? 0
                        : NUMKONG_TARGET_APPLE10 ? nk_cap_apple10_index_k
@@ -1957,8 +2153,8 @@ static nk_capability_kernels_t const *nk_attention_packed_shape_mxfp6e3m2_capabi
         {nk_cap_serial_k | nk_cap_neon_k * NUMKONG_TARGET_NEON | nk_cap_neonbfdot_k * NUMKONG_TARGET_NEONBFDOT |
              nk_cap_sme_k * NUMKONG_TARGET_SME,
          cpu},
-        {0, nk_no_kernels_},
-        {0, nk_no_kernels_},
+        {nk_cap_cuda_k * NUMKONG_TARGET_CUDA, cuda},
+        {nk_cap_rocm_k * NUMKONG_TARGET_ROCM, rocm},
         {nk_cap_metal_k * NUMKONG_TARGET_METAL | nk_cap_apple9_k * NUMKONG_TARGET_APPLE9 |
              nk_cap_apple10_k * NUMKONG_TARGET_APPLE10,
          metal},
@@ -2003,6 +2199,32 @@ static nk_capability_kernels_t const *nk_attention_packed_shape_mxfp8e4m3_capabi
 #endif
     };
     enum {
+        cuda_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_CUDA    ? nk_cap_cuda_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const cuda[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_CUDA
+        cuda_best_k > nk_cap_cuda_index_k ? NUMKONG_NULL
+                                          : (nk_kernel_punned_t)&nk_attention_packed_shape_mxfp8e4m3_cuda,
+#endif
+    };
+    enum {
+        rocm_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_ROCM    ? nk_cap_rocm_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const rocm[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_ROCM
+        rocm_best_k > nk_cap_rocm_index_k ? NUMKONG_NULL
+                                          : (nk_kernel_punned_t)&nk_attention_packed_shape_mxfp8e4m3_rocm,
+#endif
+    };
+    enum {
         metal_best_k = !kept_k                  ? nk_cap_end_index_k
                        : NUMKONG_MULTIVERSIONED ? 0
                        : NUMKONG_TARGET_APPLE10 ? nk_cap_apple10_index_k
@@ -2029,8 +2251,8 @@ static nk_capability_kernels_t const *nk_attention_packed_shape_mxfp8e4m3_capabi
         {nk_cap_serial_k | nk_cap_neon_k * NUMKONG_TARGET_NEON | nk_cap_neonbfdot_k * NUMKONG_TARGET_NEONBFDOT |
              nk_cap_sme_k * NUMKONG_TARGET_SME,
          cpu},
-        {0, nk_no_kernels_},
-        {0, nk_no_kernels_},
+        {nk_cap_cuda_k * NUMKONG_TARGET_CUDA, cuda},
+        {nk_cap_rocm_k * NUMKONG_TARGET_ROCM, rocm},
         {nk_cap_metal_k * NUMKONG_TARGET_METAL | nk_cap_apple9_k * NUMKONG_TARGET_APPLE9 |
              nk_cap_apple10_k * NUMKONG_TARGET_APPLE10,
          metal},
@@ -2075,6 +2297,32 @@ static nk_capability_kernels_t const *nk_attention_packed_shape_mxfp8e5m2_capabi
 #endif
     };
     enum {
+        cuda_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_CUDA    ? nk_cap_cuda_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const cuda[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_CUDA
+        cuda_best_k > nk_cap_cuda_index_k ? NUMKONG_NULL
+                                          : (nk_kernel_punned_t)&nk_attention_packed_shape_mxfp8e5m2_cuda,
+#endif
+    };
+    enum {
+        rocm_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_ROCM    ? nk_cap_rocm_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const rocm[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_ROCM
+        rocm_best_k > nk_cap_rocm_index_k ? NUMKONG_NULL
+                                          : (nk_kernel_punned_t)&nk_attention_packed_shape_mxfp8e5m2_rocm,
+#endif
+    };
+    enum {
         metal_best_k = !kept_k                  ? nk_cap_end_index_k
                        : NUMKONG_MULTIVERSIONED ? 0
                        : NUMKONG_TARGET_APPLE10 ? nk_cap_apple10_index_k
@@ -2101,8 +2349,8 @@ static nk_capability_kernels_t const *nk_attention_packed_shape_mxfp8e5m2_capabi
         {nk_cap_serial_k | nk_cap_neon_k * NUMKONG_TARGET_NEON | nk_cap_neonbfdot_k * NUMKONG_TARGET_NEONBFDOT |
              nk_cap_sme_k * NUMKONG_TARGET_SME,
          cpu},
-        {0, nk_no_kernels_},
-        {0, nk_no_kernels_},
+        {nk_cap_cuda_k * NUMKONG_TARGET_CUDA, cuda},
+        {nk_cap_rocm_k * NUMKONG_TARGET_ROCM, rocm},
         {nk_cap_metal_k * NUMKONG_TARGET_METAL | nk_cap_apple9_k * NUMKONG_TARGET_APPLE9 |
              nk_cap_apple10_k * NUMKONG_TARGET_APPLE10,
          metal},
@@ -3403,6 +3651,30 @@ static nk_capability_kernels_t const *nk_attention_append_mxfp4_capabilities(voi
 #endif
     };
     enum {
+        cuda_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_CUDA    ? nk_cap_cuda_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const cuda[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_CUDA
+        cuda_best_k > nk_cap_cuda_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_append_mxfp4_cuda,
+#endif
+    };
+    enum {
+        rocm_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_ROCM    ? nk_cap_rocm_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const rocm[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_ROCM
+        rocm_best_k > nk_cap_rocm_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_append_mxfp4_rocm,
+#endif
+    };
+    enum {
         metal_best_k = !kept_k                  ? nk_cap_end_index_k
                        : NUMKONG_MULTIVERSIONED ? 0
                        : NUMKONG_TARGET_APPLE10 ? nk_cap_apple10_index_k
@@ -3426,8 +3698,8 @@ static nk_capability_kernels_t const *nk_attention_append_mxfp4_capabilities(voi
         {nk_cap_serial_k | nk_cap_neon_k * NUMKONG_TARGET_NEON | nk_cap_neonbfdot_k * NUMKONG_TARGET_NEONBFDOT |
              nk_cap_sme_k * NUMKONG_TARGET_SME,
          cpu},
-        {0, nk_no_kernels_},
-        {0, nk_no_kernels_},
+        {nk_cap_cuda_k * NUMKONG_TARGET_CUDA, cuda},
+        {nk_cap_rocm_k * NUMKONG_TARGET_ROCM, rocm},
         {nk_cap_metal_k * NUMKONG_TARGET_METAL | nk_cap_apple9_k * NUMKONG_TARGET_APPLE9 |
              nk_cap_apple10_k * NUMKONG_TARGET_APPLE10,
          metal},
@@ -3473,6 +3745,30 @@ static nk_capability_kernels_t const *nk_attention_append_mxfp6e2m3_capabilities
 #endif
     };
     enum {
+        cuda_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_CUDA    ? nk_cap_cuda_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const cuda[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_CUDA
+        cuda_best_k > nk_cap_cuda_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_append_mxfp6e2m3_cuda,
+#endif
+    };
+    enum {
+        rocm_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_ROCM    ? nk_cap_rocm_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const rocm[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_ROCM
+        rocm_best_k > nk_cap_rocm_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_append_mxfp6e2m3_rocm,
+#endif
+    };
+    enum {
         metal_best_k = !kept_k                  ? nk_cap_end_index_k
                        : NUMKONG_MULTIVERSIONED ? 0
                        : NUMKONG_TARGET_APPLE10 ? nk_cap_apple10_index_k
@@ -3497,8 +3793,8 @@ static nk_capability_kernels_t const *nk_attention_append_mxfp6e2m3_capabilities
         {nk_cap_serial_k | nk_cap_neon_k * NUMKONG_TARGET_NEON | nk_cap_neonbfdot_k * NUMKONG_TARGET_NEONBFDOT |
              nk_cap_sme_k * NUMKONG_TARGET_SME,
          cpu},
-        {0, nk_no_kernels_},
-        {0, nk_no_kernels_},
+        {nk_cap_cuda_k * NUMKONG_TARGET_CUDA, cuda},
+        {nk_cap_rocm_k * NUMKONG_TARGET_ROCM, rocm},
         {nk_cap_metal_k * NUMKONG_TARGET_METAL | nk_cap_apple9_k * NUMKONG_TARGET_APPLE9 |
              nk_cap_apple10_k * NUMKONG_TARGET_APPLE10,
          metal},
@@ -3544,6 +3840,30 @@ static nk_capability_kernels_t const *nk_attention_append_mxfp6e3m2_capabilities
 #endif
     };
     enum {
+        cuda_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_CUDA    ? nk_cap_cuda_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const cuda[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_CUDA
+        cuda_best_k > nk_cap_cuda_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_append_mxfp6e3m2_cuda,
+#endif
+    };
+    enum {
+        rocm_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_ROCM    ? nk_cap_rocm_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const rocm[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_ROCM
+        rocm_best_k > nk_cap_rocm_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_append_mxfp6e3m2_rocm,
+#endif
+    };
+    enum {
         metal_best_k = !kept_k                  ? nk_cap_end_index_k
                        : NUMKONG_MULTIVERSIONED ? 0
                        : NUMKONG_TARGET_APPLE10 ? nk_cap_apple10_index_k
@@ -3568,8 +3888,8 @@ static nk_capability_kernels_t const *nk_attention_append_mxfp6e3m2_capabilities
         {nk_cap_serial_k | nk_cap_neon_k * NUMKONG_TARGET_NEON | nk_cap_neonbfdot_k * NUMKONG_TARGET_NEONBFDOT |
              nk_cap_sme_k * NUMKONG_TARGET_SME,
          cpu},
-        {0, nk_no_kernels_},
-        {0, nk_no_kernels_},
+        {nk_cap_cuda_k * NUMKONG_TARGET_CUDA, cuda},
+        {nk_cap_rocm_k * NUMKONG_TARGET_ROCM, rocm},
         {nk_cap_metal_k * NUMKONG_TARGET_METAL | nk_cap_apple9_k * NUMKONG_TARGET_APPLE9 |
              nk_cap_apple10_k * NUMKONG_TARGET_APPLE10,
          metal},
@@ -3615,6 +3935,30 @@ static nk_capability_kernels_t const *nk_attention_append_mxfp8e4m3_capabilities
 #endif
     };
     enum {
+        cuda_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_CUDA    ? nk_cap_cuda_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const cuda[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_CUDA
+        cuda_best_k > nk_cap_cuda_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_append_mxfp8e4m3_cuda,
+#endif
+    };
+    enum {
+        rocm_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_ROCM    ? nk_cap_rocm_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const rocm[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_ROCM
+        rocm_best_k > nk_cap_rocm_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_append_mxfp8e4m3_rocm,
+#endif
+    };
+    enum {
         metal_best_k = !kept_k                  ? nk_cap_end_index_k
                        : NUMKONG_MULTIVERSIONED ? 0
                        : NUMKONG_TARGET_APPLE10 ? nk_cap_apple10_index_k
@@ -3639,8 +3983,8 @@ static nk_capability_kernels_t const *nk_attention_append_mxfp8e4m3_capabilities
         {nk_cap_serial_k | nk_cap_neon_k * NUMKONG_TARGET_NEON | nk_cap_neonbfdot_k * NUMKONG_TARGET_NEONBFDOT |
              nk_cap_sme_k * NUMKONG_TARGET_SME,
          cpu},
-        {0, nk_no_kernels_},
-        {0, nk_no_kernels_},
+        {nk_cap_cuda_k * NUMKONG_TARGET_CUDA, cuda},
+        {nk_cap_rocm_k * NUMKONG_TARGET_ROCM, rocm},
         {nk_cap_metal_k * NUMKONG_TARGET_METAL | nk_cap_apple9_k * NUMKONG_TARGET_APPLE9 |
              nk_cap_apple10_k * NUMKONG_TARGET_APPLE10,
          metal},
@@ -3686,6 +4030,30 @@ static nk_capability_kernels_t const *nk_attention_append_mxfp8e5m2_capabilities
 #endif
     };
     enum {
+        cuda_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_CUDA    ? nk_cap_cuda_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const cuda[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_CUDA
+        cuda_best_k > nk_cap_cuda_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_append_mxfp8e5m2_cuda,
+#endif
+    };
+    enum {
+        rocm_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_ROCM    ? nk_cap_rocm_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const rocm[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_ROCM
+        rocm_best_k > nk_cap_rocm_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_append_mxfp8e5m2_rocm,
+#endif
+    };
+    enum {
         metal_best_k = !kept_k                  ? nk_cap_end_index_k
                        : NUMKONG_MULTIVERSIONED ? 0
                        : NUMKONG_TARGET_APPLE10 ? nk_cap_apple10_index_k
@@ -3710,8 +4078,8 @@ static nk_capability_kernels_t const *nk_attention_append_mxfp8e5m2_capabilities
         {nk_cap_serial_k | nk_cap_neon_k * NUMKONG_TARGET_NEON | nk_cap_neonbfdot_k * NUMKONG_TARGET_NEONBFDOT |
              nk_cap_sme_k * NUMKONG_TARGET_SME,
          cpu},
-        {0, nk_no_kernels_},
-        {0, nk_no_kernels_},
+        {nk_cap_cuda_k * NUMKONG_TARGET_CUDA, cuda},
+        {nk_cap_rocm_k * NUMKONG_TARGET_ROCM, rocm},
         {nk_cap_metal_k * NUMKONG_TARGET_METAL | nk_cap_apple9_k * NUMKONG_TARGET_APPLE9 |
              nk_cap_apple10_k * NUMKONG_TARGET_APPLE10,
          metal},
@@ -3891,6 +4259,30 @@ static nk_capability_kernels_t const *nk_attention_pack_mxfp4_capabilities(void)
 #endif
     };
     enum {
+        cuda_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_CUDA    ? nk_cap_cuda_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const cuda[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_CUDA
+        cuda_best_k > nk_cap_cuda_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_pack_mxfp4_cuda,
+#endif
+    };
+    enum {
+        rocm_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_ROCM    ? nk_cap_rocm_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const rocm[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_ROCM
+        rocm_best_k > nk_cap_rocm_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_pack_mxfp4_rocm,
+#endif
+    };
+    enum {
         metal_best_k = !kept_k                  ? nk_cap_end_index_k
                        : NUMKONG_MULTIVERSIONED ? 0
                        : NUMKONG_TARGET_APPLE10 ? nk_cap_apple10_index_k
@@ -3914,8 +4306,8 @@ static nk_capability_kernels_t const *nk_attention_pack_mxfp4_capabilities(void)
         {nk_cap_serial_k | nk_cap_neon_k * NUMKONG_TARGET_NEON | nk_cap_neonbfdot_k * NUMKONG_TARGET_NEONBFDOT |
              nk_cap_sme_k * NUMKONG_TARGET_SME,
          cpu},
-        {0, nk_no_kernels_},
-        {0, nk_no_kernels_},
+        {nk_cap_cuda_k * NUMKONG_TARGET_CUDA, cuda},
+        {nk_cap_rocm_k * NUMKONG_TARGET_ROCM, rocm},
         {nk_cap_metal_k * NUMKONG_TARGET_METAL | nk_cap_apple9_k * NUMKONG_TARGET_APPLE9 |
              nk_cap_apple10_k * NUMKONG_TARGET_APPLE10,
          metal},
@@ -3961,6 +4353,30 @@ static nk_capability_kernels_t const *nk_attention_pack_mxfp6e2m3_capabilities(v
 #endif
     };
     enum {
+        cuda_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_CUDA    ? nk_cap_cuda_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const cuda[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_CUDA
+        cuda_best_k > nk_cap_cuda_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_pack_mxfp6e2m3_cuda,
+#endif
+    };
+    enum {
+        rocm_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_ROCM    ? nk_cap_rocm_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const rocm[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_ROCM
+        rocm_best_k > nk_cap_rocm_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_pack_mxfp6e2m3_rocm,
+#endif
+    };
+    enum {
         metal_best_k = !kept_k                  ? nk_cap_end_index_k
                        : NUMKONG_MULTIVERSIONED ? 0
                        : NUMKONG_TARGET_APPLE10 ? nk_cap_apple10_index_k
@@ -3984,8 +4400,8 @@ static nk_capability_kernels_t const *nk_attention_pack_mxfp6e2m3_capabilities(v
         {nk_cap_serial_k | nk_cap_neon_k * NUMKONG_TARGET_NEON | nk_cap_neonbfdot_k * NUMKONG_TARGET_NEONBFDOT |
              nk_cap_sme_k * NUMKONG_TARGET_SME,
          cpu},
-        {0, nk_no_kernels_},
-        {0, nk_no_kernels_},
+        {nk_cap_cuda_k * NUMKONG_TARGET_CUDA, cuda},
+        {nk_cap_rocm_k * NUMKONG_TARGET_ROCM, rocm},
         {nk_cap_metal_k * NUMKONG_TARGET_METAL | nk_cap_apple9_k * NUMKONG_TARGET_APPLE9 |
              nk_cap_apple10_k * NUMKONG_TARGET_APPLE10,
          metal},
@@ -4031,6 +4447,30 @@ static nk_capability_kernels_t const *nk_attention_pack_mxfp6e3m2_capabilities(v
 #endif
     };
     enum {
+        cuda_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_CUDA    ? nk_cap_cuda_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const cuda[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_CUDA
+        cuda_best_k > nk_cap_cuda_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_pack_mxfp6e3m2_cuda,
+#endif
+    };
+    enum {
+        rocm_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_ROCM    ? nk_cap_rocm_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const rocm[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_ROCM
+        rocm_best_k > nk_cap_rocm_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_pack_mxfp6e3m2_rocm,
+#endif
+    };
+    enum {
         metal_best_k = !kept_k                  ? nk_cap_end_index_k
                        : NUMKONG_MULTIVERSIONED ? 0
                        : NUMKONG_TARGET_APPLE10 ? nk_cap_apple10_index_k
@@ -4054,8 +4494,8 @@ static nk_capability_kernels_t const *nk_attention_pack_mxfp6e3m2_capabilities(v
         {nk_cap_serial_k | nk_cap_neon_k * NUMKONG_TARGET_NEON | nk_cap_neonbfdot_k * NUMKONG_TARGET_NEONBFDOT |
              nk_cap_sme_k * NUMKONG_TARGET_SME,
          cpu},
-        {0, nk_no_kernels_},
-        {0, nk_no_kernels_},
+        {nk_cap_cuda_k * NUMKONG_TARGET_CUDA, cuda},
+        {nk_cap_rocm_k * NUMKONG_TARGET_ROCM, rocm},
         {nk_cap_metal_k * NUMKONG_TARGET_METAL | nk_cap_apple9_k * NUMKONG_TARGET_APPLE9 |
              nk_cap_apple10_k * NUMKONG_TARGET_APPLE10,
          metal},
@@ -4101,6 +4541,30 @@ static nk_capability_kernels_t const *nk_attention_pack_mxfp8e4m3_capabilities(v
 #endif
     };
     enum {
+        cuda_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_CUDA    ? nk_cap_cuda_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const cuda[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_CUDA
+        cuda_best_k > nk_cap_cuda_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_pack_mxfp8e4m3_cuda,
+#endif
+    };
+    enum {
+        rocm_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_ROCM    ? nk_cap_rocm_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const rocm[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_ROCM
+        rocm_best_k > nk_cap_rocm_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_pack_mxfp8e4m3_rocm,
+#endif
+    };
+    enum {
         metal_best_k = !kept_k                  ? nk_cap_end_index_k
                        : NUMKONG_MULTIVERSIONED ? 0
                        : NUMKONG_TARGET_APPLE10 ? nk_cap_apple10_index_k
@@ -4124,8 +4588,8 @@ static nk_capability_kernels_t const *nk_attention_pack_mxfp8e4m3_capabilities(v
         {nk_cap_serial_k | nk_cap_neon_k * NUMKONG_TARGET_NEON | nk_cap_neonbfdot_k * NUMKONG_TARGET_NEONBFDOT |
              nk_cap_sme_k * NUMKONG_TARGET_SME,
          cpu},
-        {0, nk_no_kernels_},
-        {0, nk_no_kernels_},
+        {nk_cap_cuda_k * NUMKONG_TARGET_CUDA, cuda},
+        {nk_cap_rocm_k * NUMKONG_TARGET_ROCM, rocm},
         {nk_cap_metal_k * NUMKONG_TARGET_METAL | nk_cap_apple9_k * NUMKONG_TARGET_APPLE9 |
              nk_cap_apple10_k * NUMKONG_TARGET_APPLE10,
          metal},
@@ -4171,6 +4635,30 @@ static nk_capability_kernels_t const *nk_attention_pack_mxfp8e5m2_capabilities(v
 #endif
     };
     enum {
+        cuda_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_CUDA    ? nk_cap_cuda_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const cuda[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_CUDA
+        cuda_best_k > nk_cap_cuda_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_pack_mxfp8e5m2_cuda,
+#endif
+    };
+    enum {
+        rocm_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_ROCM    ? nk_cap_rocm_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const rocm[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_ROCM
+        rocm_best_k > nk_cap_rocm_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_pack_mxfp8e5m2_rocm,
+#endif
+    };
+    enum {
         metal_best_k = !kept_k                  ? nk_cap_end_index_k
                        : NUMKONG_MULTIVERSIONED ? 0
                        : NUMKONG_TARGET_APPLE10 ? nk_cap_apple10_index_k
@@ -4194,8 +4682,8 @@ static nk_capability_kernels_t const *nk_attention_pack_mxfp8e5m2_capabilities(v
         {nk_cap_serial_k | nk_cap_neon_k * NUMKONG_TARGET_NEON | nk_cap_neonbfdot_k * NUMKONG_TARGET_NEONBFDOT |
              nk_cap_sme_k * NUMKONG_TARGET_SME,
          cpu},
-        {0, nk_no_kernels_},
-        {0, nk_no_kernels_},
+        {nk_cap_cuda_k * NUMKONG_TARGET_CUDA, cuda},
+        {nk_cap_rocm_k * NUMKONG_TARGET_ROCM, rocm},
         {nk_cap_metal_k * NUMKONG_TARGET_METAL | nk_cap_apple9_k * NUMKONG_TARGET_APPLE9 |
              nk_cap_apple10_k * NUMKONG_TARGET_APPLE10,
          metal},
@@ -6677,6 +7165,30 @@ static nk_capability_kernels_t const *nk_attention_packed_mxfp4_capabilities(voi
 #endif
     };
     enum {
+        cuda_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_CUDA    ? nk_cap_cuda_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const cuda[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_CUDA
+        cuda_best_k > nk_cap_cuda_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_packed_mxfp4_cuda,
+#endif
+    };
+    enum {
+        rocm_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_ROCM    ? nk_cap_rocm_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const rocm[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_ROCM
+        rocm_best_k > nk_cap_rocm_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_packed_mxfp4_rocm,
+#endif
+    };
+    enum {
         metal_best_k = !kept_k                  ? nk_cap_end_index_k
                        : NUMKONG_MULTIVERSIONED ? 0
                        : NUMKONG_TARGET_APPLE10 ? nk_cap_apple10_index_k
@@ -6700,8 +7212,8 @@ static nk_capability_kernels_t const *nk_attention_packed_mxfp4_capabilities(voi
         {nk_cap_serial_k | nk_cap_neon_k * NUMKONG_TARGET_NEON | nk_cap_neonbfdot_k * NUMKONG_TARGET_NEONBFDOT |
              nk_cap_sme_k * NUMKONG_TARGET_SME,
          cpu},
-        {0, nk_no_kernels_},
-        {0, nk_no_kernels_},
+        {nk_cap_cuda_k * NUMKONG_TARGET_CUDA, cuda},
+        {nk_cap_rocm_k * NUMKONG_TARGET_ROCM, rocm},
         {nk_cap_metal_k * NUMKONG_TARGET_METAL | nk_cap_apple9_k * NUMKONG_TARGET_APPLE9 |
              nk_cap_apple10_k * NUMKONG_TARGET_APPLE10,
          metal},
@@ -6748,6 +7260,32 @@ static nk_capability_kernels_t const *nk_attention_packed_workspace_mxfp4_capabi
 #endif
     };
     enum {
+        cuda_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_CUDA    ? nk_cap_cuda_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const cuda[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_CUDA
+        cuda_best_k > nk_cap_cuda_index_k ? NUMKONG_NULL
+                                          : (nk_kernel_punned_t)&nk_attention_packed_workspace_mxfp4_cuda,
+#endif
+    };
+    enum {
+        rocm_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_ROCM    ? nk_cap_rocm_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const rocm[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_ROCM
+        rocm_best_k > nk_cap_rocm_index_k ? NUMKONG_NULL
+                                          : (nk_kernel_punned_t)&nk_attention_packed_workspace_mxfp4_rocm,
+#endif
+    };
+    enum {
         metal_best_k = !kept_k                  ? nk_cap_end_index_k
                        : NUMKONG_MULTIVERSIONED ? 0
                        : NUMKONG_TARGET_APPLE10 ? nk_cap_apple10_index_k
@@ -6774,8 +7312,8 @@ static nk_capability_kernels_t const *nk_attention_packed_workspace_mxfp4_capabi
         {nk_cap_serial_k | nk_cap_neon_k * NUMKONG_TARGET_NEON | nk_cap_neonbfdot_k * NUMKONG_TARGET_NEONBFDOT |
              nk_cap_sme_k * NUMKONG_TARGET_SME,
          cpu},
-        {0, nk_no_kernels_},
-        {0, nk_no_kernels_},
+        {nk_cap_cuda_k * NUMKONG_TARGET_CUDA, cuda},
+        {nk_cap_rocm_k * NUMKONG_TARGET_ROCM, rocm},
         {nk_cap_metal_k * NUMKONG_TARGET_METAL | nk_cap_apple9_k * NUMKONG_TARGET_APPLE9 |
              nk_cap_apple10_k * NUMKONG_TARGET_APPLE10,
          metal},
@@ -6820,6 +7358,30 @@ static nk_capability_kernels_t const *nk_attention_packed_mxfp6e2m3_capabilities
 #endif
     };
     enum {
+        cuda_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_CUDA    ? nk_cap_cuda_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const cuda[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_CUDA
+        cuda_best_k > nk_cap_cuda_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_packed_mxfp6e2m3_cuda,
+#endif
+    };
+    enum {
+        rocm_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_ROCM    ? nk_cap_rocm_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const rocm[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_ROCM
+        rocm_best_k > nk_cap_rocm_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_packed_mxfp6e2m3_rocm,
+#endif
+    };
+    enum {
         metal_best_k = !kept_k                  ? nk_cap_end_index_k
                        : NUMKONG_MULTIVERSIONED ? 0
                        : NUMKONG_TARGET_APPLE10 ? nk_cap_apple10_index_k
@@ -6844,8 +7406,8 @@ static nk_capability_kernels_t const *nk_attention_packed_mxfp6e2m3_capabilities
         {nk_cap_serial_k | nk_cap_neon_k * NUMKONG_TARGET_NEON | nk_cap_neonbfdot_k * NUMKONG_TARGET_NEONBFDOT |
              nk_cap_sme_k * NUMKONG_TARGET_SME,
          cpu},
-        {0, nk_no_kernels_},
-        {0, nk_no_kernels_},
+        {nk_cap_cuda_k * NUMKONG_TARGET_CUDA, cuda},
+        {nk_cap_rocm_k * NUMKONG_TARGET_ROCM, rocm},
         {nk_cap_metal_k * NUMKONG_TARGET_METAL | nk_cap_apple9_k * NUMKONG_TARGET_APPLE9 |
              nk_cap_apple10_k * NUMKONG_TARGET_APPLE10,
          metal},
@@ -6893,6 +7455,32 @@ static nk_capability_kernels_t const *nk_attention_packed_workspace_mxfp6e2m3_ca
 #endif
     };
     enum {
+        cuda_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_CUDA    ? nk_cap_cuda_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const cuda[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_CUDA
+        cuda_best_k > nk_cap_cuda_index_k ? NUMKONG_NULL
+                                          : (nk_kernel_punned_t)&nk_attention_packed_workspace_mxfp6e2m3_cuda,
+#endif
+    };
+    enum {
+        rocm_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_ROCM    ? nk_cap_rocm_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const rocm[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_ROCM
+        rocm_best_k > nk_cap_rocm_index_k ? NUMKONG_NULL
+                                          : (nk_kernel_punned_t)&nk_attention_packed_workspace_mxfp6e2m3_rocm,
+#endif
+    };
+    enum {
         metal_best_k = !kept_k                  ? nk_cap_end_index_k
                        : NUMKONG_MULTIVERSIONED ? 0
                        : NUMKONG_TARGET_APPLE10 ? nk_cap_apple10_index_k
@@ -6919,8 +7507,8 @@ static nk_capability_kernels_t const *nk_attention_packed_workspace_mxfp6e2m3_ca
         {nk_cap_serial_k | nk_cap_neon_k * NUMKONG_TARGET_NEON | nk_cap_neonbfdot_k * NUMKONG_TARGET_NEONBFDOT |
              nk_cap_sme_k * NUMKONG_TARGET_SME,
          cpu},
-        {0, nk_no_kernels_},
-        {0, nk_no_kernels_},
+        {nk_cap_cuda_k * NUMKONG_TARGET_CUDA, cuda},
+        {nk_cap_rocm_k * NUMKONG_TARGET_ROCM, rocm},
         {nk_cap_metal_k * NUMKONG_TARGET_METAL | nk_cap_apple9_k * NUMKONG_TARGET_APPLE9 |
              nk_cap_apple10_k * NUMKONG_TARGET_APPLE10,
          metal},
@@ -6965,6 +7553,30 @@ static nk_capability_kernels_t const *nk_attention_packed_mxfp6e3m2_capabilities
 #endif
     };
     enum {
+        cuda_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_CUDA    ? nk_cap_cuda_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const cuda[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_CUDA
+        cuda_best_k > nk_cap_cuda_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_packed_mxfp6e3m2_cuda,
+#endif
+    };
+    enum {
+        rocm_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_ROCM    ? nk_cap_rocm_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const rocm[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_ROCM
+        rocm_best_k > nk_cap_rocm_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_packed_mxfp6e3m2_rocm,
+#endif
+    };
+    enum {
         metal_best_k = !kept_k                  ? nk_cap_end_index_k
                        : NUMKONG_MULTIVERSIONED ? 0
                        : NUMKONG_TARGET_APPLE10 ? nk_cap_apple10_index_k
@@ -6989,8 +7601,8 @@ static nk_capability_kernels_t const *nk_attention_packed_mxfp6e3m2_capabilities
         {nk_cap_serial_k | nk_cap_neon_k * NUMKONG_TARGET_NEON | nk_cap_neonbfdot_k * NUMKONG_TARGET_NEONBFDOT |
              nk_cap_sme_k * NUMKONG_TARGET_SME,
          cpu},
-        {0, nk_no_kernels_},
-        {0, nk_no_kernels_},
+        {nk_cap_cuda_k * NUMKONG_TARGET_CUDA, cuda},
+        {nk_cap_rocm_k * NUMKONG_TARGET_ROCM, rocm},
         {nk_cap_metal_k * NUMKONG_TARGET_METAL | nk_cap_apple9_k * NUMKONG_TARGET_APPLE9 |
              nk_cap_apple10_k * NUMKONG_TARGET_APPLE10,
          metal},
@@ -7038,6 +7650,32 @@ static nk_capability_kernels_t const *nk_attention_packed_workspace_mxfp6e3m2_ca
 #endif
     };
     enum {
+        cuda_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_CUDA    ? nk_cap_cuda_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const cuda[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_CUDA
+        cuda_best_k > nk_cap_cuda_index_k ? NUMKONG_NULL
+                                          : (nk_kernel_punned_t)&nk_attention_packed_workspace_mxfp6e3m2_cuda,
+#endif
+    };
+    enum {
+        rocm_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_ROCM    ? nk_cap_rocm_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const rocm[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_ROCM
+        rocm_best_k > nk_cap_rocm_index_k ? NUMKONG_NULL
+                                          : (nk_kernel_punned_t)&nk_attention_packed_workspace_mxfp6e3m2_rocm,
+#endif
+    };
+    enum {
         metal_best_k = !kept_k                  ? nk_cap_end_index_k
                        : NUMKONG_MULTIVERSIONED ? 0
                        : NUMKONG_TARGET_APPLE10 ? nk_cap_apple10_index_k
@@ -7064,8 +7702,8 @@ static nk_capability_kernels_t const *nk_attention_packed_workspace_mxfp6e3m2_ca
         {nk_cap_serial_k | nk_cap_neon_k * NUMKONG_TARGET_NEON | nk_cap_neonbfdot_k * NUMKONG_TARGET_NEONBFDOT |
              nk_cap_sme_k * NUMKONG_TARGET_SME,
          cpu},
-        {0, nk_no_kernels_},
-        {0, nk_no_kernels_},
+        {nk_cap_cuda_k * NUMKONG_TARGET_CUDA, cuda},
+        {nk_cap_rocm_k * NUMKONG_TARGET_ROCM, rocm},
         {nk_cap_metal_k * NUMKONG_TARGET_METAL | nk_cap_apple9_k * NUMKONG_TARGET_APPLE9 |
              nk_cap_apple10_k * NUMKONG_TARGET_APPLE10,
          metal},
@@ -7110,6 +7748,30 @@ static nk_capability_kernels_t const *nk_attention_packed_mxfp8e4m3_capabilities
 #endif
     };
     enum {
+        cuda_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_CUDA    ? nk_cap_cuda_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const cuda[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_CUDA
+        cuda_best_k > nk_cap_cuda_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_packed_mxfp8e4m3_cuda,
+#endif
+    };
+    enum {
+        rocm_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_ROCM    ? nk_cap_rocm_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const rocm[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_ROCM
+        rocm_best_k > nk_cap_rocm_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_packed_mxfp8e4m3_rocm,
+#endif
+    };
+    enum {
         metal_best_k = !kept_k                  ? nk_cap_end_index_k
                        : NUMKONG_MULTIVERSIONED ? 0
                        : NUMKONG_TARGET_APPLE10 ? nk_cap_apple10_index_k
@@ -7134,8 +7796,8 @@ static nk_capability_kernels_t const *nk_attention_packed_mxfp8e4m3_capabilities
         {nk_cap_serial_k | nk_cap_neon_k * NUMKONG_TARGET_NEON | nk_cap_neonbfdot_k * NUMKONG_TARGET_NEONBFDOT |
              nk_cap_sme_k * NUMKONG_TARGET_SME,
          cpu},
-        {0, nk_no_kernels_},
-        {0, nk_no_kernels_},
+        {nk_cap_cuda_k * NUMKONG_TARGET_CUDA, cuda},
+        {nk_cap_rocm_k * NUMKONG_TARGET_ROCM, rocm},
         {nk_cap_metal_k * NUMKONG_TARGET_METAL | nk_cap_apple9_k * NUMKONG_TARGET_APPLE9 |
              nk_cap_apple10_k * NUMKONG_TARGET_APPLE10,
          metal},
@@ -7183,6 +7845,32 @@ static nk_capability_kernels_t const *nk_attention_packed_workspace_mxfp8e4m3_ca
 #endif
     };
     enum {
+        cuda_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_CUDA    ? nk_cap_cuda_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const cuda[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_CUDA
+        cuda_best_k > nk_cap_cuda_index_k ? NUMKONG_NULL
+                                          : (nk_kernel_punned_t)&nk_attention_packed_workspace_mxfp8e4m3_cuda,
+#endif
+    };
+    enum {
+        rocm_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_ROCM    ? nk_cap_rocm_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const rocm[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_ROCM
+        rocm_best_k > nk_cap_rocm_index_k ? NUMKONG_NULL
+                                          : (nk_kernel_punned_t)&nk_attention_packed_workspace_mxfp8e4m3_rocm,
+#endif
+    };
+    enum {
         metal_best_k = !kept_k                  ? nk_cap_end_index_k
                        : NUMKONG_MULTIVERSIONED ? 0
                        : NUMKONG_TARGET_APPLE10 ? nk_cap_apple10_index_k
@@ -7209,8 +7897,8 @@ static nk_capability_kernels_t const *nk_attention_packed_workspace_mxfp8e4m3_ca
         {nk_cap_serial_k | nk_cap_neon_k * NUMKONG_TARGET_NEON | nk_cap_neonbfdot_k * NUMKONG_TARGET_NEONBFDOT |
              nk_cap_sme_k * NUMKONG_TARGET_SME,
          cpu},
-        {0, nk_no_kernels_},
-        {0, nk_no_kernels_},
+        {nk_cap_cuda_k * NUMKONG_TARGET_CUDA, cuda},
+        {nk_cap_rocm_k * NUMKONG_TARGET_ROCM, rocm},
         {nk_cap_metal_k * NUMKONG_TARGET_METAL | nk_cap_apple9_k * NUMKONG_TARGET_APPLE9 |
              nk_cap_apple10_k * NUMKONG_TARGET_APPLE10,
          metal},
@@ -7255,6 +7943,30 @@ static nk_capability_kernels_t const *nk_attention_packed_mxfp8e5m2_capabilities
 #endif
     };
     enum {
+        cuda_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_CUDA    ? nk_cap_cuda_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const cuda[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_CUDA
+        cuda_best_k > nk_cap_cuda_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_packed_mxfp8e5m2_cuda,
+#endif
+    };
+    enum {
+        rocm_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_ROCM    ? nk_cap_rocm_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const rocm[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_ROCM
+        rocm_best_k > nk_cap_rocm_index_k ? NUMKONG_NULL : (nk_kernel_punned_t)&nk_attention_packed_mxfp8e5m2_rocm,
+#endif
+    };
+    enum {
         metal_best_k = !kept_k                  ? nk_cap_end_index_k
                        : NUMKONG_MULTIVERSIONED ? 0
                        : NUMKONG_TARGET_APPLE10 ? nk_cap_apple10_index_k
@@ -7279,8 +7991,8 @@ static nk_capability_kernels_t const *nk_attention_packed_mxfp8e5m2_capabilities
         {nk_cap_serial_k | nk_cap_neon_k * NUMKONG_TARGET_NEON | nk_cap_neonbfdot_k * NUMKONG_TARGET_NEONBFDOT |
              nk_cap_sme_k * NUMKONG_TARGET_SME,
          cpu},
-        {0, nk_no_kernels_},
-        {0, nk_no_kernels_},
+        {nk_cap_cuda_k * NUMKONG_TARGET_CUDA, cuda},
+        {nk_cap_rocm_k * NUMKONG_TARGET_ROCM, rocm},
         {nk_cap_metal_k * NUMKONG_TARGET_METAL | nk_cap_apple9_k * NUMKONG_TARGET_APPLE9 |
              nk_cap_apple10_k * NUMKONG_TARGET_APPLE10,
          metal},
@@ -7328,6 +8040,32 @@ static nk_capability_kernels_t const *nk_attention_packed_workspace_mxfp8e5m2_ca
 #endif
     };
     enum {
+        cuda_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_CUDA    ? nk_cap_cuda_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const cuda[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_CUDA
+        cuda_best_k > nk_cap_cuda_index_k ? NUMKONG_NULL
+                                          : (nk_kernel_punned_t)&nk_attention_packed_workspace_mxfp8e5m2_cuda,
+#endif
+    };
+    enum {
+        rocm_best_k = !kept_k                  ? nk_cap_end_index_k
+                      : NUMKONG_MULTIVERSIONED ? 0
+                      : NUMKONG_TARGET_ROCM    ? nk_cap_rocm_index_k
+                                               : 0,
+    };
+    static nk_kernel_punned_t const rocm[] = {
+        NUMKONG_NULL,
+#if NUMKONG_TARGET_ROCM
+        rocm_best_k > nk_cap_rocm_index_k ? NUMKONG_NULL
+                                          : (nk_kernel_punned_t)&nk_attention_packed_workspace_mxfp8e5m2_rocm,
+#endif
+    };
+    enum {
         metal_best_k = !kept_k                  ? nk_cap_end_index_k
                        : NUMKONG_MULTIVERSIONED ? 0
                        : NUMKONG_TARGET_APPLE10 ? nk_cap_apple10_index_k
@@ -7354,8 +8092,8 @@ static nk_capability_kernels_t const *nk_attention_packed_workspace_mxfp8e5m2_ca
         {nk_cap_serial_k | nk_cap_neon_k * NUMKONG_TARGET_NEON | nk_cap_neonbfdot_k * NUMKONG_TARGET_NEONBFDOT |
              nk_cap_sme_k * NUMKONG_TARGET_SME,
          cpu},
-        {0, nk_no_kernels_},
-        {0, nk_no_kernels_},
+        {nk_cap_cuda_k * NUMKONG_TARGET_CUDA, cuda},
+        {nk_cap_rocm_k * NUMKONG_TARGET_ROCM, rocm},
         {nk_cap_metal_k * NUMKONG_TARGET_METAL | nk_cap_apple9_k * NUMKONG_TARGET_APPLE9 |
              nk_cap_apple10_k * NUMKONG_TARGET_APPLE10,
          metal},

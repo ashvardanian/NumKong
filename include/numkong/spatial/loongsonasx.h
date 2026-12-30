@@ -833,6 +833,8 @@ NUMKONG_API nk_status_t nk_angular_bf16_loongsonasx(nk_bf16_t const *a, nk_bf16_
     __m256 a_sq_f32x8 = (__m256)__lasx_xvreplgr2vr_w(0);
     __m256 b_sq_f32x8 = (__m256)__lasx_xvreplgr2vr_w(0);
     __m256i mask_high_u32x8 = __lasx_xvreplgr2vr_w((int)0xFFFF0000);
+    nk_bf16_t const *a_row = a, *b_row = b;
+    nk_size_t const depth = n;
     __m256i a_bf16x16, b_bf16x16;
 
 nk_angular_bf16_loongsonasx_cycle:
@@ -865,7 +867,7 @@ nk_angular_bf16_loongsonasx_cycle:
     nk_f32_t dot = nk_reduce_add_f32x8_loongsonasx_(dot_f32x8);
     nk_f32_t a_sq = nk_reduce_add_f32x8_loongsonasx_(a_sq_f32x8);
     nk_f32_t b_sq = nk_reduce_add_f32x8_loongsonasx_(b_sq_f32x8);
-    *result = nk_angular_recompute_bf16_serial_(a, b, n, a_sq, b_sq,
+    *result = nk_angular_recompute_bf16_serial_(a_row, b_row, depth, a_sq, b_sq,
                                                 nk_angular_normalize_f32_loongsonasx_(dot, a_sq, b_sq));
     return nk_success_k;
 }

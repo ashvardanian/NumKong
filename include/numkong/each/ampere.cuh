@@ -18,28 +18,34 @@
 #if NUMKONG_ARCH_CUDA_
 #if NUMKONG_ARCH_CUDA_AMPERE_
 
-#include "numkong/each/cuda.cuh"   // `nk_define_each_sum_cuda_`, `nk_define_each_rmsnorm_simt_`
+#include "numkong/each/cuda.cuh"   // `nk_define_each_add_entries_simt_`, `nk_define_each_rmsnorm_simt_`
 #include "numkong/cast/ampere.cuh" // `nk_f32_to_bf16_ampere_`
 
 #if defined(__cplusplus)
 extern "C" {
 #endif
 
-nk_define_each_rmsnorm_simt_(rmsnorm, bf16, bf16, f32, f32, nk_each_inverse_rms_f32_simt_, ampere, cuda,
-                             nk_bf16_to_f32_simt_, nk_f32_to_bf16_ampere_)
-nk_define_each_rmsnorm_simt_(rmscast, f32, bf16, f32, f32, nk_each_inverse_rms_f32_simt_, ampere, cuda,
-                             nk_assign_from_to_, nk_f32_to_bf16_ampere_)
+nk_define_each_rmsnorm_simt_(nk_each_rmsnorm_chunk_bf16_ampere_, nk_bf16_to_f32_simt_, nk_f32_to_bf16_ampere_,
+                             nk_bf16_t, nk_bf16_t, nk_f32_t)
+nk_define_each_rmsnorm_simt_(nk_each_rmscast_chunk_bf16_ampere_, nk_assign_from_to_, nk_f32_to_bf16_ampere_, nk_f32_t,
+                             nk_bf16_t, nk_f32_t)
 
 #if NUMKONG_TARGET_AMPERE
 #if NUMKONG_FAMILY_EACH
 #if NUMKONG_DTYPE_BF16
-nk_define_each_sum_simt_(bf16, f32, ampere, cuda, nk_bf16_to_f32_simt_, nk_f32_to_bf16_ampere_)
-nk_define_each_scale_simt_(bf16, f32, ampere, cuda, nk_bf16_to_f32_simt_, nk_f32_to_bf16_ampere_)
-nk_define_each_blend_simt_(bf16, f32, ampere, cuda, nk_bf16_to_f32_simt_, nk_f32_to_bf16_ampere_)
-nk_define_each_fma_simt_(bf16, f32, ampere, cuda, nk_bf16_to_f32_simt_, nk_f32_to_bf16_ampere_)
-nk_define_each_swiglu_simt_(bf16, ampere, cuda, nk_bf16_to_f32_simt_, nk_f32_to_bf16_ampere_)
-nk_define_each_rmsnorm_kernel_simt_(rmsnorm, bf16, bf16, ampere, cuda)
-nk_define_each_rmsnorm_kernel_simt_(rmscast, f32, bf16, ampere, cuda)
+nk_define_each_add_entries_simt_(bf16, f32, ampere, cuda, nk_bf16_to_f32_simt_, nk_f32_to_bf16_ampere_)
+nk_define_each_scale_entries_simt_(bf16, f32, ampere, cuda, nk_bf16_to_f32_simt_, nk_f32_to_bf16_ampere_)
+nk_define_each_blend_entries_simt_(bf16, f32, ampere, cuda, nk_bf16_to_f32_simt_, nk_f32_to_bf16_ampere_)
+nk_define_each_fma_entries_simt_(bf16, f32, ampere, cuda, nk_bf16_to_f32_simt_, nk_f32_to_bf16_ampere_)
+nk_define_each_swiglu_entries_simt_(bf16, ampere, cuda, nk_bf16_to_f32_simt_, nk_f32_to_bf16_ampere_)
+nk_define_each_rmsnorm_entries_simt_(rmsnorm, bf16, bf16, nk_f32_t, nk_f32_t, ampere, cuda, nk_f32_mul_rn_cuda_,
+                                     nk_shuffle_xor_f32_cuda_, nk_each_rms_scale_f32_simt_,
+                                     nk_each_inverse_rms_f32_simt_, nk_each_rmsnorm_chunk_bf16_ampere_,
+                                     nk_bf16_to_f32_simt_, nk_f32_to_bf16_ampere_)
+nk_define_each_rmsnorm_entries_simt_(rmscast, f32, bf16, nk_f32_t, nk_f32_t, ampere, cuda, nk_f32_mul_rn_cuda_,
+                                     nk_shuffle_xor_f32_cuda_, nk_each_rms_scale_f32_simt_,
+                                     nk_each_inverse_rms_f32_simt_, nk_each_rmscast_chunk_bf16_ampere_,
+                                     nk_assign_from_to_, nk_f32_to_bf16_ampere_)
 #endif
 #endif // NUMKONG_FAMILY_EACH
 #endif // NUMKONG_TARGET_AMPERE

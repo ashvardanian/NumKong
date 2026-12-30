@@ -12,7 +12,7 @@
  *  16-deep slabs of A and B widened into threadgroup memory. Sums accumulate in @c float or, for
  *  integer codes, in @c uint modulo 2³². Apple GPUs lack F64 arithmetic units. A tile below the
  *  diagonal of a Gram matrix exits before any load, and a distance tile sums its rows' squares out
- *  of the slabs it staged, as @c nk_cross_tile_f16_cuda_ does. The pack, the launch records and the
+ *  of the slabs it staged, as @c nk_dots_tile_f16_cuda_ does. The pack, the launch records and the
  *  stamp of every tile's entries live here too, for the other sources to build on, while the dtype
  *  classes and block-scale helpers they read live in <tt>types.metal</tt>.
  *
@@ -113,8 +113,8 @@ inline uint nk_dots_sumsq_u32x4_metal_(uint sum, uint4 values) {
 }
 
 /**
- *  @brief Stamps a lane's share of a row's squares, @c nk_<input_type_name>_lane_sumsq_metal_, as
- *      @c nk_define_lane_sumsq_simt_ stamps the share of CUDA's packs.
+ *  @brief Stamps a lane's share of a row's squares, @c nk_dots_sumsq_lane_<input_type_name>_metal_,
+ *      as @c nk_define_dots_sumsq_lane_simt_ stamps the share of CUDA's packs.
  *  @param[in] value_type The dtype class of <tt>types.metal</tt> whose @c quad widens a chunk.
  *  @param[in] norm_suffix @c f32 or @c u32, matching @c squared_norm_t.
  *
@@ -122,19 +122,19 @@ inline uint nk_dots_sumsq_u32x4_metal_(uint sum, uint4 values) {
  *  lane, lane + 32 and on, which the caller's @c simd_sum completes. Packs and the @c apple10 row
  *  norms both run it. The block scales and tensor scale every pack norm takes go unused.
  */
-#define nk_define_dots_sumsq_lane_metal_(input_type_name, value_type, norm_suffix)                                    \
-    nk::value_type::squared_norm_t nk_##input_type_name##_lane_sumsq_metal_(ulong row_address, uint depth, uint lane, \
-                                                                            device uchar const *, float) {            \
-        constexpr uint chunk_values = nk::value_type::chunk_values;                                                   \
-        nk::value_type::squared_norm_t sum = 0;                                                                       \
-        for (uint chunk_index = lane; chunk_index < nk::divide_round_up(depth, chunk_values); chunk_index += 32) {    \
-            uint const dimensions = min(depth - chunk_index * chunk_values, chunk_values);                            \
-            uint4 const chunk = nk_lane_chunk_metal_(row_address, chunk_index, dimensions, chunk_values);             \
-            for (uint quad = 0; quad != chunk_values / 4; ++quad)                                                     \
-                sum = nk_dots_sumsq_##norm_suffix##x4_metal_(                                                         \
-                    sum, vec<nk::value_type::squared_norm_t, 4>(nk::value_type::quad(chunk, quad)));                  \
-        }                                                                                                             \
-        return sum;                                                                                                   \
+#define nk_define_dots_sumsq_lane_metal_(input_type_name, value_type, norm_suffix)                                 \
+    nk::value_type::squared_norm_t nk_dots_sumsq_lane_##input_type_name##_metal_(                                  \
+        ulong row_address, uint depth, uint lane, device uchar const *, float) {                                   \
+        constexpr uint chunk_values = nk::value_type::chunk_values;                                                \
+        nk::value_type::squared_norm_t sum = 0;                                                                    \
+        for (uint chunk_index = lane; chunk_index < nk::divide_round_up(depth, chunk_values); chunk_index += 32) { \
+            uint const dimensions = min(depth - chunk_index * chunk_values, chunk_values);                         \
+            uint4 const chunk = nk_lane_chunk_metal_(row_address, chunk_index, dimensions, chunk_values);          \
+            for (uint quad = 0; quad != chunk_values / 4; ++quad)                                                  \
+                sum = nk_dots_sumsq_##norm_suffix##x4_metal_(                                                      \
+                    sum, vec<nk::value_type::squared_norm_t, 4>(nk::value_type::quad(chunk, quad)));               \
+        }                                                                                                          \
+        return sum;                                                                                                \
     }
 
 nk_define_dots_sumsq_lane_metal_(i8, i8_t, u32)
@@ -214,12 +214,12 @@ __attribute__((noinline)) float nk_dots_sumsq_fixed_bf16_metal_(ulong row_addres
 }
 
 /** A BF16 row's F32 squared norm in lane zero: the @c simd_sum of the lanes' shares, as
- *  @c nk_bf16_lane_sumsq_metal_ gives them, or the row's fixed-point sum when that sum nears either
- *  end of F32's range; other lanes get the @c simd_sum. Callers publish lane zero's as is, as
- *  another float sum may flush a subnormal. */
+ *  @c nk_dots_sumsq_lane_bf16_metal_ gives them, or the row's fixed-point sum when that sum nears
+ *  either end of F32's range; other lanes get the @c simd_sum. Callers publish lane zero's as is,
+ *  as another float sum may flush a subnormal. */
 float nk_dots_sumsq_recomputed_bf16_metal_(ulong row_address, uint depth, uint lane, device uchar const *scales,
                                            float tensor_scale) {
-    float const norm = simd_sum(nk_bf16_lane_sumsq_metal_(row_address, depth, lane, scales, tensor_scale));
+    float const norm = simd_sum(nk_dots_sumsq_lane_bf16_metal_(row_address, depth, lane, scales, tensor_scale));
     // Only lane zero's norm is stored, so the others skip the thread-private digit scan
     return lane != 0 || nk_dots_sumsq_in_range_bf16_metal_(norm, depth)
                ? norm
@@ -238,18 +238,32 @@ struct nk_dots_pack_arguments_metal_t {
 };
 
 /** The 64-byte header every packed buffer opens with, laid out as the C header of the same name. */
-struct nk_cross_packed_buffer_header_t {
+struct nk_dots_packed_buffer_header_t {
     uint column_count, depth_dimensions, depth_padded_values, scales_stride;
     float tensor_scale;
     uint norms_offset, reserved[10];
 };
 
 static_assert(sizeof(nk_dots_pack_arguments_metal_t) == 96, "mirrors the C record in dots/metal.h");
-static_assert(sizeof(nk_cross_packed_buffer_header_t) == 64, "mirrors the C header in dots/serial.h");
+static_assert(sizeof(nk_dots_packed_buffer_header_t) == 64, "mirrors the C header in dots/serial.h");
 
 /** The tensor scale at GPU address @p address, or 1 when absent. */
 inline float nk_dots_tensor_scale_metal_(uint present, ulong address) {
     return present ? *(device float const *)address : 1;
+}
+
+/** Writes the header of a packed buffer whose columns carry @p stride bytes of scales each. */
+inline void nk_dots_pack_header_metal_(constant nk_dots_pack_arguments_metal_t &arguments, uint stride,
+                                       float tensor_scale) {
+    device nk_dots_packed_buffer_header_t *header = (device nk_dots_packed_buffer_header_t *)arguments.b_packed;
+    header->column_count = arguments.column_count;
+    header->depth_dimensions = arguments.depth;
+    header->depth_padded_values = arguments.depth_padded_values;
+    header->scales_stride = stride;
+    header->tensor_scale = tensor_scale;
+    header->norms_offset = (uint)(sizeof(nk_dots_packed_buffer_header_t) +
+                                  arguments.column_count * (arguments.row_bytes + stride));
+    for (uint reserved = 0; reserved != 10; ++reserved) header->reserved[reserved] = 0;
 }
 
 /** Packs column @p column of B: the row zero-padded to its padded depth, its block scales of
@@ -263,19 +277,9 @@ void nk_dots_pack_column_metal_(constant nk_dots_pack_arguments_metal_t &argumen
     device uchar const *b = (device uchar const *)arguments.b;
     device uchar const *scales = (device uchar const *)arguments.scales;
     device uchar *b_packed = (device uchar *)arguments.b_packed;
-    if (column == 0 && lane == 0) {
-        device nk_cross_packed_buffer_header_t *header = (device nk_cross_packed_buffer_header_t *)b_packed;
-        header->column_count = arguments.column_count;
-        header->depth_dimensions = arguments.depth;
-        header->depth_padded_values = arguments.depth_padded_values;
-        header->scales_stride = stride;
-        header->tensor_scale = tensor_scale;
-        header->norms_offset = (uint)(sizeof(nk_cross_packed_buffer_header_t) +
-                                      arguments.column_count * (arguments.row_bytes + stride));
-        for (uint reserved = 0; reserved != 10; ++reserved) header->reserved[reserved] = 0;
-    }
+    if (column == 0 && lane == 0) nk_dots_pack_header_metal_(arguments, stride, tensor_scale);
     if (column >= arguments.columns_end) return;
-    device uchar *rows = b_packed + sizeof(nk_cross_packed_buffer_header_t);
+    device uchar *rows = b_packed + sizeof(nk_dots_packed_buffer_header_t);
     device uchar const *source = b + column * arguments.b_stride;
     device uchar *destination = rows + column * arguments.row_bytes;
     for (ulong byte = lane; byte < arguments.row_bytes; byte += 32)
@@ -287,25 +291,24 @@ void nk_dots_pack_column_metal_(constant nk_dots_pack_arguments_metal_t &argumen
     if (lane == 0) norms[column] = norm;
 }
 
-/*  A column's packed norm from each lane's share, as @c nk_cross_pack_norm_f32_cuda_ merges CUDA's:
+/*  A column's packed norm from each lane's share, as @c nk_dots_pack_merge_f32_cuda_ merges CUDA's:
  *  F32 and U32 shares sum across the simdgroup, and block-scaled and BF16 norms come whole. */
 
-inline uint nk_cross_pack_norm_f32_metal_(float share) { return as_type<uint>(simd_sum(share)); }
-inline uint nk_cross_pack_norm_u32_metal_(uint share) { return simd_sum(share); }
-inline uint nk_cross_pack_norm_whole_metal_(float norm) { return as_type<uint>(norm); }
+inline uint nk_dots_pack_merge_f32_metal_(float share) { return as_type<uint>(simd_sum(share)); }
+inline uint nk_dots_pack_merge_u32_metal_(uint share) { return simd_sum(share); }
+inline uint nk_dots_pack_merge_whole_metal_(float norm) { return as_type<uint>(norm); }
 
 /**
  *  @brief Stamps the pack kernel of @p input_type_name on the Metal capability @p isa_suffix, as
- *      @c nk_define_cross_pack_rows_cuda_ stamps CUDA's.
+ *      @c nk_define_dots_pack_entries_cuda_ stamps CUDA's.
+ *  @param[in] merge_fn The column's norm from its lanes' shares.
  *  @param[in] compute_norm_fn A lane's share of a column's squared norm, from the row's GPU
  *      address, its depth, the lane, its block scales and the tensor scale.
  *  @param[in] block_dimensions Values per block scale, or 0 for the unscaled formats.
  *
- *  Each simdgroup packs one column, and @c nk_cross_pack_norm_<norm_value_type>_metal_ merges
- *  its lanes' shares of the norm.
+ *  Each simdgroup packs one column.
  */
-#define nk_define_cross_pack_rows_metal_(input_type_name, isa_suffix, norm_value_type, compute_norm_fn,                \
-                                         block_dimensions)                                                             \
+#define nk_define_dots_pack_rows_metal_(input_type_name, isa_suffix, merge_fn, compute_norm_fn, block_dimensions)      \
     kernel void nk_dots_pack_##input_type_name##_##isa_suffix##_kernel_(                                               \
         constant nk_dots_pack_arguments_metal_t &arguments [[buffer(0)]], uint group [[threadgroup_position_in_grid]], \
         uint simdgroup [[simdgroup_index_in_threadgroup]], uint simdgroups [[simdgroups_per_threadgroup]],             \
@@ -314,15 +317,42 @@ inline uint nk_cross_pack_norm_whole_metal_(float norm) { return as_type<uint>(n
         float const tensor_scale = nk_dots_tensor_scale_metal_(arguments.tensor_present, arguments.tensor_scale);      \
         device uchar const *scales = (device uchar const *)arguments.scales + column * arguments.scales_stride;        \
         uint const norm = column < arguments.columns_end                                                               \
-                              ? nk_cross_pack_norm_##norm_value_type##_metal_(                                         \
-                                    compute_norm_fn(arguments.b + column * arguments.b_stride, arguments.depth, lane,  \
-                                                    scales, tensor_scale))                                             \
+                              ? merge_fn(compute_norm_fn(arguments.b + column * arguments.b_stride, arguments.depth,   \
+                                                         lane, scales, tensor_scale))                                  \
                               : 0;                                                                                     \
         nk_dots_pack_column_metal_(arguments, column, lane, block_dimensions, tensor_scale, norm);                     \
     }
 
+/** Moves column @p column of a B stored as depth rows of 16-bit columns into its zero-padded packed
+ *  row, whose GPU address it returns, or 0 past the window, column 0 also writing the header.
+ *  Neither B nor its stride need be value-aligned, so values move as bytes, and the barrier
+ *  publishes the row to the whole simdgroup. */
+inline ulong nk_dots_pack_transposed_b16_metal_(constant nk_dots_pack_arguments_metal_t &arguments, uint column,
+                                                uint lane) {
+    if (column == 0 && lane == 0) nk_dots_pack_header_metal_(arguments, 0, 1);
+    if (column >= arguments.columns_end) return 0;
+    device uchar const *b = (device uchar const *)arguments.b;
+    ulong const row_address = arguments.b_packed + sizeof(nk_dots_packed_buffer_header_t) +
+                              column * arguments.row_bytes;
+    device uchar *destination = (device uchar *)row_address;
+    for (ulong byte = lane; byte < arguments.row_bytes; byte += 32)
+        destination[byte] = byte < arguments.depth_bytes
+                                ? b[byte / 2 * arguments.b_stride + 2 * ulong(column) + byte % 2]
+                                : 0;
+    simdgroup_barrier(mem_flags::mem_device);
+    return row_address;
+}
+
+/** Stores the @p norm of column @p column after the packed rows of an unscaled 16-bit pack. */
+inline void nk_dots_pack_transposed_norm_metal_(constant nk_dots_pack_arguments_metal_t &arguments, uint column,
+                                                uint norm) {
+    device uint *norms = (device uint *)(arguments.b_packed + sizeof(nk_dots_packed_buffer_header_t) +
+                                         arguments.column_count * arguments.row_bytes);
+    norms[column] = norm;
+}
+
 /** Side of the output tile a threadgroup owns, depth of one staged slab, and threads per group. */
-constant uint nk_cross_tile_metal_k = 64, nk_dots_slab_metal_k = 16, nk_cross_threads_metal_k = 256;
+constant uint nk_dots_tile_metal_k = 64, nk_dots_slab_metal_k = 16, nk_dots_threads_metal_k = 256;
 
 /** The launch record of every capability's tile, A and B strides in bytes and C's in results. It
  *  opens with the GPU addresses of A, B, C, both sides' block scales and both tensor scales, the
@@ -347,7 +377,7 @@ struct nk_dots_tile_arguments_metal_t {
     uint tile_rows, tile_columns, group_rows;
     uint tiles, whole_tiles, spread_blocks, depth_slabs;
 
-    /** How a metric's fold reads the norms its slots hold, as @c nk_cross_norm_t says. */
+    /** How a metric's join reads the norms its slots hold, as @c nk_dots_norm_t says. */
     uint norm;
 };
 
@@ -355,19 +385,19 @@ static_assert(sizeof(nk_dots_tile_arguments_metal_t) == 176, "mirrors the C reco
 
 /** The squared norms a metric's slots hold: F32 sums, BF16's F32 sums rescanned near F32's range,
  *  or wrapping sums of signed or unsigned codes. */
-enum nk_cross_norm_t { nk_cross_norm_f32_k, nk_dots_norm_bf16_k, nk_dots_norm_i32_k, nk_dots_norm_u32_k };
+enum nk_dots_norm_t { nk_dots_norm_f32_k, nk_dots_norm_bf16_k, nk_dots_norm_i32_k, nk_dots_norm_u32_k };
 
-/** A threadgroup's piece of one output tile, as @c nk_cross_piece_t is on CUDA: the tile's first
+/** A threadgroup's piece of one output tile, as @c nk_dots_piece_t is on CUDA: the tile's first
  *  row and column, the slabs the piece takes, and the slab its walk starts from. */
 struct nk_dots_piece_metal_t {
     uint first_row, first_column, first_slab, end_slab, turn_slab;
 };
 
-/** What a tile's main loop hands its store, as @c nk_cross_tile_position_t is on CUDA: the tile's
+/** What a tile's main loop hands its store, as @c nk_dots_tile_position_t is on CUDA: the tile's
  *  first row and column, the bits of the running squared norms of its rows and columns, of which a
  *  thread keeps one line's and zeroes the other, the factor that turns the accumulators into the
  *  products, and the factor that turns the running norms into theirs. */
-struct nk_cross_tile_position_t {
+struct nk_dots_tile_position_t {
     uint first_row, first_column, row_norm, column_norm;
     float output_scale, norm_scale;
 };
@@ -417,7 +447,7 @@ void nk_dots_spread_piece_metal_(constant nk_dots_tile_arguments_metal_t &argume
 }
 
 /** The piece threadgroup @p block of @p blocks takes at its step @p step , or false past its last,
- *  as @c nk_cross_piece_simt_ orders them. Past the whole tiles, a grid stride apart, the rest lie
+ *  as @c nk_dots_piece_simt_ orders them. Past the whole tiles, a grid stride apart, the rest lie
  *  on one line of slabs, cut into a share per spreading block, which reaches into at most two
  *  tiles: the later piece first, then the whole tiles, then the piece ending a tile. */
 bool nk_dots_piece_metal_(constant nk_dots_tile_arguments_metal_t &arguments, uint block, uint blocks, uint step,
@@ -455,15 +485,15 @@ inline uint nk_dots_piece_slab_metal_(thread nk_dots_piece_metal_t const &piece,
 }
 
 /** The bytes of a slot for a cut piece of a tile of @p tile_rows by @p tile_columns , as
- *  @c nk_cross_slot_bytes_simt_ counts them: its partial sums of @p partial_bytes each, in rows of
+ *  @c nk_dots_slot_bytes_simt_ counts them: its partial sums of @p partial_bytes each, in rows of
  *  the tile, then its partial norms of the rows and of the columns, 32 bits each. */
-constexpr uint nk_cross_slot_bytes_metal_(uint tile_rows, uint tile_columns, uint partial_bytes) {
+constexpr uint nk_dots_slot_bytes_metal_(uint tile_rows, uint tile_columns, uint partial_bytes) {
     return tile_rows * tile_columns * partial_bytes + (tile_rows + tile_columns) * 4;
 }
 
 /** The slot threadgroup @p block leaves its cut @p piece in, its second for the piece ending the
  *  tile, in slots of @p slot_bytes , or null for a whole tile, which stores into C, picked as
- *  @c nk_cross_piece_slot_simt_ picks it on CUDA. */
+ *  @c nk_dots_piece_slot_simt_ picks it on CUDA. */
 inline device uchar *nk_dots_piece_slot_metal_(constant nk_dots_tile_arguments_metal_t &arguments,
                                                thread nk_dots_piece_metal_t const &piece, uint block, uint slot_bytes) {
     if (!arguments.spread_blocks) return nullptr;
@@ -472,9 +502,9 @@ inline device uchar *nk_dots_piece_slot_metal_(constant nk_dots_tile_arguments_m
     return (device uchar *)arguments.slots + ulong(2 * block + ends) * slot_bytes;
 }
 
-/** What a tile stores, as @c nk_cross_metric_t says on CUDA: dots, or angular or Euclidean
+/** What a tile stores, as @c nk_dots_metric_t says on CUDA: dots, or angular or Euclidean
  *  distances. */
-enum nk_cross_metric_t { nk_cross_metric_dot_k, nk_cross_metric_angular_k, nk_cross_metric_euclidean_k };
+enum nk_dots_metric_t { nk_dots_metric_dot_k, nk_dots_metric_angular_k, nk_dots_metric_euclidean_k };
 
 /** Out of line: inlined into a tile's epilogue, they cut the whole kernel's occupancy. */
 __attribute__((noinline)) float nk_f32_angular_subnormal_metal_(float dot, float a_norm, float b_norm);
@@ -514,11 +544,11 @@ float nk_f32_euclidean_metal_(float dot, float a_norm, float b_norm) {
     return squared < 0 ? 0.0f : sqrt(squared);
 }
 
-/** A distance from an exact integer dot and squared norms, as @c nk_cross_integer_metric_simt_ in
+/** A distance from an exact integer dot and squared norms, as @c nk_dots_integer_metric_simt_ in
  *  <tt>dots/simt.cuh</tt>: ab − d² and a + b − 2d stay exact in 64 bits, so equal rows are exactly 0 apart
  *  and only the correctly rounded F32 tail rounds. */
-float nk_dots_integer_metric_metal_(nk_cross_metric_t metric, long dot, uint a_norm, uint b_norm) {
-    if (metric == nk_cross_metric_euclidean_k) {
+float nk_dots_integer_metric_metal_(nk_dots_metric_t metric, long dot, uint a_norm, uint b_norm) {
+    if (metric == nk_dots_metric_euclidean_k) {
         long const distance_squared = long(a_norm) + long(b_norm) - 2 * dot;
         return distance_squared > 0 ? precise::sqrt(float(distance_squared)) : 0.0f;
     }
@@ -542,30 +572,30 @@ inline nk_dots_cell_metal_t nk_dots_cell_metal_(constant nk_dots_tile_arguments_
 
 /** The 32 bits one output cell of F32 sums stores, as @c nk_dots_store_tile_f32_simt_ writes them:
  *  the dot itself, or its distance with 0 on the diagonal of a Gram matrix. */
-uint nk_dots_output_f32_metal_(nk_cross_metric_t metric, nk_dots_cell_metal_t cell, float dot, float a_norm,
+uint nk_dots_output_f32_metal_(nk_dots_metric_t metric, nk_dots_cell_metal_t cell, float dot, float a_norm,
                                float b_norm) {
-    if (metric == nk_cross_metric_dot_k) return as_type<uint>(dot);
+    if (metric == nk_dots_metric_dot_k) return as_type<uint>(dot);
     if (cell == nk_dots_cell_diagonal_metal_k) return 0;
-    return as_type<uint>(metric == nk_cross_metric_angular_k ? nk_f32_angular_metal_(dot, a_norm, b_norm)
-                                                             : nk_f32_euclidean_metal_(dot, a_norm, b_norm));
+    return as_type<uint>(metric == nk_dots_metric_angular_k ? nk_f32_angular_metal_(dot, a_norm, b_norm)
+                                                            : nk_f32_euclidean_metal_(dot, a_norm, b_norm));
 }
 
 /** The 32 bits one output cell of integer sums stores, as @c nk_dots_store_tile_integer_simt_
  *  writes them, from the @p dot its signedness widened to 64 bits. */
-uint nk_dots_output_integer_metal_(nk_cross_metric_t metric, nk_dots_cell_metal_t cell, long dot, uint a_norm,
+uint nk_dots_output_integer_metal_(nk_dots_metric_t metric, nk_dots_cell_metal_t cell, long dot, uint a_norm,
                                    uint b_norm) {
-    if (metric == nk_cross_metric_dot_k) return uint(dot);
+    if (metric == nk_dots_metric_dot_k) return uint(dot);
     if (cell == nk_dots_cell_diagonal_metal_k) return 0;
     return as_type<uint>(nk_dots_integer_metric_metal_(metric, dot, a_norm, b_norm));
 }
 
-/** Threadgroup memory of a @c metal tile, as @c nk_cross_tile_f16_cuda_ declares its own: a slab of
+/** Threadgroup memory of a @c metal tile, as @c nk_dots_tile_f16_cuda_ declares its own: a slab of
  *  A and one of B as 32-bit values, one extra column breaking the 64-word stride that would put a
  *  slab's stores on one bank, and the tile's row and column norms. */
 struct nk_dots_shared_metal_t {
-    uint a_slab[nk_dots_slab_metal_k][nk_cross_tile_metal_k + 1];
-    uint b_slab[nk_dots_slab_metal_k][nk_cross_tile_metal_k + 1];
-    uint norms[2][nk_cross_tile_metal_k];
+    uint a_slab[nk_dots_slab_metal_k][nk_dots_tile_metal_k + 1];
+    uint b_slab[nk_dots_slab_metal_k][nk_dots_tile_metal_k + 1];
+    uint norms[2][nk_dots_tile_metal_k];
 };
 
 /** The F32 squared @p norm of a tile's BF16 line @p line of operand @p operand, a row of A for 0
@@ -587,7 +617,7 @@ float nk_dots_line_norm_bf16_metal_(constant nk_dots_tile_arguments_metal_t &arg
 void nk_dots_publish_norms_b32_metal_(constant nk_dots_tile_arguments_metal_t &arguments,
                                       threadgroup nk_dots_shared_metal_t &shared, uint first_column, uint thread_index,
                                       uint norm) {
-    constexpr uint side = nk_cross_tile_metal_k;
+    constexpr uint side = nk_dots_tile_metal_k;
     device uint const *packed_norms = (device uint const *)((device uchar const *)arguments.b +
                                                             arguments.column_count * arguments.b_stride);
     uint const norm_line = thread_index % side, column = first_column + norm_line;
@@ -602,13 +632,13 @@ void nk_dots_publish_norms_b32_metal_(constant nk_dots_tile_arguments_metal_t &a
 /** Folds one staged slab of float values into a thread's 4 × 4 sums and, for distances, one staged
  *  line's squares into its norm in depth order, as @c nk_dots_update_slab_f32_cuda_ and
  *  @c nk_dots_update_norms_f32_cuda_ do. */
-void nk_dots_update_slab_f32_metal_(nk_cross_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
+void nk_dots_update_slab_f32_metal_(nk_dots_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
                                     threadgroup nk_dots_shared_metal_t &shared, uint thread_index,
                                     thread float (&sums)[4][4], thread float &norm) {
-    constexpr uint side = nk_cross_tile_metal_k;
+    constexpr uint side = nk_dots_tile_metal_k;
     threadgroup float (*a_slab)[side + 1] = (threadgroup float (*)[side + 1]) shared.a_slab;
     threadgroup float (*b_slab)[side + 1] = (threadgroup float (*)[side + 1]) shared.b_slab;
-    if (metric != nk_cross_metric_dot_k &&
+    if (metric != nk_dots_metric_dot_k &&
         (thread_index < side || (arguments.upper_triangle && thread_index < 2 * side)))
         for (uint offset = 0; offset != nk_dots_slab_metal_k; ++offset) {
             float const value = (thread_index < side ? a_slab : b_slab)[offset][thread_index % side];
@@ -628,10 +658,10 @@ void nk_dots_update_slab_f32_metal_(nk_cross_metric_t metric, constant nk_dots_t
 
 /** Stores a thread's 4 × 4 float sums, or their distances from the published norms, as
  *  @c nk_dots_store_tile_f32_simt_ does. */
-void nk_dots_store_tile_f32_metal_(nk_cross_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
+void nk_dots_store_tile_f32_metal_(nk_dots_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
                                    threadgroup nk_dots_shared_metal_t &shared, uint first_row, uint first_column,
                                    uint thread_index, thread float const (&sums)[4][4]) {
-    threadgroup float (*norms)[nk_cross_tile_metal_k] = (threadgroup float (*)[nk_cross_tile_metal_k])shared.norms;
+    threadgroup float (*norms)[nk_dots_tile_metal_k] = (threadgroup float (*)[nk_dots_tile_metal_k])shared.norms;
     device uint *c = (device uint *)arguments.c;
     uint const thread_column = thread_index & 15, thread_row = thread_index >> 4;
     for (uint row_step = 0; row_step != 4; ++row_step) {
@@ -649,12 +679,12 @@ void nk_dots_store_tile_f32_metal_(nk_cross_metric_t metric, constant nk_dots_ti
 
 /** Recounts from their rows the cells of a BF16 tile's @p side × @p side outputs at @p first_row,
  *  @p first_column whose row or column norm leaves @c nk_dots_norms_in_range_bf16_metal_, after
- *  the tile's store wrote them, as @c nk_cross_rescan_cells_bf16_cuda_ does. Every thread of the
+ *  the tile's store wrote them, as @c nk_dots_recompute_tile_bf16_cuda_ does. Every thread of the
  *  @p threads must reach it, as each simdgroup decides for the threadgroup. */
-void nk_cross_rescan_cells_bf16_metal_(nk_cross_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
-                                       threadgroup float const *row_norms, threadgroup float const *column_norms,
-                                       uint side, uint first_row, uint first_column, uint thread_index, uint lane,
-                                       uint threads) {
+void nk_dots_recompute_cells_bf16_metal_(nk_dots_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
+                                         threadgroup float const *row_norms, threadgroup float const *column_norms,
+                                         uint side, uint first_row, uint first_column, uint thread_index, uint lane,
+                                         uint threads) {
     // Every simdgroup reads every norm, so all reach the same verdict with no barrier
     bool outside = false;
     for (uint line = lane; line < side; line += 32)
@@ -672,17 +702,17 @@ void nk_cross_rescan_cells_bf16_metal_(nk_cross_metric_t metric, constant nk_dot
             continue;
         ulong const a_row = arguments.a + row * arguments.a_stride, b_row = arguments.b + column * arguments.b_stride;
         c[row * arguments.c_stride + column] = as_type<uint>(
-            metric == nk_cross_metric_angular_k ? nk_angular_rescaled_bf16_metal_(a_row, b_row, arguments.depth)
-                                                : nk_euclidean_rescaled_bf16_metal_(a_row, b_row, arguments.depth));
+            metric == nk_dots_metric_angular_k ? nk_angular_rescaled_bf16_metal_(a_row, b_row, arguments.depth)
+                                               : nk_euclidean_rescaled_bf16_metal_(a_row, b_row, arguments.depth));
     }
 }
 
 /** Signed and unsigned products share the same low 32 bits. */
-void nk_dots_update_slab_u32_metal_(nk_cross_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
+void nk_dots_update_slab_u32_metal_(nk_dots_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
                                     threadgroup nk_dots_shared_metal_t &shared, uint thread_index,
                                     thread uint (&sums)[4][4], thread uint &norm) {
-    constexpr uint side = nk_cross_tile_metal_k;
-    if (metric != nk_cross_metric_dot_k &&
+    constexpr uint side = nk_dots_tile_metal_k;
+    if (metric != nk_dots_metric_dot_k &&
         (thread_index < side || (arguments.upper_triangle && thread_index < 2 * side)))
         for (uint offset = 0; offset != nk_dots_slab_metal_k; ++offset) {
             uint const value = (thread_index < side ? shared.a_slab : shared.b_slab)[offset][thread_index % side];
@@ -703,7 +733,7 @@ void nk_dots_update_slab_u32_metal_(nk_cross_metric_t metric, constant nk_dots_t
 /** Stores a thread's 4 × 4 uint sums, or their distances from the published norms, as
  *  @c nk_dots_store_tile_integer_simt_ does. */
 template <typename dot_type_>
-void nk_dots_store_tile_integer_metal_(nk_cross_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
+void nk_dots_store_tile_integer_metal_(nk_dots_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
                                        threadgroup nk_dots_shared_metal_t &shared, uint first_row, uint first_column,
                                        uint thread_index, thread uint const (&sums)[4][4]) {
     device uint *c = (device uint *)arguments.c;
@@ -723,12 +753,12 @@ void nk_dots_store_tile_integer_metal_(nk_cross_metric_t metric, constant nk_dot
 }
 
 /** Writes a thread's 4 × 4 sums of a cut piece into its @p slot , in rows of the tile, then the
- *  norm the thread sums, of a row for the first 64 threads and of a column for the next, for a fold
+ *  norm the thread sums, of a row for the first 64 threads and of a column for the next, for a join
  *  to add up, as @c nk_dots_tile_store_slot_ampere_ does. */
 template <typename sum_type_, typename norm_type_>
 void nk_dots_tile_store_slot_metal_(device uchar *slot, uint thread_index, thread sum_type_ const (&sums)[4][4],
                                     norm_type_ norm) {
-    constexpr uint side = nk_cross_tile_metal_k;
+    constexpr uint side = nk_dots_tile_metal_k;
     device uint *words = (device uint *)slot;
     uint const thread_column = thread_index & 15, thread_row = thread_index >> 4;
     for (uint row_step = 0; row_step != 4; ++row_step)
@@ -740,19 +770,19 @@ void nk_dots_tile_store_slot_metal_(device uchar *slot, uint thread_index, threa
 
 /**
  *  @brief Stamps the @p metric entry of @p dtype on the Metal capability @p isa, as
- *      @c nk_define_cross_packed_cuda_ stamps CUDA's: one kernel serving both the packed and the
+ *      @c nk_define_dots_entries_simt_ makes CUDA's: one kernel serving both the packed and the
  *      symmetric calls, which declares its tile's threadgroup memory,
- *      @c nk_dots_shared_<dtype>_<isa>_t, and runs @c nk_cross_tile_<dtype>_<isa>_ once on its
- *      own tile when the launch cuts nothing, or else over every piece @c nk_dots_piece_metal_
- *      hands its threadgroup, each after the previous one's last reads of that memory.
+ *      @c nk_dots_shared_<dtype>_<isa>_t, and runs @p tile_fn once on its own tile when the launch
+ *      cuts nothing, or else over every piece @c nk_dots_piece_metal_ hands its threadgroup, each
+ *      after the previous one's last reads of that memory.
  *  @param[in] metric @c dot, @c angular or @c euclidean, naming both the entry and the epilogue.
  */
-#define nk_define_cross_tile_metal_(metric, dtype, isa)                                                                \
+#define nk_define_dots_tile_metal_(metric, dtype, isa, tile_fn)                                                        \
     kernel void nk_##metric##s_##dtype##_##isa##_kernel_(                                                              \
         constant nk_dots_tile_arguments_metal_t &arguments [[buffer(0)]], uint group [[threadgroup_position_in_grid]], \
         uint groups [[threadgroups_per_grid]], uint thread_index [[thread_index_in_threadgroup]],                      \
         uint simdgroup [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]]) {                  \
-        threadgroup nk_cross_shared_##dtype##_##isa##_t shared;                                                        \
+        threadgroup nk_dots_shared_##dtype##_##isa##_t shared;                                                         \
         nk_dots_piece_metal_t piece;                                                                                   \
         bool const spread = arguments.spread_blocks;                                                                   \
         if (!spread) {                                                                                                 \
@@ -761,8 +791,7 @@ void nk_dots_tile_store_slot_metal_(device uchar *slot, uint thread_index, threa
         }                                                                                                              \
         else if (!nk_dots_piece_metal_(arguments, group, groups, 0, piece)) return;                                    \
         for (uint step = 1;; ++step) {                                                                                 \
-            nk_cross_tile_##dtype##_##isa##_(nk_cross_metric_##metric##_k, arguments, shared, piece, group,            \
-                                             thread_index, simdgroup, lane);                                           \
+            tile_fn(nk_dots_metric_##metric##_k, arguments, shared, piece, group, thread_index, simdgroup, lane);      \
             if (!spread || !nk_dots_piece_metal_(arguments, group, groups, step, piece)) return;                       \
             threadgroup_barrier(mem_flags::mem_threadgroup);                                                           \
         }                                                                                                              \
@@ -774,22 +803,22 @@ void nk_dots_tile_store_slot_metal_(device uchar *slot, uint thread_index, threa
  *  along the other. For distances the first 64 threads sum the squares of A's rows out of each
  *  staged slab, and for a Gram matrix the next 64 those of B's columns. */
 
-using nk_cross_shared_i8_metal_t = nk_dots_shared_metal_t;
+using nk_dots_shared_i8_metal_t = nk_dots_shared_metal_t;
 
 /** Walks @p piece of an I8 tile into @p accumulators and the norm of @p position . */
-void nk_dots_tile_mainloop_i8_metal_(threadgroup nk_cross_shared_i8_metal_t &shared, nk_cross_metric_t metric,
+void nk_dots_tile_mainloop_i8_metal_(threadgroup nk_dots_shared_i8_metal_t &shared, nk_dots_metric_t metric,
                                      constant nk_dots_tile_arguments_metal_t &arguments,
                                      thread nk_dots_piece_metal_t const &piece, thread uint (&accumulators)[4][4],
-                                     thread nk_cross_tile_position_t &position, uint thread_index, uint simdgroup,
+                                     thread nk_dots_tile_position_t &position, uint thread_index, uint simdgroup,
                                      uint lane) {
-    constexpr uint side = nk_cross_tile_metal_k, slab_depth = nk_dots_slab_metal_k;
+    constexpr uint side = nk_dots_tile_metal_k, slab_depth = nk_dots_slab_metal_k;
     uint const first_row = piece.first_row, first_column = piece.first_column;
     device uchar const *a = (device uchar const *)arguments.a;
     device uchar const *b = (device uchar const *)arguments.b;
     uint norm = 0;
     for (uint walked = piece.first_slab; walked != piece.end_slab; ++walked) {
         uint const slab = nk_dots_piece_slab_metal_(piece, walked) * slab_depth;
-        for (uint element = thread_index; element < side * slab_depth; element += nk_cross_threads_metal_k) {
+        for (uint element = thread_index; element < side * slab_depth; element += nk_dots_threads_metal_k) {
             uint const line = element / slab_depth, offset = element % slab_depth, index = slab + offset;
             uint const row = first_row + line, column = first_column + line;
             bool const inside = index < arguments.depth;
@@ -806,46 +835,46 @@ void nk_dots_tile_mainloop_i8_metal_(threadgroup nk_cross_shared_i8_metal_t &sha
     }
     position.first_row = first_row, position.first_column = first_column;
     position.output_scale = 1, position.norm_scale = 1;
-    bool const row_line = thread_index < nk_cross_tile_metal_k;
+    bool const row_line = thread_index < nk_dots_tile_metal_k;
     position.row_norm = row_line ? norm : 0, position.column_norm = row_line ? 0 : norm;
 }
 
-void nk_cross_tile_i8_metal_(nk_cross_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
-                             threadgroup nk_cross_shared_i8_metal_t &shared, thread nk_dots_piece_metal_t const &piece,
-                             uint group, uint thread_index, uint simdgroup, uint lane) {
+void nk_dots_tile_i8_metal_(nk_dots_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
+                            threadgroup nk_dots_shared_i8_metal_t &shared, thread nk_dots_piece_metal_t const &piece,
+                            uint group, uint thread_index, uint simdgroup, uint lane) {
     uint accumulators[4][4] = {};
-    nk_cross_tile_position_t position;
+    nk_dots_tile_position_t position;
     nk_dots_tile_mainloop_i8_metal_(shared, metric, arguments, piece, accumulators, position, thread_index, simdgroup,
                                     lane);
     uint const first_row = position.first_row, first_column = position.first_column;
-    uint norm = (thread_index < nk_cross_tile_metal_k ? position.row_norm : position.column_norm);
+    uint norm = (thread_index < nk_dots_tile_metal_k ? position.row_norm : position.column_norm);
     if (device uchar *slot = nk_dots_piece_slot_metal_(
-            arguments, piece, group, nk_cross_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 4))) {
+            arguments, piece, group, nk_dots_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 4))) {
         nk_dots_tile_store_slot_metal_(slot, thread_index, accumulators, norm);
         return;
     }
-    if (metric != nk_cross_metric_dot_k)
+    if (metric != nk_dots_metric_dot_k)
         nk_dots_publish_norms_b32_metal_(arguments, shared, first_column, thread_index, norm);
-    nk_dots_store_tile_integer_metal_<nk::i8_t::dot_result_t>(metric, arguments, shared, first_row, first_column,
+    nk_dots_store_tile_integer_metal_<nk::i8_t::dot_output_t>(metric, arguments, shared, first_row, first_column,
                                                               thread_index, accumulators);
 }
 
-using nk_cross_shared_u8_metal_t = nk_dots_shared_metal_t;
+using nk_dots_shared_u8_metal_t = nk_dots_shared_metal_t;
 
 /** Walks @p piece of a U8 tile into @p accumulators and the norm of @p position . */
-void nk_dots_tile_mainloop_u8_metal_(threadgroup nk_cross_shared_u8_metal_t &shared, nk_cross_metric_t metric,
+void nk_dots_tile_mainloop_u8_metal_(threadgroup nk_dots_shared_u8_metal_t &shared, nk_dots_metric_t metric,
                                      constant nk_dots_tile_arguments_metal_t &arguments,
                                      thread nk_dots_piece_metal_t const &piece, thread uint (&accumulators)[4][4],
-                                     thread nk_cross_tile_position_t &position, uint thread_index, uint simdgroup,
+                                     thread nk_dots_tile_position_t &position, uint thread_index, uint simdgroup,
                                      uint lane) {
-    constexpr uint side = nk_cross_tile_metal_k, slab_depth = nk_dots_slab_metal_k;
+    constexpr uint side = nk_dots_tile_metal_k, slab_depth = nk_dots_slab_metal_k;
     uint const first_row = piece.first_row, first_column = piece.first_column;
     device uchar const *a = (device uchar const *)arguments.a;
     device uchar const *b = (device uchar const *)arguments.b;
     uint norm = 0;
     for (uint walked = piece.first_slab; walked != piece.end_slab; ++walked) {
         uint const slab = nk_dots_piece_slab_metal_(piece, walked) * slab_depth;
-        for (uint element = thread_index; element < side * slab_depth; element += nk_cross_threads_metal_k) {
+        for (uint element = thread_index; element < side * slab_depth; element += nk_dots_threads_metal_k) {
             uint const line = element / slab_depth, offset = element % slab_depth, index = slab + offset;
             uint const row = first_row + line, column = first_column + line;
             bool const inside = index < arguments.depth;
@@ -862,46 +891,46 @@ void nk_dots_tile_mainloop_u8_metal_(threadgroup nk_cross_shared_u8_metal_t &sha
     }
     position.first_row = first_row, position.first_column = first_column;
     position.output_scale = 1, position.norm_scale = 1;
-    bool const row_line = thread_index < nk_cross_tile_metal_k;
+    bool const row_line = thread_index < nk_dots_tile_metal_k;
     position.row_norm = row_line ? norm : 0, position.column_norm = row_line ? 0 : norm;
 }
 
-void nk_cross_tile_u8_metal_(nk_cross_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
-                             threadgroup nk_cross_shared_u8_metal_t &shared, thread nk_dots_piece_metal_t const &piece,
-                             uint group, uint thread_index, uint simdgroup, uint lane) {
+void nk_dots_tile_u8_metal_(nk_dots_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
+                            threadgroup nk_dots_shared_u8_metal_t &shared, thread nk_dots_piece_metal_t const &piece,
+                            uint group, uint thread_index, uint simdgroup, uint lane) {
     uint accumulators[4][4] = {};
-    nk_cross_tile_position_t position;
+    nk_dots_tile_position_t position;
     nk_dots_tile_mainloop_u8_metal_(shared, metric, arguments, piece, accumulators, position, thread_index, simdgroup,
                                     lane);
     uint const first_row = position.first_row, first_column = position.first_column;
-    uint norm = (thread_index < nk_cross_tile_metal_k ? position.row_norm : position.column_norm);
+    uint norm = (thread_index < nk_dots_tile_metal_k ? position.row_norm : position.column_norm);
     if (device uchar *slot = nk_dots_piece_slot_metal_(
-            arguments, piece, group, nk_cross_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 4))) {
+            arguments, piece, group, nk_dots_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 4))) {
         nk_dots_tile_store_slot_metal_(slot, thread_index, accumulators, norm);
         return;
     }
-    if (metric != nk_cross_metric_dot_k)
+    if (metric != nk_dots_metric_dot_k)
         nk_dots_publish_norms_b32_metal_(arguments, shared, first_column, thread_index, norm);
-    nk_dots_store_tile_integer_metal_<nk::u8_t::dot_result_t>(metric, arguments, shared, first_row, first_column,
+    nk_dots_store_tile_integer_metal_<nk::u8_t::dot_output_t>(metric, arguments, shared, first_row, first_column,
                                                               thread_index, accumulators);
 }
 
-using nk_cross_shared_i4_metal_t = nk_dots_shared_metal_t;
+using nk_dots_shared_i4_metal_t = nk_dots_shared_metal_t;
 
 /** Walks @p piece of an I4 tile into @p accumulators and the norm of @p position . */
-void nk_dots_tile_mainloop_i4_metal_(threadgroup nk_cross_shared_i4_metal_t &shared, nk_cross_metric_t metric,
+void nk_dots_tile_mainloop_i4_metal_(threadgroup nk_dots_shared_i4_metal_t &shared, nk_dots_metric_t metric,
                                      constant nk_dots_tile_arguments_metal_t &arguments,
                                      thread nk_dots_piece_metal_t const &piece, thread uint (&accumulators)[4][4],
-                                     thread nk_cross_tile_position_t &position, uint thread_index, uint simdgroup,
+                                     thread nk_dots_tile_position_t &position, uint thread_index, uint simdgroup,
                                      uint lane) {
-    constexpr uint side = nk_cross_tile_metal_k, slab_depth = nk_dots_slab_metal_k;
+    constexpr uint side = nk_dots_tile_metal_k, slab_depth = nk_dots_slab_metal_k;
     uint const first_row = piece.first_row, first_column = piece.first_column;
     device uchar const *a = (device uchar const *)arguments.a;
     device uchar const *b = (device uchar const *)arguments.b;
     uint norm = 0;
     for (uint walked = piece.first_slab; walked != piece.end_slab; ++walked) {
         uint const slab = nk_dots_piece_slab_metal_(piece, walked) * slab_depth;
-        for (uint element = thread_index; element < side * slab_depth; element += nk_cross_threads_metal_k) {
+        for (uint element = thread_index; element < side * slab_depth; element += nk_dots_threads_metal_k) {
             uint const line = element / slab_depth, offset = element % slab_depth, index = slab + offset;
             uint const row = first_row + line, column = first_column + line;
             bool const inside = index < arguments.depth;
@@ -918,46 +947,46 @@ void nk_dots_tile_mainloop_i4_metal_(threadgroup nk_cross_shared_i4_metal_t &sha
     }
     position.first_row = first_row, position.first_column = first_column;
     position.output_scale = 1, position.norm_scale = 1;
-    bool const row_line = thread_index < nk_cross_tile_metal_k;
+    bool const row_line = thread_index < nk_dots_tile_metal_k;
     position.row_norm = row_line ? norm : 0, position.column_norm = row_line ? 0 : norm;
 }
 
-void nk_cross_tile_i4_metal_(nk_cross_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
-                             threadgroup nk_cross_shared_i4_metal_t &shared, thread nk_dots_piece_metal_t const &piece,
-                             uint group, uint thread_index, uint simdgroup, uint lane) {
+void nk_dots_tile_i4_metal_(nk_dots_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
+                            threadgroup nk_dots_shared_i4_metal_t &shared, thread nk_dots_piece_metal_t const &piece,
+                            uint group, uint thread_index, uint simdgroup, uint lane) {
     uint accumulators[4][4] = {};
-    nk_cross_tile_position_t position;
+    nk_dots_tile_position_t position;
     nk_dots_tile_mainloop_i4_metal_(shared, metric, arguments, piece, accumulators, position, thread_index, simdgroup,
                                     lane);
     uint const first_row = position.first_row, first_column = position.first_column;
-    uint norm = (thread_index < nk_cross_tile_metal_k ? position.row_norm : position.column_norm);
+    uint norm = (thread_index < nk_dots_tile_metal_k ? position.row_norm : position.column_norm);
     if (device uchar *slot = nk_dots_piece_slot_metal_(
-            arguments, piece, group, nk_cross_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 4))) {
+            arguments, piece, group, nk_dots_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 4))) {
         nk_dots_tile_store_slot_metal_(slot, thread_index, accumulators, norm);
         return;
     }
-    if (metric != nk_cross_metric_dot_k)
+    if (metric != nk_dots_metric_dot_k)
         nk_dots_publish_norms_b32_metal_(arguments, shared, first_column, thread_index, norm);
-    nk_dots_store_tile_integer_metal_<nk::i4x2_t::dot_result_t>(metric, arguments, shared, first_row, first_column,
+    nk_dots_store_tile_integer_metal_<nk::i4x2_t::dot_output_t>(metric, arguments, shared, first_row, first_column,
                                                                 thread_index, accumulators);
 }
 
-using nk_cross_shared_u4_metal_t = nk_dots_shared_metal_t;
+using nk_dots_shared_u4_metal_t = nk_dots_shared_metal_t;
 
 /** Walks @p piece of a U4 tile into @p accumulators and the norm of @p position . */
-void nk_dots_tile_mainloop_u4_metal_(threadgroup nk_cross_shared_u4_metal_t &shared, nk_cross_metric_t metric,
+void nk_dots_tile_mainloop_u4_metal_(threadgroup nk_dots_shared_u4_metal_t &shared, nk_dots_metric_t metric,
                                      constant nk_dots_tile_arguments_metal_t &arguments,
                                      thread nk_dots_piece_metal_t const &piece, thread uint (&accumulators)[4][4],
-                                     thread nk_cross_tile_position_t &position, uint thread_index, uint simdgroup,
+                                     thread nk_dots_tile_position_t &position, uint thread_index, uint simdgroup,
                                      uint lane) {
-    constexpr uint side = nk_cross_tile_metal_k, slab_depth = nk_dots_slab_metal_k;
+    constexpr uint side = nk_dots_tile_metal_k, slab_depth = nk_dots_slab_metal_k;
     uint const first_row = piece.first_row, first_column = piece.first_column;
     device uchar const *a = (device uchar const *)arguments.a;
     device uchar const *b = (device uchar const *)arguments.b;
     uint norm = 0;
     for (uint walked = piece.first_slab; walked != piece.end_slab; ++walked) {
         uint const slab = nk_dots_piece_slab_metal_(piece, walked) * slab_depth;
-        for (uint element = thread_index; element < side * slab_depth; element += nk_cross_threads_metal_k) {
+        for (uint element = thread_index; element < side * slab_depth; element += nk_dots_threads_metal_k) {
             uint const line = element / slab_depth, offset = element % slab_depth, index = slab + offset;
             uint const row = first_row + line, column = first_column + line;
             bool const inside = index < arguments.depth;
@@ -974,39 +1003,39 @@ void nk_dots_tile_mainloop_u4_metal_(threadgroup nk_cross_shared_u4_metal_t &sha
     }
     position.first_row = first_row, position.first_column = first_column;
     position.output_scale = 1, position.norm_scale = 1;
-    bool const row_line = thread_index < nk_cross_tile_metal_k;
+    bool const row_line = thread_index < nk_dots_tile_metal_k;
     position.row_norm = row_line ? norm : 0, position.column_norm = row_line ? 0 : norm;
 }
 
-void nk_cross_tile_u4_metal_(nk_cross_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
-                             threadgroup nk_cross_shared_u4_metal_t &shared, thread nk_dots_piece_metal_t const &piece,
-                             uint group, uint thread_index, uint simdgroup, uint lane) {
+void nk_dots_tile_u4_metal_(nk_dots_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
+                            threadgroup nk_dots_shared_u4_metal_t &shared, thread nk_dots_piece_metal_t const &piece,
+                            uint group, uint thread_index, uint simdgroup, uint lane) {
     uint accumulators[4][4] = {};
-    nk_cross_tile_position_t position;
+    nk_dots_tile_position_t position;
     nk_dots_tile_mainloop_u4_metal_(shared, metric, arguments, piece, accumulators, position, thread_index, simdgroup,
                                     lane);
     uint const first_row = position.first_row, first_column = position.first_column;
-    uint norm = (thread_index < nk_cross_tile_metal_k ? position.row_norm : position.column_norm);
+    uint norm = (thread_index < nk_dots_tile_metal_k ? position.row_norm : position.column_norm);
     if (device uchar *slot = nk_dots_piece_slot_metal_(
-            arguments, piece, group, nk_cross_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 4))) {
+            arguments, piece, group, nk_dots_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 4))) {
         nk_dots_tile_store_slot_metal_(slot, thread_index, accumulators, norm);
         return;
     }
-    if (metric != nk_cross_metric_dot_k)
+    if (metric != nk_dots_metric_dot_k)
         nk_dots_publish_norms_b32_metal_(arguments, shared, first_column, thread_index, norm);
-    nk_dots_store_tile_integer_metal_<nk::u4x2_t::dot_result_t>(metric, arguments, shared, first_row, first_column,
+    nk_dots_store_tile_integer_metal_<nk::u4x2_t::dot_output_t>(metric, arguments, shared, first_row, first_column,
                                                                 thread_index, accumulators);
 }
 
-using nk_cross_shared_f16_metal_t = nk_dots_shared_metal_t;
+using nk_dots_shared_f16_metal_t = nk_dots_shared_metal_t;
 
 /** Walks @p piece of an F16 tile into @p accumulators and the norm of @p position . */
-void nk_dots_tile_mainloop_f16_metal_(threadgroup nk_cross_shared_f16_metal_t &shared, nk_cross_metric_t metric,
+void nk_dots_tile_mainloop_f16_metal_(threadgroup nk_dots_shared_f16_metal_t &shared, nk_dots_metric_t metric,
                                       constant nk_dots_tile_arguments_metal_t &arguments,
                                       thread nk_dots_piece_metal_t const &piece, thread float (&accumulators)[4][4],
-                                      thread nk_cross_tile_position_t &position, uint thread_index, uint simdgroup,
+                                      thread nk_dots_tile_position_t &position, uint thread_index, uint simdgroup,
                                       uint lane) {
-    constexpr uint side = nk_cross_tile_metal_k, slab_depth = nk_dots_slab_metal_k;
+    constexpr uint side = nk_dots_tile_metal_k, slab_depth = nk_dots_slab_metal_k;
     uint const first_row = piece.first_row, first_column = piece.first_column;
     device uchar const *a = (device uchar const *)arguments.a;
     device uchar const *b = (device uchar const *)arguments.b;
@@ -1015,7 +1044,7 @@ void nk_dots_tile_mainloop_f16_metal_(threadgroup nk_cross_shared_f16_metal_t &s
     float norm = 0;
     for (uint walked = piece.first_slab; walked != piece.end_slab; ++walked) {
         uint const slab = nk_dots_piece_slab_metal_(piece, walked) * slab_depth;
-        for (uint element = thread_index; element < side * slab_depth; element += nk_cross_threads_metal_k) {
+        for (uint element = thread_index; element < side * slab_depth; element += nk_dots_threads_metal_k) {
             uint const line = element / slab_depth, offset = element % slab_depth, index = slab + offset;
             uint const row = first_row + line, column = first_column + line;
             bool const inside = index < arguments.depth;
@@ -1032,40 +1061,39 @@ void nk_dots_tile_mainloop_f16_metal_(threadgroup nk_cross_shared_f16_metal_t &s
     }
     position.first_row = first_row, position.first_column = first_column;
     position.output_scale = 1, position.norm_scale = 1;
-    bool const row_line = thread_index < nk_cross_tile_metal_k;
+    bool const row_line = thread_index < nk_dots_tile_metal_k;
     position.row_norm = row_line ? as_type<uint>(norm) : 0, position.column_norm = row_line ? 0 : as_type<uint>(norm);
 }
 
-void nk_cross_tile_f16_metal_(nk_cross_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
-                              threadgroup nk_cross_shared_f16_metal_t &shared,
-                              thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index, uint simdgroup,
-                              uint lane) {
+void nk_dots_tile_f16_metal_(nk_dots_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
+                             threadgroup nk_dots_shared_f16_metal_t &shared, thread nk_dots_piece_metal_t const &piece,
+                             uint group, uint thread_index, uint simdgroup, uint lane) {
     float accumulators[4][4] = {};
-    nk_cross_tile_position_t position;
+    nk_dots_tile_position_t position;
     nk_dots_tile_mainloop_f16_metal_(shared, metric, arguments, piece, accumulators, position, thread_index, simdgroup,
                                      lane);
     uint const first_row = position.first_row, first_column = position.first_column;
-    float norm = as_type<float>(thread_index < nk_cross_tile_metal_k ? position.row_norm : position.column_norm) *
+    float norm = as_type<float>(thread_index < nk_dots_tile_metal_k ? position.row_norm : position.column_norm) *
                  position.norm_scale;
     if (device uchar *slot = nk_dots_piece_slot_metal_(
-            arguments, piece, group, nk_cross_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 4))) {
+            arguments, piece, group, nk_dots_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 4))) {
         nk_dots_tile_store_slot_metal_(slot, thread_index, accumulators, norm);
         return;
     }
-    if (metric != nk_cross_metric_dot_k)
+    if (metric != nk_dots_metric_dot_k)
         nk_dots_publish_norms_b32_metal_(arguments, shared, first_column, thread_index, as_type<uint>(norm));
     nk_dots_store_tile_f32_metal_(metric, arguments, shared, first_row, first_column, thread_index, accumulators);
 }
 
-using nk_cross_shared_bf16_metal_t = nk_dots_shared_metal_t;
+using nk_dots_shared_bf16_metal_t = nk_dots_shared_metal_t;
 
 /** Walks @p piece of a BF16 tile into @p accumulators and the norm of @p position . */
-void nk_dots_tile_mainloop_bf16_metal_(threadgroup nk_cross_shared_bf16_metal_t &shared, nk_cross_metric_t metric,
+void nk_dots_tile_mainloop_bf16_metal_(threadgroup nk_dots_shared_bf16_metal_t &shared, nk_dots_metric_t metric,
                                        constant nk_dots_tile_arguments_metal_t &arguments,
                                        thread nk_dots_piece_metal_t const &piece, thread float (&accumulators)[4][4],
-                                       thread nk_cross_tile_position_t &position, uint thread_index, uint simdgroup,
+                                       thread nk_dots_tile_position_t &position, uint thread_index, uint simdgroup,
                                        uint lane) {
-    constexpr uint side = nk_cross_tile_metal_k, slab_depth = nk_dots_slab_metal_k;
+    constexpr uint side = nk_dots_tile_metal_k, slab_depth = nk_dots_slab_metal_k;
     uint const first_row = piece.first_row, first_column = piece.first_column;
     device uchar const *a = (device uchar const *)arguments.a;
     device uchar const *b = (device uchar const *)arguments.b;
@@ -1074,7 +1102,7 @@ void nk_dots_tile_mainloop_bf16_metal_(threadgroup nk_cross_shared_bf16_metal_t 
     float norm = 0;
     for (uint walked = piece.first_slab; walked != piece.end_slab; ++walked) {
         uint const slab = nk_dots_piece_slab_metal_(piece, walked) * slab_depth;
-        for (uint element = thread_index; element < side * slab_depth; element += nk_cross_threads_metal_k) {
+        for (uint element = thread_index; element < side * slab_depth; element += nk_dots_threads_metal_k) {
             uint const line = element / slab_depth, offset = element % slab_depth, index = slab + offset;
             uint const row = first_row + line, column = first_column + line;
             bool const inside = index < arguments.depth;
@@ -1091,48 +1119,48 @@ void nk_dots_tile_mainloop_bf16_metal_(threadgroup nk_cross_shared_bf16_metal_t 
     }
     position.first_row = first_row, position.first_column = first_column;
     position.output_scale = 1, position.norm_scale = 1;
-    bool const row_line = thread_index < nk_cross_tile_metal_k;
+    bool const row_line = thread_index < nk_dots_tile_metal_k;
     position.row_norm = row_line ? as_type<uint>(norm) : 0, position.column_norm = row_line ? 0 : as_type<uint>(norm);
 }
 
-void nk_cross_tile_bf16_metal_(nk_cross_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
-                               threadgroup nk_cross_shared_bf16_metal_t &shared,
-                               thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index, uint simdgroup,
-                               uint lane) {
+void nk_dots_tile_bf16_metal_(nk_dots_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
+                              threadgroup nk_dots_shared_bf16_metal_t &shared,
+                              thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index, uint simdgroup,
+                              uint lane) {
     float accumulators[4][4] = {};
-    nk_cross_tile_position_t position;
+    nk_dots_tile_position_t position;
     nk_dots_tile_mainloop_bf16_metal_(shared, metric, arguments, piece, accumulators, position, thread_index, simdgroup,
                                       lane);
     uint const first_row = position.first_row, first_column = position.first_column;
-    constexpr uint side = nk_cross_tile_metal_k;
-    float norm = as_type<float>(thread_index < nk_cross_tile_metal_k ? position.row_norm : position.column_norm) *
+    constexpr uint side = nk_dots_tile_metal_k;
+    float norm = as_type<float>(thread_index < nk_dots_tile_metal_k ? position.row_norm : position.column_norm) *
                  position.norm_scale;
     if (device uchar *slot = nk_dots_piece_slot_metal_(
-            arguments, piece, group, nk_cross_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 4))) {
+            arguments, piece, group, nk_dots_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 4))) {
         nk_dots_tile_store_slot_metal_(slot, thread_index, accumulators, norm);
         return;
     }
-    if (metric != nk_cross_metric_dot_k) {
+    if (metric != nk_dots_metric_dot_k) {
         norm = nk_dots_line_norm_bf16_metal_(arguments, first_row, first_column, thread_index / side,
                                              thread_index % side, norm);
         nk_dots_publish_norms_b32_metal_(arguments, shared, first_column, thread_index, as_type<uint>(norm));
     }
     nk_dots_store_tile_f32_metal_(metric, arguments, shared, first_row, first_column, thread_index, accumulators);
-    if (metric != nk_cross_metric_dot_k)
-        nk_cross_rescan_cells_bf16_metal_(metric, arguments, (threadgroup float const *)shared.norms[0],
-                                          (threadgroup float const *)shared.norms[1], side, first_row, first_column,
-                                          thread_index, lane, nk_cross_threads_metal_k);
+    if (metric != nk_dots_metric_dot_k)
+        nk_dots_recompute_cells_bf16_metal_(metric, arguments, (threadgroup float const *)shared.norms[0],
+                                            (threadgroup float const *)shared.norms[1], side, first_row, first_column,
+                                            thread_index, lane, nk_dots_threads_metal_k);
 }
 
-using nk_cross_shared_e4m3_metal_t = nk_dots_shared_metal_t;
+using nk_dots_shared_e4m3_metal_t = nk_dots_shared_metal_t;
 
 /** Walks @p piece of an E4M3 tile into @p accumulators and the norm of @p position . */
-void nk_dots_tile_mainloop_e4m3_metal_(threadgroup nk_cross_shared_e4m3_metal_t &shared, nk_cross_metric_t metric,
+void nk_dots_tile_mainloop_e4m3_metal_(threadgroup nk_dots_shared_e4m3_metal_t &shared, nk_dots_metric_t metric,
                                        constant nk_dots_tile_arguments_metal_t &arguments,
                                        thread nk_dots_piece_metal_t const &piece, thread float (&accumulators)[4][4],
-                                       thread nk_cross_tile_position_t &position, uint thread_index, uint simdgroup,
+                                       thread nk_dots_tile_position_t &position, uint thread_index, uint simdgroup,
                                        uint lane) {
-    constexpr uint side = nk_cross_tile_metal_k, slab_depth = nk_dots_slab_metal_k;
+    constexpr uint side = nk_dots_tile_metal_k, slab_depth = nk_dots_slab_metal_k;
     uint const first_row = piece.first_row, first_column = piece.first_column;
     device uchar const *a = (device uchar const *)arguments.a;
     device uchar const *b = (device uchar const *)arguments.b;
@@ -1141,7 +1169,7 @@ void nk_dots_tile_mainloop_e4m3_metal_(threadgroup nk_cross_shared_e4m3_metal_t 
     float norm = 0;
     for (uint walked = piece.first_slab; walked != piece.end_slab; ++walked) {
         uint const slab = nk_dots_piece_slab_metal_(piece, walked) * slab_depth;
-        for (uint element = thread_index; element < side * slab_depth; element += nk_cross_threads_metal_k) {
+        for (uint element = thread_index; element < side * slab_depth; element += nk_dots_threads_metal_k) {
             uint const line = element / slab_depth, offset = element % slab_depth, index = slab + offset;
             uint const row = first_row + line, column = first_column + line;
             bool const inside = index < arguments.depth;
@@ -1158,40 +1186,40 @@ void nk_dots_tile_mainloop_e4m3_metal_(threadgroup nk_cross_shared_e4m3_metal_t 
     }
     position.first_row = first_row, position.first_column = first_column;
     position.output_scale = 1, position.norm_scale = 1;
-    bool const row_line = thread_index < nk_cross_tile_metal_k;
+    bool const row_line = thread_index < nk_dots_tile_metal_k;
     position.row_norm = row_line ? as_type<uint>(norm) : 0, position.column_norm = row_line ? 0 : as_type<uint>(norm);
 }
 
-void nk_cross_tile_e4m3_metal_(nk_cross_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
-                               threadgroup nk_cross_shared_e4m3_metal_t &shared,
-                               thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index, uint simdgroup,
-                               uint lane) {
+void nk_dots_tile_e4m3_metal_(nk_dots_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
+                              threadgroup nk_dots_shared_e4m3_metal_t &shared,
+                              thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index, uint simdgroup,
+                              uint lane) {
     float accumulators[4][4] = {};
-    nk_cross_tile_position_t position;
+    nk_dots_tile_position_t position;
     nk_dots_tile_mainloop_e4m3_metal_(shared, metric, arguments, piece, accumulators, position, thread_index, simdgroup,
                                       lane);
     uint const first_row = position.first_row, first_column = position.first_column;
-    float norm = as_type<float>(thread_index < nk_cross_tile_metal_k ? position.row_norm : position.column_norm) *
+    float norm = as_type<float>(thread_index < nk_dots_tile_metal_k ? position.row_norm : position.column_norm) *
                  position.norm_scale;
     if (device uchar *slot = nk_dots_piece_slot_metal_(
-            arguments, piece, group, nk_cross_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 4))) {
+            arguments, piece, group, nk_dots_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 4))) {
         nk_dots_tile_store_slot_metal_(slot, thread_index, accumulators, norm);
         return;
     }
-    if (metric != nk_cross_metric_dot_k)
+    if (metric != nk_dots_metric_dot_k)
         nk_dots_publish_norms_b32_metal_(arguments, shared, first_column, thread_index, as_type<uint>(norm));
     nk_dots_store_tile_f32_metal_(metric, arguments, shared, first_row, first_column, thread_index, accumulators);
 }
 
-using nk_cross_shared_e5m2_metal_t = nk_dots_shared_metal_t;
+using nk_dots_shared_e5m2_metal_t = nk_dots_shared_metal_t;
 
 /** Walks @p piece of an E5M2 tile into @p accumulators and the norm of @p position . */
-void nk_dots_tile_mainloop_e5m2_metal_(threadgroup nk_cross_shared_e5m2_metal_t &shared, nk_cross_metric_t metric,
+void nk_dots_tile_mainloop_e5m2_metal_(threadgroup nk_dots_shared_e5m2_metal_t &shared, nk_dots_metric_t metric,
                                        constant nk_dots_tile_arguments_metal_t &arguments,
                                        thread nk_dots_piece_metal_t const &piece, thread float (&accumulators)[4][4],
-                                       thread nk_cross_tile_position_t &position, uint thread_index, uint simdgroup,
+                                       thread nk_dots_tile_position_t &position, uint thread_index, uint simdgroup,
                                        uint lane) {
-    constexpr uint side = nk_cross_tile_metal_k, slab_depth = nk_dots_slab_metal_k;
+    constexpr uint side = nk_dots_tile_metal_k, slab_depth = nk_dots_slab_metal_k;
     uint const first_row = piece.first_row, first_column = piece.first_column;
     device uchar const *a = (device uchar const *)arguments.a;
     device uchar const *b = (device uchar const *)arguments.b;
@@ -1200,7 +1228,7 @@ void nk_dots_tile_mainloop_e5m2_metal_(threadgroup nk_cross_shared_e5m2_metal_t 
     float norm = 0;
     for (uint walked = piece.first_slab; walked != piece.end_slab; ++walked) {
         uint const slab = nk_dots_piece_slab_metal_(piece, walked) * slab_depth;
-        for (uint element = thread_index; element < side * slab_depth; element += nk_cross_threads_metal_k) {
+        for (uint element = thread_index; element < side * slab_depth; element += nk_dots_threads_metal_k) {
             uint const line = element / slab_depth, offset = element % slab_depth, index = slab + offset;
             uint const row = first_row + line, column = first_column + line;
             bool const inside = index < arguments.depth;
@@ -1217,40 +1245,40 @@ void nk_dots_tile_mainloop_e5m2_metal_(threadgroup nk_cross_shared_e5m2_metal_t 
     }
     position.first_row = first_row, position.first_column = first_column;
     position.output_scale = 1, position.norm_scale = 1;
-    bool const row_line = thread_index < nk_cross_tile_metal_k;
+    bool const row_line = thread_index < nk_dots_tile_metal_k;
     position.row_norm = row_line ? as_type<uint>(norm) : 0, position.column_norm = row_line ? 0 : as_type<uint>(norm);
 }
 
-void nk_cross_tile_e5m2_metal_(nk_cross_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
-                               threadgroup nk_cross_shared_e5m2_metal_t &shared,
-                               thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index, uint simdgroup,
-                               uint lane) {
+void nk_dots_tile_e5m2_metal_(nk_dots_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
+                              threadgroup nk_dots_shared_e5m2_metal_t &shared,
+                              thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index, uint simdgroup,
+                              uint lane) {
     float accumulators[4][4] = {};
-    nk_cross_tile_position_t position;
+    nk_dots_tile_position_t position;
     nk_dots_tile_mainloop_e5m2_metal_(shared, metric, arguments, piece, accumulators, position, thread_index, simdgroup,
                                       lane);
     uint const first_row = position.first_row, first_column = position.first_column;
-    float norm = as_type<float>(thread_index < nk_cross_tile_metal_k ? position.row_norm : position.column_norm) *
+    float norm = as_type<float>(thread_index < nk_dots_tile_metal_k ? position.row_norm : position.column_norm) *
                  position.norm_scale;
     if (device uchar *slot = nk_dots_piece_slot_metal_(
-            arguments, piece, group, nk_cross_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 4))) {
+            arguments, piece, group, nk_dots_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 4))) {
         nk_dots_tile_store_slot_metal_(slot, thread_index, accumulators, norm);
         return;
     }
-    if (metric != nk_cross_metric_dot_k)
+    if (metric != nk_dots_metric_dot_k)
         nk_dots_publish_norms_b32_metal_(arguments, shared, first_column, thread_index, as_type<uint>(norm));
     nk_dots_store_tile_f32_metal_(metric, arguments, shared, first_row, first_column, thread_index, accumulators);
 }
 
-using nk_cross_shared_e3m2_metal_t = nk_dots_shared_metal_t;
+using nk_dots_shared_e3m2_metal_t = nk_dots_shared_metal_t;
 
 /** Walks @p piece of an E3M2 tile into @p accumulators and the norm of @p position . */
-void nk_dots_tile_mainloop_e3m2_metal_(threadgroup nk_cross_shared_e3m2_metal_t &shared, nk_cross_metric_t metric,
+void nk_dots_tile_mainloop_e3m2_metal_(threadgroup nk_dots_shared_e3m2_metal_t &shared, nk_dots_metric_t metric,
                                        constant nk_dots_tile_arguments_metal_t &arguments,
                                        thread nk_dots_piece_metal_t const &piece, thread float (&accumulators)[4][4],
-                                       thread nk_cross_tile_position_t &position, uint thread_index, uint simdgroup,
+                                       thread nk_dots_tile_position_t &position, uint thread_index, uint simdgroup,
                                        uint lane) {
-    constexpr uint side = nk_cross_tile_metal_k, slab_depth = nk_dots_slab_metal_k;
+    constexpr uint side = nk_dots_tile_metal_k, slab_depth = nk_dots_slab_metal_k;
     uint const first_row = piece.first_row, first_column = piece.first_column;
     device uchar const *a = (device uchar const *)arguments.a;
     device uchar const *b = (device uchar const *)arguments.b;
@@ -1259,7 +1287,7 @@ void nk_dots_tile_mainloop_e3m2_metal_(threadgroup nk_cross_shared_e3m2_metal_t 
     float norm = 0;
     for (uint walked = piece.first_slab; walked != piece.end_slab; ++walked) {
         uint const slab = nk_dots_piece_slab_metal_(piece, walked) * slab_depth;
-        for (uint element = thread_index; element < side * slab_depth; element += nk_cross_threads_metal_k) {
+        for (uint element = thread_index; element < side * slab_depth; element += nk_dots_threads_metal_k) {
             uint const line = element / slab_depth, offset = element % slab_depth, index = slab + offset;
             uint const row = first_row + line, column = first_column + line;
             bool const inside = index < arguments.depth;
@@ -1276,40 +1304,40 @@ void nk_dots_tile_mainloop_e3m2_metal_(threadgroup nk_cross_shared_e3m2_metal_t 
     }
     position.first_row = first_row, position.first_column = first_column;
     position.output_scale = 1, position.norm_scale = 1;
-    bool const row_line = thread_index < nk_cross_tile_metal_k;
+    bool const row_line = thread_index < nk_dots_tile_metal_k;
     position.row_norm = row_line ? as_type<uint>(norm) : 0, position.column_norm = row_line ? 0 : as_type<uint>(norm);
 }
 
-void nk_cross_tile_e3m2_metal_(nk_cross_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
-                               threadgroup nk_cross_shared_e3m2_metal_t &shared,
-                               thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index, uint simdgroup,
-                               uint lane) {
+void nk_dots_tile_e3m2_metal_(nk_dots_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
+                              threadgroup nk_dots_shared_e3m2_metal_t &shared,
+                              thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index, uint simdgroup,
+                              uint lane) {
     float accumulators[4][4] = {};
-    nk_cross_tile_position_t position;
+    nk_dots_tile_position_t position;
     nk_dots_tile_mainloop_e3m2_metal_(shared, metric, arguments, piece, accumulators, position, thread_index, simdgroup,
                                       lane);
     uint const first_row = position.first_row, first_column = position.first_column;
-    float norm = as_type<float>(thread_index < nk_cross_tile_metal_k ? position.row_norm : position.column_norm) *
+    float norm = as_type<float>(thread_index < nk_dots_tile_metal_k ? position.row_norm : position.column_norm) *
                  position.norm_scale;
     if (device uchar *slot = nk_dots_piece_slot_metal_(
-            arguments, piece, group, nk_cross_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 4))) {
+            arguments, piece, group, nk_dots_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 4))) {
         nk_dots_tile_store_slot_metal_(slot, thread_index, accumulators, norm);
         return;
     }
-    if (metric != nk_cross_metric_dot_k)
+    if (metric != nk_dots_metric_dot_k)
         nk_dots_publish_norms_b32_metal_(arguments, shared, first_column, thread_index, as_type<uint>(norm));
     nk_dots_store_tile_f32_metal_(metric, arguments, shared, first_row, first_column, thread_index, accumulators);
 }
 
-using nk_cross_shared_e2m3_metal_t = nk_dots_shared_metal_t;
+using nk_dots_shared_e2m3_metal_t = nk_dots_shared_metal_t;
 
 /** Walks @p piece of an E2M3 tile into @p accumulators and the norm of @p position . */
-void nk_dots_tile_mainloop_e2m3_metal_(threadgroup nk_cross_shared_e2m3_metal_t &shared, nk_cross_metric_t metric,
+void nk_dots_tile_mainloop_e2m3_metal_(threadgroup nk_dots_shared_e2m3_metal_t &shared, nk_dots_metric_t metric,
                                        constant nk_dots_tile_arguments_metal_t &arguments,
                                        thread nk_dots_piece_metal_t const &piece, thread float (&accumulators)[4][4],
-                                       thread nk_cross_tile_position_t &position, uint thread_index, uint simdgroup,
+                                       thread nk_dots_tile_position_t &position, uint thread_index, uint simdgroup,
                                        uint lane) {
-    constexpr uint side = nk_cross_tile_metal_k, slab_depth = nk_dots_slab_metal_k;
+    constexpr uint side = nk_dots_tile_metal_k, slab_depth = nk_dots_slab_metal_k;
     uint const first_row = piece.first_row, first_column = piece.first_column;
     device uchar const *a = (device uchar const *)arguments.a;
     device uchar const *b = (device uchar const *)arguments.b;
@@ -1318,7 +1346,7 @@ void nk_dots_tile_mainloop_e2m3_metal_(threadgroup nk_cross_shared_e2m3_metal_t 
     float norm = 0;
     for (uint walked = piece.first_slab; walked != piece.end_slab; ++walked) {
         uint const slab = nk_dots_piece_slab_metal_(piece, walked) * slab_depth;
-        for (uint element = thread_index; element < side * slab_depth; element += nk_cross_threads_metal_k) {
+        for (uint element = thread_index; element < side * slab_depth; element += nk_dots_threads_metal_k) {
             uint const line = element / slab_depth, offset = element % slab_depth, index = slab + offset;
             uint const row = first_row + line, column = first_column + line;
             bool const inside = index < arguments.depth;
@@ -1335,40 +1363,40 @@ void nk_dots_tile_mainloop_e2m3_metal_(threadgroup nk_cross_shared_e2m3_metal_t 
     }
     position.first_row = first_row, position.first_column = first_column;
     position.output_scale = 1, position.norm_scale = 1;
-    bool const row_line = thread_index < nk_cross_tile_metal_k;
+    bool const row_line = thread_index < nk_dots_tile_metal_k;
     position.row_norm = row_line ? as_type<uint>(norm) : 0, position.column_norm = row_line ? 0 : as_type<uint>(norm);
 }
 
-void nk_cross_tile_e2m3_metal_(nk_cross_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
-                               threadgroup nk_cross_shared_e2m3_metal_t &shared,
-                               thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index, uint simdgroup,
-                               uint lane) {
+void nk_dots_tile_e2m3_metal_(nk_dots_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
+                              threadgroup nk_dots_shared_e2m3_metal_t &shared,
+                              thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index, uint simdgroup,
+                              uint lane) {
     float accumulators[4][4] = {};
-    nk_cross_tile_position_t position;
+    nk_dots_tile_position_t position;
     nk_dots_tile_mainloop_e2m3_metal_(shared, metric, arguments, piece, accumulators, position, thread_index, simdgroup,
                                       lane);
     uint const first_row = position.first_row, first_column = position.first_column;
-    float norm = as_type<float>(thread_index < nk_cross_tile_metal_k ? position.row_norm : position.column_norm) *
+    float norm = as_type<float>(thread_index < nk_dots_tile_metal_k ? position.row_norm : position.column_norm) *
                  position.norm_scale;
     if (device uchar *slot = nk_dots_piece_slot_metal_(
-            arguments, piece, group, nk_cross_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 4))) {
+            arguments, piece, group, nk_dots_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 4))) {
         nk_dots_tile_store_slot_metal_(slot, thread_index, accumulators, norm);
         return;
     }
-    if (metric != nk_cross_metric_dot_k)
+    if (metric != nk_dots_metric_dot_k)
         nk_dots_publish_norms_b32_metal_(arguments, shared, first_column, thread_index, as_type<uint>(norm));
     nk_dots_store_tile_f32_metal_(metric, arguments, shared, first_row, first_column, thread_index, accumulators);
 }
 
-using nk_cross_shared_e2m1_metal_t = nk_dots_shared_metal_t;
+using nk_dots_shared_e2m1_metal_t = nk_dots_shared_metal_t;
 
 /** Walks @p piece of an E2M1 tile into @p accumulators and the norm of @p position . */
-void nk_dots_tile_mainloop_e2m1_metal_(threadgroup nk_cross_shared_e2m1_metal_t &shared, nk_cross_metric_t metric,
+void nk_dots_tile_mainloop_e2m1_metal_(threadgroup nk_dots_shared_e2m1_metal_t &shared, nk_dots_metric_t metric,
                                        constant nk_dots_tile_arguments_metal_t &arguments,
                                        thread nk_dots_piece_metal_t const &piece, thread float (&accumulators)[4][4],
-                                       thread nk_cross_tile_position_t &position, uint thread_index, uint simdgroup,
+                                       thread nk_dots_tile_position_t &position, uint thread_index, uint simdgroup,
                                        uint lane) {
-    constexpr uint side = nk_cross_tile_metal_k, slab_depth = nk_dots_slab_metal_k;
+    constexpr uint side = nk_dots_tile_metal_k, slab_depth = nk_dots_slab_metal_k;
     uint const first_row = piece.first_row, first_column = piece.first_column;
     device uchar const *a = (device uchar const *)arguments.a;
     device uchar const *b = (device uchar const *)arguments.b;
@@ -1377,7 +1405,7 @@ void nk_dots_tile_mainloop_e2m1_metal_(threadgroup nk_cross_shared_e2m1_metal_t 
     float norm = 0;
     for (uint walked = piece.first_slab; walked != piece.end_slab; ++walked) {
         uint const slab = nk_dots_piece_slab_metal_(piece, walked) * slab_depth;
-        for (uint element = thread_index; element < side * slab_depth; element += nk_cross_threads_metal_k) {
+        for (uint element = thread_index; element < side * slab_depth; element += nk_dots_threads_metal_k) {
             uint const line = element / slab_depth, offset = element % slab_depth, index = slab + offset;
             uint const row = first_row + line, column = first_column + line;
             bool const inside = index < arguments.depth;
@@ -1394,56 +1422,230 @@ void nk_dots_tile_mainloop_e2m1_metal_(threadgroup nk_cross_shared_e2m1_metal_t 
     }
     position.first_row = first_row, position.first_column = first_column;
     position.output_scale = 1, position.norm_scale = 1;
-    bool const row_line = thread_index < nk_cross_tile_metal_k;
+    bool const row_line = thread_index < nk_dots_tile_metal_k;
     position.row_norm = row_line ? as_type<uint>(norm) : 0, position.column_norm = row_line ? 0 : as_type<uint>(norm);
 }
 
-void nk_cross_tile_e2m1_metal_(nk_cross_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
-                               threadgroup nk_cross_shared_e2m1_metal_t &shared,
-                               thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index, uint simdgroup,
-                               uint lane) {
+void nk_dots_tile_e2m1_metal_(nk_dots_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
+                              threadgroup nk_dots_shared_e2m1_metal_t &shared,
+                              thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index, uint simdgroup,
+                              uint lane) {
     float accumulators[4][4] = {};
-    nk_cross_tile_position_t position;
+    nk_dots_tile_position_t position;
     nk_dots_tile_mainloop_e2m1_metal_(shared, metric, arguments, piece, accumulators, position, thread_index, simdgroup,
                                       lane);
     uint const first_row = position.first_row, first_column = position.first_column;
-    float norm = as_type<float>(thread_index < nk_cross_tile_metal_k ? position.row_norm : position.column_norm) *
+    float norm = as_type<float>(thread_index < nk_dots_tile_metal_k ? position.row_norm : position.column_norm) *
                  position.norm_scale;
     if (device uchar *slot = nk_dots_piece_slot_metal_(
-            arguments, piece, group, nk_cross_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 4))) {
+            arguments, piece, group, nk_dots_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 4))) {
         nk_dots_tile_store_slot_metal_(slot, thread_index, accumulators, norm);
         return;
     }
-    if (metric != nk_cross_metric_dot_k)
+    if (metric != nk_dots_metric_dot_k)
         nk_dots_publish_norms_b32_metal_(arguments, shared, first_column, thread_index, as_type<uint>(norm));
     nk_dots_store_tile_f32_metal_(metric, arguments, shared, first_row, first_column, thread_index, accumulators);
 }
 
+#pragma region Gradients
+
+/** The launch record of a gradients kernel, laid out as the C launcher's record of the same name.
+ *  It opens with the GPU addresses of C's gradient, A and B's gradient, at any byte alignment. */
+struct nk_dots_gradients_arguments_metal_t {
+    ulong c_gradient, a, b_gradient;
+    ulong c_gradient_stride, a_stride, b_gradient_stride;
+    uint rows, columns, depth;
+};
+
+static_assert(sizeof(nk_dots_gradients_arguments_metal_t) == 64, "mirrors the C record in dots/metal.h");
+
+/** The F32 bits of value @p index of the F32 row at GPU address @p row, at any alignment. */
+inline uint nk_dots_gradients_load_metal_(ulong row, uint index) {
+    ulong const address = row + 4 * ulong(index);
+    if ((address & 3) == 0) return *(device uint const *)address;
+    device uchar const *bytes = (device uchar const *)address;
+    return as_type<uint>(uchar4(bytes[0], bytes[1], bytes[2], bytes[3]));
+}
+
+/** Stores the F32 @p bits at GPU address @p address, at any alignment. */
+inline void nk_dots_gradients_store_metal_(ulong address, uint bits) {
+    device uint *word = (device uint *)address;
+    device uchar *bytes = (device uchar *)address;
+    if ((address & 3) == 0) *word = bits;
+    else
+        for (uint byte = 0; byte != 4; ++byte) bytes[byte] = uchar(bits >> 8 * byte);
+}
+
+/** The 16-bit code @p index of the row at GPU address @p row, at any alignment. */
+inline uint nk_dots_gradients_load_code_metal_(ulong row, uint index) {
+    ulong const address = row + 2 * ulong(index);
+    if ((address & 1) == 0) return *(device ushort const *)address;
+    device uchar const *bytes = (device uchar const *)address;
+    return uint(bytes[0]) | uint(bytes[1]) << 8;
+}
+
+/** A 16-bit code's F32 bits, kept as an integer so no load flushes a subnormal. */
+template <typename value_type_>
+uint nk_dots_gradients_widen_metal_(uint code);
+template <>
+inline uint nk_dots_gradients_widen_metal_<nk::f16_t>(uint code) {
+    return nk_f16_to_f32_metal_(code);
+}
+template <>
+inline uint nk_dots_gradients_widen_metal_<nk::bf16_t>(uint code) {
+    return code << 16;
+}
+
+/** The bits of one output of B's gradient, summed again with an exponent of its own, so no product
+ *  or partial sum leaves F32's range, and a finite sum saturates at F32's largest value. */
+template <typename value_type_>
+__attribute__((noinline)) uint nk_dots_gradients_recompute_metal_( //
+    constant nk_dots_gradients_arguments_metal_t &arguments, uint column, uint depth_index) {
+    nk_dot_wide_sum_t state = {float2(0), 0};
+    for (uint row = 0; row != arguments.rows; ++row) {
+        uint const c_bits = nk_dots_gradients_load_metal_(arguments.c_gradient + row * arguments.c_gradient_stride,
+                                                          column);
+        uint const a_bits = nk_dots_gradients_widen_metal_<value_type_>(
+            nk_dots_gradients_load_code_metal_(arguments.a + row * arguments.a_stride, depth_index));
+        int c_exponent, a_exponent;
+        float const c_mantissa = nk_dots_float_mantissa_metal_(as_type<float>(c_bits), c_exponent);
+        float const a_mantissa = nk_dots_float_mantissa_metal_(as_type<float>(a_bits), a_exponent);
+        nk_dots_wide_add_metal_(&state, c_mantissa * a_mantissa, c_exponent + a_exponent);
+    }
+    uint const bits = nk_dots_wide_bits_metal_(state.sum, state.exponent);
+    return (bits & 0x7FFFFFFFu) == 0x7F800000u && isfinite(state.sum.x) ? bits - 1 : bits;
+}
+
+/**
+ *  @brief Sums one 64 × 64 tile of B's gradient, columns by depth, over every row in order.
+ *  @param[in] value_type_ The dtype class of A's values.
+ *
+ *  Each thread owns a 4 × 4 grid of the tile and, in every slab, stages four values of C's gradient
+ *  and four of A. Apple GPUs flush F32 subnormals, so an output with a subnormal among its factors
+ *  sums again, as does one below 2⁻¹⁰⁰, where partial sums flushed at 2⁻¹²⁶ could pass its error
+ *  bound, and one that left the range. A column of zeros alone needs no second look.
+ */
+template <typename value_type_>
+void nk_dots_gradients_tile_metal_(constant nk_dots_gradients_arguments_metal_t &arguments,
+                                   threadgroup uint (*c_slab)[nk_dots_tile_metal_k + 1],
+                                   threadgroup uint (*a_slab)[nk_dots_tile_metal_k + 1], uint2 group,
+                                   uint thread_index) {
+    uint const first_column = group.x * nk_dots_tile_metal_k, first_depth = group.y * nk_dots_tile_metal_k;
+    uint const columns = arguments.columns - first_column, depth = arguments.depth - first_depth;
+    uint const slow = thread_index / nk_dots_slab_metal_k, fast = thread_index % nk_dots_slab_metal_k * 4;
+    float4 sums[4] = {float4(0), float4(0), float4(0), float4(0)};
+    // Doubled magnitudes less one, so zeros wrap past every other value
+    uint4 c_smallest = uint4(0xFFFFFFFFu), a_smallest = uint4(0xFFFFFFFFu);
+    for (uint slab = 0; slab != nk::divide_round_up(arguments.rows, nk_dots_slab_metal_k); ++slab) {
+        uint const first_row = slab * nk_dots_slab_metal_k, rows = arguments.rows - first_row;
+        if (slow < rows) {
+            ulong const c_row = arguments.c_gradient + (first_row + slow) * arguments.c_gradient_stride;
+            ulong const a_row = arguments.a + (first_row + slow) * arguments.a_stride;
+            for (uint index = fast; index != fast + 4; ++index) {
+                c_slab[slow][index] = index < columns ? nk_dots_gradients_load_metal_(c_row, first_column + index) : 0;
+                a_slab[slow][index] = index < depth
+                                          ? nk_dots_gradients_widen_metal_<value_type_>(
+                                                nk_dots_gradients_load_code_metal_(a_row, first_depth + index))
+                                          : 0;
+            }
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        for (uint row = 0; row != min(rows, nk_dots_slab_metal_k); ++row) {
+            threadgroup uint const *c_values = c_slab[row] + slow * 4, *a_values = a_slab[row] + fast;
+            uint4 const c_bits = uint4(c_values[0], c_values[1], c_values[2], c_values[3]);
+            uint4 const a_bits = uint4(a_values[0], a_values[1], a_values[2], a_values[3]);
+            c_smallest = min(c_smallest, (c_bits << 1) - 1), a_smallest = min(a_smallest, (a_bits << 1) - 1);
+            for (uint column = 0; column != 4; ++column)
+                sums[column] = fma(float4(as_type<float>(c_bits[column])), as_type<float4>(a_bits), sums[column]);
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+    for (uint column = 0; column != 4 && slow * 4 + column < columns; ++column)
+        for (uint index = 0; index != 4 && fast + index < depth; ++index) {
+            uint bits = as_type<uint>(sums[column][index]);
+            uint const magnitude = bits & 0x7FFFFFFFu, smallest = min(c_smallest[column], a_smallest[index]);
+            bool const all_zeros = max(c_smallest[column], a_smallest[index]) == 0xFFFFFFFFu;
+            bool const in_range = magnitude >= 0x0D800000u && magnitude < 0x7F800000u;
+            if ((!in_range || smallest < 0x00FFFFFFu) && (!all_zeros || magnitude))
+                bits = nk_dots_gradients_recompute_metal_<value_type_>(arguments, first_column + slow * 4 + column,
+                                                                       first_depth + fast + index);
+            ulong const address = arguments.b_gradient +
+                                  (first_column + slow * 4 + column) * arguments.b_gradient_stride +
+                                  4 * ulong(first_depth + fast + index);
+            nk_dots_gradients_store_metal_(address, bits);
+        }
+}
+
+kernel void nk_dots_packed_gradients_f16_metal_kernel_( //
+    constant nk_dots_gradients_arguments_metal_t &arguments [[buffer(0)]], uint2 group [[threadgroup_position_in_grid]],
+    uint thread_index [[thread_index_in_threadgroup]]) {
+    threadgroup uint c_slab[nk_dots_slab_metal_k][nk_dots_tile_metal_k + 1];
+    threadgroup uint a_slab[nk_dots_slab_metal_k][nk_dots_tile_metal_k + 1];
+    nk_dots_gradients_tile_metal_<nk::f16_t>(arguments, c_slab, a_slab, group, thread_index);
+}
+
+kernel void nk_dots_packed_gradients_bf16_metal_kernel_( //
+    constant nk_dots_gradients_arguments_metal_t &arguments [[buffer(0)]], uint2 group [[threadgroup_position_in_grid]],
+    uint thread_index [[thread_index_in_threadgroup]]) {
+    threadgroup uint c_slab[nk_dots_slab_metal_k][nk_dots_tile_metal_k + 1];
+    threadgroup uint a_slab[nk_dots_slab_metal_k][nk_dots_tile_metal_k + 1];
+    nk_dots_gradients_tile_metal_<nk::bf16_t>(arguments, c_slab, a_slab, group, thread_index);
+}
+
+#pragma endregion Gradients
+
 #pragma region Kernels
 
-nk_define_cross_pack_rows_metal_(i8, metal, u32, nk_i8_lane_sumsq_metal_, 0)
-nk_define_cross_pack_rows_metal_(u8, metal, u32, nk_u8_lane_sumsq_metal_, 0)
-nk_define_cross_pack_rows_metal_(i4, metal, u32, nk_i4_lane_sumsq_metal_, 0)
-nk_define_cross_pack_rows_metal_(u4, metal, u32, nk_u4_lane_sumsq_metal_, 0)
-nk_define_cross_pack_rows_metal_(f16, metal, f32, nk_f16_lane_sumsq_metal_, 0)
-nk_define_cross_pack_rows_metal_(bf16, metal, whole, nk_dots_sumsq_recomputed_bf16_metal_, 0)
-nk_define_cross_pack_rows_metal_(e4m3, metal, f32, nk_e4m3_lane_sumsq_metal_, 0)
-nk_define_cross_pack_rows_metal_(e5m2, metal, f32, nk_e5m2_lane_sumsq_metal_, 0)
-nk_define_cross_pack_rows_metal_(e3m2, metal, f32, nk_e3m2_lane_sumsq_metal_, 0)
-nk_define_cross_pack_rows_metal_(e2m3, metal, f32, nk_e2m3_lane_sumsq_metal_, 0)
-nk_define_cross_pack_rows_metal_(e2m1, metal, f32, nk_e2m1_lane_sumsq_metal_, 0)
+nk_define_dots_pack_rows_metal_(i8, metal, nk_dots_pack_merge_u32_metal_, nk_dots_sumsq_lane_i8_metal_, 0)
+nk_define_dots_pack_rows_metal_(u8, metal, nk_dots_pack_merge_u32_metal_, nk_dots_sumsq_lane_u8_metal_, 0)
+nk_define_dots_pack_rows_metal_(i4, metal, nk_dots_pack_merge_u32_metal_, nk_dots_sumsq_lane_i4_metal_, 0)
+nk_define_dots_pack_rows_metal_(u4, metal, nk_dots_pack_merge_u32_metal_, nk_dots_sumsq_lane_u4_metal_, 0)
+nk_define_dots_pack_rows_metal_(f16, metal, nk_dots_pack_merge_f32_metal_, nk_dots_sumsq_lane_f16_metal_, 0)
+nk_define_dots_pack_rows_metal_(bf16, metal, nk_dots_pack_merge_whole_metal_, nk_dots_sumsq_recomputed_bf16_metal_, 0)
+nk_define_dots_pack_rows_metal_(e4m3, metal, nk_dots_pack_merge_f32_metal_, nk_dots_sumsq_lane_e4m3_metal_, 0)
+nk_define_dots_pack_rows_metal_(e5m2, metal, nk_dots_pack_merge_f32_metal_, nk_dots_sumsq_lane_e5m2_metal_, 0)
+nk_define_dots_pack_rows_metal_(e3m2, metal, nk_dots_pack_merge_f32_metal_, nk_dots_sumsq_lane_e3m2_metal_, 0)
+nk_define_dots_pack_rows_metal_(e2m3, metal, nk_dots_pack_merge_f32_metal_, nk_dots_sumsq_lane_e2m3_metal_, 0)
+nk_define_dots_pack_rows_metal_(e2m1, metal, nk_dots_pack_merge_f32_metal_, nk_dots_sumsq_lane_e2m1_metal_, 0)
 
-nk_define_cross_tile_metal_(dot, i8, metal)
-nk_define_cross_tile_metal_(dot, u8, metal)
-nk_define_cross_tile_metal_(dot, i4, metal)
-nk_define_cross_tile_metal_(dot, u4, metal)
-nk_define_cross_tile_metal_(dot, f16, metal)
-nk_define_cross_tile_metal_(dot, bf16, metal)
-nk_define_cross_tile_metal_(dot, e4m3, metal)
-nk_define_cross_tile_metal_(dot, e5m2, metal)
-nk_define_cross_tile_metal_(dot, e3m2, metal)
-nk_define_cross_tile_metal_(dot, e2m3, metal)
-nk_define_cross_tile_metal_(dot, e2m1, metal)
+/*  Packs of B from its transpose, one simdgroup per column, into the bytes the kernels above write
+ *  over B itself: each norm reads the packed row in the same lanes and order. */
+
+kernel void nk_dots_pack_transposed_f16_metal_kernel_( //
+    constant nk_dots_pack_arguments_metal_t &arguments [[buffer(0)]], uint group [[threadgroup_position_in_grid]],
+    uint simdgroup [[simdgroup_index_in_threadgroup]], uint simdgroups [[simdgroups_per_threadgroup]],
+    uint lane [[thread_index_in_simdgroup]]) {
+    uint const column = arguments.columns_begin + group * simdgroups + simdgroup;
+    ulong const row_address = nk_dots_pack_transposed_b16_metal_(arguments, column, lane);
+    if (!row_address) return;
+    uint const norm = nk_dots_pack_merge_f32_metal_(
+        nk_dots_sumsq_lane_f16_metal_(row_address, arguments.depth, lane, (device uchar const *)0, 1));
+    if (lane == 0) nk_dots_pack_transposed_norm_metal_(arguments, column, norm);
+}
+
+kernel void nk_dots_pack_transposed_bf16_metal_kernel_( //
+    constant nk_dots_pack_arguments_metal_t &arguments [[buffer(0)]], uint group [[threadgroup_position_in_grid]],
+    uint simdgroup [[simdgroup_index_in_threadgroup]], uint simdgroups [[simdgroups_per_threadgroup]],
+    uint lane [[thread_index_in_simdgroup]]) {
+    uint const column = arguments.columns_begin + group * simdgroups + simdgroup;
+    ulong const row_address = nk_dots_pack_transposed_b16_metal_(arguments, column, lane);
+    if (!row_address) return;
+    uint const norm = nk_dots_pack_merge_whole_metal_(
+        nk_dots_sumsq_recomputed_bf16_metal_(row_address, arguments.depth, lane, (device uchar const *)0, 1));
+    if (lane == 0) nk_dots_pack_transposed_norm_metal_(arguments, column, norm);
+}
+
+nk_define_dots_tile_metal_(dot, i8, metal, nk_dots_tile_i8_metal_)
+nk_define_dots_tile_metal_(dot, u8, metal, nk_dots_tile_u8_metal_)
+nk_define_dots_tile_metal_(dot, i4, metal, nk_dots_tile_i4_metal_)
+nk_define_dots_tile_metal_(dot, u4, metal, nk_dots_tile_u4_metal_)
+nk_define_dots_tile_metal_(dot, f16, metal, nk_dots_tile_f16_metal_)
+nk_define_dots_tile_metal_(dot, bf16, metal, nk_dots_tile_bf16_metal_)
+nk_define_dots_tile_metal_(dot, e4m3, metal, nk_dots_tile_e4m3_metal_)
+nk_define_dots_tile_metal_(dot, e5m2, metal, nk_dots_tile_e5m2_metal_)
+nk_define_dots_tile_metal_(dot, e3m2, metal, nk_dots_tile_e3m2_metal_)
+nk_define_dots_tile_metal_(dot, e2m3, metal, nk_dots_tile_e2m3_metal_)
+nk_define_dots_tile_metal_(dot, e2m1, metal, nk_dots_tile_e2m1_metal_)
 
 #pragma endregion Kernels
 
@@ -1487,7 +1689,7 @@ inline bool nk_dots_tensor_factor_unit_metal_(nk_dots_tensor_factor_t factor) {
 /** @p state times a tensor @p factor , rounded once, as @c nk_dots_wide_times_serial_ multiplies:
  *  the factor's power joins the state's before that rounding, so a sum past F32 that the factor
  *  brings back stays finite. */
-float nk_dots_wide_times_metal_(nk_cross_wide_sum_t state, nk_dots_tensor_factor_t factor) {
+float nk_dots_wide_times_metal_(nk_dot_wide_sum_t state, nk_dots_tensor_factor_t factor) {
 #pragma clang fp contract(off) reassociate(off)
     int exponent;
     float const high = nk_dots_float_mantissa_metal_(state.sum.x, exponent);
@@ -1509,7 +1711,7 @@ float nk_f32_angular_subnormal_metal_(float dot, float a_norm, float b_norm) {
                                                        : rsqrt(a_norm);
     float const b_inverse = (b_bits & 0x7f800000) == 0 ? ldexp(rsqrt(ldexp(b_mantissa, b_exponent + 24)), 12)
                                                        : rsqrt(b_norm);
-    nk_cross_wide_sum_t state;
+    nk_dot_wide_sum_t state;
     state.sum = float2(nk_dots_float_mantissa_metal_(dot, dot_exponent), 0);
     state.exponent = dot_exponent;
     float const normalized = nk_dots_wide_times_metal_(state, nk_dots_tensor_factor_metal_(a_inverse, b_inverse));
@@ -1521,16 +1723,16 @@ float nk_f32_euclidean_subnormal_metal_(float dot, float a_norm, float b_norm) {
     int a_exponent, b_exponent;
     float const a_mantissa = nk_dots_float_mantissa_metal_(a_norm, a_exponent);
     float const b_mantissa = nk_dots_float_mantissa_metal_(b_norm, b_exponent);
-    nk_cross_wide_sum_t state = {float2(0), 0};
-    nk_cross_wide_add_metal_(&state, a_mantissa, a_exponent);
-    nk_cross_wide_add_metal_(&state, b_mantissa, b_exponent);
+    nk_dot_wide_sum_t state = {float2(0), 0};
+    nk_dots_wide_add_metal_(&state, a_mantissa, a_exponent);
+    nk_dots_wide_add_metal_(&state, b_mantissa, b_exponent);
     float const rounded_norms = as_type<float>(nk_dots_wide_bits_metal_(state.sum, state.exponent));
     float const doubled_dot = as_type<float>(nk_dots_product_bits_metal_(dot, 2));
     state = {float2(0), 0};
     float const rounded_mantissa = nk_dots_float_mantissa_metal_(rounded_norms, a_exponent);
     float const doubled_mantissa = nk_dots_float_mantissa_metal_(doubled_dot, b_exponent);
-    nk_cross_wide_add_metal_(&state, rounded_mantissa, a_exponent);
-    nk_cross_wide_add_metal_(&state, -doubled_mantissa, b_exponent);
+    nk_dots_wide_add_metal_(&state, rounded_mantissa, a_exponent);
+    nk_dots_wide_add_metal_(&state, -doubled_mantissa, b_exponent);
     uint const squared_bits = nk_dots_wide_bits_metal_(state.sum, state.exponent);
     float const squared = as_type<float>(squared_bits);
     if ((squared_bits & 0x7fffffff) > 0x7f800000) return squared;
@@ -1638,16 +1840,16 @@ inline float2 nk_dots_square_add_metal_(float2 squares, float value) {
 
 /** Adds a block's compensated @p squares times its scale, @p scale times 2 to the power of
  *  @p exponent, into @p state. */
-inline void nk_dots_wide_squares_add_metal_(thread nk_cross_wide_sum_t *state, float2 squares, float scale,
+inline void nk_dots_wide_squares_add_metal_(thread nk_dot_wide_sum_t *state, float2 squares, float scale,
                                             int exponent) {
     float const product = squares.x * scale;
-    nk_cross_wide_add_metal_(state, product, exponent);
-    if (isfinite(product)) nk_cross_wide_add_metal_(state, fma(squares.x, scale, -product), exponent);
-    nk_cross_wide_add_metal_(state, squares.y * scale, exponent);
+    nk_dots_wide_add_metal_(state, product, exponent);
+    if (isfinite(product)) nk_dots_wide_add_metal_(state, fma(squares.x, scale, -product), exponent);
+    nk_dots_wide_add_metal_(state, squares.y * scale, exponent);
 }
 
 /** The norm in @p state times the square of the tensor scale @p tensor, rounded once. */
-inline float nk_dots_wide_tensor_norm_metal_(nk_cross_wide_sum_t state, float tensor) {
+inline float nk_dots_wide_tensor_norm_metal_(nk_dot_wide_sum_t state, float tensor) {
     int exponent;
     float const mantissa = nk_dots_float_mantissa_metal_(tensor, exponent);
     for (uint step = 0; step != 2; ++step) {
@@ -1660,93 +1862,61 @@ inline float nk_dots_wide_tensor_norm_metal_(nk_cross_wide_sum_t state, float te
     return as_type<float>(nk_dots_wide_bits_metal_(state.sum, state.exponent));
 }
 
+/** The squared norm of the MX row of @p depth values at GPU address @p address with its block
+ *  scales at @p scales , wide, so no scale takes it past F32's range. */
+template <typename element_type_>
+nk_dot_wide_sum_t nk_dots_exact_squares_ue8m0_metal_(ulong address, device uchar const *scales, uint depth) {
+    constexpr uint block_dimensions = 32;
+    device uchar const *row = (device uchar const *)address;
+    nk_dot_wide_sum_t state = {float2(0), 0};
+    for (uint block = 0; block != depth / block_dimensions; ++block) {
+        float2 squares = float2(0);
+        for (uint dimension = block * block_dimensions; dimension != (block + 1) * block_dimensions; ++dimension)
+            squares = nk_dots_square_add_metal_(squares, element_type_::load(row, dimension));
+        int exponent;
+        float const scale = nk_dots_block_scale_ue8m0_metal_(scales[block], scales[block], exponent);
+        nk_dots_wide_squares_add_metal_(&state, squares, scale, exponent);
+    }
+    return state;
+}
+
 /*  Each block-scaled dtype's squared norm of one row of @p depth values, with its block scales at
- *  @p scales and tensor scale @p tensor, as @c nk_cross_scaled_norm_mxfp4_cuda_ finds it: each
- *  block's squares sum in a compensated pair, scaled into one sum that rounds once. */
+ *  @p scales and tensor scale @p tensor, as @c nk_dots_sumsq_mxfp4_cuda_ finds it: each block's
+ *  squares sum in a compensated pair, scaled into one sum that rounds once. */
 
-float nk_cross_scaled_norm_mxfp8e4m3_metal_(ulong row_address, uint depth, uint, device uchar const *scales,
-                                            float tensor) {
-    device uchar const *row = (device uchar const *)row_address;
-    constexpr uint block_dimensions = 32;
-    nk_cross_wide_sum_t state = {float2(0), 0};
-    for (uint block = 0; block != depth / block_dimensions; ++block) {
-        float2 squares = float2(0);
-        for (uint dimension = block * block_dimensions; dimension != (block + 1) * block_dimensions; ++dimension)
-            squares = nk_dots_square_add_metal_(squares, nk_e4m3_load_f32_metal_(row, dimension));
-        int exponent;
-        float const scale = nk_dots_block_scale_ue8m0_metal_(scales[block], scales[block], exponent);
-        nk_dots_wide_squares_add_metal_(&state, squares, scale, exponent);
-    }
-    return nk_dots_wide_tensor_norm_metal_(state, tensor);
+float nk_dots_sumsq_lane_mxfp8e4m3_metal_(ulong row_address, uint depth, uint, device uchar const *scales,
+                                          float tensor) {
+    return nk_dots_wide_tensor_norm_metal_(nk_dots_exact_squares_ue8m0_metal_<nk::e4m3_t>(row_address, scales, depth),
+                                           tensor);
 }
 
-float nk_cross_scaled_norm_mxfp8e5m2_metal_(ulong row_address, uint depth, uint, device uchar const *scales,
-                                            float tensor) {
-    device uchar const *row = (device uchar const *)row_address;
-    constexpr uint block_dimensions = 32;
-    nk_cross_wide_sum_t state = {float2(0), 0};
-    for (uint block = 0; block != depth / block_dimensions; ++block) {
-        float2 squares = float2(0);
-        for (uint dimension = block * block_dimensions; dimension != (block + 1) * block_dimensions; ++dimension)
-            squares = nk_dots_square_add_metal_(squares, nk_e5m2_load_f32_metal_(row, dimension));
-        int exponent;
-        float const scale = nk_dots_block_scale_ue8m0_metal_(scales[block], scales[block], exponent);
-        nk_dots_wide_squares_add_metal_(&state, squares, scale, exponent);
-    }
-    return nk_dots_wide_tensor_norm_metal_(state, tensor);
+float nk_dots_sumsq_lane_mxfp8e5m2_metal_(ulong row_address, uint depth, uint, device uchar const *scales,
+                                          float tensor) {
+    return nk_dots_wide_tensor_norm_metal_(nk_dots_exact_squares_ue8m0_metal_<nk::e5m2_t>(row_address, scales, depth),
+                                           tensor);
 }
 
-float nk_cross_scaled_norm_mxfp6e2m3_metal_(ulong row_address, uint depth, uint, device uchar const *scales,
-                                            float tensor) {
-    device uchar const *row = (device uchar const *)row_address;
-    constexpr uint block_dimensions = 32;
-    nk_cross_wide_sum_t state = {float2(0), 0};
-    for (uint block = 0; block != depth / block_dimensions; ++block) {
-        float2 squares = float2(0);
-        for (uint dimension = block * block_dimensions; dimension != (block + 1) * block_dimensions; ++dimension)
-            squares = nk_dots_square_add_metal_(squares, nk_e2m3_load_f32_metal_(row, dimension));
-        int exponent;
-        float const scale = nk_dots_block_scale_ue8m0_metal_(scales[block], scales[block], exponent);
-        nk_dots_wide_squares_add_metal_(&state, squares, scale, exponent);
-    }
-    return nk_dots_wide_tensor_norm_metal_(state, tensor);
+float nk_dots_sumsq_lane_mxfp6e2m3_metal_(ulong row_address, uint depth, uint, device uchar const *scales,
+                                          float tensor) {
+    return nk_dots_wide_tensor_norm_metal_(nk_dots_exact_squares_ue8m0_metal_<nk::e2m3_t>(row_address, scales, depth),
+                                           tensor);
 }
 
-float nk_cross_scaled_norm_mxfp6e3m2_metal_(ulong row_address, uint depth, uint, device uchar const *scales,
-                                            float tensor) {
-    device uchar const *row = (device uchar const *)row_address;
-    constexpr uint block_dimensions = 32;
-    nk_cross_wide_sum_t state = {float2(0), 0};
-    for (uint block = 0; block != depth / block_dimensions; ++block) {
-        float2 squares = float2(0);
-        for (uint dimension = block * block_dimensions; dimension != (block + 1) * block_dimensions; ++dimension)
-            squares = nk_dots_square_add_metal_(squares, nk_e3m2_load_f32_metal_(row, dimension));
-        int exponent;
-        float const scale = nk_dots_block_scale_ue8m0_metal_(scales[block], scales[block], exponent);
-        nk_dots_wide_squares_add_metal_(&state, squares, scale, exponent);
-    }
-    return nk_dots_wide_tensor_norm_metal_(state, tensor);
+float nk_dots_sumsq_lane_mxfp6e3m2_metal_(ulong row_address, uint depth, uint, device uchar const *scales,
+                                          float tensor) {
+    return nk_dots_wide_tensor_norm_metal_(nk_dots_exact_squares_ue8m0_metal_<nk::e3m2_t>(row_address, scales, depth),
+                                           tensor);
 }
 
-float nk_cross_scaled_norm_mxfp4_metal_(ulong row_address, uint depth, uint, device uchar const *scales, float tensor) {
-    device uchar const *row = (device uchar const *)row_address;
-    constexpr uint block_dimensions = 32;
-    nk_cross_wide_sum_t state = {float2(0), 0};
-    for (uint block = 0; block != depth / block_dimensions; ++block) {
-        float2 squares = float2(0);
-        for (uint dimension = block * block_dimensions; dimension != (block + 1) * block_dimensions; ++dimension)
-            squares = nk_dots_square_add_metal_(squares, nk_e2m1_load_f32_metal_(row, dimension));
-        int exponent;
-        float const scale = nk_dots_block_scale_ue8m0_metal_(scales[block], scales[block], exponent);
-        nk_dots_wide_squares_add_metal_(&state, squares, scale, exponent);
-    }
-    return nk_dots_wide_tensor_norm_metal_(state, tensor);
+float nk_dots_sumsq_lane_mxfp4_metal_(ulong row_address, uint depth, uint, device uchar const *scales, float tensor) {
+    return nk_dots_wide_tensor_norm_metal_(nk_dots_exact_squares_ue8m0_metal_<nk::e2m1x2_t>(row_address, scales, depth),
+                                           tensor);
 }
 
 float nk_dots_sumsq_lane_nvfp4_metal_(ulong row_address, uint depth, uint, device uchar const *scales, float tensor) {
     device uchar const *row = (device uchar const *)row_address;
     constexpr uint block_dimensions = 16;
-    nk_cross_wide_sum_t state = {float2(0), 0};
+    nk_dot_wide_sum_t state = {float2(0), 0};
     for (uint block = 0; block != depth / block_dimensions; ++block) {
         float2 squares = float2(0);
         for (uint dimension = block * block_dimensions; dimension != (block + 1) * block_dimensions; ++dimension)
@@ -1778,13 +1948,13 @@ void nk_dots_scaled_norms_mxfp8e4m3_metal_(constant nk_dots_tile_arguments_metal
         device uchar const *a_scales = (device uchar const *)arguments.a_scales;
         device uchar const *b_scales = (device uchar const *)arguments.b_scales;
         uint const row = first_row + thread_index, column = first_column + thread_index;
-        norms[thread_index] = row < arguments.rows_end ? nk_cross_scaled_norm_mxfp8e4m3_metal_(
+        norms[thread_index] = row < arguments.rows_end ? nk_dots_sumsq_lane_mxfp8e4m3_metal_(
                                                              arguments.a + row * arguments.a_stride, arguments.depth, 0,
                                                              a_scales + row * arguments.a_scales_stride, a_tensor)
                                                        : 0;
         norms[side + thread_index] = column >= arguments.column_count ? 0
                                      : arguments.upper_triangle
-                                         ? nk_cross_scaled_norm_mxfp8e4m3_metal_(
+                                         ? nk_dots_sumsq_lane_mxfp8e4m3_metal_(
                                                arguments.b + column * arguments.b_stride, arguments.depth, 0,
                                                b_scales + column * arguments.b_scales_stride, b_tensor)
                                          : nk_dots_scaled_packed_norm_metal_(arguments, column, block_dimensions);
@@ -1800,13 +1970,13 @@ void nk_dots_scaled_norms_mxfp8e5m2_metal_(constant nk_dots_tile_arguments_metal
         device uchar const *a_scales = (device uchar const *)arguments.a_scales;
         device uchar const *b_scales = (device uchar const *)arguments.b_scales;
         uint const row = first_row + thread_index, column = first_column + thread_index;
-        norms[thread_index] = row < arguments.rows_end ? nk_cross_scaled_norm_mxfp8e5m2_metal_(
+        norms[thread_index] = row < arguments.rows_end ? nk_dots_sumsq_lane_mxfp8e5m2_metal_(
                                                              arguments.a + row * arguments.a_stride, arguments.depth, 0,
                                                              a_scales + row * arguments.a_scales_stride, a_tensor)
                                                        : 0;
         norms[side + thread_index] = column >= arguments.column_count ? 0
                                      : arguments.upper_triangle
-                                         ? nk_cross_scaled_norm_mxfp8e5m2_metal_(
+                                         ? nk_dots_sumsq_lane_mxfp8e5m2_metal_(
                                                arguments.b + column * arguments.b_stride, arguments.depth, 0,
                                                b_scales + column * arguments.b_scales_stride, b_tensor)
                                          : nk_dots_scaled_packed_norm_metal_(arguments, column, block_dimensions);
@@ -1822,13 +1992,13 @@ void nk_dots_scaled_norms_mxfp6e2m3_metal_(constant nk_dots_tile_arguments_metal
         device uchar const *a_scales = (device uchar const *)arguments.a_scales;
         device uchar const *b_scales = (device uchar const *)arguments.b_scales;
         uint const row = first_row + thread_index, column = first_column + thread_index;
-        norms[thread_index] = row < arguments.rows_end ? nk_cross_scaled_norm_mxfp6e2m3_metal_(
+        norms[thread_index] = row < arguments.rows_end ? nk_dots_sumsq_lane_mxfp6e2m3_metal_(
                                                              arguments.a + row * arguments.a_stride, arguments.depth, 0,
                                                              a_scales + row * arguments.a_scales_stride, a_tensor)
                                                        : 0;
         norms[side + thread_index] = column >= arguments.column_count ? 0
                                      : arguments.upper_triangle
-                                         ? nk_cross_scaled_norm_mxfp6e2m3_metal_(
+                                         ? nk_dots_sumsq_lane_mxfp6e2m3_metal_(
                                                arguments.b + column * arguments.b_stride, arguments.depth, 0,
                                                b_scales + column * arguments.b_scales_stride, b_tensor)
                                          : nk_dots_scaled_packed_norm_metal_(arguments, column, block_dimensions);
@@ -1844,13 +2014,13 @@ void nk_dots_scaled_norms_mxfp6e3m2_metal_(constant nk_dots_tile_arguments_metal
         device uchar const *a_scales = (device uchar const *)arguments.a_scales;
         device uchar const *b_scales = (device uchar const *)arguments.b_scales;
         uint const row = first_row + thread_index, column = first_column + thread_index;
-        norms[thread_index] = row < arguments.rows_end ? nk_cross_scaled_norm_mxfp6e3m2_metal_(
+        norms[thread_index] = row < arguments.rows_end ? nk_dots_sumsq_lane_mxfp6e3m2_metal_(
                                                              arguments.a + row * arguments.a_stride, arguments.depth, 0,
                                                              a_scales + row * arguments.a_scales_stride, a_tensor)
                                                        : 0;
         norms[side + thread_index] = column >= arguments.column_count ? 0
                                      : arguments.upper_triangle
-                                         ? nk_cross_scaled_norm_mxfp6e3m2_metal_(
+                                         ? nk_dots_sumsq_lane_mxfp6e3m2_metal_(
                                                arguments.b + column * arguments.b_stride, arguments.depth, 0,
                                                b_scales + column * arguments.b_scales_stride, b_tensor)
                                          : nk_dots_scaled_packed_norm_metal_(arguments, column, block_dimensions);
@@ -1866,13 +2036,13 @@ void nk_dots_scaled_norms_mxfp4_metal_(constant nk_dots_tile_arguments_metal_t &
         device uchar const *a_scales = (device uchar const *)arguments.a_scales;
         device uchar const *b_scales = (device uchar const *)arguments.b_scales;
         uint const row = first_row + thread_index, column = first_column + thread_index;
-        norms[thread_index] = row < arguments.rows_end ? nk_cross_scaled_norm_mxfp4_metal_(
+        norms[thread_index] = row < arguments.rows_end ? nk_dots_sumsq_lane_mxfp4_metal_(
                                                              arguments.a + row * arguments.a_stride, arguments.depth, 0,
                                                              a_scales + row * arguments.a_scales_stride, a_tensor)
                                                        : 0;
         norms[side + thread_index] = column >= arguments.column_count ? 0
                                      : arguments.upper_triangle
-                                         ? nk_cross_scaled_norm_mxfp4_metal_(
+                                         ? nk_dots_sumsq_lane_mxfp4_metal_(
                                                arguments.b + column * arguments.b_stride, arguments.depth, 0,
                                                b_scales + column * arguments.b_scales_stride, b_tensor)
                                          : nk_dots_scaled_packed_norm_metal_(arguments, column, block_dimensions);
@@ -1910,8 +2080,8 @@ constant int nk_dots_scaled_headroom_metal_k = 31, nk_dots_scaled_spread_metal_k
 /** The rebasing exponents of a tile's rows of A, then of its columns of B, and the spreads of
  *  their scales, past the window for a line holding a NaN scale. */
 struct nk_dots_rebase_metal_t {
-    int bases[2][nk_cross_tile_metal_k];
-    int spreads[2][nk_cross_tile_metal_k];
+    int bases[2][nk_dots_tile_metal_k];
+    int spreads[2][nk_dots_tile_metal_k];
 };
 
 /** One UE8M0 scale relative to @p base, as @c nk_relative_ue8m0_to_f32_serial_ decodes it:
@@ -1937,7 +2107,7 @@ void nk_dots_rebase_tile_ue8m0_metal_(constant nk_dots_tile_arguments_metal_t &a
                                       uint first_column, thread nk_dots_piece_metal_t const &piece,
                                       uint slab_dimensions, uint thread_index,
                                       threadgroup nk_dots_rebase_metal_t &rebase) {
-    constexpr uint side = nk_cross_tile_metal_k, block_dimensions = 32;
+    constexpr uint side = nk_dots_tile_metal_k, block_dimensions = 32;
     uint const operand = thread_index / side, line = thread_index % side;
     uint const vector = (operand ? first_column : first_row) + line;
     if (operand < 2) {
@@ -1967,7 +2137,7 @@ void nk_dots_rebase_tile_ue8m0_metal_(constant nk_dots_tile_arguments_metal_t &a
  *  sum, for cells whose scales spread past the rebased window. It stays out of line: inlined, it
  *  slowed the apple9 tile's main loop threefold. */
 template <typename element_type_>
-__attribute__((noinline)) nk_cross_wide_sum_t
+__attribute__((noinline)) nk_dot_wide_sum_t
 nk_dots_exact_wide_ue8m0_metal_(constant nk_dots_tile_arguments_metal_t &arguments, uint row, uint column,
                                 uint first_dimension, uint end_dimension) {
     constexpr uint block_dimensions = 32;
@@ -1975,7 +2145,7 @@ nk_dots_exact_wide_ue8m0_metal_(constant nk_dots_tile_arguments_metal_t &argumen
     device uchar const *b = (device uchar const *)(arguments.b + column * arguments.b_stride);
     device uchar const *a_scales = (device uchar const *)arguments.a_scales + row * arguments.a_scales_stride;
     device uchar const *b_scales = (device uchar const *)arguments.b_scales + column * arguments.b_scales_stride;
-    nk_cross_wide_sum_t sum = {float2(0), 0};
+    nk_dot_wide_sum_t sum = {float2(0), 0};
     for (uint block = first_dimension / block_dimensions; block * block_dimensions < end_dimension; ++block) {
         float dot = 0;
         uint const end = min((block + 1) * block_dimensions, end_dimension);
@@ -1984,6 +2154,83 @@ nk_dots_exact_wide_ue8m0_metal_(constant nk_dots_tile_arguments_metal_t &argumen
         nk_dots_wide_block_ue8m0_metal_(&sum, dot, a_scales[block], b_scales[block]);
     }
     return sum;
+}
+
+/** The angular distance of finite wide sums, as @c nk_angular_f32_from_wide_cuda_ finds it: 0 for
+ *  two zero vectors, else 1 for a zero dot, else max(0, 1 − cosine). */
+float nk_angular_f32_from_wide_metal_(nk_dot_wide_sum_t dot, nk_dot_wide_sum_t a_sumsq, nk_dot_wide_sum_t b_sumsq) {
+    if (a_sumsq.sum.x == 0 && b_sumsq.sum.x == 0) return 0;
+    if (dot.sum.x == 0) return 1;
+    int dot_exponent, a_exponent, b_exponent;
+    float const dot_mantissa = nk_dots_float_mantissa_metal_(dot.sum.x, dot_exponent);
+    float norms_mantissa = nk_dots_float_mantissa_metal_(a_sumsq.sum.x, a_exponent);
+    norms_mantissa *= nk_dots_float_mantissa_metal_(b_sumsq.sum.x, b_exponent);
+    int norms_exponent = a_exponent + a_sumsq.exponent + b_exponent + b_sumsq.exponent;
+    if (norms_exponent & 1) norms_mantissa *= 2, norms_exponent -= 1;
+    float const cosine = ldexp(dot_mantissa * rsqrt(norms_mantissa), dot_exponent + dot.exponent - norms_exponent / 2);
+    float const angular = 1 - cosine;
+    return angular < 0 ? 0.0f : angular;
+}
+
+/** The euclidean distance of finite wide sums, as @c nk_euclidean_f32_from_wide_cuda_ finds it:
+ *  the squared norms less twice the dot, clamped at zero, its root through an even exponent. */
+float nk_euclidean_f32_from_wide_metal_(nk_dot_wide_sum_t dot, nk_dot_wide_sum_t a_sumsq, nk_dot_wide_sum_t b_sumsq) {
+    nk_dot_wide_sum_t squares = a_sumsq;
+    nk_dots_wide_add_metal_(&squares, b_sumsq.sum.x, b_sumsq.exponent);
+    nk_dots_wide_add_metal_(&squares, -dot.sum.x, dot.exponent + 1);
+    nk_dots_wide_add_metal_(&squares, b_sumsq.sum.y, b_sumsq.exponent);
+    nk_dots_wide_add_metal_(&squares, -dot.sum.y, dot.exponent + 1);
+    if (squares.sum.x <= 0) return 0;
+    int exponent;
+    float mantissa = nk_dots_float_mantissa_metal_(squares.sum.x, exponent);
+    exponent += squares.exponent;
+    if (exponent & 1) mantissa *= 2, exponent -= 1;
+    return as_type<float>(nk_dots_wide_bits_metal_(float2(sqrt(mantissa), 0), exponent / 2));
+}
+
+/** Recounts from their rows the cells of an MX tile's @p side × @p side outputs at @p first_row,
+ *  @p first_column whose row or column norm leaves @c nk_dots_sumsq_in_range_bf16_metal_ , zeros
+ *  included, as a tiny norm rounds to one, after the tile's store wrote them. Every thread of the
+ *  @p threads must reach it, as each simdgroup decides for the threadgroup. */
+template <typename element_type_>
+void nk_dots_recompute_cells_ue8m0_metal_(nk_dots_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
+                                          threadgroup float const *row_norms, threadgroup float const *column_norms,
+                                          uint side, uint first_row, uint first_column, uint thread_index, uint lane,
+                                          uint threads) {
+    uint const depth = arguments.depth;
+    // Every simdgroup reads every norm, so all reach the same verdict with no barrier
+    bool outside = false;
+    for (uint line = lane; line < side; line += 32) {
+        bool const row_inside = first_row + line < arguments.rows_end;
+        bool const column_inside = first_column + line < arguments.column_count;
+        outside = outside || (row_inside && !nk_dots_sumsq_in_range_bf16_metal_(row_norms[line], depth)) ||
+                  (column_inside && !nk_dots_sumsq_in_range_bf16_metal_(column_norms[line], depth));
+    }
+    if (!simd_any(outside)) return;
+    // The barrier orders the store's writes before any recount overwrites them
+    threadgroup_barrier(mem_flags::mem_device);
+    device float *c = (device float *)arguments.c;
+    device uchar const *a_scales = (device uchar const *)arguments.a_scales;
+    device uchar const *b_scales = (device uchar const *)arguments.b_scales;
+    for (uint cell = thread_index; cell < side * side; cell += threads) {
+        uint const tile_row = cell / side, tile_column = cell % side;
+        uint const row = first_row + tile_row, column = first_column + tile_column;
+        if (row >= arguments.rows_end || column >= arguments.column_count ||
+            (arguments.upper_triangle && column <= row) ||
+            (nk_dots_sumsq_in_range_bf16_metal_(row_norms[tile_row], depth) &&
+             nk_dots_sumsq_in_range_bf16_metal_(column_norms[tile_column], depth)))
+            continue;
+        nk_dot_wide_sum_t const dot = nk_dots_exact_wide_ue8m0_metal_<element_type_>(arguments, row, column, 0, depth);
+        // Only an infinity or a NaN among the inputs makes a wide dot non-finite; the store kept it
+        if (!isfinite(dot.sum.x)) continue;
+        nk_dot_wide_sum_t const a_sumsq = nk_dots_exact_squares_ue8m0_metal_<element_type_>(
+            arguments.a + row * arguments.a_stride, a_scales + row * arguments.a_scales_stride, depth);
+        nk_dot_wide_sum_t const b_sumsq = nk_dots_exact_squares_ue8m0_metal_<element_type_>(
+            arguments.b + column * arguments.b_stride, b_scales + column * arguments.b_scales_stride, depth);
+        c[row * arguments.c_stride + column] = metric == nk_dots_metric_angular_k
+                                                   ? nk_angular_f32_from_wide_metal_(dot, a_sumsq, b_sumsq)
+                                                   : nk_euclidean_f32_from_wide_metal_(dot, a_sumsq, b_sumsq);
+    }
 }
 
 /** The dot of output @p row, @p column of an MX tile from its rebased F32 @p total: both bases and
@@ -2027,7 +2274,7 @@ void nk_dots_rebased_dots_metal_(constant nk_dots_tile_arguments_metal_t &argume
         }
 }
 
-/** The formats whose exact block sum a fold recounts over the whole depth, for a cut piece whose
+/** The formats whose exact block sum a join recounts over the whole depth, for a cut piece whose
  *  sum needs both of its words. */
 enum nk_dots_wide_recompute_metal_t {
     nk_dots_wide_recompute_none_metal_k,
@@ -2056,8 +2303,8 @@ uint2 nk_dots_wide_partial_metal_(constant nk_dots_tile_arguments_metal_t &argum
         return uint2(0);
     uint const tile_row = row - first_row, tile_column = column - first_column;
     if (rebase && rebase->spreads[0][tile_row] + rebase->spreads[1][tile_column] > nk_dots_scaled_spread_metal_k) {
-        nk_cross_wide_sum_t const exact = nk_dots_exact_wide_ue8m0_metal_<element_type_>(
-            arguments, row, column, first_dimension, end_dimension);
+        nk_dot_wide_sum_t const exact = nk_dots_exact_wide_ue8m0_metal_<element_type_>(arguments, row, column,
+                                                                                       first_dimension, end_dimension);
         constexpr uint rescan = is_same<element_type_, nk::e4m3_t>::value   ? nk_dots_wide_recompute_e4m3_metal_k
                                 : is_same<element_type_, nk::e5m2_t>::value ? nk_dots_wide_recompute_e5m2_metal_k
                                 : is_same<element_type_, nk::e2m3_t>::value ? nk_dots_wide_recompute_e2m3_metal_k
@@ -2077,7 +2324,7 @@ void nk_dots_tile_store_slot_wide_metal_(device uchar *slot, constant nk_dots_ti
                                          threadgroup nk_dots_rebase_metal_t const *rebase,
                                          thread nk_dots_piece_metal_t const &piece, uint first_row, uint first_column,
                                          uint thread_index, thread float const (&sums)[4][4]) {
-    constexpr uint side = nk_cross_tile_metal_k;
+    constexpr uint side = nk_dots_tile_metal_k;
     uint first_dimension, end_dimension;
     nk_dots_piece_dimensions_metal_(arguments, piece, nk_dots_slab_metal_k, first_dimension, end_dimension);
     device uint2 *partials = (device uint2 *)slot;
@@ -2097,29 +2344,32 @@ struct nk_dots_rebased_shared_metal_t {
     nk_dots_rebase_metal_t rebase;
 };
 
-nk_define_cross_pack_rows_metal_(mxfp8e4m3, metal, whole, nk_cross_scaled_norm_mxfp8e4m3_metal_, 32)
-nk_define_cross_pack_rows_metal_(mxfp8e5m2, metal, whole, nk_cross_scaled_norm_mxfp8e5m2_metal_, 32)
-nk_define_cross_pack_rows_metal_(mxfp6e2m3, metal, whole, nk_cross_scaled_norm_mxfp6e2m3_metal_, 32)
-nk_define_cross_pack_rows_metal_(mxfp6e3m2, metal, whole, nk_cross_scaled_norm_mxfp6e3m2_metal_, 32)
-nk_define_cross_pack_rows_metal_(mxfp4, metal, whole, nk_cross_scaled_norm_mxfp4_metal_, 32)
-nk_define_cross_pack_rows_metal_(nvfp4, metal, whole, nk_dots_sumsq_lane_nvfp4_metal_, 16)
+nk_define_dots_pack_rows_metal_(mxfp8e4m3, metal, nk_dots_pack_merge_whole_metal_, nk_dots_sumsq_lane_mxfp8e4m3_metal_,
+                                32)
+nk_define_dots_pack_rows_metal_(mxfp8e5m2, metal, nk_dots_pack_merge_whole_metal_, nk_dots_sumsq_lane_mxfp8e5m2_metal_,
+                                32)
+nk_define_dots_pack_rows_metal_(mxfp6e2m3, metal, nk_dots_pack_merge_whole_metal_, nk_dots_sumsq_lane_mxfp6e2m3_metal_,
+                                32)
+nk_define_dots_pack_rows_metal_(mxfp6e3m2, metal, nk_dots_pack_merge_whole_metal_, nk_dots_sumsq_lane_mxfp6e3m2_metal_,
+                                32)
+nk_define_dots_pack_rows_metal_(mxfp4, metal, nk_dots_pack_merge_whole_metal_, nk_dots_sumsq_lane_mxfp4_metal_, 32)
+nk_define_dots_pack_rows_metal_(nvfp4, metal, nk_dots_pack_merge_whole_metal_, nk_dots_sumsq_lane_nvfp4_metal_, 16)
 
 /*  Each MX tile is its element format's tile with every code times its UE8M0 scale relative to its
  *  line's base as it stages: those values and their products are exact, normal F32 while a row and
  *  a column spread at most 141 binades together, so the sums run the whole depth and only they
  *  round. The epilogue applies both bases, and cells past the window take exact block sums. */
 
-using nk_cross_shared_mxfp8e4m3_metal_t = nk_dots_rebased_shared_metal_t;
+using nk_dots_shared_mxfp8e4m3_metal_t = nk_dots_rebased_shared_metal_t;
 
 /** Walks @p piece of an MXFP8 E4M3 tile into @p accumulators and the norm of @p position . */
-void nk_dots_tile_mainloop_mxfp8e4m3_metal_(threadgroup nk_cross_shared_mxfp8e4m3_metal_t &shared,
-                                            nk_cross_metric_t metric,
-                                            constant nk_dots_tile_arguments_metal_t &arguments,
+void nk_dots_tile_mainloop_mxfp8e4m3_metal_(threadgroup nk_dots_shared_mxfp8e4m3_metal_t &shared,
+                                            nk_dots_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
                                             thread nk_dots_piece_metal_t const &piece,
                                             thread float (&accumulators)[4][4],
-                                            thread nk_cross_tile_position_t &position, uint thread_index,
-                                            uint simdgroup, uint lane) {
-    constexpr uint side = nk_cross_tile_metal_k, slab_depth = nk_dots_slab_metal_k, block_dimensions = 32;
+                                            thread nk_dots_tile_position_t &position, uint thread_index, uint simdgroup,
+                                            uint lane) {
+    constexpr uint side = nk_dots_tile_metal_k, slab_depth = nk_dots_slab_metal_k, block_dimensions = 32;
     uint const first_row = piece.first_row, first_column = piece.first_column;
     device uchar const *a = (device uchar const *)arguments.a;
     device uchar const *b = (device uchar const *)arguments.b;
@@ -2130,7 +2380,7 @@ void nk_dots_tile_mainloop_mxfp8e4m3_metal_(threadgroup nk_cross_shared_mxfp8e4m
     threadgroup float (*a_slab)[side + 1] = (threadgroup float (*)[side + 1]) shared.tile.a_slab;
     threadgroup float (*b_slab)[side + 1] = (threadgroup float (*)[side + 1]) shared.tile.b_slab;
     threadgroup int const *a_bases = shared.rebase.bases[0], *b_bases = shared.rebase.bases[1];
-    if (metric != nk_cross_metric_dot_k)
+    if (metric != nk_dots_metric_dot_k)
         nk_dots_scaled_norms_mxfp8e4m3_metal_(arguments, first_row, first_column, thread_index, a_tensor, b_tensor,
                                               side, (threadgroup float *)shared.tile.norms);
     nk_dots_rebase_tile_ue8m0_metal_(arguments, first_row, first_column, piece, slab_depth, thread_index,
@@ -2138,7 +2388,7 @@ void nk_dots_tile_mainloop_mxfp8e4m3_metal_(threadgroup nk_cross_shared_mxfp8e4m
     float unused_norm = 0;
     for (uint walked = piece.first_slab; walked != piece.end_slab; ++walked) {
         uint const slab = nk_dots_piece_slab_metal_(piece, walked) * slab_depth;
-        for (uint element = thread_index; element < side * slab_depth; element += nk_cross_threads_metal_k) {
+        for (uint element = thread_index; element < side * slab_depth; element += nk_dots_threads_metal_k) {
             uint const line = element / slab_depth, offset = element % slab_depth, index = slab + offset;
             uint const row = first_row + line, column = first_column + line, block = index / block_dimensions;
             a_slab[offset][line] = row < arguments.rows_end
@@ -2153,28 +2403,28 @@ void nk_dots_tile_mainloop_mxfp8e4m3_metal_(threadgroup nk_cross_shared_mxfp8e4m
                                        : 0;
         }
         threadgroup_barrier(mem_flags::mem_threadgroup);
-        nk_dots_update_slab_f32_metal_(nk_cross_metric_dot_k, arguments, shared.tile, thread_index, accumulators,
+        nk_dots_update_slab_f32_metal_(nk_dots_metric_dot_k, arguments, shared.tile, thread_index, accumulators,
                                        unused_norm);
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
     position.first_row = first_row, position.first_column = first_column;
     position.output_scale = 1, position.norm_scale = 1;
-    bool const row_line = thread_index < nk_cross_tile_metal_k;
+    bool const row_line = thread_index < nk_dots_tile_metal_k;
     position.row_norm = row_line ? as_type<uint>(unused_norm) : 0,
     position.column_norm = row_line ? 0 : as_type<uint>(unused_norm);
 }
 
-void nk_cross_tile_mxfp8e4m3_metal_(nk_cross_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
-                                    threadgroup nk_cross_shared_mxfp8e4m3_metal_t &shared,
-                                    thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index,
-                                    uint simdgroup, uint lane) {
+void nk_dots_tile_mxfp8e4m3_metal_(nk_dots_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
+                                   threadgroup nk_dots_shared_mxfp8e4m3_metal_t &shared,
+                                   thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index,
+                                   uint simdgroup, uint lane) {
     float accumulators[4][4] = {};
-    nk_cross_tile_position_t position;
+    nk_dots_tile_position_t position;
     nk_dots_tile_mainloop_mxfp8e4m3_metal_(shared, metric, arguments, piece, accumulators, position, thread_index,
                                            simdgroup, lane);
     uint const first_row = position.first_row, first_column = position.first_column;
     if (device uchar *slot = nk_dots_piece_slot_metal_(
-            arguments, piece, group, nk_cross_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 8))) {
+            arguments, piece, group, nk_dots_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 8))) {
         nk_dots_tile_store_slot_wide_metal_<nk::e4m3_t>(slot, arguments, &shared.rebase, piece, first_row, first_column,
                                                         thread_index, accumulators);
         return;
@@ -2185,19 +2435,23 @@ void nk_cross_tile_mxfp8e4m3_metal_(nk_cross_metric_t metric, constant nk_dots_t
     nk_dots_rebased_dots_metal_<nk::e4m3_t>(arguments, shared.rebase, first_row, first_column, thread_index,
                                             accumulators, factor);
     nk_dots_store_tile_f32_metal_(metric, arguments, shared.tile, first_row, first_column, thread_index, accumulators);
+    if (metric != nk_dots_metric_dot_k)
+        nk_dots_recompute_cells_ue8m0_metal_<nk::e4m3_t>(
+            metric, arguments, (threadgroup float const *)shared.tile.norms[0],
+            (threadgroup float const *)shared.tile.norms[1], nk_dots_tile_metal_k, first_row, first_column,
+            thread_index, lane, nk_dots_threads_metal_k);
 }
 
-using nk_cross_shared_mxfp8e5m2_metal_t = nk_dots_rebased_shared_metal_t;
+using nk_dots_shared_mxfp8e5m2_metal_t = nk_dots_rebased_shared_metal_t;
 
 /** Walks @p piece of an MXFP8 E5M2 tile into @p accumulators and the norm of @p position . */
-void nk_dots_tile_mainloop_mxfp8e5m2_metal_(threadgroup nk_cross_shared_mxfp8e5m2_metal_t &shared,
-                                            nk_cross_metric_t metric,
-                                            constant nk_dots_tile_arguments_metal_t &arguments,
+void nk_dots_tile_mainloop_mxfp8e5m2_metal_(threadgroup nk_dots_shared_mxfp8e5m2_metal_t &shared,
+                                            nk_dots_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
                                             thread nk_dots_piece_metal_t const &piece,
                                             thread float (&accumulators)[4][4],
-                                            thread nk_cross_tile_position_t &position, uint thread_index,
-                                            uint simdgroup, uint lane) {
-    constexpr uint side = nk_cross_tile_metal_k, slab_depth = nk_dots_slab_metal_k, block_dimensions = 32;
+                                            thread nk_dots_tile_position_t &position, uint thread_index, uint simdgroup,
+                                            uint lane) {
+    constexpr uint side = nk_dots_tile_metal_k, slab_depth = nk_dots_slab_metal_k, block_dimensions = 32;
     uint const first_row = piece.first_row, first_column = piece.first_column;
     device uchar const *a = (device uchar const *)arguments.a;
     device uchar const *b = (device uchar const *)arguments.b;
@@ -2208,7 +2462,7 @@ void nk_dots_tile_mainloop_mxfp8e5m2_metal_(threadgroup nk_cross_shared_mxfp8e5m
     threadgroup float (*a_slab)[side + 1] = (threadgroup float (*)[side + 1]) shared.tile.a_slab;
     threadgroup float (*b_slab)[side + 1] = (threadgroup float (*)[side + 1]) shared.tile.b_slab;
     threadgroup int const *a_bases = shared.rebase.bases[0], *b_bases = shared.rebase.bases[1];
-    if (metric != nk_cross_metric_dot_k)
+    if (metric != nk_dots_metric_dot_k)
         nk_dots_scaled_norms_mxfp8e5m2_metal_(arguments, first_row, first_column, thread_index, a_tensor, b_tensor,
                                               side, (threadgroup float *)shared.tile.norms);
     nk_dots_rebase_tile_ue8m0_metal_(arguments, first_row, first_column, piece, slab_depth, thread_index,
@@ -2216,7 +2470,7 @@ void nk_dots_tile_mainloop_mxfp8e5m2_metal_(threadgroup nk_cross_shared_mxfp8e5m
     float unused_norm = 0;
     for (uint walked = piece.first_slab; walked != piece.end_slab; ++walked) {
         uint const slab = nk_dots_piece_slab_metal_(piece, walked) * slab_depth;
-        for (uint element = thread_index; element < side * slab_depth; element += nk_cross_threads_metal_k) {
+        for (uint element = thread_index; element < side * slab_depth; element += nk_dots_threads_metal_k) {
             uint const line = element / slab_depth, offset = element % slab_depth, index = slab + offset;
             uint const row = first_row + line, column = first_column + line, block = index / block_dimensions;
             a_slab[offset][line] = row < arguments.rows_end
@@ -2231,28 +2485,28 @@ void nk_dots_tile_mainloop_mxfp8e5m2_metal_(threadgroup nk_cross_shared_mxfp8e5m
                                        : 0;
         }
         threadgroup_barrier(mem_flags::mem_threadgroup);
-        nk_dots_update_slab_f32_metal_(nk_cross_metric_dot_k, arguments, shared.tile, thread_index, accumulators,
+        nk_dots_update_slab_f32_metal_(nk_dots_metric_dot_k, arguments, shared.tile, thread_index, accumulators,
                                        unused_norm);
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
     position.first_row = first_row, position.first_column = first_column;
     position.output_scale = 1, position.norm_scale = 1;
-    bool const row_line = thread_index < nk_cross_tile_metal_k;
+    bool const row_line = thread_index < nk_dots_tile_metal_k;
     position.row_norm = row_line ? as_type<uint>(unused_norm) : 0,
     position.column_norm = row_line ? 0 : as_type<uint>(unused_norm);
 }
 
-void nk_cross_tile_mxfp8e5m2_metal_(nk_cross_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
-                                    threadgroup nk_cross_shared_mxfp8e5m2_metal_t &shared,
-                                    thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index,
-                                    uint simdgroup, uint lane) {
+void nk_dots_tile_mxfp8e5m2_metal_(nk_dots_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
+                                   threadgroup nk_dots_shared_mxfp8e5m2_metal_t &shared,
+                                   thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index,
+                                   uint simdgroup, uint lane) {
     float accumulators[4][4] = {};
-    nk_cross_tile_position_t position;
+    nk_dots_tile_position_t position;
     nk_dots_tile_mainloop_mxfp8e5m2_metal_(shared, metric, arguments, piece, accumulators, position, thread_index,
                                            simdgroup, lane);
     uint const first_row = position.first_row, first_column = position.first_column;
     if (device uchar *slot = nk_dots_piece_slot_metal_(
-            arguments, piece, group, nk_cross_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 8))) {
+            arguments, piece, group, nk_dots_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 8))) {
         nk_dots_tile_store_slot_wide_metal_<nk::e5m2_t>(slot, arguments, &shared.rebase, piece, first_row, first_column,
                                                         thread_index, accumulators);
         return;
@@ -2263,19 +2517,23 @@ void nk_cross_tile_mxfp8e5m2_metal_(nk_cross_metric_t metric, constant nk_dots_t
     nk_dots_rebased_dots_metal_<nk::e5m2_t>(arguments, shared.rebase, first_row, first_column, thread_index,
                                             accumulators, factor);
     nk_dots_store_tile_f32_metal_(metric, arguments, shared.tile, first_row, first_column, thread_index, accumulators);
+    if (metric != nk_dots_metric_dot_k)
+        nk_dots_recompute_cells_ue8m0_metal_<nk::e5m2_t>(
+            metric, arguments, (threadgroup float const *)shared.tile.norms[0],
+            (threadgroup float const *)shared.tile.norms[1], nk_dots_tile_metal_k, first_row, first_column,
+            thread_index, lane, nk_dots_threads_metal_k);
 }
 
-using nk_cross_shared_mxfp6e2m3_metal_t = nk_dots_rebased_shared_metal_t;
+using nk_dots_shared_mxfp6e2m3_metal_t = nk_dots_rebased_shared_metal_t;
 
 /** Walks @p piece of an MXFP6 E2M3 tile into @p accumulators and the norm of @p position . */
-void nk_dots_tile_mainloop_mxfp6e2m3_metal_(threadgroup nk_cross_shared_mxfp6e2m3_metal_t &shared,
-                                            nk_cross_metric_t metric,
-                                            constant nk_dots_tile_arguments_metal_t &arguments,
+void nk_dots_tile_mainloop_mxfp6e2m3_metal_(threadgroup nk_dots_shared_mxfp6e2m3_metal_t &shared,
+                                            nk_dots_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
                                             thread nk_dots_piece_metal_t const &piece,
                                             thread float (&accumulators)[4][4],
-                                            thread nk_cross_tile_position_t &position, uint thread_index,
-                                            uint simdgroup, uint lane) {
-    constexpr uint side = nk_cross_tile_metal_k, slab_depth = nk_dots_slab_metal_k, block_dimensions = 32;
+                                            thread nk_dots_tile_position_t &position, uint thread_index, uint simdgroup,
+                                            uint lane) {
+    constexpr uint side = nk_dots_tile_metal_k, slab_depth = nk_dots_slab_metal_k, block_dimensions = 32;
     uint const first_row = piece.first_row, first_column = piece.first_column;
     device uchar const *a = (device uchar const *)arguments.a;
     device uchar const *b = (device uchar const *)arguments.b;
@@ -2286,7 +2544,7 @@ void nk_dots_tile_mainloop_mxfp6e2m3_metal_(threadgroup nk_cross_shared_mxfp6e2m
     threadgroup float (*a_slab)[side + 1] = (threadgroup float (*)[side + 1]) shared.tile.a_slab;
     threadgroup float (*b_slab)[side + 1] = (threadgroup float (*)[side + 1]) shared.tile.b_slab;
     threadgroup int const *a_bases = shared.rebase.bases[0], *b_bases = shared.rebase.bases[1];
-    if (metric != nk_cross_metric_dot_k)
+    if (metric != nk_dots_metric_dot_k)
         nk_dots_scaled_norms_mxfp6e2m3_metal_(arguments, first_row, first_column, thread_index, a_tensor, b_tensor,
                                               side, (threadgroup float *)shared.tile.norms);
     nk_dots_rebase_tile_ue8m0_metal_(arguments, first_row, first_column, piece, slab_depth, thread_index,
@@ -2294,7 +2552,7 @@ void nk_dots_tile_mainloop_mxfp6e2m3_metal_(threadgroup nk_cross_shared_mxfp6e2m
     float unused_norm = 0;
     for (uint walked = piece.first_slab; walked != piece.end_slab; ++walked) {
         uint const slab = nk_dots_piece_slab_metal_(piece, walked) * slab_depth;
-        for (uint element = thread_index; element < side * slab_depth; element += nk_cross_threads_metal_k) {
+        for (uint element = thread_index; element < side * slab_depth; element += nk_dots_threads_metal_k) {
             uint const line = element / slab_depth, offset = element % slab_depth, index = slab + offset;
             uint const row = first_row + line, column = first_column + line, block = index / block_dimensions;
             a_slab[offset][line] = row < arguments.rows_end
@@ -2309,28 +2567,28 @@ void nk_dots_tile_mainloop_mxfp6e2m3_metal_(threadgroup nk_cross_shared_mxfp6e2m
                                        : 0;
         }
         threadgroup_barrier(mem_flags::mem_threadgroup);
-        nk_dots_update_slab_f32_metal_(nk_cross_metric_dot_k, arguments, shared.tile, thread_index, accumulators,
+        nk_dots_update_slab_f32_metal_(nk_dots_metric_dot_k, arguments, shared.tile, thread_index, accumulators,
                                        unused_norm);
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
     position.first_row = first_row, position.first_column = first_column;
     position.output_scale = 1, position.norm_scale = 1;
-    bool const row_line = thread_index < nk_cross_tile_metal_k;
+    bool const row_line = thread_index < nk_dots_tile_metal_k;
     position.row_norm = row_line ? as_type<uint>(unused_norm) : 0,
     position.column_norm = row_line ? 0 : as_type<uint>(unused_norm);
 }
 
-void nk_cross_tile_mxfp6e2m3_metal_(nk_cross_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
-                                    threadgroup nk_cross_shared_mxfp6e2m3_metal_t &shared,
-                                    thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index,
-                                    uint simdgroup, uint lane) {
+void nk_dots_tile_mxfp6e2m3_metal_(nk_dots_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
+                                   threadgroup nk_dots_shared_mxfp6e2m3_metal_t &shared,
+                                   thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index,
+                                   uint simdgroup, uint lane) {
     float accumulators[4][4] = {};
-    nk_cross_tile_position_t position;
+    nk_dots_tile_position_t position;
     nk_dots_tile_mainloop_mxfp6e2m3_metal_(shared, metric, arguments, piece, accumulators, position, thread_index,
                                            simdgroup, lane);
     uint const first_row = position.first_row, first_column = position.first_column;
     if (device uchar *slot = nk_dots_piece_slot_metal_(
-            arguments, piece, group, nk_cross_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 8))) {
+            arguments, piece, group, nk_dots_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 8))) {
         nk_dots_tile_store_slot_wide_metal_<nk::e2m3_t>(slot, arguments, &shared.rebase, piece, first_row, first_column,
                                                         thread_index, accumulators);
         return;
@@ -2341,19 +2599,23 @@ void nk_cross_tile_mxfp6e2m3_metal_(nk_cross_metric_t metric, constant nk_dots_t
     nk_dots_rebased_dots_metal_<nk::e2m3_t>(arguments, shared.rebase, first_row, first_column, thread_index,
                                             accumulators, factor);
     nk_dots_store_tile_f32_metal_(metric, arguments, shared.tile, first_row, first_column, thread_index, accumulators);
+    if (metric != nk_dots_metric_dot_k)
+        nk_dots_recompute_cells_ue8m0_metal_<nk::e2m3_t>(
+            metric, arguments, (threadgroup float const *)shared.tile.norms[0],
+            (threadgroup float const *)shared.tile.norms[1], nk_dots_tile_metal_k, first_row, first_column,
+            thread_index, lane, nk_dots_threads_metal_k);
 }
 
-using nk_cross_shared_mxfp6e3m2_metal_t = nk_dots_rebased_shared_metal_t;
+using nk_dots_shared_mxfp6e3m2_metal_t = nk_dots_rebased_shared_metal_t;
 
 /** Walks @p piece of an MXFP6 E3M2 tile into @p accumulators and the norm of @p position . */
-void nk_dots_tile_mainloop_mxfp6e3m2_metal_(threadgroup nk_cross_shared_mxfp6e3m2_metal_t &shared,
-                                            nk_cross_metric_t metric,
-                                            constant nk_dots_tile_arguments_metal_t &arguments,
+void nk_dots_tile_mainloop_mxfp6e3m2_metal_(threadgroup nk_dots_shared_mxfp6e3m2_metal_t &shared,
+                                            nk_dots_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
                                             thread nk_dots_piece_metal_t const &piece,
                                             thread float (&accumulators)[4][4],
-                                            thread nk_cross_tile_position_t &position, uint thread_index,
-                                            uint simdgroup, uint lane) {
-    constexpr uint side = nk_cross_tile_metal_k, slab_depth = nk_dots_slab_metal_k, block_dimensions = 32;
+                                            thread nk_dots_tile_position_t &position, uint thread_index, uint simdgroup,
+                                            uint lane) {
+    constexpr uint side = nk_dots_tile_metal_k, slab_depth = nk_dots_slab_metal_k, block_dimensions = 32;
     uint const first_row = piece.first_row, first_column = piece.first_column;
     device uchar const *a = (device uchar const *)arguments.a;
     device uchar const *b = (device uchar const *)arguments.b;
@@ -2364,7 +2626,7 @@ void nk_dots_tile_mainloop_mxfp6e3m2_metal_(threadgroup nk_cross_shared_mxfp6e3m
     threadgroup float (*a_slab)[side + 1] = (threadgroup float (*)[side + 1]) shared.tile.a_slab;
     threadgroup float (*b_slab)[side + 1] = (threadgroup float (*)[side + 1]) shared.tile.b_slab;
     threadgroup int const *a_bases = shared.rebase.bases[0], *b_bases = shared.rebase.bases[1];
-    if (metric != nk_cross_metric_dot_k)
+    if (metric != nk_dots_metric_dot_k)
         nk_dots_scaled_norms_mxfp6e3m2_metal_(arguments, first_row, first_column, thread_index, a_tensor, b_tensor,
                                               side, (threadgroup float *)shared.tile.norms);
     nk_dots_rebase_tile_ue8m0_metal_(arguments, first_row, first_column, piece, slab_depth, thread_index,
@@ -2372,7 +2634,7 @@ void nk_dots_tile_mainloop_mxfp6e3m2_metal_(threadgroup nk_cross_shared_mxfp6e3m
     float unused_norm = 0;
     for (uint walked = piece.first_slab; walked != piece.end_slab; ++walked) {
         uint const slab = nk_dots_piece_slab_metal_(piece, walked) * slab_depth;
-        for (uint element = thread_index; element < side * slab_depth; element += nk_cross_threads_metal_k) {
+        for (uint element = thread_index; element < side * slab_depth; element += nk_dots_threads_metal_k) {
             uint const line = element / slab_depth, offset = element % slab_depth, index = slab + offset;
             uint const row = first_row + line, column = first_column + line, block = index / block_dimensions;
             a_slab[offset][line] = row < arguments.rows_end
@@ -2387,28 +2649,28 @@ void nk_dots_tile_mainloop_mxfp6e3m2_metal_(threadgroup nk_cross_shared_mxfp6e3m
                                        : 0;
         }
         threadgroup_barrier(mem_flags::mem_threadgroup);
-        nk_dots_update_slab_f32_metal_(nk_cross_metric_dot_k, arguments, shared.tile, thread_index, accumulators,
+        nk_dots_update_slab_f32_metal_(nk_dots_metric_dot_k, arguments, shared.tile, thread_index, accumulators,
                                        unused_norm);
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
     position.first_row = first_row, position.first_column = first_column;
     position.output_scale = 1, position.norm_scale = 1;
-    bool const row_line = thread_index < nk_cross_tile_metal_k;
+    bool const row_line = thread_index < nk_dots_tile_metal_k;
     position.row_norm = row_line ? as_type<uint>(unused_norm) : 0,
     position.column_norm = row_line ? 0 : as_type<uint>(unused_norm);
 }
 
-void nk_cross_tile_mxfp6e3m2_metal_(nk_cross_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
-                                    threadgroup nk_cross_shared_mxfp6e3m2_metal_t &shared,
-                                    thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index,
-                                    uint simdgroup, uint lane) {
+void nk_dots_tile_mxfp6e3m2_metal_(nk_dots_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
+                                   threadgroup nk_dots_shared_mxfp6e3m2_metal_t &shared,
+                                   thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index,
+                                   uint simdgroup, uint lane) {
     float accumulators[4][4] = {};
-    nk_cross_tile_position_t position;
+    nk_dots_tile_position_t position;
     nk_dots_tile_mainloop_mxfp6e3m2_metal_(shared, metric, arguments, piece, accumulators, position, thread_index,
                                            simdgroup, lane);
     uint const first_row = position.first_row, first_column = position.first_column;
     if (device uchar *slot = nk_dots_piece_slot_metal_(
-            arguments, piece, group, nk_cross_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 8))) {
+            arguments, piece, group, nk_dots_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 8))) {
         nk_dots_tile_store_slot_wide_metal_<nk::e3m2_t>(slot, arguments, &shared.rebase, piece, first_row, first_column,
                                                         thread_index, accumulators);
         return;
@@ -2419,17 +2681,22 @@ void nk_cross_tile_mxfp6e3m2_metal_(nk_cross_metric_t metric, constant nk_dots_t
     nk_dots_rebased_dots_metal_<nk::e3m2_t>(arguments, shared.rebase, first_row, first_column, thread_index,
                                             accumulators, factor);
     nk_dots_store_tile_f32_metal_(metric, arguments, shared.tile, first_row, first_column, thread_index, accumulators);
+    if (metric != nk_dots_metric_dot_k)
+        nk_dots_recompute_cells_ue8m0_metal_<nk::e3m2_t>(
+            metric, arguments, (threadgroup float const *)shared.tile.norms[0],
+            (threadgroup float const *)shared.tile.norms[1], nk_dots_tile_metal_k, first_row, first_column,
+            thread_index, lane, nk_dots_threads_metal_k);
 }
 
-using nk_cross_shared_mxfp4_metal_t = nk_dots_rebased_shared_metal_t;
+using nk_dots_shared_mxfp4_metal_t = nk_dots_rebased_shared_metal_t;
 
 /** Walks @p piece of an MXFP4 tile into @p accumulators and the norm of @p position . */
-void nk_dots_tile_mainloop_mxfp4_metal_(threadgroup nk_cross_shared_mxfp4_metal_t &shared, nk_cross_metric_t metric,
+void nk_dots_tile_mainloop_mxfp4_metal_(threadgroup nk_dots_shared_mxfp4_metal_t &shared, nk_dots_metric_t metric,
                                         constant nk_dots_tile_arguments_metal_t &arguments,
                                         thread nk_dots_piece_metal_t const &piece, thread float (&accumulators)[4][4],
-                                        thread nk_cross_tile_position_t &position, uint thread_index, uint simdgroup,
+                                        thread nk_dots_tile_position_t &position, uint thread_index, uint simdgroup,
                                         uint lane) {
-    constexpr uint side = nk_cross_tile_metal_k, slab_depth = nk_dots_slab_metal_k, block_dimensions = 32;
+    constexpr uint side = nk_dots_tile_metal_k, slab_depth = nk_dots_slab_metal_k, block_dimensions = 32;
     uint const first_row = piece.first_row, first_column = piece.first_column;
     device uchar const *a = (device uchar const *)arguments.a;
     device uchar const *b = (device uchar const *)arguments.b;
@@ -2440,7 +2707,7 @@ void nk_dots_tile_mainloop_mxfp4_metal_(threadgroup nk_cross_shared_mxfp4_metal_
     threadgroup float (*a_slab)[side + 1] = (threadgroup float (*)[side + 1]) shared.tile.a_slab;
     threadgroup float (*b_slab)[side + 1] = (threadgroup float (*)[side + 1]) shared.tile.b_slab;
     threadgroup int const *a_bases = shared.rebase.bases[0], *b_bases = shared.rebase.bases[1];
-    if (metric != nk_cross_metric_dot_k)
+    if (metric != nk_dots_metric_dot_k)
         nk_dots_scaled_norms_mxfp4_metal_(arguments, first_row, first_column, thread_index, a_tensor, b_tensor, side,
                                           (threadgroup float *)shared.tile.norms);
     nk_dots_rebase_tile_ue8m0_metal_(arguments, first_row, first_column, piece, slab_depth, thread_index,
@@ -2448,7 +2715,7 @@ void nk_dots_tile_mainloop_mxfp4_metal_(threadgroup nk_cross_shared_mxfp4_metal_
     float unused_norm = 0;
     for (uint walked = piece.first_slab; walked != piece.end_slab; ++walked) {
         uint const slab = nk_dots_piece_slab_metal_(piece, walked) * slab_depth;
-        for (uint element = thread_index; element < side * slab_depth; element += nk_cross_threads_metal_k) {
+        for (uint element = thread_index; element < side * slab_depth; element += nk_dots_threads_metal_k) {
             uint const line = element / slab_depth, offset = element % slab_depth, index = slab + offset;
             uint const row = first_row + line, column = first_column + line, block = index / block_dimensions;
             a_slab[offset][line] = row < arguments.rows_end
@@ -2463,28 +2730,28 @@ void nk_dots_tile_mainloop_mxfp4_metal_(threadgroup nk_cross_shared_mxfp4_metal_
                                        : 0;
         }
         threadgroup_barrier(mem_flags::mem_threadgroup);
-        nk_dots_update_slab_f32_metal_(nk_cross_metric_dot_k, arguments, shared.tile, thread_index, accumulators,
+        nk_dots_update_slab_f32_metal_(nk_dots_metric_dot_k, arguments, shared.tile, thread_index, accumulators,
                                        unused_norm);
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
     position.first_row = first_row, position.first_column = first_column;
     position.output_scale = 1, position.norm_scale = 1;
-    bool const row_line = thread_index < nk_cross_tile_metal_k;
+    bool const row_line = thread_index < nk_dots_tile_metal_k;
     position.row_norm = row_line ? as_type<uint>(unused_norm) : 0,
     position.column_norm = row_line ? 0 : as_type<uint>(unused_norm);
 }
 
-void nk_cross_tile_mxfp4_metal_(nk_cross_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
-                                threadgroup nk_cross_shared_mxfp4_metal_t &shared,
-                                thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index,
-                                uint simdgroup, uint lane) {
+void nk_dots_tile_mxfp4_metal_(nk_dots_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
+                               threadgroup nk_dots_shared_mxfp4_metal_t &shared,
+                               thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index, uint simdgroup,
+                               uint lane) {
     float accumulators[4][4] = {};
-    nk_cross_tile_position_t position;
+    nk_dots_tile_position_t position;
     nk_dots_tile_mainloop_mxfp4_metal_(shared, metric, arguments, piece, accumulators, position, thread_index,
                                        simdgroup, lane);
     uint const first_row = position.first_row, first_column = position.first_column;
     if (device uchar *slot = nk_dots_piece_slot_metal_(
-            arguments, piece, group, nk_cross_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 8))) {
+            arguments, piece, group, nk_dots_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 8))) {
         nk_dots_tile_store_slot_wide_metal_<nk::e2m1x2_t>(slot, arguments, &shared.rebase, piece, first_row,
                                                           first_column, thread_index, accumulators);
         return;
@@ -2495,21 +2762,26 @@ void nk_cross_tile_mxfp4_metal_(nk_cross_metric_t metric, constant nk_dots_tile_
     nk_dots_rebased_dots_metal_<nk::e2m1x2_t>(arguments, shared.rebase, first_row, first_column, thread_index,
                                               accumulators, factor);
     nk_dots_store_tile_f32_metal_(metric, arguments, shared.tile, first_row, first_column, thread_index, accumulators);
+    if (metric != nk_dots_metric_dot_k)
+        nk_dots_recompute_cells_ue8m0_metal_<nk::e2m1x2_t>(
+            metric, arguments, (threadgroup float const *)shared.tile.norms[0],
+            (threadgroup float const *)shared.tile.norms[1], nk_dots_tile_metal_k, first_row, first_column,
+            thread_index, lane, nk_dots_threads_metal_k);
 }
 
 /*  The NVFP4 tile is the E2M1 one with each code times its UE4M3 block scale as it stages: those
  *  values and their products are exact in @c float, so the sums run the whole depth and only they
  *  round. Its norms are the scaled ones every NVFP4 tile and pack shares. */
 
-using nk_cross_shared_nvfp4_metal_t = nk_dots_shared_metal_t;
+using nk_dots_shared_nvfp4_metal_t = nk_dots_shared_metal_t;
 
 /** Walks @p piece of an NVFP4 tile into @p accumulators and the norm of @p position . */
-void nk_dots_tile_mainloop_nvfp4_metal_(threadgroup nk_cross_shared_nvfp4_metal_t &shared, nk_cross_metric_t metric,
+void nk_dots_tile_mainloop_nvfp4_metal_(threadgroup nk_dots_shared_nvfp4_metal_t &shared, nk_dots_metric_t metric,
                                         constant nk_dots_tile_arguments_metal_t &arguments,
                                         thread nk_dots_piece_metal_t const &piece, thread float (&accumulators)[4][4],
-                                        thread nk_cross_tile_position_t &position, uint thread_index, uint simdgroup,
+                                        thread nk_dots_tile_position_t &position, uint thread_index, uint simdgroup,
                                         uint lane) {
-    constexpr uint side = nk_cross_tile_metal_k, slab_depth = nk_dots_slab_metal_k, block_dimensions = 16;
+    constexpr uint side = nk_dots_tile_metal_k, slab_depth = nk_dots_slab_metal_k, block_dimensions = 16;
     uint const first_row = piece.first_row, first_column = piece.first_column;
     device uchar const *a = (device uchar const *)arguments.a;
     device uchar const *b = (device uchar const *)arguments.b;
@@ -2519,13 +2791,13 @@ void nk_dots_tile_mainloop_nvfp4_metal_(threadgroup nk_cross_shared_nvfp4_metal_
     float const b_tensor = nk_dots_tensor_scale_metal_(arguments.b_tensor_present, arguments.b_tensor_scale);
     threadgroup float (*a_slab)[side + 1] = (threadgroup float (*)[side + 1]) shared.a_slab;
     threadgroup float (*b_slab)[side + 1] = (threadgroup float (*)[side + 1]) shared.b_slab;
-    if (metric != nk_cross_metric_dot_k)
+    if (metric != nk_dots_metric_dot_k)
         nk_dots_scaled_norms_nvfp4_metal_(arguments, first_row, first_column, thread_index, a_tensor, b_tensor, side,
                                           (threadgroup float *)shared.norms);
     float unused_norm = 0;
     for (uint walked = piece.first_slab; walked != piece.end_slab; ++walked) {
         uint const slab = nk_dots_piece_slab_metal_(piece, walked) * slab_depth;
-        for (uint element = thread_index; element < side * slab_depth; element += nk_cross_threads_metal_k) {
+        for (uint element = thread_index; element < side * slab_depth; element += nk_dots_threads_metal_k) {
             uint const line = element / slab_depth, offset = element % slab_depth, index = slab + offset;
             uint const row = first_row + line, column = first_column + line, block = index / block_dimensions;
             a_slab[offset][line] =
@@ -2540,28 +2812,28 @@ void nk_dots_tile_mainloop_nvfp4_metal_(threadgroup nk_cross_shared_nvfp4_metal_
                     : 0;
         }
         threadgroup_barrier(mem_flags::mem_threadgroup);
-        nk_dots_update_slab_f32_metal_(nk_cross_metric_dot_k, arguments, shared, thread_index, accumulators,
+        nk_dots_update_slab_f32_metal_(nk_dots_metric_dot_k, arguments, shared, thread_index, accumulators,
                                        unused_norm);
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
     position.first_row = first_row, position.first_column = first_column;
     position.output_scale = 1, position.norm_scale = 1;
-    bool const row_line = thread_index < nk_cross_tile_metal_k;
+    bool const row_line = thread_index < nk_dots_tile_metal_k;
     position.row_norm = row_line ? as_type<uint>(unused_norm) : 0,
     position.column_norm = row_line ? 0 : as_type<uint>(unused_norm);
 }
 
-void nk_cross_tile_nvfp4_metal_(nk_cross_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
-                                threadgroup nk_cross_shared_nvfp4_metal_t &shared,
-                                thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index,
-                                uint simdgroup, uint lane) {
+void nk_dots_tile_nvfp4_metal_(nk_dots_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
+                               threadgroup nk_dots_shared_nvfp4_metal_t &shared,
+                               thread nk_dots_piece_metal_t const &piece, uint group, uint thread_index, uint simdgroup,
+                               uint lane) {
     float accumulators[4][4] = {};
-    nk_cross_tile_position_t position;
+    nk_dots_tile_position_t position;
     nk_dots_tile_mainloop_nvfp4_metal_(shared, metric, arguments, piece, accumulators, position, thread_index,
                                        simdgroup, lane);
     uint const first_row = position.first_row, first_column = position.first_column;
     if (device uchar *slot = nk_dots_piece_slot_metal_(
-            arguments, piece, group, nk_cross_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 8))) {
+            arguments, piece, group, nk_dots_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, 8))) {
         nk_dots_tile_store_slot_wide_metal_<nk::e2m1x2_t>(slot, arguments, nullptr, piece, first_row, first_column,
                                                           thread_index, accumulators);
         return;
@@ -2577,22 +2849,22 @@ void nk_cross_tile_nvfp4_metal_(nk_cross_metric_t metric, constant nk_dots_tile_
     nk_dots_store_tile_f32_metal_(metric, arguments, shared, first_row, first_column, thread_index, accumulators);
 }
 
-nk_define_cross_tile_metal_(dot, mxfp8e4m3, metal)
-nk_define_cross_tile_metal_(dot, mxfp8e5m2, metal)
-nk_define_cross_tile_metal_(dot, mxfp6e2m3, metal)
-nk_define_cross_tile_metal_(dot, mxfp6e3m2, metal)
-nk_define_cross_tile_metal_(dot, mxfp4, metal)
-nk_define_cross_tile_metal_(dot, nvfp4, metal)
+nk_define_dots_tile_metal_(dot, mxfp8e4m3, metal, nk_dots_tile_mxfp8e4m3_metal_)
+nk_define_dots_tile_metal_(dot, mxfp8e5m2, metal, nk_dots_tile_mxfp8e5m2_metal_)
+nk_define_dots_tile_metal_(dot, mxfp6e2m3, metal, nk_dots_tile_mxfp6e2m3_metal_)
+nk_define_dots_tile_metal_(dot, mxfp6e3m2, metal, nk_dots_tile_mxfp6e3m2_metal_)
+nk_define_dots_tile_metal_(dot, mxfp4, metal, nk_dots_tile_mxfp4_metal_)
+nk_define_dots_tile_metal_(dot, nvfp4, metal, nk_dots_tile_nvfp4_metal_)
 
 #pragma region Folds
 
-/** The outputs @p index of a fold walks at once over the cut tiles, 16 bytes of partials of
- *  @p partial_bytes each, as @c nk_cross_fold_unit_simt_ finds them: their @p row , first
- *  @p column and @p lanes before the last column, the cell of the first in its tile, and the parts
+/** The outputs @p index of a join walks at once over the cut tiles, 16 bytes of partials of
+ *  @p partial_bytes each, as @c nk_dots_join_unit_simt_ finds them: their @p row , first @p column
+ *  and @p lanes before the last column, the cell of the first in its tile, and the parts
  *  @p first_part to @p last_part whose pieces cut the tile; and whether the row exists at all. */
-bool nk_cross_fold_unit_metal_(constant nk_dots_tile_arguments_metal_t &arguments, uint partial_bytes, uint index,
-                               thread uint &row, thread uint &column, thread uint &lanes, thread uint &cell,
-                               thread uint &first_part, thread uint &last_part) {
+bool nk_dots_join_unit_metal_(constant nk_dots_tile_arguments_metal_t &arguments, uint partial_bytes, uint index,
+                              thread uint &row, thread uint &column, thread uint &lanes, thread uint &cell,
+                              thread uint &first_part, thread uint &last_part) {
     ulong const depth_slabs = arguments.depth_slabs, spread_blocks = arguments.spread_blocks;
     uint const tile_columns = arguments.tile_columns, cells = 16 / partial_bytes;
     uint const units = arguments.tile_rows * tile_columns / cells, tile = index / units;
@@ -2611,62 +2883,61 @@ bool nk_cross_fold_unit_metal_(constant nk_dots_tile_arguments_metal_t &argument
 }
 
 /** Where part @p part of the parts up to @p last_part keeps the partial outputs of @p partial_bytes
- *  of its slot from @p cell on, as @c nk_cross_fold_partials_simt_ finds them for a cut tile: only
+ *  of its slot from @p cell on, as @c nk_dots_join_partials_simt_ finds them for a cut tile: only
  *  the last part ends the tile. */
-inline device uchar const *nk_cross_fold_partials_metal_(constant nk_dots_tile_arguments_metal_t &arguments,
-                                                         uint partial_bytes, uint part, uint last_part, uint cell) {
+inline device uchar const *nk_dots_join_partials_metal_(constant nk_dots_tile_arguments_metal_t &arguments,
+                                                        uint partial_bytes, uint part, uint last_part, uint cell) {
     ulong const slot = 2 * ulong(part) + (part == last_part);
     return (device uchar const *)arguments.slots +
-           slot * nk_cross_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, partial_bytes) +
+           slot * nk_dots_slot_bytes_metal_(arguments.tile_rows, arguments.tile_columns, partial_bytes) +
            cell * partial_bytes;
 }
 
-/** The groups of outputs, 16 bytes of partials of @p partial_bytes each, a fold walks with a
- *  stride of its grid, those of the cut tiles, as @c nk_cross_fold_units_simt_ counts them. */
-inline uint nk_cross_fold_units_metal_(constant nk_dots_tile_arguments_metal_t &arguments, uint partial_bytes) {
+/** The groups of outputs, 16 bytes of partials of @p partial_bytes each, a join walks with a
+ *  stride of its grid, those of the cut tiles, as @c nk_dots_join_units_simt_ counts them. */
+inline uint nk_dots_join_units_metal_(constant nk_dots_tile_arguments_metal_t &arguments, uint partial_bytes) {
     return (arguments.tiles - arguments.whole_tiles) * arguments.tile_rows * arguments.tile_columns /
            (16 / partial_bytes);
 }
 
 /** Part @p part 's partial squared norm of the row, or for @p which 1 of the column, at @p place
- *  in a cut tile, as @c nk_cross_fold_norm_simt_ finds it. */
-inline uint nk_cross_fold_norm_metal_(constant nk_dots_tile_arguments_metal_t &arguments, uint part, uint last_part,
-                                      uint which, uint place) {
+ *  in a cut tile, as @c nk_dots_join_norm_simt_ finds it. */
+inline uint nk_dots_join_norm_metal_(constant nk_dots_tile_arguments_metal_t &arguments, uint part, uint last_part,
+                                     uint which, uint place) {
     uint const tile_rows = arguments.tile_rows;
-    device uint const *norms = (device uint const *)nk_cross_fold_partials_metal_(arguments, 4, part, last_part,
-                                                                                  tile_rows * arguments.tile_columns);
+    device uint const *norms = (device uint const *)nk_dots_join_partials_metal_(arguments, 4, part, last_part,
+                                                                                 tile_rows * arguments.tile_columns);
     return norms[which * tile_rows + place];
 }
 
 /** Whether column @p column of row @p row lies inside the launch's band: every column, or those on
  *  and above the diagonal of a Gram matrix. */
-inline bool nk_cross_fold_inside_metal_(constant nk_dots_tile_arguments_metal_t &arguments, uint row, uint column) {
+inline bool nk_dots_join_inside_metal_(constant nk_dots_tile_arguments_metal_t &arguments, uint row, uint column) {
     return column < arguments.column_count && (!arguments.upper_triangle || column >= row);
 }
 
 /** Adds part after part the F32 partial dots the cut tiles left, as
- *  @c nk_cross_fold_slices_f32_simt_ does, so every run adds the same terms in the same order. */
-void nk_cross_fold_slices_f32_metal_(constant nk_dots_tile_arguments_metal_t &arguments, uint first_index,
-                                     uint stride) {
-    uint const outputs = nk_cross_fold_units_metal_(arguments, sizeof(uint));
+ *  @c nk_dots_join_f32_simt_ does, so every run adds the same terms in the same order. */
+void nk_dots_join_f32_metal_(constant nk_dots_tile_arguments_metal_t &arguments, uint first_index, uint stride) {
+    uint const outputs = nk_dots_join_units_metal_(arguments, sizeof(uint));
     device float *c = (device float *)arguments.c;
     for (uint index = first_index; index < outputs; index += stride) {
         uint row, column, lanes, cell, first_part, last_part;
-        if (!nk_cross_fold_unit_metal_(arguments, sizeof(uint), index, row, column, lanes, cell, first_part, last_part))
+        if (!nk_dots_join_unit_metal_(arguments, sizeof(uint), index, row, column, lanes, cell, first_part, last_part))
             continue;
         float4 sums = float4(0);
         for (uint part = first_part; part <= last_part; ++part)
             sums += as_type<float4>(
-                *(device uint4 const *)nk_cross_fold_partials_metal_(arguments, 4, part, last_part, cell));
+                *(device uint4 const *)nk_dots_join_partials_metal_(arguments, 4, part, last_part, cell));
         for (uint lane = 0; lane != 4; ++lane)
-            if (lane < lanes && nk_cross_fold_inside_metal_(arguments, row, column + lane))
+            if (lane < lanes && nk_dots_join_inside_metal_(arguments, row, column + lane))
                 c[row * arguments.c_stride + column + lane] = sums[lane];
     }
 }
 
 /** The exact block sum of output @p row, @p column over the whole depth, in the rescan @p format
  *  a cut piece marked it with. */
-__attribute__((noinline)) nk_cross_wide_sum_t
+__attribute__((noinline)) nk_dot_wide_sum_t
 nk_dots_recompute_wide_metal_(constant nk_dots_tile_arguments_metal_t &arguments, uint row, uint column, uint format) {
     uint const depth = arguments.depth;
     switch (format) {
@@ -2683,38 +2954,36 @@ nk_dots_recompute_wide_metal_(constant nk_dots_tile_arguments_metal_t &arguments
 }
 
 /** Adds part after part the wide partial dots the cut tiles of a block-scaled dtype left, and
- *  rounds each sum once into the F32 output, as @c nk_cross_fold_slices_wide_<vendor>_ does, a
- *  marked one recounted over the whole depth. */
-void nk_cross_fold_slices_wide_metal_(constant nk_dots_tile_arguments_metal_t &arguments, uint first_index,
-                                      uint stride) {
-    uint const outputs = nk_cross_fold_units_metal_(arguments, sizeof(uint2));
+ *  rounds each sum once into the F32 output, as @c nk_dots_join_wide_<vendor>_ does, a marked one
+ *  recounted over the whole depth. */
+void nk_dots_join_wide_metal_(constant nk_dots_tile_arguments_metal_t &arguments, uint first_index, uint stride) {
+    uint const outputs = nk_dots_join_units_metal_(arguments, sizeof(uint2));
     device float *c = (device float *)arguments.c;
     float const a_tensor = nk_dots_tensor_scale_metal_(arguments.a_tensor_present, arguments.a_tensor_scale);
     float const b_tensor = nk_dots_tensor_scale_metal_(arguments.b_tensor_present, arguments.b_tensor_scale);
     nk_dots_tensor_factor_t const factor = nk_dots_tensor_factor_metal_(a_tensor, b_tensor);
     for (uint index = first_index; index < outputs; index += stride) {
         uint row, column, lanes, cell, first_part, last_part;
-        if (!nk_cross_fold_unit_metal_(arguments, sizeof(uint2), index, row, column, lanes, cell, first_part,
-                                       last_part))
+        if (!nk_dots_join_unit_metal_(arguments, sizeof(uint2), index, row, column, lanes, cell, first_part, last_part))
             continue;
-        nk_cross_wide_sum_t totals[2] = {{float2(0), 0}, {float2(0), 0}};
+        nk_dot_wide_sum_t totals[2] = {{float2(0), 0}, {float2(0), 0}};
         uint2 rescans = uint2(nk_dots_wide_recompute_none_metal_k);
         for (uint part = first_part; part <= last_part; ++part) {
-            uint4 const partials = *(device uint4 const *)nk_cross_fold_partials_metal_(arguments, sizeof(uint2), part,
-                                                                                        last_part, cell);
+            uint4 const partials = *(device uint4 const *)nk_dots_join_partials_metal_(arguments, sizeof(uint2), part,
+                                                                                       last_part, cell);
             for (uint lane = 0; lane != 2; ++lane) {
                 uint const mantissa = partials[2 * lane], exponent = partials[2 * lane + 1];
                 bool const marked = exponent == nk_dots_wide_recompute_exponent_metal_k;
                 rescans[lane] = marked ? mantissa : rescans[lane];
-                nk_cross_wide_add_metal_(&totals[lane], marked ? 0.0f : as_type<float>(mantissa),
-                                         as_type<int>(exponent));
+                nk_dots_wide_add_metal_(&totals[lane], marked ? 0.0f : as_type<float>(mantissa),
+                                        as_type<int>(exponent));
             }
         }
         for (uint lane = 0; lane != 2; ++lane) {
-            if (lane >= lanes || !nk_cross_fold_inside_metal_(arguments, row, column + lane)) continue;
-            nk_cross_wide_sum_t const total = rescans[lane] ? nk_dots_recompute_wide_metal_(
-                                                                  arguments, row, column + lane, rescans[lane])
-                                                            : totals[lane];
+            if (lane >= lanes || !nk_dots_join_inside_metal_(arguments, row, column + lane)) continue;
+            nk_dot_wide_sum_t const total = rescans[lane] ? nk_dots_recompute_wide_metal_(arguments, row, column + lane,
+                                                                                          rescans[lane])
+                                                          : totals[lane];
             c[row * arguments.c_stride + column + lane] = nk_dots_tensor_factor_unit_metal_(factor)
                                                               ? as_type<float>(
                                                                     nk_dots_wide_bits_metal_(total.sum, total.exponent))
@@ -2723,78 +2992,77 @@ void nk_cross_fold_slices_wide_metal_(constant nk_dots_tile_arguments_metal_t &a
     }
 }
 
-/** Adds the partial dots as @c nk_cross_fold_slices_f32_metal_ does, into the I32 or U32 output,
+/** Adds the partial dots as @c nk_dots_join_f32_metal_ does, into the I32 or U32 output,
  *  wrapping as their tiles do. */
-void nk_cross_fold_slices_u32_metal_(constant nk_dots_tile_arguments_metal_t &arguments, uint first_index,
-                                     uint stride) {
-    uint const outputs = nk_cross_fold_units_metal_(arguments, sizeof(uint));
+void nk_dots_join_u32_metal_(constant nk_dots_tile_arguments_metal_t &arguments, uint first_index, uint stride) {
+    uint const outputs = nk_dots_join_units_metal_(arguments, sizeof(uint));
     device uint *c = (device uint *)arguments.c;
     for (uint index = first_index; index < outputs; index += stride) {
         uint row, column, lanes, cell, first_part, last_part;
-        if (!nk_cross_fold_unit_metal_(arguments, sizeof(uint), index, row, column, lanes, cell, first_part, last_part))
+        if (!nk_dots_join_unit_metal_(arguments, sizeof(uint), index, row, column, lanes, cell, first_part, last_part))
             continue;
         uint4 sums = uint4(0);
         for (uint part = first_part; part <= last_part; ++part)
-            sums += *(device uint4 const *)nk_cross_fold_partials_metal_(arguments, 4, part, last_part, cell);
+            sums += *(device uint4 const *)nk_dots_join_partials_metal_(arguments, 4, part, last_part, cell);
         for (uint lane = 0; lane != 4; ++lane)
-            if (lane < lanes && nk_cross_fold_inside_metal_(arguments, row, column + lane))
+            if (lane < lanes && nk_dots_join_inside_metal_(arguments, row, column + lane))
                 c[row * arguments.c_stride + column + lane] = sums[lane];
     }
 }
 
 /** The F32 squared norm of BF16 line @p address summed as @p norm , rescanned in fixed point when
  *  it nears F32's range, as @c nk_dots_line_norm_bf16_metal_ rescans a tile's. */
-inline float nk_cross_fold_norm_bf16_metal_(ulong address, uint depth, float norm) {
+inline float nk_dots_join_norm_bf16_metal_(ulong address, uint depth, float norm) {
     return nk_dots_sumsq_in_range_bf16_metal_(norm, depth) ? norm : nk_dots_sumsq_fixed_bf16_metal_(address, depth);
 }
 
 /** Adds part after part the partial dots and squared norms the cut tiles of the @p metric left,
  *  norms read as the record's @c norm says, then writes the metric into the F32 output, zero on the
- *  diagonal of a Gram matrix, as @c nk_cross_fold_slices_metric_<vendor>_ does. BF16 rows whose
- *  norms near F32's range rescan as @c nk_cross_rescan_cells_bf16_metal_ does for a tile. */
-void nk_cross_fold_slices_metric_metal_(nk_cross_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
-                                        uint first_index, uint stride) {
-    uint const outputs = nk_cross_fold_units_metal_(arguments, sizeof(uint)), depth = arguments.depth;
+ *  diagonal of a Gram matrix, as @c nk_dots_join_metric_<vendor>_ does. BF16 rows whose norms near
+ *  F32's range rescan as @c nk_dots_recompute_cells_bf16_metal_ does for a tile. */
+void nk_dots_join_metric_metal_(nk_dots_metric_t metric, constant nk_dots_tile_arguments_metal_t &arguments,
+                                uint first_index, uint stride) {
+    uint const outputs = nk_dots_join_units_metal_(arguments, sizeof(uint)), depth = arguments.depth;
     bool const symmetric = arguments.upper_triangle != 0, bf16 = arguments.norm == nk_dots_norm_bf16_k;
-    bool const real = bf16 || arguments.norm == nk_cross_norm_f32_k;
+    bool const real = bf16 || arguments.norm == nk_dots_norm_f32_k;
     device uint const *packed_norms = (device uint const *)((device uchar const *)arguments.b +
                                                             arguments.column_count * arguments.b_stride);
     device uint *c = (device uint *)arguments.c;
     for (uint index = first_index; index < outputs; index += stride) {
         uint row, column, lanes, cell, first_part, last_part;
-        if (!nk_cross_fold_unit_metal_(arguments, sizeof(uint), index, row, column, lanes, cell, first_part, last_part))
+        if (!nk_dots_join_unit_metal_(arguments, sizeof(uint), index, row, column, lanes, cell, first_part, last_part))
             continue;
         uint4 dots = uint4(0), column_norms = uint4(0);
         uint row_norm = 0;
         for (uint lane = 0; lane != 4; ++lane)
             if (!symmetric && lane < lanes) column_norms[lane] = packed_norms[column + lane];
         for (uint part = first_part; part <= last_part; ++part) {
-            uint4 const words = *(device uint4 const *)nk_cross_fold_partials_metal_(arguments, 4, part, last_part,
-                                                                                     cell);
-            uint const row_word = nk_cross_fold_norm_metal_(arguments, part, last_part, 0,
-                                                            cell / arguments.tile_columns);
+            uint4 const words = *(device uint4 const *)nk_dots_join_partials_metal_(arguments, 4, part, last_part,
+                                                                                    cell);
+            uint const row_word = nk_dots_join_norm_metal_(arguments, part, last_part, 0,
+                                                           cell / arguments.tile_columns);
             row_norm = real ? as_type<uint>(as_type<float>(row_norm) + as_type<float>(row_word)) : row_norm + row_word;
             for (uint lane = 0; lane != 4; ++lane) {
                 dots[lane] = real ? as_type<uint>(as_type<float>(dots[lane]) + as_type<float>(words[lane]))
                                   : dots[lane] + words[lane];
                 // A packed norm is kept as packed, since adding zero flushes a subnormal
                 if (!symmetric || lane >= lanes) continue;
-                uint const column_word = nk_cross_fold_norm_metal_(arguments, part, last_part, 1,
-                                                                   (cell + lane) % arguments.tile_columns);
+                uint const column_word = nk_dots_join_norm_metal_(arguments, part, last_part, 1,
+                                                                  (cell + lane) % arguments.tile_columns);
                 column_norms[lane] = real ? as_type<uint>(as_type<float>(column_norms[lane]) +
                                                           as_type<float>(column_word))
                                           : column_norms[lane] + column_word;
             }
         }
         ulong const a_row = arguments.a + row * arguments.a_stride;
-        if (bf16) row_norm = as_type<uint>(nk_cross_fold_norm_bf16_metal_(a_row, depth, as_type<float>(row_norm)));
+        if (bf16) row_norm = as_type<uint>(nk_dots_join_norm_bf16_metal_(a_row, depth, as_type<float>(row_norm)));
         for (uint lane = 0; lane != 4; ++lane) {
             uint const lane_column = column + lane;
-            if (lane >= lanes || !nk_cross_fold_inside_metal_(arguments, row, lane_column)) continue;
+            if (lane >= lanes || !nk_dots_join_inside_metal_(arguments, row, lane_column)) continue;
             ulong const b_row = arguments.b + lane_column * arguments.b_stride;
             uint column_norm = column_norms[lane];
             if (bf16 && symmetric)
-                column_norm = as_type<uint>(nk_cross_fold_norm_bf16_metal_(b_row, depth, as_type<float>(column_norm)));
+                column_norm = as_type<uint>(nk_dots_join_norm_bf16_metal_(b_row, depth, as_type<float>(column_norm)));
             nk_dots_cell_metal_t const place = nk_dots_cell_metal_(arguments, row, lane_column);
             uint value;
             if (!real)
@@ -2804,7 +3072,7 @@ void nk_cross_fold_slices_metric_metal_(nk_cross_metric_t metric, constant nk_do
                     column_norm);
             else if (bf16 && place == nk_dots_cell_off_diagonal_metal_k &&
                      !nk_dots_norms_in_range_bf16_metal_(as_type<float>(row_norm), as_type<float>(column_norm), depth))
-                value = as_type<uint>(metric == nk_cross_metric_angular_k
+                value = as_type<uint>(metric == nk_dots_metric_angular_k
                                           ? nk_angular_rescaled_bf16_metal_(a_row, b_row, depth)
                                           : nk_euclidean_rescaled_bf16_metal_(a_row, b_row, depth));
             else
@@ -2818,30 +3086,30 @@ void nk_cross_fold_slices_metric_metal_(nk_cross_metric_t metric, constant nk_do
 /*  The folds of every capability's cut tiles, a second dispatch of the same command buffer, each
  *  thread walking groups of four outputs with a stride of the grid. */
 
-kernel void nk_dots_fold_f32_metal_kernel_(constant nk_dots_tile_arguments_metal_t &arguments [[buffer(0)]],
+kernel void nk_dots_join_f32_metal_kernel_(constant nk_dots_tile_arguments_metal_t &arguments [[buffer(0)]],
                                            uint index [[thread_position_in_grid]], uint threads [[threads_per_grid]]) {
-    nk_cross_fold_slices_f32_metal_(arguments, index, threads);
+    nk_dots_join_f32_metal_(arguments, index, threads);
 }
 
-kernel void nk_dots_fold_wide_metal_kernel_(constant nk_dots_tile_arguments_metal_t &arguments [[buffer(0)]],
+kernel void nk_dots_join_wide_metal_kernel_(constant nk_dots_tile_arguments_metal_t &arguments [[buffer(0)]],
                                             uint index [[thread_position_in_grid]], uint threads [[threads_per_grid]]) {
-    nk_cross_fold_slices_wide_metal_(arguments, index, threads);
+    nk_dots_join_wide_metal_(arguments, index, threads);
 }
 
-kernel void nk_dots_fold_u32_metal_kernel_(constant nk_dots_tile_arguments_metal_t &arguments [[buffer(0)]],
+kernel void nk_dots_join_u32_metal_kernel_(constant nk_dots_tile_arguments_metal_t &arguments [[buffer(0)]],
                                            uint index [[thread_position_in_grid]], uint threads [[threads_per_grid]]) {
-    nk_cross_fold_slices_u32_metal_(arguments, index, threads);
+    nk_dots_join_u32_metal_(arguments, index, threads);
 }
 
-kernel void nk_angulars_fold_metal_kernel_(constant nk_dots_tile_arguments_metal_t &arguments [[buffer(0)]],
+kernel void nk_angulars_join_metal_kernel_(constant nk_dots_tile_arguments_metal_t &arguments [[buffer(0)]],
                                            uint index [[thread_position_in_grid]], uint threads [[threads_per_grid]]) {
-    nk_cross_fold_slices_metric_metal_(nk_cross_metric_angular_k, arguments, index, threads);
+    nk_dots_join_metric_metal_(nk_dots_metric_angular_k, arguments, index, threads);
 }
 
-kernel void nk_euclideans_fold_metal_kernel_(constant nk_dots_tile_arguments_metal_t &arguments [[buffer(0)]],
+kernel void nk_euclideans_join_metal_kernel_(constant nk_dots_tile_arguments_metal_t &arguments [[buffer(0)]],
                                              uint index [[thread_position_in_grid]],
                                              uint threads [[threads_per_grid]]) {
-    nk_cross_fold_slices_metric_metal_(nk_cross_metric_euclidean_k, arguments, index, threads);
+    nk_dots_join_metric_metal_(nk_dots_metric_euclidean_k, arguments, index, threads);
 }
 
 #pragma endregion Folds

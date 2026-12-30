@@ -1945,10 +1945,10 @@ __arm_new("za") NUMKONG_OUTLINED void nk_attention_packed_f16_sme_streaming_(   
  *  zeroed, then written a position tile at a time by
  *  @c nk_attention_write_keys_nvfp4_sme_streaming_ and its value twin. Tensor scales stay in the
  *  header, which the caller writes. */
-NUMKONG_OUTLINED void nk_attention_pack_nvfp4_sme_streaming_(                                            //
-    nk_cross_operand_t keys, nk_cross_operand_t values, nk_size_t key_value_head_count, nk_size_t depth, //
-    nk_u32_t const *key_offsets, nk_u32_t const *key_lengths, nk_size_t segment_count,                   //
-    nk_size_t key_stride, nk_size_t value_stride, void *key_value_packed, nk_size_t tasks_begin,         //
+NUMKONG_OUTLINED void nk_attention_pack_nvfp4_sme_streaming_(                                          //
+    nk_dots_operand_t keys, nk_dots_operand_t values, nk_size_t key_value_head_count, nk_size_t depth, //
+    nk_u32_t const *key_offsets, nk_u32_t const *key_lengths, nk_size_t segment_count,                 //
+    nk_size_t key_stride, nk_size_t value_stride, void *key_value_packed, nk_size_t tasks_begin,       //
     nk_size_t tasks_end) NUMKONG_STREAMING_ {
 
     nk_size_t const tile_dimension = svcntw(), vector_elements = svcnth(), vector_bytes = svcntb();
@@ -2003,11 +2003,11 @@ NUMKONG_OUTLINED void nk_attention_pack_nvfp4_sme_streaming_(                   
 /** The NVFP4 twin of @c nk_attention_packed_f16_sme_streaming_: query rows stage times their block
  *  scales as exact F16, scores multiply by @p scale2 with both tensor scales folded in, and the
  *  normalization carries the @p value_scale tensor scale. */
-__arm_new("za") NUMKONG_OUTLINED void nk_attention_packed_nvfp4_sme_streaming_(                        //
-    nk_cross_operand_t queries, void const *key_value_packed, nk_f32_t *output, nk_f32_t *log_sum_exp, //
-    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth,                             //
-    nk_u32_t const *query_offsets, nk_size_t query_stride, nk_size_t output_stride, nk_f32_t scale2,   //
-    nk_f32_t value_scale, nk_diagonal_band_t band, nk_size_t tasks_begin,                              //
+__arm_new("za") NUMKONG_OUTLINED void nk_attention_packed_nvfp4_sme_streaming_(                       //
+    nk_dots_operand_t queries, void const *key_value_packed, nk_f32_t *output, nk_f32_t *log_sum_exp, //
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth,                            //
+    nk_u32_t const *query_offsets, nk_size_t query_stride, nk_size_t output_stride, nk_f32_t scale2,  //
+    nk_f32_t value_scale, nk_diagonal_band_t band, nk_size_t tasks_begin,                             //
     nk_size_t tasks_end) NUMKONG_STREAMING_ {
 
     nk_size_t const tile_dimension = svcntw();
@@ -2123,7 +2123,7 @@ NUMKONG_INLINE svuint16_t nk_attention_decode_row_mxfp4_sme_(nk_u8_t const *code
 
 /** Stages MXFP4 rows as @c nk_stage_panel_mxfp4_sme_ does, decoding through
  *  @c nk_attention_decode_row_mxfp4_sme_. */
-NUMKONG_OUTLINED void nk_attention_stage_panel_mxfp4_sme_(nk_cross_operand_t operand, nk_size_t row_stride,
+NUMKONG_OUTLINED void nk_attention_stage_panel_mxfp4_sme_(nk_dots_operand_t operand, nk_size_t row_stride,
                                                           nk_size_t row_first, nk_size_t rows, nk_size_t depth_first,
                                                           nk_size_t depth, nk_i32_t const *bases,
                                                           nk_u16_t *panel) NUMKONG_STREAMING_ __arm_inout("za") {
@@ -2354,10 +2354,10 @@ NUMKONG_INLINE nk_u8_t const *nk_attention_raw_row_mxfp4_sme_(nk_u8_t const *pla
  *
  *  The byte-code kernels skip raw planes' blocks, which the exact path recomputes from their bytes.
  */
-__arm_new("za") NUMKONG_OUTLINED void nk_attention_pack_mxfp4_sme_streaming_(                            //
-    nk_cross_operand_t keys, nk_cross_operand_t values, nk_size_t key_value_head_count, nk_size_t depth, //
-    nk_u32_t const *key_offsets, nk_u32_t const *key_lengths, nk_size_t segment_count,                   //
-    nk_size_t key_stride, nk_size_t value_stride, void *key_value_packed, nk_size_t tasks_begin,         //
+__arm_new("za") NUMKONG_OUTLINED void nk_attention_pack_mxfp4_sme_streaming_(                          //
+    nk_dots_operand_t keys, nk_dots_operand_t values, nk_size_t key_value_head_count, nk_size_t depth, //
+    nk_u32_t const *key_offsets, nk_u32_t const *key_lengths, nk_size_t segment_count,                 //
+    nk_size_t key_stride, nk_size_t value_stride, void *key_value_packed, nk_size_t tasks_begin,       //
     nk_size_t tasks_end) NUMKONG_STREAMING_ {
 
     nk_size_t const tile_dimension = svcntw(), vector_elements = svcnth(), vector_bytes = svcntb();
@@ -2423,10 +2423,10 @@ __arm_new("za") NUMKONG_OUTLINED void nk_attention_pack_mxfp4_sme_streaming_(   
  *  under its own base, and @c nk_attention_block_scale2_sme_ folds both bases into the score
  *  multiplier, or leaves the block to @c nk_attention_packed_exact_mxfp4_sme_; the value base
  *  scales the normalization. */
-__arm_new("za") NUMKONG_OUTLINED void nk_attention_packed_mxfp4_sme_streaming_(                        //
-    nk_cross_operand_t queries, void const *key_value_packed, nk_f32_t *output, nk_f32_t *log_sum_exp, //
-    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth,                             //
-    nk_u32_t const *query_offsets, nk_size_t query_stride, nk_size_t output_stride, nk_f32_t scale2,   //
+__arm_new("za") NUMKONG_OUTLINED void nk_attention_packed_mxfp4_sme_streaming_(                       //
+    nk_dots_operand_t queries, void const *key_value_packed, nk_f32_t *output, nk_f32_t *log_sum_exp, //
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth,                            //
+    nk_u32_t const *query_offsets, nk_size_t query_stride, nk_size_t output_stride, nk_f32_t scale2,  //
     nk_diagonal_band_t band, nk_size_t tasks_begin, nk_size_t tasks_end) NUMKONG_STREAMING_ {
 
     nk_size_t const tile_dimension = svcntw();
@@ -2575,7 +2575,7 @@ NUMKONG_INLINE void nk_attention_exact_row_mxfp4_sme_(nk_u8_t const *query_codes
  *  multiplier the byte-code kernel tests, each row through
  *  @c nk_attention_exact_row_mxfp4_sme_. */
 NUMKONG_INLINE void nk_attention_exact_rows_mxfp4_sme_(
-    nk_cross_operand_t queries, nk_size_t query_stride, nk_size_t head_idx, nk_size_t head_count, nk_size_t query_first,
+    nk_dots_operand_t queries, nk_size_t query_stride, nk_size_t head_idx, nk_size_t head_count, nk_size_t query_first,
     nk_size_t row_begin, nk_size_t row_end, nk_size_t row_count, nk_diagonal_band_t band, nk_i64_t first_position,
     nk_size_t position_count, nk_attention_exact_planes_sme_t const *planes, nk_f32_t scale2, nk_f32_t *output,
     nk_size_t output_stride_floats, nk_f32_t *log_sum_exp) {
@@ -2612,10 +2612,10 @@ NUMKONG_INLINE void nk_attention_exact_rows_mxfp4_sme_(
  *  Every plane serves serial's cached rows, rebuilt from its byte codes and scale codes, so the
  *  serial score and plane helpers read the rows they cache.
  */
-NUMKONG_OUTLINED void nk_attention_packed_exact_mxfp4_sme_(                                            //
-    nk_cross_operand_t queries, void const *key_value_packed, nk_f32_t *output, nk_f32_t *log_sum_exp, //
-    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth,                             //
-    nk_u32_t const *query_offsets, nk_size_t query_stride, nk_size_t output_stride, nk_f32_t scale2,   //
+NUMKONG_OUTLINED void nk_attention_packed_exact_mxfp4_sme_(                                           //
+    nk_dots_operand_t queries, void const *key_value_packed, nk_f32_t *output, nk_f32_t *log_sum_exp, //
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth,                            //
+    nk_u32_t const *query_offsets, nk_size_t query_stride, nk_size_t output_stride, nk_f32_t scale2,  //
     nk_diagonal_band_t band, nk_size_t tile_dimension, nk_size_t tasks_begin, nk_size_t tasks_end) {
 
     nk_size_t const block_rows_capacity = 2 * tile_dimension;
@@ -2680,10 +2680,10 @@ NUMKONG_OUTLINED void nk_attention_packed_exact_mxfp4_sme_(                     
 }
 
 /** @c nk_attention_pack_mxfp4_sme_streaming_ for MXFP6 E2M3, over the dots stager and decoder. */
-__arm_new("za") NUMKONG_OUTLINED void nk_attention_pack_mxfp6e2m3_sme_streaming_(                        //
-    nk_cross_operand_t keys, nk_cross_operand_t values, nk_size_t key_value_head_count, nk_size_t depth, //
-    nk_u32_t const *key_offsets, nk_u32_t const *key_lengths, nk_size_t segment_count,                   //
-    nk_size_t key_stride, nk_size_t value_stride, void *key_value_packed, nk_size_t tasks_begin,         //
+__arm_new("za") NUMKONG_OUTLINED void nk_attention_pack_mxfp6e2m3_sme_streaming_(                      //
+    nk_dots_operand_t keys, nk_dots_operand_t values, nk_size_t key_value_head_count, nk_size_t depth, //
+    nk_u32_t const *key_offsets, nk_u32_t const *key_lengths, nk_size_t segment_count,                 //
+    nk_size_t key_stride, nk_size_t value_stride, void *key_value_packed, nk_size_t tasks_begin,       //
     nk_size_t tasks_end) NUMKONG_STREAMING_ {
 
     nk_size_t const tile_dimension = svcntw();
@@ -2784,10 +2784,10 @@ __arm_new("za") NUMKONG_OUTLINED void nk_attention_pack_mxfp6e2m3_sme_streaming_
 }
 
 /** @c nk_attention_packed_mxfp4_sme_streaming_ for MXFP6 E2M3, over the dots stager. */
-__arm_new("za") NUMKONG_OUTLINED void nk_attention_packed_mxfp6e2m3_sme_streaming_(                    //
-    nk_cross_operand_t queries, void const *key_value_packed, nk_f32_t *output, nk_f32_t *log_sum_exp, //
-    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth,                             //
-    nk_u32_t const *query_offsets, nk_size_t query_stride, nk_size_t output_stride, nk_f32_t scale2,   //
+__arm_new("za") NUMKONG_OUTLINED void nk_attention_packed_mxfp6e2m3_sme_streaming_(                   //
+    nk_dots_operand_t queries, void const *key_value_packed, nk_f32_t *output, nk_f32_t *log_sum_exp, //
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth,                            //
+    nk_u32_t const *query_offsets, nk_size_t query_stride, nk_size_t output_stride, nk_f32_t scale2,  //
     nk_diagonal_band_t band, nk_size_t tasks_begin, nk_size_t tasks_end) NUMKONG_STREAMING_ {
 
     nk_size_t const tile_dimension = svcntw();
@@ -2932,7 +2932,7 @@ NUMKONG_INLINE void nk_attention_exact_row_mxfp6e2m3_sme_(nk_u8_t const *query_c
  *  blocks that @c nk_attention_block_scale2_sme_ sends to the exact path, each row through
  *  @c nk_attention_exact_row_mxfp6e2m3_sme_. */
 NUMKONG_INLINE void nk_attention_exact_rows_mxfp6e2m3_sme_(
-    nk_cross_operand_t queries, nk_size_t query_stride, nk_size_t head_idx, nk_size_t head_count, nk_size_t query_first,
+    nk_dots_operand_t queries, nk_size_t query_stride, nk_size_t head_idx, nk_size_t head_count, nk_size_t query_first,
     nk_size_t row_begin, nk_size_t row_end, nk_size_t row_count, nk_diagonal_band_t band, nk_i64_t first_position,
     nk_size_t position_count, nk_attention_exact_planes_sme_t const *planes, nk_f32_t scale2, nk_f32_t *output,
     nk_size_t output_stride_floats, nk_f32_t *log_sum_exp) {
@@ -2962,10 +2962,10 @@ NUMKONG_INLINE void nk_attention_exact_rows_mxfp6e2m3_sme_(
 }
 
 /** @c nk_attention_packed_exact_mxfp4_sme_ for MXFP6 E2M3. */
-NUMKONG_OUTLINED void nk_attention_packed_exact_mxfp6e2m3_sme_(                                        //
-    nk_cross_operand_t queries, void const *key_value_packed, nk_f32_t *output, nk_f32_t *log_sum_exp, //
-    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth,                             //
-    nk_u32_t const *query_offsets, nk_size_t query_stride, nk_size_t output_stride, nk_f32_t scale2,   //
+NUMKONG_OUTLINED void nk_attention_packed_exact_mxfp6e2m3_sme_(                                       //
+    nk_dots_operand_t queries, void const *key_value_packed, nk_f32_t *output, nk_f32_t *log_sum_exp, //
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth,                            //
+    nk_u32_t const *query_offsets, nk_size_t query_stride, nk_size_t output_stride, nk_f32_t scale2,  //
     nk_diagonal_band_t band, nk_size_t tile_dimension, nk_size_t tasks_begin, nk_size_t tasks_end) {
 
     nk_size_t const block_rows_capacity = 2 * tile_dimension;
@@ -3040,10 +3040,10 @@ NUMKONG_OUTLINED void nk_attention_packed_exact_mxfp6e2m3_sme_(                 
 }
 
 /** @c nk_attention_pack_mxfp4_sme_streaming_ for MXFP6 E3M2, over the dots stager and decoder. */
-__arm_new("za") NUMKONG_OUTLINED void nk_attention_pack_mxfp6e3m2_sme_streaming_(                        //
-    nk_cross_operand_t keys, nk_cross_operand_t values, nk_size_t key_value_head_count, nk_size_t depth, //
-    nk_u32_t const *key_offsets, nk_u32_t const *key_lengths, nk_size_t segment_count,                   //
-    nk_size_t key_stride, nk_size_t value_stride, void *key_value_packed, nk_size_t tasks_begin,         //
+__arm_new("za") NUMKONG_OUTLINED void nk_attention_pack_mxfp6e3m2_sme_streaming_(                      //
+    nk_dots_operand_t keys, nk_dots_operand_t values, nk_size_t key_value_head_count, nk_size_t depth, //
+    nk_u32_t const *key_offsets, nk_u32_t const *key_lengths, nk_size_t segment_count,                 //
+    nk_size_t key_stride, nk_size_t value_stride, void *key_value_packed, nk_size_t tasks_begin,       //
     nk_size_t tasks_end) NUMKONG_STREAMING_ {
 
     nk_size_t const tile_dimension = svcntw();
@@ -3144,10 +3144,10 @@ __arm_new("za") NUMKONG_OUTLINED void nk_attention_pack_mxfp6e3m2_sme_streaming_
 }
 
 /** @c nk_attention_packed_mxfp4_sme_streaming_ for MXFP6 E3M2, over the dots stager. */
-__arm_new("za") NUMKONG_OUTLINED void nk_attention_packed_mxfp6e3m2_sme_streaming_(                    //
-    nk_cross_operand_t queries, void const *key_value_packed, nk_f32_t *output, nk_f32_t *log_sum_exp, //
-    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth,                             //
-    nk_u32_t const *query_offsets, nk_size_t query_stride, nk_size_t output_stride, nk_f32_t scale2,   //
+__arm_new("za") NUMKONG_OUTLINED void nk_attention_packed_mxfp6e3m2_sme_streaming_(                   //
+    nk_dots_operand_t queries, void const *key_value_packed, nk_f32_t *output, nk_f32_t *log_sum_exp, //
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth,                            //
+    nk_u32_t const *query_offsets, nk_size_t query_stride, nk_size_t output_stride, nk_f32_t scale2,  //
     nk_diagonal_band_t band, nk_size_t tasks_begin, nk_size_t tasks_end) NUMKONG_STREAMING_ {
 
     nk_size_t const tile_dimension = svcntw();
@@ -3292,7 +3292,7 @@ NUMKONG_INLINE void nk_attention_exact_row_mxfp6e3m2_sme_(nk_u8_t const *query_c
  *  blocks that @c nk_attention_block_scale2_sme_ sends to the exact path, each row through
  *  @c nk_attention_exact_row_mxfp6e3m2_sme_. */
 NUMKONG_INLINE void nk_attention_exact_rows_mxfp6e3m2_sme_(
-    nk_cross_operand_t queries, nk_size_t query_stride, nk_size_t head_idx, nk_size_t head_count, nk_size_t query_first,
+    nk_dots_operand_t queries, nk_size_t query_stride, nk_size_t head_idx, nk_size_t head_count, nk_size_t query_first,
     nk_size_t row_begin, nk_size_t row_end, nk_size_t row_count, nk_diagonal_band_t band, nk_i64_t first_position,
     nk_size_t position_count, nk_attention_exact_planes_sme_t const *planes, nk_f32_t scale2, nk_f32_t *output,
     nk_size_t output_stride_floats, nk_f32_t *log_sum_exp) {
@@ -3322,10 +3322,10 @@ NUMKONG_INLINE void nk_attention_exact_rows_mxfp6e3m2_sme_(
 }
 
 /** @c nk_attention_packed_exact_mxfp4_sme_ for MXFP6 E3M2. */
-NUMKONG_OUTLINED void nk_attention_packed_exact_mxfp6e3m2_sme_(                                        //
-    nk_cross_operand_t queries, void const *key_value_packed, nk_f32_t *output, nk_f32_t *log_sum_exp, //
-    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth,                             //
-    nk_u32_t const *query_offsets, nk_size_t query_stride, nk_size_t output_stride, nk_f32_t scale2,   //
+NUMKONG_OUTLINED void nk_attention_packed_exact_mxfp6e3m2_sme_(                                       //
+    nk_dots_operand_t queries, void const *key_value_packed, nk_f32_t *output, nk_f32_t *log_sum_exp, //
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth,                            //
+    nk_u32_t const *query_offsets, nk_size_t query_stride, nk_size_t output_stride, nk_f32_t scale2,  //
     nk_diagonal_band_t band, nk_size_t tile_dimension, nk_size_t tasks_begin, nk_size_t tasks_end) {
 
     nk_size_t const block_rows_capacity = 2 * tile_dimension;
@@ -3400,10 +3400,10 @@ NUMKONG_OUTLINED void nk_attention_packed_exact_mxfp6e3m2_sme_(                 
 }
 
 /** @c nk_attention_pack_mxfp4_sme_streaming_ for MXFP8 E4M3, over the dots stager and decoder. */
-__arm_new("za") NUMKONG_OUTLINED void nk_attention_pack_mxfp8e4m3_sme_streaming_(                        //
-    nk_cross_operand_t keys, nk_cross_operand_t values, nk_size_t key_value_head_count, nk_size_t depth, //
-    nk_u32_t const *key_offsets, nk_u32_t const *key_lengths, nk_size_t segment_count,                   //
-    nk_size_t key_stride, nk_size_t value_stride, void *key_value_packed, nk_size_t tasks_begin,         //
+__arm_new("za") NUMKONG_OUTLINED void nk_attention_pack_mxfp8e4m3_sme_streaming_(                      //
+    nk_dots_operand_t keys, nk_dots_operand_t values, nk_size_t key_value_head_count, nk_size_t depth, //
+    nk_u32_t const *key_offsets, nk_u32_t const *key_lengths, nk_size_t segment_count,                 //
+    nk_size_t key_stride, nk_size_t value_stride, void *key_value_packed, nk_size_t tasks_begin,       //
     nk_size_t tasks_end) NUMKONG_STREAMING_ {
 
     nk_size_t const tile_dimension = svcntw();
@@ -3504,10 +3504,10 @@ __arm_new("za") NUMKONG_OUTLINED void nk_attention_pack_mxfp8e4m3_sme_streaming_
 }
 
 /** @c nk_attention_packed_mxfp4_sme_streaming_ for MXFP8 E4M3, over the dots stager. */
-__arm_new("za") NUMKONG_OUTLINED void nk_attention_packed_mxfp8e4m3_sme_streaming_(                    //
-    nk_cross_operand_t queries, void const *key_value_packed, nk_f32_t *output, nk_f32_t *log_sum_exp, //
-    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth,                             //
-    nk_u32_t const *query_offsets, nk_size_t query_stride, nk_size_t output_stride, nk_f32_t scale2,   //
+__arm_new("za") NUMKONG_OUTLINED void nk_attention_packed_mxfp8e4m3_sme_streaming_(                   //
+    nk_dots_operand_t queries, void const *key_value_packed, nk_f32_t *output, nk_f32_t *log_sum_exp, //
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth,                            //
+    nk_u32_t const *query_offsets, nk_size_t query_stride, nk_size_t output_stride, nk_f32_t scale2,  //
     nk_diagonal_band_t band, nk_size_t tasks_begin, nk_size_t tasks_end) NUMKONG_STREAMING_ {
 
     nk_size_t const tile_dimension = svcntw();
@@ -3652,7 +3652,7 @@ NUMKONG_INLINE void nk_attention_exact_row_mxfp8e4m3_sme_(nk_u8_t const *query_c
  *  blocks that @c nk_attention_block_scale2_sme_ sends to the exact path, each row through
  *  @c nk_attention_exact_row_mxfp8e4m3_sme_. */
 NUMKONG_INLINE void nk_attention_exact_rows_mxfp8e4m3_sme_(
-    nk_cross_operand_t queries, nk_size_t query_stride, nk_size_t head_idx, nk_size_t head_count, nk_size_t query_first,
+    nk_dots_operand_t queries, nk_size_t query_stride, nk_size_t head_idx, nk_size_t head_count, nk_size_t query_first,
     nk_size_t row_begin, nk_size_t row_end, nk_size_t row_count, nk_diagonal_band_t band, nk_i64_t first_position,
     nk_size_t position_count, nk_attention_exact_planes_sme_t const *planes, nk_f32_t scale2, nk_f32_t *output,
     nk_size_t output_stride_floats, nk_f32_t *log_sum_exp) {
@@ -3682,10 +3682,10 @@ NUMKONG_INLINE void nk_attention_exact_rows_mxfp8e4m3_sme_(
 }
 
 /** @c nk_attention_packed_exact_mxfp4_sme_ for MXFP8 E4M3. */
-NUMKONG_OUTLINED void nk_attention_packed_exact_mxfp8e4m3_sme_(                                        //
-    nk_cross_operand_t queries, void const *key_value_packed, nk_f32_t *output, nk_f32_t *log_sum_exp, //
-    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth,                             //
-    nk_u32_t const *query_offsets, nk_size_t query_stride, nk_size_t output_stride, nk_f32_t scale2,   //
+NUMKONG_OUTLINED void nk_attention_packed_exact_mxfp8e4m3_sme_(                                       //
+    nk_dots_operand_t queries, void const *key_value_packed, nk_f32_t *output, nk_f32_t *log_sum_exp, //
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth,                            //
+    nk_u32_t const *query_offsets, nk_size_t query_stride, nk_size_t output_stride, nk_f32_t scale2,  //
     nk_diagonal_band_t band, nk_size_t tile_dimension, nk_size_t tasks_begin, nk_size_t tasks_end) {
 
     nk_size_t const block_rows_capacity = 2 * tile_dimension;
@@ -3760,10 +3760,10 @@ NUMKONG_OUTLINED void nk_attention_packed_exact_mxfp8e4m3_sme_(                 
 }
 
 /** @c nk_attention_pack_mxfp4_sme_streaming_ for MXFP8 E5M2, over the dots stager and decoder. */
-__arm_new("za") NUMKONG_OUTLINED void nk_attention_pack_mxfp8e5m2_sme_streaming_(                        //
-    nk_cross_operand_t keys, nk_cross_operand_t values, nk_size_t key_value_head_count, nk_size_t depth, //
-    nk_u32_t const *key_offsets, nk_u32_t const *key_lengths, nk_size_t segment_count,                   //
-    nk_size_t key_stride, nk_size_t value_stride, void *key_value_packed, nk_size_t tasks_begin,         //
+__arm_new("za") NUMKONG_OUTLINED void nk_attention_pack_mxfp8e5m2_sme_streaming_(                      //
+    nk_dots_operand_t keys, nk_dots_operand_t values, nk_size_t key_value_head_count, nk_size_t depth, //
+    nk_u32_t const *key_offsets, nk_u32_t const *key_lengths, nk_size_t segment_count,                 //
+    nk_size_t key_stride, nk_size_t value_stride, void *key_value_packed, nk_size_t tasks_begin,       //
     nk_size_t tasks_end) NUMKONG_STREAMING_ {
 
     nk_size_t const tile_dimension = svcntw();
@@ -3864,10 +3864,10 @@ __arm_new("za") NUMKONG_OUTLINED void nk_attention_pack_mxfp8e5m2_sme_streaming_
 }
 
 /** @c nk_attention_packed_mxfp4_sme_streaming_ for MXFP8 E5M2, over the dots stager. */
-__arm_new("za") NUMKONG_OUTLINED void nk_attention_packed_mxfp8e5m2_sme_streaming_(                    //
-    nk_cross_operand_t queries, void const *key_value_packed, nk_f32_t *output, nk_f32_t *log_sum_exp, //
-    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth,                             //
-    nk_u32_t const *query_offsets, nk_size_t query_stride, nk_size_t output_stride, nk_f32_t scale2,   //
+__arm_new("za") NUMKONG_OUTLINED void nk_attention_packed_mxfp8e5m2_sme_streaming_(                   //
+    nk_dots_operand_t queries, void const *key_value_packed, nk_f32_t *output, nk_f32_t *log_sum_exp, //
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth,                            //
+    nk_u32_t const *query_offsets, nk_size_t query_stride, nk_size_t output_stride, nk_f32_t scale2,  //
     nk_diagonal_band_t band, nk_size_t tasks_begin, nk_size_t tasks_end) NUMKONG_STREAMING_ {
 
     nk_size_t const tile_dimension = svcntw();
@@ -4012,7 +4012,7 @@ NUMKONG_INLINE void nk_attention_exact_row_mxfp8e5m2_sme_(nk_u8_t const *query_c
  *  blocks that @c nk_attention_block_scale2_sme_ sends to the exact path, each row through
  *  @c nk_attention_exact_row_mxfp8e5m2_sme_. */
 NUMKONG_INLINE void nk_attention_exact_rows_mxfp8e5m2_sme_(
-    nk_cross_operand_t queries, nk_size_t query_stride, nk_size_t head_idx, nk_size_t head_count, nk_size_t query_first,
+    nk_dots_operand_t queries, nk_size_t query_stride, nk_size_t head_idx, nk_size_t head_count, nk_size_t query_first,
     nk_size_t row_begin, nk_size_t row_end, nk_size_t row_count, nk_diagonal_band_t band, nk_i64_t first_position,
     nk_size_t position_count, nk_attention_exact_planes_sme_t const *planes, nk_f32_t scale2, nk_f32_t *output,
     nk_size_t output_stride_floats, nk_f32_t *log_sum_exp) {
@@ -4042,10 +4042,10 @@ NUMKONG_INLINE void nk_attention_exact_rows_mxfp8e5m2_sme_(
 }
 
 /** @c nk_attention_packed_exact_mxfp4_sme_ for MXFP8 E5M2. */
-NUMKONG_OUTLINED void nk_attention_packed_exact_mxfp8e5m2_sme_(                                        //
-    nk_cross_operand_t queries, void const *key_value_packed, nk_f32_t *output, nk_f32_t *log_sum_exp, //
-    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth,                             //
-    nk_u32_t const *query_offsets, nk_size_t query_stride, nk_size_t output_stride, nk_f32_t scale2,   //
+NUMKONG_OUTLINED void nk_attention_packed_exact_mxfp8e5m2_sme_(                                       //
+    nk_dots_operand_t queries, void const *key_value_packed, nk_f32_t *output, nk_f32_t *log_sum_exp, //
+    nk_size_t head_count, nk_size_t key_value_head_count, nk_size_t depth,                            //
+    nk_u32_t const *query_offsets, nk_size_t query_stride, nk_size_t output_stride, nk_f32_t scale2,  //
     nk_diagonal_band_t band, nk_size_t tile_dimension, nk_size_t tasks_begin, nk_size_t tasks_end) {
 
     nk_size_t const block_rows_capacity = 2 * tile_dimension;
@@ -8558,8 +8558,8 @@ NUMKONG_API nk_status_t nk_attention_pack_nvfp4_sme(nk_size_t key_value_head_cou
         header->key_tensor_scale = nk_dots_tensor_scale_serial_(keys->tensor_scale);
         header->value_tensor_scale = nk_dots_tensor_scale_serial_(values->tensor_scale);
     }
-    nk_cross_operand_t const key_operand = nk_cross_operand_serial_(nk_nvfp4_k, keys, key_stride);
-    nk_cross_operand_t const value_operand = nk_cross_operand_serial_(nk_nvfp4_k, values, value_stride);
+    nk_dots_operand_t const key_operand = nk_dots_operand_serial_(nk_nvfp4(), keys, key_stride);
+    nk_dots_operand_t const value_operand = nk_dots_operand_serial_(nk_nvfp4(), values, value_stride);
     nk_start_sme_streaming_();
     nk_attention_pack_nvfp4_sme_streaming_(key_operand, value_operand, key_value_head_count, depth, key_offsets,
                                            key_lengths, segment_count, key_stride, value_stride, key_value_packed,
@@ -8624,7 +8624,7 @@ NUMKONG_API nk_status_t nk_attention_packed_nvfp4_sme(
     nk_dots_tensor_factor_t const factor = nk_dots_tensor_factor_serial_(
         nk_dots_tensor_scale_serial_(queries->tensor_scale), header->key_tensor_scale);
     nk_f32_t const scale2 = nk_scale_f32_serial_(scale * NUMKONG_F32_LOG2E_ * factor.mantissa, factor.exponent);
-    nk_cross_operand_t const query_operand = nk_cross_operand_serial_(nk_nvfp4_k, queries, query_stride);
+    nk_dots_operand_t const query_operand = nk_dots_operand_serial_(nk_nvfp4(), queries, query_stride);
     nk_start_sme_streaming_();
     nk_attention_packed_nvfp4_sme_streaming_(query_operand, key_value_packed, output, log_sum_exp, head_count,
                                              key_value_head_count, depth, query_offsets, query_stride, output_stride,
@@ -8713,8 +8713,8 @@ NUMKONG_API nk_status_t nk_attention_pack_mxfp4_sme(nk_size_t key_value_head_cou
     nk_attention_pack_directory_(key_value_packed, key_value_head_count, depth, key_offsets, key_lengths, segment_count,
                                  tasks_begin, nk_cnth_sme_(),
                                  nk_attention_unit_bytes_mxfp4_sme_(depth, nk_cntw_sme_()));
-    nk_cross_operand_t const key_operand = nk_cross_operand_serial_(nk_mxfp4_k, keys, key_stride);
-    nk_cross_operand_t const value_operand = nk_cross_operand_serial_(nk_mxfp4_k, values, value_stride);
+    nk_dots_operand_t const key_operand = nk_dots_operand_serial_(nk_mxfp4(), keys, key_stride);
+    nk_dots_operand_t const value_operand = nk_dots_operand_serial_(nk_mxfp4(), values, value_stride);
     nk_start_sme_streaming_();
     nk_attention_pack_mxfp4_sme_streaming_(key_operand, value_operand, key_value_head_count, depth, key_offsets,
                                            key_lengths, segment_count, key_stride, value_stride, key_value_packed,
@@ -8775,7 +8775,7 @@ NUMKONG_API nk_status_t nk_attention_packed_mxfp4_sme(
         return nk_success_k;
     }
     nk_f32_t const scale2 = scale * NUMKONG_F32_LOG2E_;
-    nk_cross_operand_t const query_operand = nk_cross_operand_serial_(nk_mxfp4_k, queries, query_stride);
+    nk_dots_operand_t const query_operand = nk_dots_operand_serial_(nk_mxfp4(), queries, query_stride);
     nk_start_sme_streaming_();
     nk_attention_packed_mxfp4_sme_streaming_(query_operand, key_value_packed, output, log_sum_exp, head_count,
                                              key_value_head_count, depth, query_offsets, query_stride, output_stride,
@@ -8897,8 +8897,8 @@ NUMKONG_API nk_status_t nk_attention_pack_mxfp6e2m3_sme(
             }
         }
     }
-    nk_cross_operand_t const key_operand = nk_cross_operand_serial_(nk_mxfp6e2m3_k, keys, key_stride);
-    nk_cross_operand_t const value_operand = nk_cross_operand_serial_(nk_mxfp6e2m3_k, values, value_stride);
+    nk_dots_operand_t const key_operand = nk_dots_operand_serial_(nk_mxfp6e2m3(), keys, key_stride);
+    nk_dots_operand_t const value_operand = nk_dots_operand_serial_(nk_mxfp6e2m3(), values, value_stride);
     nk_start_sme_streaming_();
     nk_attention_pack_mxfp6e2m3_sme_streaming_(key_operand, value_operand, key_value_head_count, depth, key_offsets,
                                                key_lengths, segment_count, key_stride, value_stride, key_value_packed,
@@ -8960,7 +8960,7 @@ NUMKONG_API nk_status_t nk_attention_packed_mxfp6e2m3_sme(
         return nk_success_k;
     }
     nk_f32_t const scale2 = scale * NUMKONG_F32_LOG2E_;
-    nk_cross_operand_t const query_operand = nk_cross_operand_serial_(nk_mxfp6e2m3_k, queries, query_stride);
+    nk_dots_operand_t const query_operand = nk_dots_operand_serial_(nk_mxfp6e2m3(), queries, query_stride);
     nk_start_sme_streaming_();
     nk_attention_packed_mxfp6e2m3_sme_streaming_(query_operand, key_value_packed, output, log_sum_exp, head_count,
                                                  key_value_head_count, depth, query_offsets, query_stride,
@@ -9082,8 +9082,8 @@ NUMKONG_API nk_status_t nk_attention_pack_mxfp6e3m2_sme(
             }
         }
     }
-    nk_cross_operand_t const key_operand = nk_cross_operand_serial_(nk_mxfp6e3m2_k, keys, key_stride);
-    nk_cross_operand_t const value_operand = nk_cross_operand_serial_(nk_mxfp6e3m2_k, values, value_stride);
+    nk_dots_operand_t const key_operand = nk_dots_operand_serial_(nk_mxfp6e3m2(), keys, key_stride);
+    nk_dots_operand_t const value_operand = nk_dots_operand_serial_(nk_mxfp6e3m2(), values, value_stride);
     nk_start_sme_streaming_();
     nk_attention_pack_mxfp6e3m2_sme_streaming_(key_operand, value_operand, key_value_head_count, depth, key_offsets,
                                                key_lengths, segment_count, key_stride, value_stride, key_value_packed,
@@ -9145,7 +9145,7 @@ NUMKONG_API nk_status_t nk_attention_packed_mxfp6e3m2_sme(
         return nk_success_k;
     }
     nk_f32_t const scale2 = scale * NUMKONG_F32_LOG2E_;
-    nk_cross_operand_t const query_operand = nk_cross_operand_serial_(nk_mxfp6e3m2_k, queries, query_stride);
+    nk_dots_operand_t const query_operand = nk_dots_operand_serial_(nk_mxfp6e3m2(), queries, query_stride);
     nk_start_sme_streaming_();
     nk_attention_packed_mxfp6e3m2_sme_streaming_(query_operand, key_value_packed, output, log_sum_exp, head_count,
                                                  key_value_head_count, depth, query_offsets, query_stride,
@@ -9267,8 +9267,8 @@ NUMKONG_API nk_status_t nk_attention_pack_mxfp8e4m3_sme(
             }
         }
     }
-    nk_cross_operand_t const key_operand = nk_cross_operand_serial_(nk_mxfp8e4m3_k, keys, key_stride);
-    nk_cross_operand_t const value_operand = nk_cross_operand_serial_(nk_mxfp8e4m3_k, values, value_stride);
+    nk_dots_operand_t const key_operand = nk_dots_operand_serial_(nk_mxfp8e4m3(), keys, key_stride);
+    nk_dots_operand_t const value_operand = nk_dots_operand_serial_(nk_mxfp8e4m3(), values, value_stride);
     nk_start_sme_streaming_();
     nk_attention_pack_mxfp8e4m3_sme_streaming_(key_operand, value_operand, key_value_head_count, depth, key_offsets,
                                                key_lengths, segment_count, key_stride, value_stride, key_value_packed,
@@ -9330,7 +9330,7 @@ NUMKONG_API nk_status_t nk_attention_packed_mxfp8e4m3_sme(
         return nk_success_k;
     }
     nk_f32_t const scale2 = scale * NUMKONG_F32_LOG2E_;
-    nk_cross_operand_t const query_operand = nk_cross_operand_serial_(nk_mxfp8e4m3_k, queries, query_stride);
+    nk_dots_operand_t const query_operand = nk_dots_operand_serial_(nk_mxfp8e4m3(), queries, query_stride);
     nk_start_sme_streaming_();
     nk_attention_packed_mxfp8e4m3_sme_streaming_(query_operand, key_value_packed, output, log_sum_exp, head_count,
                                                  key_value_head_count, depth, query_offsets, query_stride,
@@ -9452,8 +9452,8 @@ NUMKONG_API nk_status_t nk_attention_pack_mxfp8e5m2_sme(
             }
         }
     }
-    nk_cross_operand_t const key_operand = nk_cross_operand_serial_(nk_mxfp8e5m2_k, keys, key_stride);
-    nk_cross_operand_t const value_operand = nk_cross_operand_serial_(nk_mxfp8e5m2_k, values, value_stride);
+    nk_dots_operand_t const key_operand = nk_dots_operand_serial_(nk_mxfp8e5m2(), keys, key_stride);
+    nk_dots_operand_t const value_operand = nk_dots_operand_serial_(nk_mxfp8e5m2(), values, value_stride);
     nk_start_sme_streaming_();
     nk_attention_pack_mxfp8e5m2_sme_streaming_(key_operand, value_operand, key_value_head_count, depth, key_offsets,
                                                key_lengths, segment_count, key_stride, value_stride, key_value_packed,
@@ -9515,7 +9515,7 @@ NUMKONG_API nk_status_t nk_attention_packed_mxfp8e5m2_sme(
         return nk_success_k;
     }
     nk_f32_t const scale2 = scale * NUMKONG_F32_LOG2E_;
-    nk_cross_operand_t const query_operand = nk_cross_operand_serial_(nk_mxfp8e5m2_k, queries, query_stride);
+    nk_dots_operand_t const query_operand = nk_dots_operand_serial_(nk_mxfp8e5m2(), queries, query_stride);
     nk_start_sme_streaming_();
     nk_attention_packed_mxfp8e5m2_sme_streaming_(query_operand, key_value_packed, output, log_sum_exp, head_count,
                                                  key_value_head_count, depth, query_offsets, query_stride,

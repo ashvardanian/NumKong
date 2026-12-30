@@ -36,7 +36,7 @@
 #include "numkong/attention/serial.h" // `nk_attention_packed_header_t`
 #include "numkong/each/skylake.h"     // `nk_exp2_f32x16_skylake_`
 #include "numkong/reduce/skylake.h"   // `nk_reduce_add_f32x16_skylake_`, `nk_reduce_max_f32x16_skylake_`
-#include "numkong/dots/sapphireamx.h" // `nk_dots_i8_a16x64_sapphireamx_t`
+#include "numkong/dots/sapphireamx.h" // `nk_dots_a16x64_i8_sapphireamx_t`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -188,11 +188,11 @@ NUMKONG_INLINE void nk_attention_pack_rows_quad_diamondamx_(                    
             nk_size_t const valid_columns = (channel_start + 64 <= depth) ? 64
                                             : (channel_start < depth)     ? depth - channel_start
                                                                           : 0;
-            nk_dots_i8_a16x64_sapphireamx_t source_tile;
-            nk_dots_i8_b64x16_sapphireamx_t transposed_tile;
-            nk_dots_i8_load_a_sapphireamx_(&source_tile, source_rows + channel_start, key_stride, valid_rows,
+            nk_dots_a16x64_i8_sapphireamx_t source_tile;
+            nk_dots_b64x16_i8_sapphireamx_t transposed_tile;
+            nk_dots_load_a_i8_sapphireamx_(&source_tile, source_rows + channel_start, key_stride, valid_rows,
                                            valid_columns);
-            nk_dots_pack_i8_transposed_sapphireamx_(&source_tile, &transposed_tile);
+            nk_dots_pack_transposed_i8_sapphireamx_(&source_tile, &transposed_tile);
             nk_attention_store_key_tile_diamondamx_(
                 &transposed_tile, keys_head_tiles + (position_tile_idx * depth_blocks + depth_block_idx) * tile_bytes,
                 first_row);
@@ -310,7 +310,7 @@ NUMKONG_INLINE void nk_attention_panel_rowmax_diamondamx_(nk_f32_t const *scores
 }
 
 /** E4M3 native Q × Kᵀ: @c _tile_dphf8ps over 64-deep raw E4M3 tiles, drained to FP32. */
-NUMKONG_INLINE void nk_attention_score_panel_e4m3_diamondamx_(nk_dots_i8_a16x64_sapphireamx_t const (*queries_tiles)[4],
+NUMKONG_INLINE void nk_attention_score_panel_e4m3_diamondamx_(nk_dots_a16x64_i8_sapphireamx_t const (*queries_tiles)[4],
                                                               nk_i8_t const *keys_head_tiles,
                                                               nk_size_t panel_first_tile, nk_size_t panel_pairs,
                                                               nk_size_t depth_blocks, nk_f32_t *scores_panel,
@@ -409,7 +409,7 @@ typedef struct {
     nk_align_(64) nk_f32_t scores_panel[32 * nk_attention_panel_diamondamx_k];
     nk_align_(64) nk_e4m3_t weights_panel[32 * nk_attention_panel_diamondamx_k];
     nk_align_(64) nk_f32_t o_acc[4][32 * nk_attention_max_depth_diamondamx_k];
-    nk_dots_i8_a16x64_sapphireamx_t queries_tiles[4][2][4];
+    nk_dots_a16x64_i8_sapphireamx_t queries_tiles[4][2][4];
 } nk_attention_scratch_e4m3_diamondamx_t_;
 
 /** E4M3 native attention for @p row_count query rows of one segment and head, the first at band
@@ -460,15 +460,11 @@ NUMKONG_INLINE void nk_attention_task_e4m3_diamondamx_(
                 nk_size_t const valid_rows = row_start >= row_count          ? 0
                                              : (row_count - row_start >= 16) ? 16
                                                                              : row_count - row_start;
-                for (nk_size_t depth_block_idx = 0; depth_block_idx < depth_blocks; depth_block_idx++) {
-                    nk_size_t const channel_start = depth_block_idx * 64;
-                    nk_size_t const valid_columns = (channel_start + 64 <= depth) ? 64 : depth - channel_start;
-                    nk_dots_i8_load_a_sapphireamx_(
-                        &scratch->queries_tiles[row_block_idx][row_tile_idx][depth_block_idx],
-                        (nk_i8_t const *)((char const *)queries + (query_first + row_start) * query_stride) +
-                            head_idx * depth + channel_start,
-                        query_stride, valid_rows, valid_columns);
-                }
+                nk_dots_load_a_tiles_i8_sapphireamx_(
+                    scratch->queries_tiles[row_block_idx][row_tile_idx],
+                    (nk_i8_t const *)nk_advance_bytes_const_(queries, (query_first + row_start) * query_stride) +
+                        head_idx * depth,
+                    query_stride, valid_rows, depth);
                 row_max2_f32x16[row_block_idx][row_tile_idx] = _mm512_set1_ps(NUMKONG_F32_MIN);
                 row_sum_f32x16[row_block_idx][row_tile_idx] = _mm512_setzero_ps();
             }
@@ -507,7 +503,7 @@ NUMKONG_INLINE void nk_attention_task_e4m3_diamondamx_(
                     live_rows[row_idx / 16] |= (__mmask16)(1u << (row_idx % 16));
                 }
                 nk_attention_score_panel_e4m3_diamondamx_(
-                    (nk_dots_i8_a16x64_sapphireamx_t const(*)[4])scratch->queries_tiles[row_block_idx], keys_head_tiles,
+                    (nk_dots_a16x64_i8_sapphireamx_t const(*)[4])scratch->queries_tiles[row_block_idx], keys_head_tiles,
                     panel_start / 16, panel_length / 32, depth_blocks, scratch->scores_panel, panel_width);
                 nk_attention_panel_rowmax_diamondamx_(scratch->scores_panel, panel_width, column_begins, column_ends,
                                                       panel_max);

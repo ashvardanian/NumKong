@@ -18,7 +18,7 @@
 
 #if NUMKONG_ARCH_ROCM_
 
-#include "numkong/dots/rocm.cuh" // `nk_define_cross_rocm_`
+#include "numkong/dots/rocm.cuh" // `nk_define_dots_entries_rocm_`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -26,81 +26,132 @@ extern "C" {
 
 #if NUMKONG_TARGET_ROCM
 #if NUMKONG_FAMILY_SPATIALS
-#if NUMKONG_DTYPE_F64
-nk_define_cross_rocm_(angular, f64, rocm, f64_rocm, f64, f64, f64, 2, 1)
-nk_define_cross_rocm_(euclidean, f64, rocm, f64_rocm, f64, f64, f64, 2, 1)
-#endif
-#if NUMKONG_DTYPE_F32
-nk_define_cross_rocm_(angular, f32, rocm, f32_rocm, f32, f32, f64, 4, 1)
-nk_define_cross_rocm_(euclidean, f32, rocm, f32_rocm, f32, f32, f64, 4, 1)
+
+/*  Kernels several dtypes launch to join split depths. */
+#if NUMKONG_DTYPE_F16 || NUMKONG_DTYPE_E5M2 || NUMKONG_DTYPE_E4M3 || NUMKONG_DTYPE_E3M2 || NUMKONG_DTYPE_E2M3 || \
+    NUMKONG_DTYPE_E2M1
+static __global__ void __launch_bounds__(nk_dots_threads_simt_k, 1)
+    nk_angulars_join_f32_rocm_kernel_(nk_dots_tile_arguments_t arguments, nk_diagonal_band_t band) {
+    nk_dots_join_metric_rocm_(nk_dots_metric_angular_k, nk_dots_norm_f32_k, /*bf16=*/0, band, &arguments);
+}
+static __global__ void __launch_bounds__(nk_dots_threads_simt_k, 1)
+    nk_euclideans_join_f32_rocm_kernel_(nk_dots_tile_arguments_t arguments, nk_diagonal_band_t band) {
+    nk_dots_join_metric_rocm_(nk_dots_metric_euclidean_k, nk_dots_norm_f32_k, /*bf16=*/0, band, &arguments);
+}
 #endif
 #if NUMKONG_DTYPE_BF16
-nk_define_cross_rocm_(angular, bf16, rocm, bf16_rocm, bf16, bf16, f32, 8, 1)
-nk_define_cross_rocm_(euclidean, bf16, rocm, bf16_rocm, bf16, bf16, f32, 8, 1)
+static __global__ void __launch_bounds__(nk_dots_threads_simt_k, 1)
+    nk_angulars_join_bf16_rocm_kernel_(nk_dots_tile_arguments_t arguments, nk_diagonal_band_t band) {
+    nk_dots_join_metric_rocm_(nk_dots_metric_angular_k, nk_dots_norm_f32_k, /*bf16=*/1, band, &arguments);
+}
+static __global__ void __launch_bounds__(nk_dots_threads_simt_k, 1)
+    nk_euclideans_join_bf16_rocm_kernel_(nk_dots_tile_arguments_t arguments, nk_diagonal_band_t band) {
+    nk_dots_join_metric_rocm_(nk_dots_metric_euclidean_k, nk_dots_norm_f32_k, /*bf16=*/1, band, &arguments);
+}
+#endif
+#if NUMKONG_DTYPE_I8 || NUMKONG_DTYPE_I4
+static __global__ void __launch_bounds__(nk_dots_threads_simt_k, 1)
+    nk_angulars_join_i32_rocm_kernel_(nk_dots_tile_arguments_t arguments, nk_diagonal_band_t band) {
+    nk_dots_join_metric_rocm_(nk_dots_metric_angular_k, nk_dots_norm_i32_k, /*bf16=*/0, band, &arguments);
+}
+static __global__ void __launch_bounds__(nk_dots_threads_simt_k, 1)
+    nk_euclideans_join_i32_rocm_kernel_(nk_dots_tile_arguments_t arguments, nk_diagonal_band_t band) {
+    nk_dots_join_metric_rocm_(nk_dots_metric_euclidean_k, nk_dots_norm_i32_k, /*bf16=*/0, band, &arguments);
+}
+#endif
+#if NUMKONG_DTYPE_U8 || NUMKONG_DTYPE_U4
+static __global__ void __launch_bounds__(nk_dots_threads_simt_k, 1)
+    nk_angulars_join_u32_rocm_kernel_(nk_dots_tile_arguments_t arguments, nk_diagonal_band_t band) {
+    nk_dots_join_metric_rocm_(nk_dots_metric_angular_k, nk_dots_norm_u32_k, /*bf16=*/0, band, &arguments);
+}
+static __global__ void __launch_bounds__(nk_dots_threads_simt_k, 1)
+    nk_euclideans_join_u32_rocm_kernel_(nk_dots_tile_arguments_t arguments, nk_diagonal_band_t band) {
+    nk_dots_join_metric_rocm_(nk_dots_metric_euclidean_k, nk_dots_norm_u32_k, /*bf16=*/0, band, &arguments);
+}
+#endif
+#if NUMKONG_DTYPE_F64
+nk_define_dots_entries_rocm_(angular, f64, rocm, f64, nk_dots_tile_f64_rocm_, NUMKONG_NULL, simt)
+nk_define_dots_entries_rocm_(euclidean, f64, rocm, f64, nk_dots_tile_f64_rocm_, NUMKONG_NULL, simt)
+#endif
+#if NUMKONG_DTYPE_F32
+nk_define_dots_entries_rocm_(angular, f32, rocm, f64, nk_dots_tile_f32_rocm_, NUMKONG_NULL, simt)
+nk_define_dots_entries_rocm_(euclidean, f32, rocm, f64, nk_dots_tile_f32_rocm_, NUMKONG_NULL, simt)
+#endif
+#if NUMKONG_DTYPE_BF16
+nk_define_dots_entries_rocm_(angular, bf16, rocm, f32, nk_dots_tile_bf16_rocm_, nk_angulars_join_bf16_rocm_kernel_,
+                             simt)
+nk_define_dots_entries_rocm_(euclidean, bf16, rocm, f32, nk_dots_tile_bf16_rocm_, nk_euclideans_join_bf16_rocm_kernel_,
+                             simt)
 #endif
 #if NUMKONG_DTYPE_F16
-nk_define_cross_rocm_(angular, f16, rocm, f16_rocm, f16, f16, f32, 8, 1)
-nk_define_cross_rocm_(euclidean, f16, rocm, f16_rocm, f16, f16, f32, 8, 1)
+nk_define_dots_entries_rocm_(angular, f16, rocm, f32, nk_dots_tile_f16_rocm_, nk_angulars_join_f32_rocm_kernel_, simt)
+nk_define_dots_entries_rocm_(euclidean, f16, rocm, f32, nk_dots_tile_f16_rocm_, nk_euclideans_join_f32_rocm_kernel_,
+                             simt)
 #endif
 #if NUMKONG_DTYPE_E5M2
-nk_define_cross_rocm_(angular, e5m2, rocm, e5m2_rocm, e5m2, e5m2, f32, 16, 1)
-nk_define_cross_rocm_(euclidean, e5m2, rocm, e5m2_rocm, e5m2, e5m2, f32, 16, 1)
+nk_define_dots_entries_rocm_(angular, e5m2, rocm, f32, nk_dots_tile_e5m2_rocm_, nk_angulars_join_f32_rocm_kernel_, simt)
+nk_define_dots_entries_rocm_(euclidean, e5m2, rocm, f32, nk_dots_tile_e5m2_rocm_, nk_euclideans_join_f32_rocm_kernel_,
+                             simt)
 #endif
 #if NUMKONG_DTYPE_E4M3
-nk_define_cross_rocm_(angular, e4m3, rocm, e4m3_rocm, e4m3, e4m3, f32, 16, 1)
-nk_define_cross_rocm_(euclidean, e4m3, rocm, e4m3_rocm, e4m3, e4m3, f32, 16, 1)
+nk_define_dots_entries_rocm_(angular, e4m3, rocm, f32, nk_dots_tile_e4m3_rocm_, nk_angulars_join_f32_rocm_kernel_, simt)
+nk_define_dots_entries_rocm_(euclidean, e4m3, rocm, f32, nk_dots_tile_e4m3_rocm_, nk_euclideans_join_f32_rocm_kernel_,
+                             simt)
 #endif
 #if NUMKONG_DTYPE_E3M2
-nk_define_cross_rocm_(angular, e3m2, rocm, e3m2_rocm, e3m2, e3m2, f32, 16, 1)
-nk_define_cross_rocm_(euclidean, e3m2, rocm, e3m2_rocm, e3m2, e3m2, f32, 16, 1)
+nk_define_dots_entries_rocm_(angular, e3m2, rocm, f32, nk_dots_tile_e3m2_rocm_, nk_angulars_join_f32_rocm_kernel_, simt)
+nk_define_dots_entries_rocm_(euclidean, e3m2, rocm, f32, nk_dots_tile_e3m2_rocm_, nk_euclideans_join_f32_rocm_kernel_,
+                             simt)
 #endif
 #if NUMKONG_DTYPE_E2M3
-nk_define_cross_rocm_(angular, e2m3, rocm, e2m3_rocm, e2m3, e2m3, f32, 16, 1)
-nk_define_cross_rocm_(euclidean, e2m3, rocm, e2m3_rocm, e2m3, e2m3, f32, 16, 1)
+nk_define_dots_entries_rocm_(angular, e2m3, rocm, f32, nk_dots_tile_e2m3_rocm_, nk_angulars_join_f32_rocm_kernel_, simt)
+nk_define_dots_entries_rocm_(euclidean, e2m3, rocm, f32, nk_dots_tile_e2m3_rocm_, nk_euclideans_join_f32_rocm_kernel_,
+                             simt)
 #endif
 #if NUMKONG_DTYPE_E2M1
-nk_define_cross_rocm_(angular, e2m1, rocm, e2m1_rocm, e2m1x2, e2m1x2, f32, 32, 2)
-nk_define_cross_rocm_(euclidean, e2m1, rocm, e2m1_rocm, e2m1x2, e2m1x2, f32, 32, 2)
+nk_define_dots_entries_rocm_(angular, e2m1, rocm, f32, nk_dots_tile_e2m1_rocm_, nk_angulars_join_f32_rocm_kernel_, simt)
+nk_define_dots_entries_rocm_(euclidean, e2m1, rocm, f32, nk_dots_tile_e2m1_rocm_, nk_euclideans_join_f32_rocm_kernel_,
+                             simt)
 #endif
 #if NUMKONG_DTYPE_I8
-nk_define_cross_rocm_(angular, i8, rocm, i8_rocm, i8, i8, f32, 16, 1)
-nk_define_cross_rocm_(euclidean, i8, rocm, i8_rocm, i8, i8, f32, 16, 1)
+nk_define_dots_entries_rocm_(angular, i8, rocm, f32, nk_dots_tile_i8_rocm_, nk_angulars_join_i32_rocm_kernel_, simt)
+nk_define_dots_entries_rocm_(euclidean, i8, rocm, f32, nk_dots_tile_i8_rocm_, nk_euclideans_join_i32_rocm_kernel_, simt)
 #endif
 #if NUMKONG_DTYPE_U8
-nk_define_cross_rocm_(angular, u8, rocm, u8_rocm, u8, u8, f32, 16, 1)
-nk_define_cross_rocm_(euclidean, u8, rocm, u8_rocm, u8, u8, f32, 16, 1)
+nk_define_dots_entries_rocm_(angular, u8, rocm, f32, nk_dots_tile_u8_rocm_, nk_angulars_join_u32_rocm_kernel_, simt)
+nk_define_dots_entries_rocm_(euclidean, u8, rocm, f32, nk_dots_tile_u8_rocm_, nk_euclideans_join_u32_rocm_kernel_, simt)
 #endif
 #if NUMKONG_DTYPE_I4
-nk_define_cross_rocm_(angular, i4, rocm, i4_rocm, i4x2, i4x2, f32, 32, 2)
-nk_define_cross_rocm_(euclidean, i4, rocm, i4_rocm, i4x2, i4x2, f32, 32, 2)
+nk_define_dots_entries_rocm_(angular, i4, rocm, f32, nk_dots_tile_i4_rocm_, nk_angulars_join_i32_rocm_kernel_, simt)
+nk_define_dots_entries_rocm_(euclidean, i4, rocm, f32, nk_dots_tile_i4_rocm_, nk_euclideans_join_i32_rocm_kernel_, simt)
 #endif
 #if NUMKONG_DTYPE_U4
-nk_define_cross_rocm_(angular, u4, rocm, u4_rocm, u4x2, u4x2, f32, 32, 2)
-nk_define_cross_rocm_(euclidean, u4, rocm, u4_rocm, u4x2, u4x2, f32, 32, 2)
+nk_define_dots_entries_rocm_(angular, u4, rocm, f32, nk_dots_tile_u4_rocm_, nk_angulars_join_u32_rocm_kernel_, simt)
+nk_define_dots_entries_rocm_(euclidean, u4, rocm, f32, nk_dots_tile_u4_rocm_, nk_euclideans_join_u32_rocm_kernel_, simt)
 #endif
 #if NUMKONG_DTYPE_NVFP4
-nk_define_cross_rocm_(angular, nvfp4, rocm, nvfp4_rocm, e2m1x2, e2m1x2, f32, 32, 2)
-nk_define_cross_rocm_(euclidean, nvfp4, rocm, nvfp4_rocm, e2m1x2, e2m1x2, f32, 32, 2)
+nk_define_dots_entries_rocm_(angular, nvfp4, rocm, f32, nk_dots_tile_nvfp4_rocm_, NUMKONG_NULL, simt)
+nk_define_dots_entries_rocm_(euclidean, nvfp4, rocm, f32, nk_dots_tile_nvfp4_rocm_, NUMKONG_NULL, simt)
 #endif
 #if NUMKONG_DTYPE_MXFP4
-nk_define_cross_rocm_(angular, mxfp4, rocm, mxfp4_rocm, e2m1x2, e2m1x2, f32, 32, 2)
-nk_define_cross_rocm_(euclidean, mxfp4, rocm, mxfp4_rocm, e2m1x2, e2m1x2, f32, 32, 2)
+nk_define_dots_entries_rocm_(angular, mxfp4, rocm, f32, nk_dots_tile_mxfp4_rocm_, NUMKONG_NULL, simt)
+nk_define_dots_entries_rocm_(euclidean, mxfp4, rocm, f32, nk_dots_tile_mxfp4_rocm_, NUMKONG_NULL, simt)
 #endif
 #if NUMKONG_DTYPE_MXFP6E2M3
-nk_define_cross_rocm_(angular, mxfp6e2m3, rocm, mxfp6e2m3_rocm, e2m3, e2m3, f32, 16, 1)
-nk_define_cross_rocm_(euclidean, mxfp6e2m3, rocm, mxfp6e2m3_rocm, e2m3, e2m3, f32, 16, 1)
+nk_define_dots_entries_rocm_(angular, mxfp6e2m3, rocm, f32, nk_dots_tile_mxfp6e2m3_rocm_, NUMKONG_NULL, simt)
+nk_define_dots_entries_rocm_(euclidean, mxfp6e2m3, rocm, f32, nk_dots_tile_mxfp6e2m3_rocm_, NUMKONG_NULL, simt)
 #endif
 #if NUMKONG_DTYPE_MXFP6E3M2
-nk_define_cross_rocm_(angular, mxfp6e3m2, rocm, mxfp6e3m2_rocm, e3m2, e3m2, f32, 16, 1)
-nk_define_cross_rocm_(euclidean, mxfp6e3m2, rocm, mxfp6e3m2_rocm, e3m2, e3m2, f32, 16, 1)
+nk_define_dots_entries_rocm_(angular, mxfp6e3m2, rocm, f32, nk_dots_tile_mxfp6e3m2_rocm_, NUMKONG_NULL, simt)
+nk_define_dots_entries_rocm_(euclidean, mxfp6e3m2, rocm, f32, nk_dots_tile_mxfp6e3m2_rocm_, NUMKONG_NULL, simt)
 #endif
 #if NUMKONG_DTYPE_MXFP8E4M3
-nk_define_cross_rocm_(angular, mxfp8e4m3, rocm, mxfp8e4m3_rocm, e4m3, e4m3, f32, 16, 1)
-nk_define_cross_rocm_(euclidean, mxfp8e4m3, rocm, mxfp8e4m3_rocm, e4m3, e4m3, f32, 16, 1)
+nk_define_dots_entries_rocm_(angular, mxfp8e4m3, rocm, f32, nk_dots_tile_mxfp8e4m3_rocm_, NUMKONG_NULL, simt)
+nk_define_dots_entries_rocm_(euclidean, mxfp8e4m3, rocm, f32, nk_dots_tile_mxfp8e4m3_rocm_, NUMKONG_NULL, simt)
 #endif
 #if NUMKONG_DTYPE_MXFP8E5M2
-nk_define_cross_rocm_(angular, mxfp8e5m2, rocm, mxfp8e5m2_rocm, e5m2, e5m2, f32, 16, 1)
-nk_define_cross_rocm_(euclidean, mxfp8e5m2, rocm, mxfp8e5m2_rocm, e5m2, e5m2, f32, 16, 1)
+nk_define_dots_entries_rocm_(angular, mxfp8e5m2, rocm, f32, nk_dots_tile_mxfp8e5m2_rocm_, NUMKONG_NULL, simt)
+nk_define_dots_entries_rocm_(euclidean, mxfp8e5m2, rocm, f32, nk_dots_tile_mxfp8e5m2_rocm_, NUMKONG_NULL, simt)
 #endif
 #endif // NUMKONG_FAMILY_SPATIALS
 #endif // NUMKONG_TARGET_ROCM

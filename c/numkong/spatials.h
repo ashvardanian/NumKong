@@ -16651,41 +16651,41 @@ NUMKONG_API nk_status_t nk_spatials_find_kernel(nk_kernel_kind_t kind, nk_dtype_
 #endif
 
 #if NUMKONG_HEADER_ONLY
-#include "numkong/spatials/serial.h"         // `nk_define_cross_normalized_packed_`
-#include "numkong/spatials/neon.h"           // `nk_define_cross_scaled_packed_`
-#include "numkong/spatials/neonfhm.h"        // `nk_define_cross_normalized_packed_`
-#include "numkong/spatials/neonfp8.h"        // `nk_define_cross_normalized_packed_`
-#include "numkong/spatials/neonbfdot.h"      // `nk_define_cross_normalized_packed_`
-#include "numkong/spatials/neonsdot.h"       // `nk_define_cross_normalized_packed_`
-#include "numkong/spatials/haswell.h"        // `nk_define_cross_normalized_packed_`
-#include "numkong/spatials/skylake.h"        // `nk_define_cross_normalized_packed_`
-#include "numkong/spatials/genoa.h"          // `nk_define_cross_normalized_packed_`
-#include "numkong/spatials/diamond.h"        // `nk_define_cross_scaled_packed_`
-#include "numkong/spatials/icelake.h"        // `nk_define_cross_normalized_packed_`
-#include "numkong/spatials/alder.h"          // `nk_define_cross_normalized_packed_`
-#include "numkong/spatials/sierra.h"         // `nk_define_cross_normalized_packed_`
+#include "numkong/spatials/serial.h"         // `nk_define_dots_normalized_entries_`
+#include "numkong/spatials/neon.h"           // `nk_define_dots_packed_block_scaled_`
+#include "numkong/spatials/neonfhm.h"        // `nk_define_dots_normalized_entries_`
+#include "numkong/spatials/neonfp8.h"        // `nk_define_dots_normalized_entries_`
+#include "numkong/spatials/neonbfdot.h"      // `nk_define_dots_normalized_entries_`
+#include "numkong/spatials/neonsdot.h"       // `nk_define_dots_normalized_entries_`
+#include "numkong/spatials/haswell.h"        // `nk_define_dots_normalized_entries_`
+#include "numkong/spatials/skylake.h"        // `nk_define_dots_normalized_entries_`
+#include "numkong/spatials/genoa.h"          // `nk_define_dots_normalized_entries_`
+#include "numkong/spatials/diamond.h"        // `nk_define_dots_packed_block_scaled_`
+#include "numkong/spatials/icelake.h"        // `nk_define_dots_normalized_entries_`
+#include "numkong/spatials/alder.h"          // `nk_define_dots_normalized_entries_`
+#include "numkong/spatials/sierra.h"         // `nk_define_dots_normalized_entries_`
 #include "numkong/spatials/sapphireamx.h"    // `nk_angulars_packed_workspace_bf16_sapphireamx`
 #include "numkong/spatials/graniteamx.h"     // `nk_angulars_packed_workspace_f16_graniteamx`
 #include "numkong/spatials/rvv.h"            // `nk_angulars_packed_workspace_f32_rvv`
-#include "numkong/spatials/v128.h"           // `nk_define_cross_normalized_packed_`
-#include "numkong/spatials/v128relaxed.h"    // `nk_define_cross_normalized_packed_`
+#include "numkong/spatials/v128.h"           // `nk_define_dots_normalized_entries_`
+#include "numkong/spatials/v128relaxed.h"    // `nk_define_dots_normalized_entries_`
 #include "numkong/spatials/sme.h"            // `nk_angulars_packed_workspace_f16_sme`
 #include "numkong/spatials/smef64.h"         // `nk_angulars_packed_workspace_f32_smef64`
-#include "numkong/spatials/powervsx.h"       // `nk_define_cross_normalized_packed_`
-#include "numkong/spatials/loongsonasx.h"    // `nk_define_cross_normalized_packed_`
-#include "numkong/spatials/powermma.h"       // `nk_define_cross_normalized_packed_`
-#include "numkong/spatials/cuda.cuh"         // `nk_define_cross_cuda_`
-#include "numkong/spatials/rocm.cuh"         // `nk_define_cross_rocm_`
+#include "numkong/spatials/powervsx.h"       // `nk_define_dots_normalized_entries_`
+#include "numkong/spatials/loongsonasx.h"    // `nk_define_dots_normalized_entries_`
+#include "numkong/spatials/powermma.h"       // `nk_define_dots_normalized_entries_`
+#include "numkong/spatials/cuda.cuh"         // `nk_define_dots_entries_cuda_`
+#include "numkong/spatials/rocm.cuh"         // `nk_define_dots_entries_rocm_`
 #include "numkong/spatials/ampere.cuh"       // `nk_angulars_packed_workspace_f64_ampere`
-#include "numkong/spatials/hopper.cuh"       // `nk_define_cross_cuda_`
-#include "numkong/spatials/blackwell.cuh"    // `nk_define_cross_tma_blackwell_`
-#include "numkong/spatials/blackwellrtx.cuh" // `nk_define_cross_cuda_`
-#include "numkong/spatials/cdna3.cuh"        // `nk_define_cross_rocm_`
-#include "numkong/spatials/cdna4.cuh"        // `nk_define_cross_rocm_`
-#include "numkong/spatials/cdna5.cuh"        // `nk_define_cross_rocm_`
-#include "numkong/spatials/metal.h"          // `nk_define_spatials_metal_`
-#include "numkong/spatials/apple9.h"         // `nk_define_spatials_metal_`
-#include "numkong/spatials/apple10.h"        // `nk_define_spatials_metal_`
+#include "numkong/spatials/hopper.cuh"       // `nk_define_dots_entries_cuda_`
+#include "numkong/spatials/blackwell.cuh"    // `nk_define_dots_tma_entries_blackwell_`
+#include "numkong/spatials/blackwellrtx.cuh" // `nk_define_dots_entries_cuda_`
+#include "numkong/spatials/cdna3.cuh"        // `nk_define_dots_entries_rocm_`
+#include "numkong/spatials/cdna4.cuh"        // `nk_define_dots_entries_rocm_`
+#include "numkong/spatials/cdna5.cuh"        // `nk_define_dots_entries_rocm_`
+#include "numkong/spatials/metal.h"          // `nk_define_spatials_entries_metal_`
+#include "numkong/spatials/apple9.h"         // `nk_define_spatials_entries_metal_`
+#include "numkong/spatials/apple10.h"        // `nk_define_spatials_entries_metal_`
 
 #if defined(__cplusplus)
 extern "C" {

@@ -19,6 +19,6 @@
 #include "numkong/each/v128relaxed.h"         // `nk_each_fma_i8_v128relaxed`
 #include "numkong/trigonometry/v128relaxed.h" // `nk_trig_sin_f32_v128relaxed`
 #include "numkong/dots/v128relaxed.h"         // `nk_dots_pack_transposed_f16_v128relaxed`
-#include "numkong/spatials/v128relaxed.h"     // `nk_define_cross_normalized_packed_`
+#include "numkong/spatials/v128relaxed.h"     // `nk_define_dots_normalized_entries_`
 #include "numkong/maxsim/v128relaxed.h"       // `nk_maxsim_pack_f32_v128relaxed`
 #include "numkong/attention/v128relaxed.h"    // `nk_attention_pack_i8_v128relaxed`

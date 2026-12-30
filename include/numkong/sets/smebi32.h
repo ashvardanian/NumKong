@@ -505,7 +505,7 @@ __arm_new("za") NUMKONG_OUTLINED void nk_jaccards_packed_u1_smebi32_streaming_( 
         nk_align_(64) nk_f32_t a_tile_norms[nk_sme_max_tile_k];
         for (nk_size_t r = 0; r < rows_a_remaining; r++) {
             nk_u1x8_t const *a_row = (nk_u1x8_t const *)nk_advance_bytes_const_(a, (row_start_a + r) * a_stride);
-            a_tile_norms[r] = (nk_f32_t)nk_dots_reduce_sum_u1_smebi32_streaming_(a_row, depth_bytes);
+            a_tile_norms[r] = (nk_f32_t)nk_dots_sum_u1_smebi32_streaming_(a_row, depth_bytes);
         }
 
         // Fast path: 3 B column tiles using ZA1-ZA3 (ZA0.S = staging)
@@ -723,7 +723,7 @@ __arm_new("za") NUMKONG_OUTLINED void nk_jaccards_symmetric_u1_smebi32_streaming
         nk_align_(64) nk_f32_t a_tile_norms[nk_sme_max_tile_k];
         for (nk_size_t r = 0; r < rows_clamped; r++) {
             nk_u1x8_t const *a_row = (nk_u1x8_t const *)nk_advance_bytes_const_(vectors, (row_tile_start + r) * stride);
-            a_tile_norms[r] = (nk_f32_t)nk_dots_reduce_sum_u1_smebi32_streaming_(a_row, depth_bytes);
+            a_tile_norms[r] = (nk_f32_t)nk_dots_sum_u1_smebi32_streaming_(a_row, depth_bytes);
         }
         // A store, not a loop: Apple Clang lowers loops to `__sme_memset`, absent before macOS 15
         svst1_f32(svnot_b_z(svptrue_b32(), row_predicate_b32x), a_tile_norms, zero_f32x);
@@ -817,17 +817,17 @@ __arm_new("za") NUMKONG_OUTLINED void nk_jaccards_symmetric_u1_smebi32_streaming
                 nk_size_t const col_abs_1 = (column_tile_index + 1) * tile_dim + col;
                 nk_size_t const col_abs_2 = (column_tile_index + 2) * tile_dim + col;
                 b_tile_norms_0[col] = (col_abs_0 < vector_count)
-                                          ? nk_dots_reduce_sum_u1_smebi32_streaming_(
+                                          ? nk_dots_sum_u1_smebi32_streaming_(
                                                 (nk_u1x8_t const *)nk_advance_bytes_const_(vectors, col_abs_0 * stride),
                                                 depth_bytes)
                                           : 0;
                 b_tile_norms_1[col] = (col_abs_1 < vector_count)
-                                          ? nk_dots_reduce_sum_u1_smebi32_streaming_(
+                                          ? nk_dots_sum_u1_smebi32_streaming_(
                                                 (nk_u1x8_t const *)nk_advance_bytes_const_(vectors, col_abs_1 * stride),
                                                 depth_bytes)
                                           : 0;
                 b_tile_norms_2[col] = (col_abs_2 < vector_count)
-                                          ? nk_dots_reduce_sum_u1_smebi32_streaming_(
+                                          ? nk_dots_sum_u1_smebi32_streaming_(
                                                 (nk_u1x8_t const *)nk_advance_bytes_const_(vectors, col_abs_2 * stride),
                                                 depth_bytes)
                                           : 0;
@@ -970,7 +970,7 @@ __arm_new("za") NUMKONG_OUTLINED void nk_jaccards_symmetric_u1_smebi32_streaming
             for (nk_size_t col = 0; col < tile_dim; col++) {
                 nk_size_t const col_abs = col_tile_start + col;
                 b_tile_norms[col] = (col_abs < vector_count)
-                                        ? nk_dots_reduce_sum_u1_smebi32_streaming_(
+                                        ? nk_dots_sum_u1_smebi32_streaming_(
                                               (nk_u1x8_t const *)nk_advance_bytes_const_(vectors, col_abs * stride),
                                               depth_bytes)
                                         : 0;

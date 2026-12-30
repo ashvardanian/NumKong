@@ -23,7 +23,7 @@
 #if NUMKONG_ARCH_CUDA_AMPERE_
 
 #include "numkong/dots/ampere.cuh"   // `nk_dots_packed_f64_ampere_`
-#include "numkong/spatials/cuda.cuh" // `nk_define_cross_cuda_`
+#include "numkong/spatials/cuda.cuh" // `nk_define_dots_entries_cuda_`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -32,6 +32,49 @@ extern "C" {
 /*  Later generations include this header and emit only their own kernels. */
 #if NUMKONG_TARGET_AMPERE
 #if NUMKONG_FAMILY_SPATIALS
+
+/*  Kernels several dtypes launch to join split depths. */
+#if NUMKONG_DTYPE_F16 || NUMKONG_DTYPE_E5M2 || NUMKONG_DTYPE_E4M3 || NUMKONG_DTYPE_E3M2 || NUMKONG_DTYPE_E2M3 || \
+    NUMKONG_DTYPE_E2M1
+static __global__ void __launch_bounds__(nk_dots_threads_simt_k, 1)
+    nk_angulars_join_f32_ampere_kernel_(nk_dots_tile_arguments_t arguments, nk_diagonal_band_t band) {
+    nk_dots_join_metric_cuda_(nk_dots_metric_angular_k, nk_dots_norm_f32_k, /*bf16=*/0, band, &arguments);
+}
+static __global__ void __launch_bounds__(nk_dots_threads_simt_k, 1)
+    nk_euclideans_join_f32_ampere_kernel_(nk_dots_tile_arguments_t arguments, nk_diagonal_band_t band) {
+    nk_dots_join_metric_cuda_(nk_dots_metric_euclidean_k, nk_dots_norm_f32_k, /*bf16=*/0, band, &arguments);
+}
+#endif
+#if NUMKONG_DTYPE_BF16
+static __global__ void __launch_bounds__(nk_dots_threads_simt_k, 1)
+    nk_angulars_join_bf16_ampere_kernel_(nk_dots_tile_arguments_t arguments, nk_diagonal_band_t band) {
+    nk_dots_join_metric_cuda_(nk_dots_metric_angular_k, nk_dots_norm_f32_k, /*bf16=*/1, band, &arguments);
+}
+static __global__ void __launch_bounds__(nk_dots_threads_simt_k, 1)
+    nk_euclideans_join_bf16_ampere_kernel_(nk_dots_tile_arguments_t arguments, nk_diagonal_band_t band) {
+    nk_dots_join_metric_cuda_(nk_dots_metric_euclidean_k, nk_dots_norm_f32_k, /*bf16=*/1, band, &arguments);
+}
+#endif
+#if NUMKONG_DTYPE_I8 || NUMKONG_DTYPE_I4
+static __global__ void __launch_bounds__(nk_dots_threads_simt_k, 1)
+    nk_angulars_join_i32_ampere_kernel_(nk_dots_tile_arguments_t arguments, nk_diagonal_band_t band) {
+    nk_dots_join_metric_cuda_(nk_dots_metric_angular_k, nk_dots_norm_i32_k, /*bf16=*/0, band, &arguments);
+}
+static __global__ void __launch_bounds__(nk_dots_threads_simt_k, 1)
+    nk_euclideans_join_i32_ampere_kernel_(nk_dots_tile_arguments_t arguments, nk_diagonal_band_t band) {
+    nk_dots_join_metric_cuda_(nk_dots_metric_euclidean_k, nk_dots_norm_i32_k, /*bf16=*/0, band, &arguments);
+}
+#endif
+#if NUMKONG_DTYPE_U8 || NUMKONG_DTYPE_U4
+static __global__ void __launch_bounds__(nk_dots_threads_simt_k, 1)
+    nk_angulars_join_u32_ampere_kernel_(nk_dots_tile_arguments_t arguments, nk_diagonal_band_t band) {
+    nk_dots_join_metric_cuda_(nk_dots_metric_angular_k, nk_dots_norm_u32_k, /*bf16=*/0, band, &arguments);
+}
+static __global__ void __launch_bounds__(nk_dots_threads_simt_k, 1)
+    nk_euclideans_join_u32_ampere_kernel_(nk_dots_tile_arguments_t arguments, nk_diagonal_band_t band) {
+    nk_dots_join_metric_cuda_(nk_dots_metric_euclidean_k, nk_dots_norm_u32_k, /*bf16=*/0, band, &arguments);
+}
+#endif
 
 #pragma region F64
 
@@ -45,7 +88,7 @@ NUMKONG_API nk_status_t nk_angulars_packed_f64_ampere(nk_f64_t const *a, void co
                                                       nk_size_t rows, nk_size_t columns, nk_size_t depth,
                                                       nk_size_t a_stride, nk_size_t c_stride, void *workspace,
                                                       nk_size_t workspace_bytes, nk_stream_t stream) {
-    return nk_dots_packed_f64_ampere_(nk_cross_metric_angular_k, a, b_packed, c, rows, columns, depth, a_stride,
+    return nk_dots_packed_f64_ampere_(nk_dots_metric_angular_k, a, b_packed, c, rows, columns, depth, a_stride,
                                       c_stride, workspace, workspace_bytes, stream);
 }
 
@@ -60,7 +103,7 @@ NUMKONG_API nk_status_t nk_angulars_symmetric_f64_ampere(nk_f64_t const *vectors
                                                          nk_size_t result_stride, nk_size_t rows_begin,
                                                          nk_size_t rows_end, void *workspace, nk_size_t workspace_bytes,
                                                          nk_stream_t stream) {
-    return nk_dots_symmetric_f64_ampere_(nk_cross_metric_angular_k, vectors, vector_count, depth, stride, result,
+    return nk_dots_symmetric_f64_ampere_(nk_dots_metric_angular_k, vectors, vector_count, depth, stride, result,
                                          result_stride, rows_begin, rows_end, workspace, workspace_bytes, stream);
 }
 
@@ -73,7 +116,7 @@ NUMKONG_API nk_status_t nk_euclideans_packed_f64_ampere(nk_f64_t const *a, void 
                                                         nk_size_t rows, nk_size_t columns, nk_size_t depth,
                                                         nk_size_t a_stride, nk_size_t c_stride, void *workspace,
                                                         nk_size_t workspace_bytes, nk_stream_t stream) {
-    return nk_dots_packed_f64_ampere_(nk_cross_metric_euclidean_k, a, b_packed, c, rows, columns, depth, a_stride,
+    return nk_dots_packed_f64_ampere_(nk_dots_metric_euclidean_k, a, b_packed, c, rows, columns, depth, a_stride,
                                       c_stride, workspace, workspace_bytes, stream);
 }
 
@@ -88,7 +131,7 @@ NUMKONG_API nk_status_t nk_euclideans_symmetric_f64_ampere(nk_f64_t const *vecto
                                                            nk_size_t result_stride, nk_size_t rows_begin,
                                                            nk_size_t rows_end, void *workspace,
                                                            nk_size_t workspace_bytes, nk_stream_t stream) {
-    return nk_dots_symmetric_f64_ampere_(nk_cross_metric_euclidean_k, vectors, vector_count, depth, stride, result,
+    return nk_dots_symmetric_f64_ampere_(nk_dots_metric_euclidean_k, vectors, vector_count, depth, stride, result,
                                          result_stride, rows_begin, rows_end, workspace, workspace_bytes, stream);
 }
 #endif
@@ -98,10 +141,8 @@ NUMKONG_API nk_status_t nk_euclideans_symmetric_f64_ampere(nk_f64_t const *vecto
 #pragma region F32
 
 #if NUMKONG_DTYPE_F32
-nk_define_cross_cuda_(angular, f32, ampere, f32_ampere, f32, f32, f64, /*depth_simd_dimensions=*/4,
-                      /*dimensions_per_value=*/1)
-nk_define_cross_cuda_(euclidean, f32, ampere, f32_ampere, f32, f32, f64, /*depth_simd_dimensions=*/4,
-                      /*dimensions_per_value=*/1)
+nk_define_dots_entries_cuda_(angular, f32, ampere, f64, nk_dots_tile_f32_ampere_, NUMKONG_NULL, f32_ampere)
+nk_define_dots_entries_cuda_(euclidean, f32, ampere, f64, nk_dots_tile_f32_ampere_, NUMKONG_NULL, f32_ampere)
 #endif
 
 #pragma endregion F32
@@ -109,10 +150,10 @@ nk_define_cross_cuda_(euclidean, f32, ampere, f32_ampere, f32, f32, f64, /*depth
 #pragma region BF16
 
 #if NUMKONG_DTYPE_BF16
-nk_define_cross_cuda_(angular, bf16, ampere, bf16_ampere, bf16, bf16, f32, /*depth_simd_dimensions=*/8,
-                      /*dimensions_per_value=*/1)
-nk_define_cross_cuda_(euclidean, bf16, ampere, bf16_ampere, bf16, bf16, f32, /*depth_simd_dimensions=*/8,
-                      /*dimensions_per_value=*/1)
+nk_define_dots_entries_cuda_(angular, bf16, ampere, f32, nk_dots_tile_bf16_ampere_,
+                             nk_angulars_join_bf16_ampere_kernel_, ampere)
+nk_define_dots_entries_cuda_(euclidean, bf16, ampere, f32, nk_dots_tile_bf16_ampere_,
+                             nk_euclideans_join_bf16_ampere_kernel_, ampere)
 #endif
 
 #pragma endregion BF16
@@ -120,10 +161,10 @@ nk_define_cross_cuda_(euclidean, bf16, ampere, bf16_ampere, bf16, bf16, f32, /*d
 #pragma region F16
 
 #if NUMKONG_DTYPE_F16
-nk_define_cross_cuda_(angular, f16, ampere, f16_ampere, f16, f16, f32, /*depth_simd_dimensions=*/8,
-                      /*dimensions_per_value=*/1)
-nk_define_cross_cuda_(euclidean, f16, ampere, f16_ampere, f16, f16, f32, /*depth_simd_dimensions=*/8,
-                      /*dimensions_per_value=*/1)
+nk_define_dots_entries_cuda_(angular, f16, ampere, f32, nk_dots_tile_f16_ampere_, nk_angulars_join_f32_ampere_kernel_,
+                             ampere)
+nk_define_dots_entries_cuda_(euclidean, f16, ampere, f32, nk_dots_tile_f16_ampere_,
+                             nk_euclideans_join_f32_ampere_kernel_, ampere)
 #endif
 
 #pragma endregion F16
@@ -131,10 +172,10 @@ nk_define_cross_cuda_(euclidean, f16, ampere, f16_ampere, f16, f16, f32, /*depth
 #pragma region E5M2
 
 #if NUMKONG_DTYPE_E5M2
-nk_define_cross_cuda_(angular, e5m2, ampere, e5m2_ampere, e5m2, e5m2, f32, /*depth_simd_dimensions=*/16,
-                      /*dimensions_per_value=*/1)
-nk_define_cross_cuda_(euclidean, e5m2, ampere, e5m2_ampere, e5m2, e5m2, f32, /*depth_simd_dimensions=*/16,
-                      /*dimensions_per_value=*/1)
+nk_define_dots_entries_cuda_(angular, e5m2, ampere, f32, nk_dots_tile_e5m2_ampere_, nk_angulars_join_f32_ampere_kernel_,
+                             ampere)
+nk_define_dots_entries_cuda_(euclidean, e5m2, ampere, f32, nk_dots_tile_e5m2_ampere_,
+                             nk_euclideans_join_f32_ampere_kernel_, ampere)
 #endif
 
 #pragma endregion E5M2
@@ -142,10 +183,10 @@ nk_define_cross_cuda_(euclidean, e5m2, ampere, e5m2_ampere, e5m2, e5m2, f32, /*d
 #pragma region E4M3
 
 #if NUMKONG_DTYPE_E4M3
-nk_define_cross_cuda_(angular, e4m3, ampere, e4m3_ampere, e4m3, e4m3, f32, /*depth_simd_dimensions=*/16,
-                      /*dimensions_per_value=*/1)
-nk_define_cross_cuda_(euclidean, e4m3, ampere, e4m3_ampere, e4m3, e4m3, f32, /*depth_simd_dimensions=*/16,
-                      /*dimensions_per_value=*/1)
+nk_define_dots_entries_cuda_(angular, e4m3, ampere, f32, nk_dots_tile_e4m3_ampere_, nk_angulars_join_f32_ampere_kernel_,
+                             ampere)
+nk_define_dots_entries_cuda_(euclidean, e4m3, ampere, f32, nk_dots_tile_e4m3_ampere_,
+                             nk_euclideans_join_f32_ampere_kernel_, ampere)
 #endif
 
 #pragma endregion E4M3
@@ -153,10 +194,10 @@ nk_define_cross_cuda_(euclidean, e4m3, ampere, e4m3_ampere, e4m3, e4m3, f32, /*d
 #pragma region E3M2
 
 #if NUMKONG_DTYPE_E3M2
-nk_define_cross_cuda_(angular, e3m2, ampere, e3m2_ampere, e3m2, e3m2, f32, /*depth_simd_dimensions=*/16,
-                      /*dimensions_per_value=*/1)
-nk_define_cross_cuda_(euclidean, e3m2, ampere, e3m2_ampere, e3m2, e3m2, f32, /*depth_simd_dimensions=*/16,
-                      /*dimensions_per_value=*/1)
+nk_define_dots_entries_cuda_(angular, e3m2, ampere, f32, nk_dots_tile_e3m2_ampere_, nk_angulars_join_f32_ampere_kernel_,
+                             ampere)
+nk_define_dots_entries_cuda_(euclidean, e3m2, ampere, f32, nk_dots_tile_e3m2_ampere_,
+                             nk_euclideans_join_f32_ampere_kernel_, ampere)
 #endif
 
 #pragma endregion E3M2
@@ -164,14 +205,12 @@ nk_define_cross_cuda_(euclidean, e3m2, ampere, e3m2_ampere, e3m2, e3m2, f32, /*d
 #pragma region E2M3
 
 #if NUMKONG_DTYPE_E2M3
-nk_define_cross_packed_cuda_(angular, e2m3, ampere, e2m3_ampere, e2m3, i8, f32, /*depth_simd_dimensions=*/16,
-                             /*dimensions_per_value=*/1)
-nk_define_cross_symmetric_cuda_(angular, e2m3, ampere, e2m3_symmetric_ampere, e2m3, i8, f32,
-                                /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1)
-nk_define_cross_packed_cuda_(euclidean, e2m3, ampere, e2m3_ampere, e2m3, i8, f32, /*depth_simd_dimensions=*/16,
-                             /*dimensions_per_value=*/1)
-nk_define_cross_symmetric_cuda_(euclidean, e2m3, ampere, e2m3_symmetric_ampere, e2m3, i8, f32,
-                                /*depth_simd_dimensions=*/16, /*dimensions_per_value=*/1)
+nk_define_dots_entries_simt_(angular, e2m3, ampere, f32, nk_dots_tile_e2m3_ampere_, nk_dots_tile_symmetric_e2m3_ampere_,
+                             nk_angulars_join_f32_ampere_kernel_, ampere, nk_dots_tile_ampere_k,
+                             nk_dots_slab_bytes_ampere_k, nk_dots_tile_arguments_t, cuda)
+nk_define_dots_entries_simt_(euclidean, e2m3, ampere, f32, nk_dots_tile_e2m3_ampere_,
+                             nk_dots_tile_symmetric_e2m3_ampere_, nk_euclideans_join_f32_ampere_kernel_, ampere,
+                             nk_dots_tile_ampere_k, nk_dots_slab_bytes_ampere_k, nk_dots_tile_arguments_t, cuda)
 #endif
 
 #pragma endregion E2M3
@@ -179,10 +218,10 @@ nk_define_cross_symmetric_cuda_(euclidean, e2m3, ampere, e2m3_symmetric_ampere, 
 #pragma region E2M1
 
 #if NUMKONG_DTYPE_E2M1
-nk_define_cross_cuda_(angular, e2m1, ampere, e2m1_ampere, e2m1x2, e2m1x2, f32, /*depth_simd_dimensions=*/32,
-                      /*dimensions_per_value=*/2)
-nk_define_cross_cuda_(euclidean, e2m1, ampere, e2m1_ampere, e2m1x2, e2m1x2, f32, /*depth_simd_dimensions=*/32,
-                      /*dimensions_per_value=*/2)
+nk_define_dots_entries_cuda_(angular, e2m1, ampere, f32, nk_dots_tile_e2m1_ampere_, nk_angulars_join_f32_ampere_kernel_,
+                             ampere)
+nk_define_dots_entries_cuda_(euclidean, e2m1, ampere, f32, nk_dots_tile_e2m1_ampere_,
+                             nk_euclideans_join_f32_ampere_kernel_, ampere)
 #endif
 
 #pragma endregion E2M1
@@ -190,10 +229,10 @@ nk_define_cross_cuda_(euclidean, e2m1, ampere, e2m1_ampere, e2m1x2, e2m1x2, f32,
 #pragma region I8
 
 #if NUMKONG_DTYPE_I8
-nk_define_cross_cuda_(angular, i8, ampere, i8_ampere, i8, i8, f32, /*depth_simd_dimensions=*/16,
-                      /*dimensions_per_value=*/1)
-nk_define_cross_cuda_(euclidean, i8, ampere, i8_ampere, i8, i8, f32, /*depth_simd_dimensions=*/16,
-                      /*dimensions_per_value=*/1)
+nk_define_dots_entries_cuda_(angular, i8, ampere, f32, nk_dots_tile_i8_ampere_, nk_angulars_join_i32_ampere_kernel_,
+                             ampere)
+nk_define_dots_entries_cuda_(euclidean, i8, ampere, f32, nk_dots_tile_i8_ampere_, nk_euclideans_join_i32_ampere_kernel_,
+                             ampere)
 #endif
 
 #pragma endregion I8
@@ -201,10 +240,10 @@ nk_define_cross_cuda_(euclidean, i8, ampere, i8_ampere, i8, i8, f32, /*depth_sim
 #pragma region I4
 
 #if NUMKONG_DTYPE_I4
-nk_define_cross_cuda_(angular, i4, ampere, i4_ampere, i4x2, i4x2, f32, /*depth_simd_dimensions=*/32,
-                      /*dimensions_per_value=*/2)
-nk_define_cross_cuda_(euclidean, i4, ampere, i4_ampere, i4x2, i4x2, f32, /*depth_simd_dimensions=*/32,
-                      /*dimensions_per_value=*/2)
+nk_define_dots_entries_cuda_(angular, i4, ampere, f32, nk_dots_tile_i4_ampere_, nk_angulars_join_i32_ampere_kernel_,
+                             ampere)
+nk_define_dots_entries_cuda_(euclidean, i4, ampere, f32, nk_dots_tile_i4_ampere_, nk_euclideans_join_i32_ampere_kernel_,
+                             ampere)
 #endif
 
 #pragma endregion I4
@@ -212,10 +251,10 @@ nk_define_cross_cuda_(euclidean, i4, ampere, i4_ampere, i4x2, i4x2, f32, /*depth
 #pragma region U8
 
 #if NUMKONG_DTYPE_U8
-nk_define_cross_cuda_(angular, u8, ampere, u8_ampere, u8, u8, f32, /*depth_simd_dimensions=*/16,
-                      /*dimensions_per_value=*/1)
-nk_define_cross_cuda_(euclidean, u8, ampere, u8_ampere, u8, u8, f32, /*depth_simd_dimensions=*/16,
-                      /*dimensions_per_value=*/1)
+nk_define_dots_entries_cuda_(angular, u8, ampere, f32, nk_dots_tile_u8_ampere_, nk_angulars_join_u32_ampere_kernel_,
+                             ampere)
+nk_define_dots_entries_cuda_(euclidean, u8, ampere, f32, nk_dots_tile_u8_ampere_, nk_euclideans_join_u32_ampere_kernel_,
+                             ampere)
 #endif
 
 #pragma endregion U8
@@ -223,10 +262,10 @@ nk_define_cross_cuda_(euclidean, u8, ampere, u8_ampere, u8, u8, f32, /*depth_sim
 #pragma region U4
 
 #if NUMKONG_DTYPE_U4
-nk_define_cross_cuda_(angular, u4, ampere, u4_ampere, u4x2, u4x2, f32, /*depth_simd_dimensions=*/32,
-                      /*dimensions_per_value=*/2)
-nk_define_cross_cuda_(euclidean, u4, ampere, u4_ampere, u4x2, u4x2, f32, /*depth_simd_dimensions=*/32,
-                      /*dimensions_per_value=*/2)
+nk_define_dots_entries_cuda_(angular, u4, ampere, f32, nk_dots_tile_u4_ampere_, nk_angulars_join_u32_ampere_kernel_,
+                             ampere)
+nk_define_dots_entries_cuda_(euclidean, u4, ampere, f32, nk_dots_tile_u4_ampere_, nk_euclideans_join_u32_ampere_kernel_,
+                             ampere)
 #endif
 
 #pragma endregion U4
@@ -234,10 +273,8 @@ nk_define_cross_cuda_(euclidean, u4, ampere, u4_ampere, u4x2, u4x2, f32, /*depth
 #pragma region NVFP4
 
 #if NUMKONG_DTYPE_NVFP4
-nk_define_cross_cuda_(angular, nvfp4, ampere, nvfp4_ampere, e2m1x2, e2m1x2, f32, /*depth_simd_dimensions=*/32,
-                      /*dimensions_per_value=*/2)
-nk_define_cross_cuda_(euclidean, nvfp4, ampere, nvfp4_ampere, e2m1x2, e2m1x2, f32, /*depth_simd_dimensions=*/32,
-                      /*dimensions_per_value=*/2)
+nk_define_dots_entries_cuda_(angular, nvfp4, ampere, f32, nk_dots_tile_nvfp4_ampere_, NUMKONG_NULL, scaled_ampere)
+nk_define_dots_entries_cuda_(euclidean, nvfp4, ampere, f32, nk_dots_tile_nvfp4_ampere_, NUMKONG_NULL, scaled_ampere)
 #endif
 
 #pragma endregion NVFP4
