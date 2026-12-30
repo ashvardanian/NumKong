@@ -121,12 +121,6 @@ typedef struct {
 
 #pragma region Helpers
 
-/** Initialize FP16 output state to zero. */
-NUMKONG_INLINE void nk_dots_init_f16_graniteamx_(nk_dots_state_f16_graniteamx_t *state) {
-    __m512 zero_f32x16 = _mm512_setzero_ps();
-    for (nk_size_t row_idx = 0; row_idx < 16; row_idx++) { _mm512_store_ps(state->data[row_idx], zero_f32x16); }
-}
-
 /* Load A tile from FP16 row-major source with masking for edge tiles */
 NUMKONG_INLINE void nk_dots_load_a_f16_graniteamx_( //
     nk_dots_a16x32_f16_graniteamx_t *a_tile,        //
@@ -186,8 +180,9 @@ NUMKONG_OUTLINED void nk_dots_output2x2_f16_graniteamx_( //
     }
 }
 
+/** Adds the products of 3 tile pairs to TMM0. It carries the sums from call to call, as going
+ *  through memory would cost two tile moves, so nothing between the calls may use tiles. */
 NUMKONG_INLINE void nk_dots_update_f16_graniteamx_(  //
-    nk_dots_state_f16_graniteamx_t *state,           //
     nk_dots_a16x32_f16_graniteamx_t const *a_tile_0, //
     nk_dots_a16x32_f16_graniteamx_t const *a_tile_1, //
     nk_dots_a16x32_f16_graniteamx_t const *a_tile_2, //
@@ -195,7 +190,6 @@ NUMKONG_INLINE void nk_dots_update_f16_graniteamx_(  //
     nk_dots_b32x16_f16_graniteamx_t const *b_tile_1, //
     nk_dots_b32x16_f16_graniteamx_t const *b_tile_2) {
 
-    _tile_loadd(0, state->data, 64);
     _tile_loadd(1, a_tile_0->data, 64);
     _tile_loadd(2, a_tile_1->data, 64);
     _tile_loadd(3, a_tile_2->data, 64);
@@ -206,8 +200,6 @@ NUMKONG_INLINE void nk_dots_update_f16_graniteamx_(  //
     _tile_dpfp16ps(0, 1, 4);
     _tile_dpfp16ps(0, 2, 5);
     _tile_dpfp16ps(0, 3, 6);
-
-    _tile_stored(0, state->data, 64);
 }
 
 #pragma endregion Helpers
@@ -908,7 +900,7 @@ NUMKONG_INLINE nk_status_t nk_gram_f16_graniteamx_(                   //
         for (nk_size_t col_tile = row_tile; col_tile < vector_count; col_tile += 16) {
             nk_size_t const valid_columns = (col_tile + 16 <= vector_count) ? 16 : (vector_count - col_tile);
 
-            nk_dots_init_f16_graniteamx_(&state);
+            _tile_zero(0);
 
             for (nk_size_t depth_group_idx = 0; depth_group_idx < depth_tile_groups; depth_group_idx++) {
                 nk_size_t const depth_base = depth_group_idx * 96;
@@ -916,10 +908,10 @@ NUMKONG_INLINE nk_status_t nk_gram_f16_graniteamx_(                   //
                 nk_dots_load_gram_f16_graniteamx_(vectors, stride, depth, depth_base, row_tile, valid_rows, col_tile,
                                                   valid_columns, a_tiles, b_tiles);
 
-                nk_dots_update_f16_graniteamx_(                    //
-                    &state, &a_tiles[0], &a_tiles[1], &a_tiles[2], //
-                    &b_tiles[0], &b_tiles[1], &b_tiles[2]);
+                nk_dots_update_f16_graniteamx_( //
+                    &a_tiles[0], &a_tiles[1], &a_tiles[2], &b_tiles[0], &b_tiles[1], &b_tiles[2]);
             }
+            _tile_stored(0, state.data, 64);
 
             nk_dots_symmetric_store_sapphireamx_(                                                       //
                 state.data, (nk_f32_t *)nk_advance_bytes_(result, row_tile * result_stride) + col_tile, //
@@ -986,7 +978,7 @@ NUMKONG_INLINE nk_status_t nk_gram_e5m2_graniteamx_(                   //
         for (nk_size_t col_tile = row_tile; col_tile < vector_count; col_tile += 16) {
             nk_size_t const valid_columns = (col_tile + 16 <= vector_count) ? 16 : (vector_count - col_tile);
 
-            nk_dots_init_f16_graniteamx_(&state);
+            _tile_zero(0);
 
             for (nk_size_t depth_group_idx = 0; depth_group_idx < depth_tile_groups; depth_group_idx++) {
                 nk_size_t const depth_base = depth_group_idx * 96;
@@ -994,10 +986,10 @@ NUMKONG_INLINE nk_status_t nk_gram_e5m2_graniteamx_(                   //
                 nk_dots_load_gram_e5m2_graniteamx_(vectors, stride_elements, depth, depth_base, row_tile, valid_rows,
                                                    col_tile, valid_columns, a_tiles, b_tiles);
 
-                nk_dots_update_f16_graniteamx_(                    //
-                    &state, &a_tiles[0], &a_tiles[1], &a_tiles[2], //
-                    &b_tiles[0], &b_tiles[1], &b_tiles[2]);
+                nk_dots_update_f16_graniteamx_( //
+                    &a_tiles[0], &a_tiles[1], &a_tiles[2], &b_tiles[0], &b_tiles[1], &b_tiles[2]);
             }
+            _tile_stored(0, state.data, 64);
 
             nk_dots_symmetric_store_sapphireamx_(                                                       //
                 state.data, (nk_f32_t *)nk_advance_bytes_(result, row_tile * result_stride) + col_tile, //
@@ -1169,7 +1161,7 @@ NUMKONG_API nk_status_t nk_dots_symmetric_f16_graniteamx(             //
  *  the source dtype, not the on-tile representation.
  *
  *  The tile types below alias the F16 types — identical memory layout — so we can reuse the F16
- *  init/store/output2x2/update internal helpers by pointer cast at the boundary. Only the public
+ *  store/output2x2/update internal helpers by pointer cast at the boundary. Only the public
  *  entry points and the load-A widen helper are new. */
 
 #pragma region E5M2 Source Widened to FP16 Tiles
