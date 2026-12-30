@@ -585,7 +585,7 @@ NUMKONG_INLINE void nk_dot_with_norms_from_wide_f32_neon_(nk_dot_state_ue8m0_neo
     // Norm exponents are even, twice a code less 127 plus an even lift, so they halve exactly
     nk_i32_t const row = (exponents_vec.i32s[1] + lift) / 2, column = (exponents_vec.i32s[2] + lift) / 2;
     nk_i32_t const lanes[4] = {0, 0, 0, 0};
-    dots_vec->f32s[0] = dots_vec->f32s[1] = dots_vec->f32s[2] = dots_vec->f32s[3] = sums_vec.f32s[0];
+    dots_vec->f32x4 = vdupq_n_f32(sums_vec.f32s[0]);
     nk_f32x4_scale_neon_(dots_vec, 1, exponents_vec.i32s[0] + lift - row - column, lanes);
     *row_exponent = row, *row_norm = sums_vec.f32s[1];
     column_exponents[0] = column_exponents[1] = column_exponents[2] = column_exponents[3] = column;
@@ -693,8 +693,7 @@ NUMKONG_INLINE void nk_dot_with_norms_nvfp4_neon_(nk_nvfp4_cref_t const *a, nk_n
     nk_f32_t const dot = nk_f32_tensor_scaled_serial_(sums_vec.f32s[0], a->tensor_scale, b->tensor_scale);
     nk_f32_t const b_norm = nk_f32_tensor_scaled_serial_(sums_vec.f32s[2], b->tensor_scale, b->tensor_scale);
     *a_norm = nk_f32_tensor_scaled_serial_(sums_vec.f32s[1], a->tensor_scale, a->tensor_scale);
-    dots_vec->f32s[0] = dots_vec->f32s[1] = dots_vec->f32s[2] = dots_vec->f32s[3] = dot;
-    b_norms_vec->f32s[0] = b_norms_vec->f32s[1] = b_norms_vec->f32s[2] = b_norms_vec->f32s[3] = b_norm;
+    dots_vec->f32x4 = vdupq_n_f32(dot), b_norms_vec->f32x4 = vdupq_n_f32(b_norm);
 }
 
 /** The squared differences of two NVFP4 rows, subtracting before squaring, in @p squares. Returns

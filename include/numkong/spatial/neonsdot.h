@@ -221,8 +221,7 @@ NUMKONG_INLINE void nk_dot_with_norms_nvfp4_neonsdot_(nk_nvfp4_cref_t const *a, 
     nk_f32_t const dot = nk_f32_tensor_scaled_serial_(sums_vec.f32s[0], a->tensor_scale, b->tensor_scale);
     nk_f32_t const b_norm = nk_f32_tensor_scaled_serial_(sums_vec.f32s[2], b->tensor_scale, b->tensor_scale);
     *a_norm = nk_f32_tensor_scaled_serial_(sums_vec.f32s[1], a->tensor_scale, a->tensor_scale);
-    dots_vec->f32s[0] = dots_vec->f32s[1] = dots_vec->f32s[2] = dots_vec->f32s[3] = dot;
-    b_norms_vec->f32s[0] = b_norms_vec->f32s[1] = b_norms_vec->f32s[2] = b_norms_vec->f32s[3] = b_norm;
+    dots_vec->f32x4 = vdupq_n_f32(dot), b_norms_vec->f32x4 = vdupq_n_f32(b_norm);
 }
 
 /** The squared differences of two NVFP4 rows, subtracting before squaring, in @p squares. Returns

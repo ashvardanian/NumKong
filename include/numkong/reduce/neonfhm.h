@@ -103,8 +103,9 @@ NUMKONG_INLINE void nk_reduce_moments_strided_e4m3_neonfhm_(               //
         nk_e4m3_t const *ptr = data_ptr;
         for (; idx + 8 <= count; idx += 8) {
             nk_b64_vec_t data_vec = {0};
+            // One word, as byte stores read back together stall on store forwarding
             for (nk_size_t i = 0; i < 8; ++i) {
-                data_vec.u8s[i] = *ptr;
+                data_vec.u64 |= (nk_u64_t)*ptr << (8 * i);
                 ptr += stride_elements;
             }
             float16x8_t data_f16x8 = nk_e4m3x8_to_f16x8_neon_(data_vec.u8x8);
@@ -118,8 +119,9 @@ NUMKONG_INLINE void nk_reduce_moments_strided_e4m3_neonfhm_(               //
     if (idx < count) {
         nk_b64_vec_t data_vec = {0};
         nk_e4m3_t const *ptr = data_ptr + idx * stride_elements;
+        // One word, as byte stores read back together stall on store forwarding
         for (nk_size_t i = 0; idx + i < count; ++i) {
-            data_vec.u8s[i] = *ptr;
+            data_vec.u64 |= (nk_u64_t)*ptr << (8 * i);
             ptr += stride_elements;
         }
         float16x8_t data_f16x8 = nk_e4m3x8_to_f16x8_neon_(data_vec.u8x8);
@@ -230,8 +232,9 @@ NUMKONG_INLINE void nk_reduce_moments_strided_e5m2_neonfhm_(               //
         nk_e5m2_t const *ptr = data_ptr;
         for (; idx + 8 <= count; idx += 8) {
             nk_b64_vec_t data_vec = {0};
+            // One word, as byte stores read back together stall on store forwarding
             for (nk_size_t i = 0; i < 8; ++i) {
-                data_vec.u8s[i] = *ptr;
+                data_vec.u64 |= (nk_u64_t)*ptr << (8 * i);
                 ptr += stride_elements;
             }
             float16x8_t data_f16x8 = nk_e5m2x8_to_f16x8_neon_(data_vec.u8x8);
@@ -245,8 +248,9 @@ NUMKONG_INLINE void nk_reduce_moments_strided_e5m2_neonfhm_(               //
     if (idx < count) {
         nk_b64_vec_t data_vec = {0};
         nk_e5m2_t const *ptr = data_ptr + idx * stride_elements;
+        // One word, as byte stores read back together stall on store forwarding
         for (nk_size_t i = 0; idx + i < count; ++i) {
-            data_vec.u8s[i] = *ptr;
+            data_vec.u64 |= (nk_u64_t)*ptr << (8 * i);
             ptr += stride_elements;
         }
         float16x8_t data_f16x8 = nk_e5m2x8_to_f16x8_neon_(data_vec.u8x8);

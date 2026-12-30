@@ -555,8 +555,7 @@ NUMKONG_INLINE void nk_dot_with_norms_nvfp4_powervsx_(nk_nvfp4_cref_t const *a, 
     nk_f32_t const dot = nk_f32_tensor_scaled_serial_(sums_vec.f32s[0], a->tensor_scale, b->tensor_scale);
     nk_f32_t const b_norm = nk_f32_tensor_scaled_serial_(sums_vec.f32s[2], b->tensor_scale, b->tensor_scale);
     *a_norm = nk_f32_tensor_scaled_serial_(sums_vec.f32s[1], a->tensor_scale, a->tensor_scale);
-    dots_vec->f32s[0] = dots_vec->f32s[1] = dots_vec->f32s[2] = dots_vec->f32s[3] = dot;
-    b_norms_vec->f32s[0] = b_norms_vec->f32s[1] = b_norms_vec->f32s[2] = b_norms_vec->f32s[3] = b_norm;
+    dots_vec->vf32x4 = vec_splats(dot), b_norms_vec->vf32x4 = vec_splats(b_norm);
 }
 
 /** The squared differences of two NVFP4 rows, subtracting before squaring, in @p squares. Returns
@@ -600,7 +599,7 @@ NUMKONG_INLINE nk_f32_t nk_angular_from_wide_f32_powervsx_(nk_dot_state_ue8m0_po
     nk_i32_t const row = (exponents_vec.i32s[1] + lift) / 2, column = (exponents_vec.i32s[2] + lift) / 2;
     nk_i32_t const lanes[4] = {0, 0, 0, 0};
     nk_f32_t const column_norms[4] = {sums_vec.f32s[2], sums_vec.f32s[2], sums_vec.f32s[2], sums_vec.f32s[2]};
-    dots_vec.f32s[0] = dots_vec.f32s[1] = dots_vec.f32s[2] = dots_vec.f32s[3] = sums_vec.f32s[0];
+    dots_vec.vf32x4 = vec_splats(sums_vec.f32s[0]);
     nk_dot_f32x4_from_relative_powervsx_(&dots_vec, 1, exponents_vec.i32s[0] + lift - row - column, lanes, 0,
                                          sums_vec.f32s);
     nk_angular_f32x4_from_relative_powervsx_(&dots_vec, 1, 0, lanes, sums_vec.f32s[1], column_norms);

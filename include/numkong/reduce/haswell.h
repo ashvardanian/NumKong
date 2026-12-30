@@ -1948,22 +1948,24 @@ NUMKONG_INLINE void nk_reduce_moments_strided_e4m3_haswell_(               //
     nk_size_t idx = 0;
     nk_size_t elems_per_chunk = 8;
     for (; idx + elems_per_chunk <= count; idx += elems_per_chunk) {
-        nk_b64_vec_t buf;
-        buf.u64 = 0;
+        nk_b64_vec_t data_vec;
+        data_vec.u64 = 0;
         nk_e4m3_t const *ptr = data_ptr + idx * stride_elements;
-        for (nk_size_t i = 0; i < elems_per_chunk; ++i) buf.u8s[i] = ptr[i * stride_elements];
-        __m256 data_f32x8 = nk_e4m3x8_to_f32x8_haswell_(_mm_cvtsi64_si128(buf.u64));
+        // One word, as byte stores read back together stall on store forwarding
+        for (nk_size_t i = 0; i < elems_per_chunk; ++i) data_vec.u64 |= (nk_u64_t)ptr[i * stride_elements] << (8 * i);
+        __m256 data_f32x8 = nk_e4m3x8_to_f32x8_haswell_(_mm_cvtsi64_si128(data_vec.u64));
         sum_f32x8 = _mm256_add_ps(sum_f32x8, data_f32x8);
         sumsq_f32x8 = _mm256_fmadd_ps(data_f32x8, data_f32x8, sumsq_f32x8);
     }
     nk_size_t remaining = count - idx;
     if (remaining > 0) {
-        nk_b64_vec_t buf;
-        buf.u64 = 0;
+        nk_b64_vec_t data_vec;
+        data_vec.u64 = 0;
         nk_e4m3_t const *ptr = data_ptr + idx * stride_elements;
-        for (nk_size_t i = 0; i < remaining; ++i) buf.u8s[i] = ptr[i * stride_elements];
+        // One word, as byte stores read back together stall on store forwarding
+        for (nk_size_t i = 0; i < remaining; ++i) data_vec.u64 |= (nk_u64_t)ptr[i * stride_elements] << (8 * i);
         nk_b256_vec_t vec;
-        nk_partial_load_e4m3x8_to_f32x8_haswell_((nk_e4m3_t *)&buf, &vec, remaining);
+        nk_partial_load_e4m3x8_to_f32x8_haswell_((nk_e4m3_t *)&data_vec, &vec, remaining);
         sum_f32x8 = _mm256_add_ps(sum_f32x8, vec.ymm_ps);
         sumsq_f32x8 = _mm256_fmadd_ps(vec.ymm_ps, vec.ymm_ps, sumsq_f32x8);
     }
@@ -2133,22 +2135,24 @@ NUMKONG_INLINE void nk_reduce_moments_strided_e5m2_haswell_(               //
     nk_size_t idx = 0;
     nk_size_t elems_per_chunk = 8;
     for (; idx + elems_per_chunk <= count; idx += elems_per_chunk) {
-        nk_b64_vec_t buf;
-        buf.u64 = 0;
+        nk_b64_vec_t data_vec;
+        data_vec.u64 = 0;
         nk_e5m2_t const *ptr = data_ptr + idx * stride_elements;
-        for (nk_size_t i = 0; i < elems_per_chunk; ++i) buf.u8s[i] = ptr[i * stride_elements];
-        __m256 data_f32x8 = nk_e5m2x8_to_f32x8_haswell_(_mm_cvtsi64_si128(buf.u64));
+        // One word, as byte stores read back together stall on store forwarding
+        for (nk_size_t i = 0; i < elems_per_chunk; ++i) data_vec.u64 |= (nk_u64_t)ptr[i * stride_elements] << (8 * i);
+        __m256 data_f32x8 = nk_e5m2x8_to_f32x8_haswell_(_mm_cvtsi64_si128(data_vec.u64));
         sum_f32x8 = _mm256_add_ps(sum_f32x8, data_f32x8);
         sumsq_f32x8 = _mm256_fmadd_ps(data_f32x8, data_f32x8, sumsq_f32x8);
     }
     nk_size_t remaining = count - idx;
     if (remaining > 0) {
-        nk_b64_vec_t buf;
-        buf.u64 = 0;
+        nk_b64_vec_t data_vec;
+        data_vec.u64 = 0;
         nk_e5m2_t const *ptr = data_ptr + idx * stride_elements;
-        for (nk_size_t i = 0; i < remaining; ++i) buf.u8s[i] = ptr[i * stride_elements];
+        // One word, as byte stores read back together stall on store forwarding
+        for (nk_size_t i = 0; i < remaining; ++i) data_vec.u64 |= (nk_u64_t)ptr[i * stride_elements] << (8 * i);
         nk_b256_vec_t vec;
-        nk_partial_load_e5m2x8_to_f32x8_haswell_((nk_e5m2_t *)&buf, &vec, remaining);
+        nk_partial_load_e5m2x8_to_f32x8_haswell_((nk_e5m2_t *)&data_vec, &vec, remaining);
         sum_f32x8 = _mm256_add_ps(sum_f32x8, vec.ymm_ps);
         sumsq_f32x8 = _mm256_fmadd_ps(vec.ymm_ps, vec.ymm_ps, sumsq_f32x8);
     }
@@ -2296,22 +2300,24 @@ NUMKONG_INLINE void nk_reduce_moments_strided_e2m3_haswell_(               //
     __m256 sumsq_f32x8 = _mm256_setzero_ps();
     nk_size_t idx = 0;
     for (; idx + 8 <= count; idx += 8) {
-        nk_b64_vec_t buf;
-        buf.u64 = 0;
+        nk_b64_vec_t data_vec;
+        data_vec.u64 = 0;
         nk_e2m3_t const *ptr = data_ptr + idx * stride_elements;
-        for (nk_size_t i = 0; i < 8; ++i) buf.u8s[i] = ptr[i * stride_elements];
-        __m256 data_f32x8 = nk_e2m3x8_to_f32x8_haswell_(_mm_cvtsi64_si128(buf.u64));
+        // One word, as byte stores read back together stall on store forwarding
+        for (nk_size_t i = 0; i < 8; ++i) data_vec.u64 |= (nk_u64_t)ptr[i * stride_elements] << (8 * i);
+        __m256 data_f32x8 = nk_e2m3x8_to_f32x8_haswell_(_mm_cvtsi64_si128(data_vec.u64));
         sum_f32x8 = _mm256_add_ps(sum_f32x8, data_f32x8);
         sumsq_f32x8 = _mm256_fmadd_ps(data_f32x8, data_f32x8, sumsq_f32x8);
     }
     nk_size_t remaining = count - idx;
     if (remaining > 0) {
-        nk_b64_vec_t buf;
-        buf.u64 = 0;
+        nk_b64_vec_t data_vec;
+        data_vec.u64 = 0;
         nk_e2m3_t const *ptr = data_ptr + idx * stride_elements;
-        for (nk_size_t i = 0; i < remaining; ++i) buf.u8s[i] = ptr[i * stride_elements];
+        // One word, as byte stores read back together stall on store forwarding
+        for (nk_size_t i = 0; i < remaining; ++i) data_vec.u64 |= (nk_u64_t)ptr[i * stride_elements] << (8 * i);
         nk_b256_vec_t vec;
-        nk_partial_load_e2m3x8_to_f32x8_haswell_((nk_e2m3_t *)&buf, &vec, remaining);
+        nk_partial_load_e2m3x8_to_f32x8_haswell_((nk_e2m3_t *)&data_vec, &vec, remaining);
         sum_f32x8 = _mm256_add_ps(sum_f32x8, vec.ymm_ps);
         sumsq_f32x8 = _mm256_fmadd_ps(vec.ymm_ps, vec.ymm_ps, sumsq_f32x8);
     }
@@ -2453,22 +2459,24 @@ NUMKONG_INLINE void nk_reduce_moments_strided_e3m2_haswell_(               //
     __m256 sumsq_f32x8 = _mm256_setzero_ps();
     nk_size_t idx = 0;
     for (; idx + 8 <= count; idx += 8) {
-        nk_b64_vec_t buf;
-        buf.u64 = 0;
+        nk_b64_vec_t data_vec;
+        data_vec.u64 = 0;
         nk_e3m2_t const *ptr = data_ptr + idx * stride_elements;
-        for (nk_size_t i = 0; i < 8; ++i) buf.u8s[i] = ptr[i * stride_elements];
-        __m256 data_f32x8 = nk_e3m2x8_to_f32x8_haswell_(_mm_cvtsi64_si128(buf.u64));
+        // One word, as byte stores read back together stall on store forwarding
+        for (nk_size_t i = 0; i < 8; ++i) data_vec.u64 |= (nk_u64_t)ptr[i * stride_elements] << (8 * i);
+        __m256 data_f32x8 = nk_e3m2x8_to_f32x8_haswell_(_mm_cvtsi64_si128(data_vec.u64));
         sum_f32x8 = _mm256_add_ps(sum_f32x8, data_f32x8);
         sumsq_f32x8 = _mm256_fmadd_ps(data_f32x8, data_f32x8, sumsq_f32x8);
     }
     nk_size_t remaining = count - idx;
     if (remaining > 0) {
-        nk_b64_vec_t buf;
-        buf.u64 = 0;
+        nk_b64_vec_t data_vec;
+        data_vec.u64 = 0;
         nk_e3m2_t const *ptr = data_ptr + idx * stride_elements;
-        for (nk_size_t i = 0; i < remaining; ++i) buf.u8s[i] = ptr[i * stride_elements];
+        // One word, as byte stores read back together stall on store forwarding
+        for (nk_size_t i = 0; i < remaining; ++i) data_vec.u64 |= (nk_u64_t)ptr[i * stride_elements] << (8 * i);
         nk_b256_vec_t vec;
-        nk_partial_load_e3m2x8_to_f32x8_haswell_((nk_e3m2_t *)&buf, &vec, remaining);
+        nk_partial_load_e3m2x8_to_f32x8_haswell_((nk_e3m2_t *)&data_vec, &vec, remaining);
         sum_f32x8 = _mm256_add_ps(sum_f32x8, vec.ymm_ps);
         sumsq_f32x8 = _mm256_fmadd_ps(vec.ymm_ps, vec.ymm_ps, sumsq_f32x8);
     }

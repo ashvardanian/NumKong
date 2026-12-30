@@ -961,10 +961,9 @@ NUMKONG_INLINE void nk_dot_finalize_u1x128_haswell( //
     nk_dot_state_u1x128_haswell_t const *state_c, nk_dot_state_u1x128_haswell_t const *state_d,
     nk_size_t total_dimensions, nk_b128_vec_t *result) {
     nk_unused_(total_dimensions);
-    result->u32s[0] = state_a->dot_count;
-    result->u32s[1] = state_b->dot_count;
-    result->u32s[2] = state_c->dot_count;
-    result->u32s[3] = state_d->dot_count;
+    // One register, as four word stores read back as a vector stall on store forwarding
+    result->xmm = _mm_setr_epi32((nk_i32_t)state_a->dot_count, (nk_i32_t)state_b->dot_count,
+                                 (nk_i32_t)state_c->dot_count, (nk_i32_t)state_d->dot_count);
 }
 
 #pragma endregion Binary

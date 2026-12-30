@@ -527,14 +527,9 @@ NUMKONG_API nk_status_t nk_dot_i4_neonsdot(nk_i4x2_t const *a, nk_i4x2_t const *
 
 nk_dot_i4_neonsdot_cycle:
     if (n_bytes < 16) {
-        // Partial load for tail handling
-        nk_b128_vec_t a_vec = {0}, b_vec = {0};
-        nk_u8_t const *a_ptr = (nk_u8_t const *)a;
-        nk_u8_t const *b_ptr = (nk_u8_t const *)b;
-        for (nk_size_t i = 0; i < n_bytes; i++) {
-            a_vec.u8s[i] = a_ptr[i];
-            b_vec.u8s[i] = b_ptr[i];
-        }
+        nk_b128_vec_t a_vec, b_vec;
+        nk_partial_load_b8x16_neon_(a, &a_vec, n_bytes);
+        nk_partial_load_b8x16_neon_(b, &b_vec, n_bytes);
         a_i4x32_u8x16 = a_vec.u8x16;
         b_i4x32_u8x16 = b_vec.u8x16;
         n_bytes = 0;
@@ -576,14 +571,9 @@ NUMKONG_API nk_status_t nk_dot_u4_neonsdot(nk_u4x2_t const *a, nk_u4x2_t const *
 
 nk_dot_u4_neonsdot_cycle:
     if (n_bytes < 16) {
-        // Partial load for tail handling
-        nk_b128_vec_t a_vec = {0}, b_vec = {0};
-        nk_u8_t const *a_ptr = (nk_u8_t const *)a;
-        nk_u8_t const *b_ptr = (nk_u8_t const *)b;
-        for (nk_size_t i = 0; i < n_bytes; i++) {
-            a_vec.u8s[i] = a_ptr[i];
-            b_vec.u8s[i] = b_ptr[i];
-        }
+        nk_b128_vec_t a_vec, b_vec;
+        nk_partial_load_b8x16_neon_(a, &a_vec, n_bytes);
+        nk_partial_load_b8x16_neon_(b, &b_vec, n_bytes);
         a_u4x32_u8x16 = a_vec.u8x16;
         b_u4x32_u8x16 = b_vec.u8x16;
         n_bytes = 0;
