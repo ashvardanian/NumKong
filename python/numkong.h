@@ -175,7 +175,7 @@ nk_dtype_t py_string_to_nk_dtype(char const *name, Py_ssize_t len);
  *  @param[in] obj Python type object or string.
  *  @return Logical dtype, or nk_dtype_unknown_k if not recognized.
  */
-nk_dtype_t py_object_to_nk_dtype(PyObject *obj);
+nk_dtype_t nk_py_dtype_from_object(PyObject *obj);
 
 /** Whether a plain buffer can hold @p dtype, raising @c TypeError for a block-scaled one, whose
  *  kernels read scales the buffer does not have. */
@@ -218,7 +218,7 @@ PyObject *nk_scalar_buffer_to_py_number(nk_scalar_buffer_t const *buf, nk_dtype_
  *  @brief Store a Python number (float, int, or complex) into a scalar buffer.
  *  @return 1 on success, 0 on error (with Python exception set).
  */
-int py_number_to_nk_scalar_buffer(PyObject *obj, nk_scalar_buffer_t *buf, nk_dtype_t dtype);
+int nk_py_scalar_buffer_from_object(PyObject *obj, nk_dtype_t dtype, nk_scalar_buffer_t *buf);
 
 /**
  *  @brief Write a scalar buffer result (including complex) to a NumPy output array element.
@@ -234,24 +234,14 @@ int nk_scalar_buffer_export(nk_scalar_buffer_t const *source, nk_dtype_t source_
  *  Py_buffer with shape/strides pointing into @p backing. When the fallback path is taken,
  *  `buffer->obj` is NULL, so @c PyBuffer_Release is a no-op.
  *
- *  @param[in] obj Python object.
+ *  @param[in] object Python object.
+ *  @param[in] flags @c PyBUF_RECORDS_RO to read, @c PyBUF_RECORDS to write.
+ *  @param[in] on_gpu Whether a GPU kernel receives the buffer, which can then be of a GPU Tensor.
  *  @param[out] buffer Output Py_buffer.
- *  @param[in] flags PyBUF_* flags for PyObject_GetBuffer.
  *  @param[out] backing Storage for shape/strides (used only on fallback path).
  *  @return 1 on success, 0 on failure (with Python exception set).
  */
-int nk_get_buffer(PyObject *obj, Py_buffer *buffer, int flags, nk_buffer_backing_t *backing);
-
-/**
- *  @brief Acquire a buffer as @c nk_get_buffer does, but for a GPU kernel, which alone reads it,
- *      also describe a GPU Tensor.
- *  @param[in] on_gpu Whether a GPU kernel receives the buffer.
- *  @return 1 on success, 0 on failure (with Python exception set).
- */
-int nk_get_device_buffer(PyObject *object, Py_buffer *buffer, int flags, nk_buffer_backing_t *backing, int on_gpu);
-
-/** @c nk_get_device_buffer of a writable buffer. */
-int nk_get_writable_buffer(PyObject *object, Py_buffer *buffer, nk_buffer_backing_t *backing, int on_gpu);
+int nk_py_buffer_from_object(PyObject *object, int flags, int on_gpu, Py_buffer *buffer, nk_buffer_backing_t *backing);
 
 /** The bytes that hold @p slots aligned slots of @p bytes wherever a buffer starts, saturating. */
 nk_size_t nk_py_workspace_span(nk_size_t bytes, nk_size_t slots);
@@ -302,30 +292,32 @@ int nk_buffer_logical_shape(Py_buffer *buffer, nk_dtype_t dtype, nk_buffer_backi
  *  Extracts buffer information from any Python object supporting the buffer protocol or
  *  __array_interface__. Validates that the tensor is 1D or 2D with contiguous rows.
  *
- *  @param[in] tensor Python object supporting buffer protocol.
+ *  @param[in] object Python object supporting buffer protocol.
+ *  @param[in] flags As in @c nk_py_buffer_from_object.
+ *  @param[in] dtype_hint Override dtype; nk_dtype_unknown_k to infer from buffer format.
  *  @param[out] buffer Output Py_buffer (caller must release with PyBuffer_Release).
- *  @param[out] parsed Output nk_matrix_or_vector_view_t with extracted metadata.
  *  @param[out] backing Backing storage for shape/strides.
+ *  @param[out] parsed Output nk_matrix_or_vector_view_t with extracted metadata.
  *  @return 1 on success, 0 on failure (Python exception set).
  */
-int parse_tensor(PyObject *tensor, Py_buffer *buffer, nk_matrix_or_vector_view_t *parsed, nk_buffer_backing_t *backing,
-                 nk_dtype_t dtype_hint);
+int nk_py_matrix_or_vector_from_object(PyObject *object, int flags, nk_dtype_t dtype_hint, Py_buffer *buffer,
+                                       nk_buffer_backing_t *backing, nk_matrix_or_vector_view_t *parsed);
 
 /**
  *  @brief Build a nk_tensor_view_t from any buffer-protocol object.
  *
- *  N-dimensional sibling of parse_tensor, which is limited to 1D/2D. Caller must call
- *  PyBuffer_Release(buffer) when done with the view.
+ *  N-dimensional sibling of nk_py_matrix_or_vector_from_object, which is limited to 1D/2D.
+ *  Caller must call PyBuffer_Release(buffer) when done with the view.
  *
- *  @param[in] obj Python object exposing buffer protocol or __array_interface__.
- *  @param[out] buffer Output Py_buffer (caller must release with PyBuffer_Release).
- *  @param[out] view Output nk_tensor_view_t with borrowed pointers into buffer.
- *  @param[out] backing Backing storage for shape/strides (used by __array_interface__ fallback).
+ *  @param[in] object Python object exposing buffer protocol or __array_interface__.
  *  @param[in] dtype_hint Override dtype; nk_dtype_unknown_k to infer from buffer format.
+ *  @param[out] buffer Output Py_buffer (caller must release with PyBuffer_Release).
+ *  @param[out] backing Backing storage for shape/strides (used by __array_interface__ fallback).
+ *  @param[out] view Output nk_tensor_view_t with borrowed pointers into buffer.
  *  @return 1 on success, 0 on failure (Python exception set).
  */
-int parse_tensor_nd(PyObject *obj, Py_buffer *buffer, nk_tensor_view_t *view, nk_buffer_backing_t *backing,
-                    nk_dtype_t dtype_hint);
+int nk_py_tensor_view_from_object(PyObject *object, nk_dtype_t dtype_hint, Py_buffer *buffer,
+                                  nk_buffer_backing_t *backing, nk_tensor_view_t *view);
 
 /**
  *  @brief Check if a Python object is a numeric scalar.
@@ -340,7 +332,7 @@ int py_object_is_scalar(PyObject *obj);
  *  @param[out] value Output f64 value.
  *  @return 1 on success, 0 on failure.
  */
-int py_number_to_f64(PyObject *obj, nk_f64_t *value);
+int nk_py_f64_from_object(PyObject *obj, nk_f64_t *value);
 
 /**
  *  @brief Parse the <tt>capabilities=</tt> value of a function whose GPU bits pick the device it

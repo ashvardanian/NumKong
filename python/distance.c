@@ -12,11 +12,12 @@
 #include "parallel.h" // `nk_parallel_dots_pack`, `nk_parallel_dots_packed`, `nk_parallel_dots_symmetric`
 #include "tensor.h"   // `Tensor`, `Tensor_new`
 
-/** @c parse_tensor for the rows of a pairwise kernel, which can also be block-scaled. */
-static int parse_rows(PyObject *object, Py_buffer *buffer, nk_matrix_or_vector_view_t *parsed,
-                      nk_buffer_backing_t *backing, nk_dtype_t dtype_hint) {
+/** The rows of a pairwise kernel, which can also be block-scaled. */
+static int distance_operand_from_object(PyObject *object, nk_dtype_t dtype_hint, Py_buffer *buffer,
+                                        nk_buffer_backing_t *backing, nk_matrix_or_vector_view_t *parsed) {
     if (!PyObject_TypeCheck(object, BlockScaledTensorType))
-        return check_plain_dtype(dtype_hint) && parse_tensor(object, buffer, parsed, backing, dtype_hint);
+        return check_plain_dtype(dtype_hint) &&
+               nk_py_matrix_or_vector_from_object(object, PyBUF_RECORDS_RO, dtype_hint, buffer, backing, parsed);
     BlockScaledTensor const *const scaled = (BlockScaledTensor const *)object;
     Tensor const *const elements = scaled->elements, *const scales = scaled->block_scales;
     if (!tensor_on_host(elements) || !tensor_on_host(scales)) return 0;
@@ -82,15 +83,6 @@ static nk_status_t row_distances_slice_(each_split_t const *split, nk_size_t beg
     return nk_success_k;
 }
 
-/** Parses a tensor as @c parse_tensor does, refusing a read-only one. */
-static int parse_writable_tensor(PyObject *object, Py_buffer *buffer, nk_matrix_or_vector_view_t *parsed,
-                                 nk_buffer_backing_t *backing) {
-    if (!parse_tensor(object, buffer, parsed, backing, nk_dtype_unknown_k)) return 0;
-    if (!buffer->readonly) return 1;
-    PyErr_SetString(PyExc_BufferError, "out must be writable");
-    return 0;
-}
-
 static PyObject *implement_dense_metric( //
     nk_kernel_kind_t metric_kind,        //
     PyObject *const *args, Py_ssize_t const positional_args_count, PyObject *args_names_tuple) {
@@ -147,22 +139,24 @@ static PyObject *implement_dense_metric( //
 
     // Convert `dtype_obj` to `dtype`
     if (dtype_obj && dtype_obj != Py_None) {
-        dtype = py_object_to_nk_dtype(dtype_obj);
+        dtype = nk_py_dtype_from_object(dtype_obj);
         if (dtype == nk_dtype_unknown_k) return NULL;
     }
 
     // Convert `out_dtype_obj` to `out_dtype`
     if (out_dtype_obj && out_dtype_obj != Py_None) {
-        out_dtype = py_object_to_nk_dtype(out_dtype_obj);
+        out_dtype = nk_py_dtype_from_object(out_dtype_obj);
         if (out_dtype == nk_dtype_unknown_k) return NULL;
     }
 
     // Convert `a_obj` to `a_buffer` and to `a_parsed`. Same for `b_obj` and `out_obj`.
     nk_buffer_backing_t a_backing, b_backing, out_backing;
-    if (!parse_rows(a_obj, &a_buffer, &a_parsed, &a_backing, dtype) ||
-        !parse_rows(b_obj, &b_buffer, &b_parsed, &b_backing, dtype))
+    if (!distance_operand_from_object(a_obj, dtype, &a_buffer, &a_backing, &a_parsed) ||
+        !distance_operand_from_object(b_obj, dtype, &b_buffer, &b_backing, &b_parsed))
         goto cleanup;
-    if (out_obj && !parse_writable_tensor(out_obj, &out_buffer, &out_parsed, &out_backing)) goto cleanup;
+    if (out_obj && !nk_py_matrix_or_vector_from_object(out_obj, PyBUF_RECORDS, nk_dtype_unknown_k, &out_buffer,
+                                                       &out_backing, &out_parsed))
+        goto cleanup;
 
     // Check dimensions
     if (a_parsed.columns != b_parsed.columns) {
@@ -366,15 +360,15 @@ static PyObject *implement_curved_metric( //
 
     // Convert `dtype_obj` to `dtype`
     if (dtype_obj && dtype_obj != Py_None) {
-        dtype = py_object_to_nk_dtype(dtype_obj);
+        dtype = nk_py_dtype_from_object(dtype_obj);
         if (dtype == nk_dtype_unknown_k) return NULL;
     }
 
     // Convert `a_obj` to `a_buffer` and to `a_parsed`. Same for `b_obj` and `c_obj`.
     nk_buffer_backing_t a_backing, b_backing, c_backing;
-    if (!parse_tensor(a_obj, &a_buffer, &a_parsed, &a_backing, dtype) ||
-        !parse_tensor(b_obj, &b_buffer, &b_parsed, &b_backing, dtype) ||
-        !parse_tensor(c_obj, &c_buffer, &c_parsed, &c_backing, dtype))
+    if (!nk_py_matrix_or_vector_from_object(a_obj, PyBUF_RECORDS_RO, dtype, &a_buffer, &a_backing, &a_parsed) ||
+        !nk_py_matrix_or_vector_from_object(b_obj, PyBUF_RECORDS_RO, dtype, &b_buffer, &b_backing, &b_parsed) ||
+        !nk_py_matrix_or_vector_from_object(c_obj, PyBUF_RECORDS_RO, dtype, &c_buffer, &c_backing, &c_parsed))
         goto cleanup;
 
     // Check dimensions
@@ -453,8 +447,10 @@ static PyObject *implement_sparse_metric( //
     nk_buffer_backing_t a_backing, b_backing;
     memset(&a_buffer, 0, sizeof(Py_buffer));
     memset(&b_buffer, 0, sizeof(Py_buffer));
-    if (!parse_tensor(a_obj, &a_buffer, &a_parsed, &a_backing, nk_dtype_unknown_k) ||
-        !parse_tensor(b_obj, &b_buffer, &b_parsed, &b_backing, nk_dtype_unknown_k))
+    if (!nk_py_matrix_or_vector_from_object(a_obj, PyBUF_RECORDS_RO, nk_dtype_unknown_k, &a_buffer, &a_backing,
+                                            &a_parsed) ||
+        !nk_py_matrix_or_vector_from_object(b_obj, PyBUF_RECORDS_RO, nk_dtype_unknown_k, &b_buffer, &b_backing,
+                                            &b_parsed))
         goto cleanup;
 
     // Check dimensions
@@ -644,11 +640,12 @@ static PyObject *implement_cdist(                        //
     memset(&b_buffer, 0, sizeof(Py_buffer));
     memset(&out_buffer, 0, sizeof(Py_buffer));
 
-    // Error will be set by `parse_tensor` if the input is invalid
-    if (!parse_tensor(a_obj, &a_buffer, &a_parsed, &a_backing, dtype) ||
-        !parse_tensor(b_obj, &b_buffer, &b_parsed, &b_backing, dtype))
+    if (!nk_py_matrix_or_vector_from_object(a_obj, PyBUF_RECORDS_RO, dtype, &a_buffer, &a_backing, &a_parsed) ||
+        !nk_py_matrix_or_vector_from_object(b_obj, PyBUF_RECORDS_RO, dtype, &b_buffer, &b_backing, &b_parsed))
         goto cleanup;
-    if (out_obj && !parse_writable_tensor(out_obj, &out_buffer, &out_parsed, &out_backing)) goto cleanup;
+    if (out_obj && !nk_py_matrix_or_vector_from_object(out_obj, PyBUF_RECORDS, nk_dtype_unknown_k, &out_buffer,
+                                                       &out_backing, &out_parsed))
+        goto cleanup;
 
     // Check dimensions
     if (a_parsed.columns != b_parsed.columns) {
@@ -840,7 +837,7 @@ cleanup:
 }
 
 static PyObject *implement_pointer_access(nk_kernel_kind_t metric_kind, PyObject *dtype_obj) {
-    nk_dtype_t dtype = py_object_to_nk_dtype(dtype_obj);
+    nk_dtype_t dtype = nk_py_dtype_from_object(dtype_obj);
     if (!dtype) return NULL;
 
     nk_kernel_punned_t metric = NULL;
@@ -942,13 +939,13 @@ PyObject *api_cdist( //
 
     // Convert `dtype_obj` to `dtype`
     if (dtype_obj && dtype_obj != Py_None) {
-        dtype = py_object_to_nk_dtype(dtype_obj);
+        dtype = nk_py_dtype_from_object(dtype_obj);
         if (dtype == nk_dtype_unknown_k || !check_plain_dtype(dtype)) return NULL;
     }
 
     // Convert `out_dtype_obj` to `out_dtype`
     if (out_dtype_obj && out_dtype_obj != Py_None) {
-        out_dtype = py_object_to_nk_dtype(out_dtype_obj);
+        out_dtype = nk_py_dtype_from_object(out_dtype_obj);
         if (out_dtype == nk_dtype_unknown_k) return NULL;
     }
 
@@ -1272,10 +1269,14 @@ PyObject *api_sparse_dot(PyObject *self, PyObject *const *args, Py_ssize_t nargs
 
     PyObject *return_obj = NULL;
 
-    if (!parse_tensor(args[0], &a_idx_buf, &a_idx, &a_idx_backing, nk_dtype_unknown_k) ||
-        !parse_tensor(args[1], &a_val_buf, &a_val, &a_val_backing, nk_dtype_unknown_k) ||
-        !parse_tensor(args[2], &b_idx_buf, &b_idx, &b_idx_backing, nk_dtype_unknown_k) ||
-        !parse_tensor(args[3], &b_val_buf, &b_val, &b_val_backing, nk_dtype_unknown_k)) {
+    if (!nk_py_matrix_or_vector_from_object(args[0], PyBUF_RECORDS_RO, nk_dtype_unknown_k, &a_idx_buf, &a_idx_backing,
+                                            &a_idx) ||
+        !nk_py_matrix_or_vector_from_object(args[1], PyBUF_RECORDS_RO, nk_dtype_unknown_k, &a_val_buf, &a_val_backing,
+                                            &a_val) ||
+        !nk_py_matrix_or_vector_from_object(args[2], PyBUF_RECORDS_RO, nk_dtype_unknown_k, &b_idx_buf, &b_idx_backing,
+                                            &b_idx) ||
+        !nk_py_matrix_or_vector_from_object(args[3], PyBUF_RECORDS_RO, nk_dtype_unknown_k, &b_val_buf, &b_val_backing,
+                                            &b_val)) {
         // Already uses goto-safe cleanup since buffers are zero-initialized and
         // PyBuffer_Release checks .buf before releasing.
         goto cleanup;

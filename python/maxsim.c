@@ -94,7 +94,7 @@ static PyObject *MaxSimPackedMatrix_pack_size(PyObject *cls, PyObject *const *ar
     nk_size_t depth = (nk_size_t)PyLong_AsSize_t(depth_obj);
     if (depth == (nk_size_t)-1 && PyErr_Occurred()) return NULL;
 
-    nk_dtype_t dtype = py_object_to_nk_dtype(dtype_obj);
+    nk_dtype_t dtype = nk_py_dtype_from_object(dtype_obj);
     if (dtype == nk_dtype_unknown_k) return NULL;
     Py_ssize_t const depth_shape[1] = {(Py_ssize_t)depth};
     if (!validate_packed_dimensions(dtype, 1, depth_shape)) return NULL;
@@ -195,7 +195,7 @@ static PyObject *MaxSimPackedMatrix_pack(PyObject *self, PyObject *const *args, 
     if (nargs >= 2) dtype_obj = args[1];
     if (dtype_obj == Py_None) dtype_obj = NULL;
 
-    nk_dtype_t target_dtype = into ? into->dtype : dtype_obj ? py_object_to_nk_dtype(dtype_obj) : nk_dtype_unknown_k;
+    nk_dtype_t target_dtype = into ? into->dtype : dtype_obj ? nk_py_dtype_from_object(dtype_obj) : nk_dtype_unknown_k;
     if (dtype_obj && target_dtype == nk_dtype_unknown_k) return NULL;
 
     if (target_dtype != nk_dtype_unknown_k && nk_maxsim_output_dtype(target_dtype) == nk_dtype_unknown_k) {
@@ -206,7 +206,7 @@ static PyObject *MaxSimPackedMatrix_pack(PyObject *self, PyObject *const *args, 
     PackedBuffer *packed = NULL;
     Py_buffer b_buffer;
     nk_buffer_backing_t b_backing;
-    if (!nk_get_buffer(b_obj, &b_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &b_backing)) {
+    if (!nk_py_buffer_from_object(b_obj, PyBUF_RECORDS_RO, 0, &b_buffer, &b_backing)) {
         PyErr_SetString(PyExc_TypeError, "b must support buffer protocol or __array_interface__");
         return NULL;
     }

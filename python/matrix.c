@@ -104,7 +104,7 @@ static PyObject *DotsPackedMatrix_pack_size(PyObject *cls, PyObject *const *args
     nk_size_t depth = (nk_size_t)PyLong_AsSize_t(depth_obj);
     if (depth == (nk_size_t)-1 && PyErr_Occurred()) return NULL;
 
-    nk_dtype_t dtype = py_object_to_nk_dtype(dtype_obj);
+    nk_dtype_t dtype = nk_py_dtype_from_object(dtype_obj);
     if (dtype == nk_dtype_unknown_k) return NULL;
     Py_ssize_t const depth_shape[1] = {(Py_ssize_t)depth};
     if (!validate_packed_dimensions(dtype, 1, depth_shape)) return NULL;
@@ -483,7 +483,7 @@ static PyObject *api_packed_common( //
     nk_py_workspace_t scratch = {.data = NULL};
     Py_buffer a_buffer;
     nk_buffer_backing_t a_backing;
-    if (!nk_get_device_buffer(a_obj, &a_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &a_backing, on_gpu)) {
+    if (!nk_py_buffer_from_object(a_obj, PyBUF_RECORDS_RO, on_gpu, &a_buffer, &a_backing)) {
         PyErr_SetString(PyExc_TypeError, "a must support buffer protocol or __array_interface__");
         return NULL;
     }
@@ -650,7 +650,7 @@ static PyObject *api_symmetric_common( //
 
     Py_buffer vec_buf;
     nk_buffer_backing_t vec_backing;
-    if (!nk_get_device_buffer(vectors_obj, &vec_buf, PyBUF_STRIDES | PyBUF_FORMAT, &vec_backing, on_gpu)) {
+    if (!nk_py_buffer_from_object(vectors_obj, PyBUF_RECORDS_RO, on_gpu, &vec_buf, &vec_backing)) {
         PyErr_SetString(PyExc_TypeError, "vectors must support buffer protocol or __array_interface__");
         return NULL;
     }
@@ -675,7 +675,7 @@ static PyObject *api_symmetric_common( //
     }
 
     if (dtype_obj && dtype_obj != Py_None) {
-        dtype = py_object_to_nk_dtype(dtype_obj);
+        dtype = nk_py_dtype_from_object(dtype_obj);
         if (dtype == nk_dtype_unknown_k || !check_plain_dtype(dtype)) goto cleanup;
     }
 
@@ -796,7 +796,7 @@ static PyObject *packed_workspace_common( //
 
     Py_buffer a_buffer;
     nk_buffer_backing_t a_backing;
-    if (!nk_get_device_buffer(args[0], &a_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &a_backing, gpu != 0)) {
+    if (!nk_py_buffer_from_object(args[0], PyBUF_RECORDS_RO, gpu != 0, &a_buffer, &a_backing)) {
         PyErr_SetString(PyExc_TypeError, "a must support buffer protocol or __array_interface__");
         return NULL;
     }
@@ -876,8 +876,8 @@ static PyObject *symmetric_workspace_common( //
 
     Py_buffer vectors_buffer;
     nk_buffer_backing_t vectors_backing;
-    if (!nk_get_device_buffer(args[0], &vectors_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &vectors_backing,
-                              (capabilities & nk_cap_gpus_k) != 0)) {
+    if (!nk_py_buffer_from_object(args[0], PyBUF_RECORDS_RO, (capabilities & nk_cap_gpus_k) != 0, &vectors_buffer,
+                                  &vectors_backing)) {
         PyErr_SetString(PyExc_TypeError, "vectors must support buffer protocol or __array_interface__");
         return NULL;
     }
@@ -894,7 +894,7 @@ static PyObject *symmetric_workspace_common( //
         PyErr_SetString(PyExc_TypeError, "Unsupported buffer format of vectors");
         return NULL;
     }
-    if (dtype_obj && (dtype = py_object_to_nk_dtype(dtype_obj)) == nk_dtype_unknown_k) return NULL;
+    if (dtype_obj && (dtype = nk_py_dtype_from_object(dtype_obj)) == nk_dtype_unknown_k) return NULL;
     if (!check_plain_dtype(dtype)) return NULL;
     depth *= nk_dimensions_per_value(dtype);
 
@@ -952,7 +952,7 @@ static PyObject *dots_pack_common(PyObject *self, PyObject *const *args, Py_ssiz
     if (nargs >= 2) dtype_obj = args[1];
     if (dtype_obj == Py_None) dtype_obj = NULL;
 
-    nk_dtype_t target_dtype = into ? into->dtype : dtype_obj ? py_object_to_nk_dtype(dtype_obj) : nk_dtype_unknown_k;
+    nk_dtype_t target_dtype = into ? into->dtype : dtype_obj ? nk_py_dtype_from_object(dtype_obj) : nk_dtype_unknown_k;
     if (dtype_obj && target_dtype == nk_dtype_unknown_k) return NULL;
 
     PyObject *const memory = into ? PackedBuffer_memory(into) : out_obj;
@@ -984,7 +984,7 @@ static PyObject *dots_pack_common(PyObject *self, PyObject *const *args, Py_ssiz
     PackedBuffer *packed = NULL;
     Py_buffer b_buffer;
     nk_buffer_backing_t b_backing;
-    if (!nk_get_device_buffer(b_obj, &b_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &b_backing, on_gpu)) {
+    if (!nk_py_buffer_from_object(b_obj, PyBUF_RECORDS_RO, on_gpu, &b_buffer, &b_backing)) {
         PyErr_SetString(PyExc_TypeError, "b must support buffer protocol or __array_interface__");
         return NULL;
     }
@@ -1155,7 +1155,7 @@ static int dots_gradients_out_(PyObject *given, nk_size_t rows, nk_size_t column
                                Py_buffer *view, nk_buffer_backing_t *backing, PyObject **object, nk_byte_t **data,
                                nk_size_t *stride) {
     if (given && given != Py_None) {
-        if (!nk_get_writable_buffer(given, view, backing, on_gpu) ||
+        if (!nk_py_buffer_from_object(given, PyBUF_RECORDS, on_gpu, view, backing) ||
             !dots_gradients_matrix_(view, nk_f32_k, rows, columns, name))
             return 0;
         // Tiles write rows in parallel, so no row may reach into the next
@@ -1292,8 +1292,8 @@ PyObject *api_dots_packed_gradients(PyObject *self, PyObject *const *args, Py_ss
     Py_buffer a_buffer = {0}, c_gradient_buffer = {0}, a_gradient_buffer = {0}, b_gradient_buffer = {0};
     nk_buffer_backing_t a_backing, c_gradient_backing, a_gradient_backing, b_gradient_backing;
     nk_py_workspace_t scratch = {.data = NULL};
-    if (!nk_get_device_buffer(args[0], &a_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &a_backing, on_gpu) ||
-        !nk_get_device_buffer(args[2], &c_gradient_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &c_gradient_backing, on_gpu))
+    if (!nk_py_buffer_from_object(args[0], PyBUF_RECORDS_RO, on_gpu, &a_buffer, &a_backing) ||
+        !nk_py_buffer_from_object(args[2], PyBUF_RECORDS_RO, on_gpu, &c_gradient_buffer, &c_gradient_backing))
         goto cleanup;
     if (a_buffer.ndim != 2 || c_gradient_buffer.ndim != 2) {
         PyErr_SetString(PyExc_ValueError, "a and c_gradient must be matrices");
@@ -1419,7 +1419,7 @@ PyObject *api_dots_packed_gradients_workspace(PyObject *self, PyObject *const *a
     }
     Py_buffer a_buffer;
     nk_buffer_backing_t a_backing;
-    if (!nk_get_device_buffer(args[0], &a_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &a_backing, gpu != 0)) return NULL;
+    if (!nk_py_buffer_from_object(args[0], PyBUF_RECORDS_RO, gpu != 0, &a_buffer, &a_backing)) return NULL;
     Py_ssize_t const rows = a_buffer.ndim == 2 ? a_buffer.shape[0] : -1;
     nk_size_t const depth = rows < 0 ? 0 : (nk_size_t)a_buffer.shape[1];
     PyBuffer_Release(&a_buffer);

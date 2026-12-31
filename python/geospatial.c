@@ -223,7 +223,7 @@ PyType_Spec VincentysPackedMatrix_spec = {
  *  2, of a known dtype, or sets a Python error. */
 static int geospatial_points_buffer(PyObject *object, int rank, Py_buffer *buffer, nk_buffer_backing_t *backing,
                                     nk_dtype_t *dtype, int on_gpu) {
-    if (!nk_get_device_buffer(object, buffer, PyBUF_STRIDES | PyBUF_FORMAT, backing, on_gpu)) {
+    if (!nk_py_buffer_from_object(object, PyBUF_RECORDS_RO, on_gpu, buffer, backing)) {
         PyErr_SetString(PyExc_TypeError, "coordinates must support buffer protocol or __array_interface__");
         return 0;
     }
@@ -384,7 +384,7 @@ static PyObject *geospatial_packed_common(PyObject *const *args, Py_ssize_t narg
     nk_byte_t *results = NULL;
     nk_size_t results_stride = columns * sizeof(nk_f64_t);
     if (out_object) {
-        if (!nk_get_writable_buffer(out_object, &out, &out_backing, on_gpu)) return NULL;
+        if (!nk_py_buffer_from_object(out_object, PyBUF_RECORDS, on_gpu, &out, &out_backing)) return NULL;
         if (resolve_nk_dtype_in_py_buffer(&out) != nk_f64_k || out.ndim != 2 ||
             (out.shape[1] > 1 && out.strides[1] != sizeof(nk_f64_t)) || out.strides[0] < 0) {
             PyErr_SetString(PyExc_ValueError, "out must be a writable 2D float64 buffer with contiguous rows");

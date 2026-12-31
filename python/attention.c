@@ -197,7 +197,7 @@ static PyObject *AttentionPackedMatrix_pack_size(PyObject *cls, PyObject *const 
         sizes[index] = (nk_size_t)PyLong_AsSize_t(args[index]);
         if (sizes[index] == (nk_size_t)-1 && PyErr_Occurred()) return NULL;
     }
-    nk_dtype_t const dtype = py_object_to_nk_dtype(dtype_object);
+    nk_dtype_t const dtype = nk_py_dtype_from_object(dtype_object);
     if (dtype == nk_dtype_unknown_k) return NULL;
     nk_attention_pack_size_punned_t size_fn = NULL;
     nk_capability_t capability = nk_cap_serial_k;
@@ -291,7 +291,7 @@ PyType_Spec AttentionPackedMatrix_spec = {
 /** Parses a 1-D contiguous @c u32 buffer, releasing it on failure. */
 static int attention_parse_u32_vector(PyObject *obj, char const *name, Py_buffer *buffer, nk_buffer_backing_t *backing,
                                       nk_u32_t const **data, nk_size_t *count) {
-    if (!nk_get_buffer(obj, buffer, PyBUF_STRIDES | PyBUF_FORMAT, backing)) {
+    if (!nk_py_buffer_from_object(obj, PyBUF_RECORDS_RO, 0, buffer, backing)) {
         PyErr_Format(PyExc_TypeError, "%s must support buffer protocol", name);
         return 0;
     }
@@ -416,11 +416,11 @@ static PyObject *AttentionPackedMatrix_pack(PyObject *self, PyObject *const *arg
     Py_buffer k_buffer = {0}, v_buffer = {0}, offsets_buffer = {0}, lengths_buffer = {0};
     nk_buffer_backing_t k_backing, v_backing, offsets_backing, lengths_backing;
     PackedBuffer *packed = NULL;
-    if (!nk_get_device_buffer(k_obj, &k_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &k_backing, on_gpu)) {
+    if (!nk_py_buffer_from_object(k_obj, PyBUF_RECORDS_RO, on_gpu, &k_buffer, &k_backing)) {
         PyErr_SetString(PyExc_TypeError, "k must support buffer protocol");
         goto cleanup;
     }
-    if (!nk_get_device_buffer(v_obj, &v_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &v_backing, on_gpu)) {
+    if (!nk_py_buffer_from_object(v_obj, PyBUF_RECORDS_RO, on_gpu, &v_buffer, &v_backing)) {
         PyErr_SetString(PyExc_TypeError, "v must support buffer protocol");
         goto cleanup;
     }
@@ -611,7 +611,7 @@ typedef struct attention_buffers_t {
 /** Acquires a C-contiguous f32 buffer of exactly @p count values, releasing it on failure. */
 static int attention_parse_f32_values_(PyObject *object, char const *name, nk_size_t count, int flags,
                                        Py_buffer *buffer, nk_buffer_backing_t *backing) {
-    if (!nk_get_buffer(object, buffer, flags | PyBUF_STRIDES | PyBUF_FORMAT, backing)) {
+    if (!nk_py_buffer_from_object(object, flags, 0, buffer, backing)) {
         buffer->obj = NULL;
         PyErr_Format(PyExc_TypeError, "%s must support buffer protocol", name);
         return 0;
@@ -682,8 +682,8 @@ static int attention_arguments_parse_(char const *name, PyObject *queries_object
         return 0;
     }
 
-    if (!nk_get_device_buffer(queries_object, &buffers->queries, PyBUF_STRIDES | PyBUF_FORMAT,
-                              &buffers->queries_backing, gpu != 0)) {
+    if (!nk_py_buffer_from_object(queries_object, PyBUF_RECORDS_RO, gpu != 0, &buffers->queries,
+                                  &buffers->queries_backing)) {
         PyErr_SetString(PyExc_TypeError, "q must support buffer protocol");
         return 0;
     }
@@ -871,7 +871,7 @@ PyObject *api_attention_packed(PyObject *self, PyObject *const *args, Py_ssize_t
     task.arguments.output_stride = (nk_size_t)buffers.output->strides[0];
     if (log_sum_exp_object) {
         nk_size_t const rows = (nk_size_t)buffers.queries.shape[0] * task.arguments.head_count;
-        if (!attention_parse_f32_values_(log_sum_exp_object, "log_sum_exp", rows, PyBUF_WRITABLE, &buffers.log_sum_exp,
+        if (!attention_parse_f32_values_(log_sum_exp_object, "log_sum_exp", rows, PyBUF_RECORDS, &buffers.log_sum_exp,
                                          &buffers.log_sum_exp_backing))
             return attention_buffers_release_(&buffers);
         task.arguments.log_sum_exp = (nk_f32_t *)buffers.log_sum_exp.buf;
@@ -1025,12 +1025,12 @@ PyObject *api_attention_packed_gradients(PyObject *self, PyObject *const *args, 
     PyObject *gradients = NULL;
     nk_py_workspace_t scratch = {.data = NULL};
     nk_size_t const query_rows = (nk_size_t)buffers.queries.shape[0] * task.arguments.head_count;
-    if (!attention_parse_f32_values_(output_object, "output", query_rows * task.arguments.depth, 0, &output_buffer,
-                                     &output_backing) ||
-        !attention_parse_f32_values_(output_gradient_object, "output_gradient", query_rows * task.arguments.depth, 0,
-                                     &output_gradient_buffer, &output_gradient_backing) ||
-        !attention_parse_f32_values_(log_sum_exp_object, "log_sum_exp", query_rows, 0, &buffers.log_sum_exp,
-                                     &buffers.log_sum_exp_backing))
+    if (!attention_parse_f32_values_(output_object, "output", query_rows * task.arguments.depth, PyBUF_RECORDS_RO,
+                                     &output_buffer, &output_backing) ||
+        !attention_parse_f32_values_(output_gradient_object, "output_gradient", query_rows * task.arguments.depth,
+                                     PyBUF_RECORDS_RO, &output_gradient_buffer, &output_gradient_backing) ||
+        !attention_parse_f32_values_(log_sum_exp_object, "log_sum_exp", query_rows, PyBUF_RECORDS_RO,
+                                     &buffers.log_sum_exp, &buffers.log_sum_exp_backing))
         goto release;
 
     task.kernel = NULL;
@@ -1175,7 +1175,7 @@ static PyObject *attention_workspace_common_(char const *name, nk_kernel_kind_t 
     nk_buffer_backing_t queries_backing, query_offsets_backing;
     nk_size_t tokens, query_stride, offsets_count;
     nk_u32_t const *offsets;
-    if (!nk_get_device_buffer(args[0], &queries, PyBUF_STRIDES | PyBUF_FORMAT, &queries_backing, gpu != 0)) return NULL;
+    if (!nk_py_buffer_from_object(args[0], PyBUF_RECORDS_RO, gpu != 0, &queries, &queries_backing)) return NULL;
     int const parsed = attention_parse_token_matrix(&queries, "q", arguments.depth, &tokens, &arguments.head_count,
                                                     &query_stride);
     if (parsed && queries.ndim == 3) arguments.depth = (nk_size_t)queries.shape[2];
@@ -1297,8 +1297,8 @@ PyObject *api_attention_rope(PyObject *self, PyObject *const *args, Py_ssize_t c
         return NULL;
     }
 
-    int const x_flags = out_object ? (PyBUF_STRIDES | PyBUF_FORMAT) : (PyBUF_WRITABLE | PyBUF_STRIDES | PyBUF_FORMAT);
-    if (!nk_get_device_buffer(x_object, &x_buffer, x_flags, &x_backing, on_gpu)) return NULL;
+    int const x_flags = out_object ? PyBUF_RECORDS_RO : PyBUF_RECORDS;
+    if (!nk_py_buffer_from_object(x_object, x_flags, on_gpu, &x_buffer, &x_backing)) return NULL;
     if (x_buffer.ndim < 1 || x_buffer.ndim > NUMKONG_TENSOR_MAX_RANK) {
         PyErr_Format(PyExc_ValueError, "Tensor rank %d unsupported", x_buffer.ndim);
         goto cleanup;
@@ -1331,7 +1331,7 @@ PyObject *api_attention_rope(PyObject *self, PyObject *const *args, Py_ssize_t c
     void *y_data = x_buffer.buf;
     nk_size_t y_stride = x_stride;
     if (out_object) {
-        if (!nk_get_writable_buffer(out_object, &y_buffer, &y_backing, on_gpu)) goto cleanup;
+        if (!nk_py_buffer_from_object(out_object, PyBUF_RECORDS, on_gpu, &y_buffer, &y_backing)) goto cleanup;
         if (y_buffer.ndim != rank || resolve_nk_dtype_in_py_buffer(&y_buffer) != dtype) {
             PyErr_SetString(PyExc_ValueError, "out must have the same shape and dtype as x");
             goto cleanup;
@@ -1349,10 +1349,8 @@ PyObject *api_attention_rope(PyObject *self, PyObject *const *args, Py_ssize_t c
         y_stride = rank >= 2 ? (nk_size_t)y_buffer.strides[rank - 2] : 0;
     }
 
-    if (!nk_get_device_buffer(cos_object, &cos_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &cos_backing, on_gpu))
-        goto cleanup;
-    if (!nk_get_device_buffer(sin_object, &sin_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &sin_backing, on_gpu))
-        goto cleanup;
+    if (!nk_py_buffer_from_object(cos_object, PyBUF_RECORDS_RO, on_gpu, &cos_buffer, &cos_backing)) goto cleanup;
+    if (!nk_py_buffer_from_object(sin_object, PyBUF_RECORDS_RO, on_gpu, &sin_buffer, &sin_backing)) goto cleanup;
     if (resolve_nk_dtype_in_py_buffer(&cos_buffer) != nk_f32_k ||
         resolve_nk_dtype_in_py_buffer(&sin_buffer) != nk_f32_k) {
         PyErr_SetString(PyExc_TypeError, "cos and sin must be float32");

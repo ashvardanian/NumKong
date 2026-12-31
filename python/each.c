@@ -207,7 +207,7 @@ static int validate_cast_writeback_target(Py_buffer const *out_buffer, nk_dtype_
 
 /** Acquire an @c out buffer, packed last axis counted in logical dimensions, like the inputs. */
 static int get_out_buffer(PyObject *out_obj, Py_buffer *out_buffer, nk_buffer_backing_t *out_backing, int on_gpu) {
-    if (!nk_get_writable_buffer(out_obj, out_buffer, out_backing, on_gpu)) return 0;
+    if (!nk_py_buffer_from_object(out_obj, PyBUF_RECORDS, on_gpu, out_buffer, out_backing)) return 0;
     return nk_buffer_logical_shape(out_buffer, resolve_nk_dtype_in_py_buffer(out_buffer), out_backing);
 }
 
@@ -382,7 +382,7 @@ PyObject *api_fma(PyObject *self, PyObject *const *args, Py_ssize_t const positi
 
     // Convert `dtype_obj` to `dtype`
     if (dtype_obj && dtype_obj != Py_None) {
-        dtype = py_object_to_nk_dtype(dtype_obj);
+        dtype = nk_py_dtype_from_object(dtype_obj);
         if (dtype == nk_dtype_unknown_k) return NULL;
     }
 
@@ -391,9 +391,9 @@ PyObject *api_fma(PyObject *self, PyObject *const *args, Py_ssize_t const positi
     if (on_gpu < 0) return NULL;
 
     // Acquire the (N-D, possibly strided) input buffers.
-    if (!nk_get_device_buffer(a_obj, &a_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &a_backing, on_gpu) ||
-        !nk_get_device_buffer(b_obj, &b_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &b_backing, on_gpu) ||
-        !nk_get_device_buffer(c_obj, &c_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &c_backing, on_gpu))
+    if (!nk_py_buffer_from_object(a_obj, PyBUF_RECORDS_RO, on_gpu, &a_buffer, &a_backing) ||
+        !nk_py_buffer_from_object(b_obj, PyBUF_RECORDS_RO, on_gpu, &b_buffer, &b_backing) ||
+        !nk_py_buffer_from_object(c_obj, PyBUF_RECORDS_RO, on_gpu, &c_buffer, &c_backing))
         goto cleanup;
     if (a_buffer.ndim > NUMKONG_TENSOR_MAX_RANK) {
         PyErr_Format(PyExc_ValueError, "Tensor rank %d exceeds maximum supported rank %d", a_buffer.ndim,
@@ -424,14 +424,14 @@ PyObject *api_fma(PyObject *self, PyObject *const *args, Py_ssize_t const positi
             if (!each_device_scalar_(alpha_obj, scalar_dtype, "alpha", &alpha)) goto cleanup;
         }
         else if (alpha_obj) {
-            if (!py_number_to_nk_scalar_buffer(alpha_obj, &alpha_buf, scalar_dtype)) goto cleanup;
+            if (!nk_py_scalar_buffer_from_object(alpha_obj, scalar_dtype, &alpha_buf)) goto cleanup;
         }
         else nk_unused_(nk_scalar_buffer_cast(&alpha_buf, nk_f64_k, &alpha_buf, scalar_dtype));
         if (on_gpu) {
             if (!each_device_scalar_(beta_obj, scalar_dtype, "beta", &beta)) goto cleanup;
         }
         else if (beta_obj) {
-            if (!py_number_to_nk_scalar_buffer(beta_obj, &beta_buf, scalar_dtype)) goto cleanup;
+            if (!nk_py_scalar_buffer_from_object(beta_obj, scalar_dtype, &beta_buf)) goto cleanup;
         }
         else nk_unused_(nk_scalar_buffer_cast(&beta_buf, nk_f64_k, &beta_buf, scalar_dtype));
     }
@@ -548,7 +548,7 @@ PyObject *api_blend(PyObject *self, PyObject *const *args, Py_ssize_t const posi
 
     // Convert `dtype_obj` to `dtype`
     if (dtype_obj && dtype_obj != Py_None) {
-        dtype = py_object_to_nk_dtype(dtype_obj);
+        dtype = nk_py_dtype_from_object(dtype_obj);
         if (dtype == nk_dtype_unknown_k) return NULL;
     }
 
@@ -557,8 +557,8 @@ PyObject *api_blend(PyObject *self, PyObject *const *args, Py_ssize_t const posi
     if (on_gpu < 0) return NULL;
 
     // Acquire the (N-D, possibly strided) input buffers.
-    if (!nk_get_device_buffer(a_obj, &a_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &a_backing, on_gpu) ||
-        !nk_get_device_buffer(b_obj, &b_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &b_backing, on_gpu))
+    if (!nk_py_buffer_from_object(a_obj, PyBUF_RECORDS_RO, on_gpu, &a_buffer, &a_backing) ||
+        !nk_py_buffer_from_object(b_obj, PyBUF_RECORDS_RO, on_gpu, &b_buffer, &b_backing))
         goto cleanup;
     if (a_buffer.ndim > NUMKONG_TENSOR_MAX_RANK) {
         PyErr_Format(PyExc_ValueError, "Tensor rank %d exceeds maximum supported rank %d", a_buffer.ndim,
@@ -588,14 +588,14 @@ PyObject *api_blend(PyObject *self, PyObject *const *args, Py_ssize_t const posi
             if (!each_device_scalar_(alpha_obj, scalar_dtype, "alpha", &alpha)) goto cleanup;
         }
         else if (alpha_obj) {
-            if (!py_number_to_nk_scalar_buffer(alpha_obj, &alpha_buf, scalar_dtype)) goto cleanup;
+            if (!nk_py_scalar_buffer_from_object(alpha_obj, scalar_dtype, &alpha_buf)) goto cleanup;
         }
         else nk_unused_(nk_scalar_buffer_cast(&alpha_buf, nk_f64_k, &alpha_buf, scalar_dtype));
         if (on_gpu) {
             if (!each_device_scalar_(beta_obj, scalar_dtype, "beta", &beta)) goto cleanup;
         }
         else if (beta_obj) {
-            if (!py_number_to_nk_scalar_buffer(beta_obj, &beta_buf, scalar_dtype)) goto cleanup;
+            if (!nk_py_scalar_buffer_from_object(beta_obj, scalar_dtype, &beta_buf)) goto cleanup;
         }
         else nk_unused_(nk_scalar_buffer_cast(&beta_buf, nk_f64_k, &beta_buf, scalar_dtype));
     }
@@ -707,7 +707,7 @@ PyObject *api_scale(PyObject *self, PyObject *const *args, Py_ssize_t const posi
 
     // Convert `dtype_obj` to `dtype`
     if (dtype_obj && dtype_obj != Py_None) {
-        dtype = py_object_to_nk_dtype(dtype_obj);
+        dtype = nk_py_dtype_from_object(dtype_obj);
         if (dtype == nk_dtype_unknown_k) return NULL;
     }
 
@@ -716,7 +716,7 @@ PyObject *api_scale(PyObject *self, PyObject *const *args, Py_ssize_t const posi
     if (on_gpu < 0) return NULL;
 
     // Acquire the (N-D, possibly strided) input buffer.
-    if (!nk_get_device_buffer(a_obj, &a_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &a_backing, on_gpu)) return NULL;
+    if (!nk_py_buffer_from_object(a_obj, PyBUF_RECORDS_RO, on_gpu, &a_buffer, &a_backing)) return NULL;
     if (a_buffer.ndim > NUMKONG_TENSOR_MAX_RANK) {
         PyErr_Format(PyExc_ValueError, "Tensor rank %d exceeds maximum supported rank %d", a_buffer.ndim,
                      NUMKONG_TENSOR_MAX_RANK);
@@ -739,14 +739,14 @@ PyObject *api_scale(PyObject *self, PyObject *const *args, Py_ssize_t const posi
             if (!each_device_scalar_(alpha_obj, scalar_dtype, "alpha", &alpha)) goto cleanup;
         }
         else if (alpha_obj) {
-            if (!py_number_to_nk_scalar_buffer(alpha_obj, &alpha_buf, scalar_dtype)) goto cleanup;
+            if (!nk_py_scalar_buffer_from_object(alpha_obj, scalar_dtype, &alpha_buf)) goto cleanup;
         }
         else nk_unused_(nk_scalar_buffer_cast(&alpha_buf, nk_f64_k, &alpha_buf, scalar_dtype));
         if (on_gpu) {
             if (!each_device_scalar_(beta_obj, scalar_dtype, "beta", &beta)) goto cleanup;
         }
         else if (beta_obj) {
-            if (!py_number_to_nk_scalar_buffer(beta_obj, &beta_buf, scalar_dtype)) goto cleanup;
+            if (!nk_py_scalar_buffer_from_object(beta_obj, scalar_dtype, &beta_buf)) goto cleanup;
         }
         else nk_unused_(nk_scalar_buffer_cast(&beta_buf, nk_f64_k, &beta_buf, scalar_dtype));
     }
@@ -863,7 +863,7 @@ PyObject *api_rmsnorm(PyObject *self, PyObject *const *args, Py_ssize_t const po
     int const on_gpu = dispatch_device(operands, 2, out_obj, "rmsnorm", &capabilities, &stream);
     if (on_gpu < 0) return NULL;
 
-    if (!nk_get_device_buffer(x_obj, &x_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &x_backing, on_gpu)) return NULL;
+    if (!nk_py_buffer_from_object(x_obj, PyBUF_RECORDS_RO, on_gpu, &x_buffer, &x_backing)) return NULL;
     if (x_buffer.ndim < 1 || x_buffer.ndim > NUMKONG_TENSOR_MAX_RANK) {
         PyErr_Format(PyExc_ValueError, "Tensor rank %d unsupported", x_buffer.ndim);
         goto cleanup;
@@ -884,8 +884,7 @@ PyObject *api_rmsnorm(PyObject *self, PyObject *const *args, Py_ssize_t const po
 
     nk_f32_t const *gamma_ptr = NULL;
     if (gamma_obj) {
-        if (!nk_get_device_buffer(gamma_obj, &gamma_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &gamma_backing, on_gpu))
-            goto cleanup;
+        if (!nk_py_buffer_from_object(gamma_obj, PyBUF_RECORDS_RO, on_gpu, &gamma_buffer, &gamma_backing)) goto cleanup;
         nk_dtype_t gdt = resolve_nk_dtype_in_py_buffer(&gamma_buffer);
         if (gdt != nk_f32_k) {
             PyErr_SetString(PyExc_TypeError, "gamma must be float32");
@@ -1018,7 +1017,7 @@ PyObject *api_rmscast(PyObject *self, PyObject *const *args, Py_ssize_t const po
         PyErr_SetString(PyExc_TypeError, "rmscast requires the output `dtype`");
         return NULL;
     }
-    nk_dtype_t const dtype = py_object_to_nk_dtype(dtype_obj);
+    nk_dtype_t const dtype = nk_py_dtype_from_object(dtype_obj);
     if (dtype == nk_dtype_unknown_k) return NULL;
     // Block-scaled kernels take a reference to codes and scales, which no output buffer carries
     if (nk_dtype_is_block_scaled(dtype)) {
@@ -1046,7 +1045,7 @@ PyObject *api_rmscast(PyObject *self, PyObject *const *args, Py_ssize_t const po
     int const on_gpu = dispatch_device(operands, 2, out_obj, "rmscast", &capabilities, &stream);
     if (on_gpu < 0) return NULL;
 
-    if (!nk_get_device_buffer(x_obj, &x_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &x_backing, on_gpu)) return NULL;
+    if (!nk_py_buffer_from_object(x_obj, PyBUF_RECORDS_RO, on_gpu, &x_buffer, &x_backing)) return NULL;
     if (x_buffer.ndim < 1 || x_buffer.ndim > NUMKONG_TENSOR_MAX_RANK) {
         PyErr_Format(PyExc_ValueError, "Tensor rank %d unsupported", x_buffer.ndim);
         goto cleanup;
@@ -1068,8 +1067,7 @@ PyObject *api_rmscast(PyObject *self, PyObject *const *args, Py_ssize_t const po
 
     nk_f32_t const *gamma_ptr = NULL;
     if (gamma_obj) {
-        if (!nk_get_device_buffer(gamma_obj, &gamma_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &gamma_backing, on_gpu))
-            goto cleanup;
+        if (!nk_py_buffer_from_object(gamma_obj, PyBUF_RECORDS_RO, on_gpu, &gamma_buffer, &gamma_backing)) goto cleanup;
         if (resolve_nk_dtype_in_py_buffer(&gamma_buffer) != nk_f32_k) {
             PyErr_SetString(PyExc_TypeError, "gamma must be float32");
             goto cleanup;
@@ -1209,7 +1207,7 @@ PyObject *api_swiglu(PyObject *self, PyObject *const *args, Py_ssize_t const pos
     int const on_gpu = dispatch_device(operands, 2, out_obj, "swiglu", &capabilities, &stream);
     if (on_gpu < 0) return NULL;
 
-    if (!nk_get_device_buffer(gate_obj, &gate_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &gate_backing, on_gpu)) return NULL;
+    if (!nk_py_buffer_from_object(gate_obj, PyBUF_RECORDS_RO, on_gpu, &gate_buffer, &gate_backing)) return NULL;
     if (gate_buffer.ndim < 1 || gate_buffer.ndim > NUMKONG_TENSOR_MAX_RANK) {
         PyErr_Format(PyExc_ValueError, "Tensor rank %d unsupported", gate_buffer.ndim);
         goto cleanup;
@@ -1225,7 +1223,7 @@ PyObject *api_swiglu(PyObject *self, PyObject *const *args, Py_ssize_t const pos
     void const *up_ptr = NUMKONG_NULL;
     nk_size_t up_stride = 0;
     if (up_obj) {
-        if (!nk_get_device_buffer(up_obj, &up_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &up_backing, on_gpu)) goto cleanup;
+        if (!nk_py_buffer_from_object(up_obj, PyBUF_RECORDS_RO, on_gpu, &up_buffer, &up_backing)) goto cleanup;
         if (!buffers_shapes_match(&gate_buffer, &up_buffer)) goto cleanup;
         if (resolve_nk_dtype_in_py_buffer(&up_buffer) != dtype) {
             PyErr_SetString(PyExc_TypeError, "up dtype must match gate dtype");
@@ -1312,7 +1310,7 @@ static PyObject *add_scalar_array(PyObject *array_obj, PyObject *scalar_obj, PyO
     memset(&a_buffer, 0, sizeof(Py_buffer));
     memset(&out_buffer, 0, sizeof(Py_buffer));
 
-    if (!nk_get_buffer(array_obj, &a_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &a_backing)) return NULL;
+    if (!nk_py_buffer_from_object(array_obj, PyBUF_RECORDS_RO, 0, &a_buffer, &a_backing)) return NULL;
     if (a_buffer.ndim > NUMKONG_TENSOR_MAX_RANK) {
         PyErr_Format(PyExc_ValueError, "Tensor rank %d exceeds maximum supported rank %d", a_buffer.ndim,
                      NUMKONG_TENSOR_MAX_RANK);
@@ -1322,7 +1320,7 @@ static PyObject *add_scalar_array(PyObject *array_obj, PyObject *scalar_obj, PyO
     if (out_obj && !buffers_shapes_match(&a_buffer, &out_buffer)) goto cleanup;
 
     nk_dtype_t dtype = resolve_nk_dtype_in_py_buffer(&a_buffer);
-    if (out_dtype_obj && out_dtype_obj != Py_None) { dtype = py_object_to_nk_dtype(out_dtype_obj); }
+    if (out_dtype_obj && out_dtype_obj != Py_None) { dtype = nk_py_dtype_from_object(out_dtype_obj); }
     if (dtype == nk_dtype_unknown_k) {
         if (!PyErr_Occurred())
             PyErr_SetString(PyExc_TypeError, "unsupported buffer dtype for the requested elementwise operation");
@@ -1339,7 +1337,7 @@ static PyObject *add_scalar_array(PyObject *array_obj, PyObject *scalar_obj, PyO
     alpha_buf.f64 = 1.0;
     nk_dtype_t scalar_dtype = nk_each_scale_input_dtype(dtype);
     nk_unused_(nk_scalar_buffer_cast(&alpha_buf, nk_f64_k, &alpha_buf, scalar_dtype));
-    if (!py_number_to_nk_scalar_buffer(scalar_obj, &beta_buf, scalar_dtype)) goto cleanup;
+    if (!nk_py_scalar_buffer_from_object(scalar_obj, scalar_dtype, &beta_buf)) goto cleanup;
 
     size_t const element_size = nk_dtype_bytes_per_value(dtype);
     nk_size_t total_elements = 1;
@@ -1426,13 +1424,13 @@ static PyObject *add_array_array(PyObject *a_obj, PyObject *b_obj, PyObject *out
     memset(&b_buffer, 0, sizeof(Py_buffer));
     memset(&out_buffer, 0, sizeof(Py_buffer));
 
-    if (!nk_get_device_buffer(a_obj, &a_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &a_backing, on_gpu)) return NULL;
+    if (!nk_py_buffer_from_object(a_obj, PyBUF_RECORDS_RO, on_gpu, &a_buffer, &a_backing)) return NULL;
     if (a_buffer.ndim > NUMKONG_TENSOR_MAX_RANK) {
         PyErr_Format(PyExc_ValueError, "Tensor rank %d exceeds maximum supported rank %d", a_buffer.ndim,
                      NUMKONG_TENSOR_MAX_RANK);
         goto cleanup;
     }
-    if (!nk_get_device_buffer(b_obj, &b_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &b_backing, on_gpu)) goto cleanup;
+    if (!nk_py_buffer_from_object(b_obj, PyBUF_RECORDS_RO, on_gpu, &b_buffer, &b_backing)) goto cleanup;
     if (out_obj && !get_out_buffer(out_obj, &out_buffer, &out_backing, on_gpu)) goto cleanup;
 
     if (!buffers_shapes_match(&a_buffer, &b_buffer)) goto cleanup;
@@ -1456,7 +1454,7 @@ static PyObject *add_array_array(PyObject *a_obj, PyObject *b_obj, PyObject *out
         }
     }
 
-    if (out_dtype_obj && out_dtype_obj != Py_None) { dtype = py_object_to_nk_dtype(out_dtype_obj); }
+    if (out_dtype_obj && out_dtype_obj != Py_None) { dtype = nk_py_dtype_from_object(out_dtype_obj); }
     if (dtype == nk_dtype_unknown_k) {
         if (!PyErr_Occurred())
             PyErr_SetString(PyExc_TypeError, "unsupported buffer dtype for the requested elementwise operation");
@@ -1643,7 +1641,7 @@ static PyObject *multiply_scalar_array(PyObject *array_obj, PyObject *scalar_obj
     memset(&a_buffer, 0, sizeof(Py_buffer));
     memset(&out_buffer, 0, sizeof(Py_buffer));
 
-    if (!nk_get_buffer(array_obj, &a_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &a_backing)) return NULL;
+    if (!nk_py_buffer_from_object(array_obj, PyBUF_RECORDS_RO, 0, &a_buffer, &a_backing)) return NULL;
     if (a_buffer.ndim > NUMKONG_TENSOR_MAX_RANK) {
         PyErr_Format(PyExc_ValueError, "Tensor rank %d exceeds maximum supported rank %d", a_buffer.ndim,
                      NUMKONG_TENSOR_MAX_RANK);
@@ -1653,7 +1651,7 @@ static PyObject *multiply_scalar_array(PyObject *array_obj, PyObject *scalar_obj
     if (out_obj && !buffers_shapes_match(&a_buffer, &out_buffer)) goto cleanup;
 
     nk_dtype_t dtype = resolve_nk_dtype_in_py_buffer(&a_buffer);
-    if (out_dtype_obj && out_dtype_obj != Py_None) { dtype = py_object_to_nk_dtype(out_dtype_obj); }
+    if (out_dtype_obj && out_dtype_obj != Py_None) { dtype = nk_py_dtype_from_object(out_dtype_obj); }
     if (dtype == nk_dtype_unknown_k) {
         if (!PyErr_Occurred())
             PyErr_SetString(PyExc_TypeError, "unsupported buffer dtype for the requested elementwise operation");
@@ -1669,7 +1667,7 @@ static PyObject *multiply_scalar_array(PyObject *array_obj, PyObject *scalar_obj
     nk_scalar_buffer_t alpha_buf, beta_buf;
     beta_buf.f64 = -0.0; // Preserve negative-zero products under round-to-nearest.
     nk_dtype_t scalar_dtype = nk_each_scale_input_dtype(dtype);
-    if (!py_number_to_nk_scalar_buffer(scalar_obj, &alpha_buf, scalar_dtype)) goto cleanup;
+    if (!nk_py_scalar_buffer_from_object(scalar_obj, scalar_dtype, &alpha_buf)) goto cleanup;
     nk_unused_(nk_scalar_buffer_cast(&beta_buf, nk_f64_k, &beta_buf, scalar_dtype));
 
     size_t const element_size = nk_dtype_bytes_per_value(dtype);
@@ -1764,13 +1762,13 @@ static PyObject *multiply_array_array(PyObject *a_obj, PyObject *b_obj, PyObject
     memset(&b_buffer, 0, sizeof(Py_buffer));
     memset(&out_buffer, 0, sizeof(Py_buffer));
 
-    if (!nk_get_buffer(a_obj, &a_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &a_backing)) return NULL;
+    if (!nk_py_buffer_from_object(a_obj, PyBUF_RECORDS_RO, 0, &a_buffer, &a_backing)) return NULL;
     if (a_buffer.ndim > NUMKONG_TENSOR_MAX_RANK) {
         PyErr_Format(PyExc_ValueError, "Tensor rank %d exceeds maximum supported rank %d", a_buffer.ndim,
                      NUMKONG_TENSOR_MAX_RANK);
         goto cleanup;
     }
-    if (!nk_get_buffer(b_obj, &b_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &b_backing)) goto cleanup;
+    if (!nk_py_buffer_from_object(b_obj, PyBUF_RECORDS_RO, 0, &b_buffer, &b_backing)) goto cleanup;
     if (out_obj && !get_out_buffer(out_obj, &out_buffer, &out_backing, 0)) goto cleanup;
 
     if (!buffers_shapes_match(&a_buffer, &b_buffer)) goto cleanup;
@@ -1794,7 +1792,7 @@ static PyObject *multiply_array_array(PyObject *a_obj, PyObject *b_obj, PyObject
         }
     }
 
-    if (out_dtype_obj && out_dtype_obj != Py_None) { dtype = py_object_to_nk_dtype(out_dtype_obj); }
+    if (out_dtype_obj && out_dtype_obj != Py_None) { dtype = nk_py_dtype_from_object(out_dtype_obj); }
     if (dtype == nk_dtype_unknown_k) {
         if (!PyErr_Occurred())
             PyErr_SetString(PyExc_TypeError, "unsupported buffer dtype for the requested elementwise operation");
@@ -1963,7 +1961,7 @@ static int each_f32_rows_out_(PyObject *given, Py_buffer const *like, char const
                               nk_buffer_backing_t *backing, PyObject **object, nk_byte_t **data, nk_size_t *stride) {
     if (given && given != Py_None) {
         nk_size_t rows, columns;
-        if (!nk_get_buffer(given, view, PyBUF_STRIDES | PyBUF_FORMAT | PyBUF_WRITABLE, backing)) return 0;
+        if (!nk_py_buffer_from_object(given, PyBUF_RECORDS, 0, view, backing)) return 0;
         if (!buffers_shapes_match(like, view) || !each_rows_of_(view, nk_f32_k, name, &rows, &columns, stride))
             return 0;
         Py_INCREF(given);
@@ -1983,7 +1981,7 @@ static int each_f32_rows_out_(PyObject *given, Py_buffer const *like, char const
 static int each_f32_vector_out_(PyObject *given, nk_size_t count, char const *name, Py_buffer *view,
                                 nk_buffer_backing_t *backing, PyObject **object, nk_f32_t **data) {
     if (given && given != Py_None) {
-        if (!nk_get_buffer(given, view, PyBUF_STRIDES | PyBUF_FORMAT | PyBUF_WRITABLE, backing)) return 0;
+        if (!nk_py_buffer_from_object(given, PyBUF_RECORDS, 0, view, backing)) return 0;
         if (view->ndim != 1 || (nk_size_t)view->shape[0] != count || view->strides[0] != sizeof(nk_f32_t) ||
             resolve_nk_dtype_in_py_buffer(view) != nk_f32_k) {
             PyErr_Format(PyExc_ValueError, "%s must be a contiguous float32 vector of %zu values", name, (size_t)count);
@@ -2086,17 +2084,17 @@ PyObject *api_swiglu_gradients(PyObject *self, PyObject *const *args, Py_ssize_t
     nk_buffer_backing_t gate_backing, up_backing, y_gradient_backing, gate_gradient_backing, up_gradient_backing;
     each_swiglu_gradients_t call = {.gate_scale = gate_scale, .output_scale = output_scale, .stream = stream.handle};
     nk_size_t rows, columns, other_rows, other_columns;
-    if (!nk_get_buffer(args[0], &gate_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &gate_backing)) goto cleanup;
+    if (!nk_py_buffer_from_object(args[0], PyBUF_RECORDS_RO, 0, &gate_buffer, &gate_backing)) goto cleanup;
     nk_dtype_t const dtype = resolve_nk_dtype_in_py_buffer(&gate_buffer);
     if (!each_rows_of_(&gate_buffer, dtype, "gate", &rows, &columns, &call.gate_stride)) goto cleanup;
     if (up_object) {
-        if (!nk_get_buffer(up_object, &up_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &up_backing) ||
+        if (!nk_py_buffer_from_object(up_object, PyBUF_RECORDS_RO, 0, &up_buffer, &up_backing) ||
             !buffers_shapes_match(&gate_buffer, &up_buffer) ||
             !each_rows_of_(&up_buffer, dtype, "up", &other_rows, &other_columns, &call.up_stride))
             goto cleanup;
         call.up = up_buffer.buf;
     }
-    if (!nk_get_buffer(args[2], &y_gradient_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &y_gradient_backing) ||
+    if (!nk_py_buffer_from_object(args[2], PyBUF_RECORDS_RO, 0, &y_gradient_buffer, &y_gradient_backing) ||
         !buffers_shapes_match(&gate_buffer, &y_gradient_buffer) ||
         !each_rows_of_(&y_gradient_buffer, nk_f32_k, "y_gradient", &other_rows, &other_columns,
                        &call.y_gradient_stride))
@@ -2274,7 +2272,7 @@ PyObject *api_rmsnorm_gradients(PyObject *self, PyObject *const *args, Py_ssize_
     nk_buffer_backing_t x_backing, gamma_backing, y_gradient_backing, x_gradient_backing, gamma_gradient_backing;
     each_rmsnorm_gradients_t call = {.epsilon = epsilon, .stream = stream.handle};
     nk_size_t rows, width, other_rows, other_columns, gamma_stride;
-    if (!nk_get_buffer(args[0], &x_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &x_backing)) goto cleanup;
+    if (!nk_py_buffer_from_object(args[0], PyBUF_RECORDS_RO, 0, &x_buffer, &x_backing)) goto cleanup;
     nk_dtype_t const dtype = resolve_nk_dtype_in_py_buffer(&x_buffer);
     if (!each_rows_of_(&x_buffer, dtype, "x", &rows, &width, &call.x_stride)) goto cleanup;
     if (!groups || width % groups) {
@@ -2284,7 +2282,7 @@ PyObject *api_rmsnorm_gradients(PyObject *self, PyObject *const *args, Py_ssize_
     call.groups = groups;
     call.columns = width / groups;
     if (gamma_object) {
-        if (!nk_get_buffer(gamma_object, &gamma_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &gamma_backing) ||
+        if (!nk_py_buffer_from_object(gamma_object, PyBUF_RECORDS_RO, 0, &gamma_buffer, &gamma_backing) ||
             !each_rows_of_(&gamma_buffer, nk_f32_k, "gamma", &other_rows, &other_columns, &gamma_stride))
             goto cleanup;
         if (other_rows != 1 || other_columns != call.columns) {
@@ -2293,7 +2291,7 @@ PyObject *api_rmsnorm_gradients(PyObject *self, PyObject *const *args, Py_ssize_
         }
         call.gamma = (nk_f32_t const *)gamma_buffer.buf;
     }
-    if (!nk_get_buffer(args[2], &y_gradient_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &y_gradient_backing) ||
+    if (!nk_py_buffer_from_object(args[2], PyBUF_RECORDS_RO, 0, &y_gradient_buffer, &y_gradient_backing) ||
         !buffers_shapes_match(&x_buffer, &y_gradient_buffer) ||
         !each_rows_of_(&y_gradient_buffer, nk_f32_k, "y_gradient", &other_rows, &other_columns,
                        &call.y_gradient_stride))
@@ -2437,10 +2435,10 @@ static PyObject *each_crossentropy_(PyObject *const *args, Py_ssize_t const posi
     nk_buffer_backing_t logits_backing, targets_backing, out_backing, losses_backing, log_sum_exp_backing;
     each_crossentropy_t call = {.gradient_scale = scale, .stream = stream.handle};
     nk_size_t rows;
-    if (!nk_get_buffer(args[0], &logits_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &logits_backing)) goto cleanup;
+    if (!nk_py_buffer_from_object(args[0], PyBUF_RECORDS_RO, 0, &logits_buffer, &logits_backing)) goto cleanup;
     nk_dtype_t const dtype = resolve_nk_dtype_in_py_buffer(&logits_buffer);
     if (!each_rows_of_(&logits_buffer, dtype, "logits", &rows, &call.classes, &call.logits_stride)) goto cleanup;
-    if (!nk_get_buffer(args[1], &targets_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &targets_backing)) goto cleanup;
+    if (!nk_py_buffer_from_object(args[1], PyBUF_RECORDS_RO, 0, &targets_buffer, &targets_backing)) goto cleanup;
     nk_dtype_t const targets_dtype = resolve_nk_dtype_in_py_buffer(&targets_buffer);
     if ((targets_dtype != nk_u32_k && targets_dtype != nk_i32_k) || targets_buffer.ndim != 1 ||
         (nk_size_t)targets_buffer.shape[0] != rows || targets_buffer.strides[0] != sizeof(nk_u32_t)) {

@@ -508,7 +508,7 @@ static PyObject *nk_type_name(PyTypeObject *type) {
     return name;
 }
 
-nk_dtype_t py_object_to_nk_dtype(PyObject *obj) {
+nk_dtype_t nk_py_dtype_from_object(PyObject *obj) {
     if (PyType_Check(obj)) {
         PyTypeObject *type = (PyTypeObject *)obj;
         if (type == NkBF16Scalar_Type) return nk_bf16_k;
@@ -622,9 +622,7 @@ PyObject *nk_scalar_buffer_to_py_number(nk_scalar_buffer_t const *buf, nk_dtype_
     }
 }
 
-int py_number_to_f64(PyObject *obj, nk_f64_t *value); // forward declaration
-
-int py_number_to_nk_scalar_buffer(PyObject *obj, nk_scalar_buffer_t *buf, nk_dtype_t dtype) {
+int nk_py_scalar_buffer_from_object(PyObject *obj, nk_dtype_t dtype, nk_scalar_buffer_t *buf) {
     memset(buf, 0, sizeof(*buf));
     if ((nk_dtype_family(dtype) == nk_dtype_family_complex_float_k) && PyComplex_Check(obj)) {
         double const real = PyComplex_RealAsDouble(obj), imag = PyComplex_ImagAsDouble(obj);
@@ -641,7 +639,7 @@ int py_number_to_nk_scalar_buffer(PyObject *obj, nk_scalar_buffer_t *buf, nk_dty
         }
     }
     nk_f64_t value;
-    if (!py_number_to_f64(obj, &value)) return 0;
+    if (!nk_py_f64_from_object(obj, &value)) return 0;
     buf->f64 = value;
     nk_unused_(nk_scalar_buffer_cast(buf, nk_f64_k, buf, dtype));
     return 1;
@@ -674,7 +672,7 @@ int py_object_is_scalar(PyObject *obj) {
     return 0;
 }
 
-int py_number_to_f64(PyObject *obj, nk_f64_t *value) {
+int nk_py_f64_from_object(PyObject *obj, nk_f64_t *value) {
     if (PyFloat_Check(obj)) {
         *value = PyFloat_AsDouble(obj);
         return !PyErr_Occurred();
@@ -695,7 +693,7 @@ int py_number_to_f64(PyObject *obj, nk_f64_t *value) {
 }
 
 /** Fallback: synthesize a Py_buffer from __array_interface__. */
-static int nk_get_buffer_via_array_interface(PyObject *obj, Py_buffer *buffer, nk_buffer_backing_t *backing) {
+static int nk_py_buffer_from_array_interface(PyObject *obj, Py_buffer *buffer, nk_buffer_backing_t *backing) {
     PyObject *iface = PyObject_GetAttrString(obj, "__array_interface__");
     if (!iface) {
         PyErr_Clear();
@@ -845,32 +843,22 @@ static int nk_get_buffer_via_array_interface(PyObject *obj, Py_buffer *buffer, n
     return 1;
 }
 
-int nk_get_buffer(PyObject *obj, Py_buffer *buffer, int flags, nk_buffer_backing_t *backing) {
+int nk_py_buffer_from_object(PyObject *object, int flags, int on_gpu, Py_buffer *buffer, nk_buffer_backing_t *backing) {
+    if (on_gpu && py_object_device(object).device_type != kDLCPU)
+        return tensor_export_buffer((Tensor *)object, buffer, flags) == 0;
     // Checked first, as the `__array_interface__` fallback below would blur the refusal
-    if (PyObject_TypeCheck(obj, TensorType) && !tensor_on_host((Tensor *)obj)) return 0;
-    if (PyObject_GetBuffer(obj, buffer, flags) == 0) return 1;
+    if (PyObject_TypeCheck(object, TensorType) && !tensor_on_host((Tensor *)object)) return 0;
+    if (PyObject_GetBuffer(object, buffer, flags) == 0) return 1;
     PyErr_Clear();
-    if (nk_get_buffer_via_array_interface(obj, buffer, backing)) {
-        // The fallback bypasses the flag checks PyObject_GetBuffer would have made.
-        if ((flags & PyBUF_WRITABLE) && buffer->readonly) {
-            PyBuffer_Release(buffer);
-            PyErr_SetString(PyExc_BufferError, "Object is not writable");
-            return 0;
-        }
-        return 1;
-    }
-    if (!PyErr_Occurred())
+    int const writes = flags & PyBUF_WRITABLE;
+    int const described = nk_py_buffer_from_array_interface(object, buffer, backing);
+    if (described && !(writes && buffer->readonly)) return 1;
+    if (described) PyBuffer_Release(buffer);
+    if (described || (writes && PyObject_CheckBuffer(object)))
+        PyErr_SetString(PyExc_BufferError, "Object is not writable");
+    else if (!PyErr_Occurred())
         PyErr_SetString(PyExc_TypeError, "argument must support buffer protocol or __array_interface__");
     return 0;
-}
-
-int nk_get_device_buffer(PyObject *object, Py_buffer *buffer, int flags, nk_buffer_backing_t *backing, int on_gpu) {
-    if (!on_gpu || py_object_device(object).device_type == kDLCPU) return nk_get_buffer(object, buffer, flags, backing);
-    return tensor_export_buffer((Tensor *)object, buffer, flags) == 0;
-}
-
-int nk_get_writable_buffer(PyObject *object, Py_buffer *buffer, nk_buffer_backing_t *backing, int on_gpu) {
-    return nk_get_device_buffer(object, buffer, PyBUF_WRITABLE | PyBUF_STRIDES | PyBUF_FORMAT, backing, on_gpu);
 }
 
 int nk_buffer_logical_shape(Py_buffer *buffer, nk_dtype_t dtype, nk_buffer_backing_t *backing) {
@@ -888,9 +876,9 @@ int nk_buffer_logical_shape(Py_buffer *buffer, nk_dtype_t dtype, nk_buffer_backi
     return 1;
 }
 
-int parse_tensor(PyObject *tensor, Py_buffer *buffer, nk_matrix_or_vector_view_t *parsed, nk_buffer_backing_t *backing,
-                 nk_dtype_t dtype_hint) {
-    if (!nk_get_buffer(tensor, buffer, PyBUF_STRIDES | PyBUF_FORMAT, backing)) return 0;
+int nk_py_matrix_or_vector_from_object(PyObject *object, int flags, nk_dtype_t dtype_hint, Py_buffer *buffer,
+                                       nk_buffer_backing_t *backing, nk_matrix_or_vector_view_t *parsed) {
+    if (!nk_py_buffer_from_object(object, flags, 0, buffer, backing)) return 0;
 
     if (buffer->ndim > NUMKONG_TENSOR_MAX_RANK) {
         PyErr_Format(PyExc_ValueError, "Tensor rank %d exceeds maximum supported rank %d", buffer->ndim,
@@ -946,9 +934,9 @@ int parse_tensor(PyObject *tensor, Py_buffer *buffer, nk_matrix_or_vector_view_t
     return 1;
 }
 
-int parse_tensor_nd(PyObject *obj, Py_buffer *buffer, nk_tensor_view_t *view, nk_buffer_backing_t *backing,
-                    nk_dtype_t dtype_hint) {
-    if (!nk_get_buffer(obj, buffer, PyBUF_STRIDES | PyBUF_FORMAT, backing)) return 0;
+int nk_py_tensor_view_from_object(PyObject *object, nk_dtype_t dtype_hint, Py_buffer *buffer,
+                                  nk_buffer_backing_t *backing, nk_tensor_view_t *view) {
+    if (!nk_py_buffer_from_object(object, PyBUF_RECORDS_RO, 0, buffer, backing)) return 0;
     if ((size_t)buffer->ndim > NUMKONG_TENSOR_MAX_RANK) {
         PyErr_Format(PyExc_ValueError, "rank %d exceeds maximum %d", buffer->ndim, NUMKONG_TENSOR_MAX_RANK);
         PyBuffer_Release(buffer);
@@ -1233,7 +1221,8 @@ int nk_py_workspace_open(nk_py_workspace_t *scratch, PyObject *object, nk_size_t
         PyErr_SetString(PyExc_ValueError, "workspace on a GPU must be a Tensor its device reaches");
         return 0;
     }
-    if (!nk_get_writable_buffer(object, &scratch->view, &backing, (capabilities & nk_cap_gpus_k) != 0)) {
+    if (!nk_py_buffer_from_object(object, PyBUF_RECORDS, (capabilities & nk_cap_gpus_k) != 0, &scratch->view,
+                                  &backing)) {
         scratch->view.obj = NULL;
         return 0;
     }

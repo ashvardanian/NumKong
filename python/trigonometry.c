@@ -102,12 +102,12 @@ static PyObject *implement_trigonometry(nk_kernel_kind_t kernel_kind, PyObject *
 
     // Convert `dtype_obj` to `dtype`
     if (dtype_obj && dtype_obj != Py_None) {
-        dtype = py_object_to_nk_dtype(dtype_obj);
+        dtype = nk_py_dtype_from_object(dtype_obj);
         if (dtype == nk_dtype_unknown_k) return NULL;
     }
 
     // Acquire the (N-D, possibly strided) input buffer.
-    if (!nk_get_buffer(a_obj, &a_buffer, PyBUF_STRIDES | PyBUF_FORMAT, &a_backing)) return NULL;
+    if (!nk_py_buffer_from_object(a_obj, PyBUF_RECORDS_RO, 0, &a_buffer, &a_backing)) return NULL;
     if (a_buffer.ndim > NUMKONG_TENSOR_MAX_RANK) {
         PyErr_Format(PyExc_ValueError, "Tensor rank %d exceeds maximum supported rank %d", a_buffer.ndim,
                      NUMKONG_TENSOR_MAX_RANK);

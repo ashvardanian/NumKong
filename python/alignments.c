@@ -11,7 +11,7 @@
  *  nonnegative row stride, or sets a Python error. The @p backing outlives the buffer. */
 static int alignments_matrix_buffer(PyObject *object, Py_ssize_t columns_required, char const *name, Py_buffer *buffer,
                                     nk_dtype_t *dtype, nk_buffer_backing_t *backing, int on_gpu) {
-    if (!nk_get_device_buffer(object, buffer, PyBUF_STRIDES | PyBUF_FORMAT, backing, on_gpu)) {
+    if (!nk_py_buffer_from_object(object, PyBUF_RECORDS_RO, on_gpu, buffer, backing)) {
         PyErr_Format(PyExc_TypeError, "%s must support buffer protocol or __array_interface__", name);
         return 0;
     }
@@ -35,8 +35,8 @@ static int alignments_matrix_buffer(PyObject *object, Py_ssize_t columns_require
  *  @p writable, returning how many it holds, or -1 with a Python error. */
 static Py_ssize_t alignments_vector_buffer(PyObject *object, nk_dtype_t dtype, Py_ssize_t values, char const *name,
                                            int writable, Py_buffer *buffer, nk_buffer_backing_t *backing, int on_gpu) {
-    int const flags = PyBUF_STRIDES | PyBUF_FORMAT | (writable ? PyBUF_WRITABLE : 0);
-    if (!nk_get_device_buffer(object, buffer, flags, backing, on_gpu)) return buffer->obj = NULL, -1;
+    int const flags = writable ? PyBUF_RECORDS : PyBUF_RECORDS_RO;
+    if (!nk_py_buffer_from_object(object, flags, on_gpu, buffer, backing)) return buffer->obj = NULL, -1;
     Py_ssize_t const held = buffer->len / (Py_ssize_t)nk_dtype_bytes_per_value(dtype);
     if (resolve_nk_dtype_in_py_buffer(buffer) == dtype && PyBuffer_IsContiguous(buffer, 'C') && held >= values)
         return held;
@@ -332,7 +332,7 @@ PyObject *api_alignment_workspace(PyObject *self, PyObject *const *args, Py_ssiz
     if (!settle_stream(capabilities, &stream)) return NULL;
     size_t const rows = PyLong_AsSize_t(args[0]), columns = PyLong_AsSize_t(args[1]);
     if (PyErr_Occurred()) return NULL;
-    nk_dtype_t const dtype = py_object_to_nk_dtype(args[2]);
+    nk_dtype_t const dtype = nk_py_dtype_from_object(args[2]);
     if (dtype == nk_dtype_unknown_k) return NULL;
     nk_kernel_punned_t kernel = NULL;
     nk_capability_t capability = 0;

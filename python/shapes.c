@@ -370,7 +370,7 @@ PyType_Spec ShapesPackedMatrix_spec = {
  *  or sets a Python error naming it @p name. */
 static int shapes_input_buffer(PyObject *object, int rank, char const *name, Py_buffer *buffer,
                                nk_buffer_backing_t *backing, nk_dtype_t *dtype) {
-    if (!nk_get_buffer(object, buffer, PyBUF_STRIDES | PyBUF_FORMAT, backing)) {
+    if (!nk_py_buffer_from_object(object, PyBUF_RECORDS_RO, 0, buffer, backing)) {
         PyErr_Format(PyExc_TypeError, "%s must support buffer protocol or __array_interface__", name);
         return 0;
     }
@@ -439,7 +439,9 @@ static PyObject *shapes_pack_common(PyObject *self, PyObject *const *args, Py_ss
     if (!check_cpu_dispatch(capabilities, &stream)) return NULL;
     if (dtype_argument == Py_None) dtype_argument = NULL;
 
-    nk_dtype_t dtype = into ? into->dtype : dtype_argument ? py_object_to_nk_dtype(dtype_argument) : nk_dtype_unknown_k;
+    nk_dtype_t dtype = into             ? into->dtype
+                       : dtype_argument ? nk_py_dtype_from_object(dtype_argument)
+                                        : nk_dtype_unknown_k;
     if (dtype_argument && dtype == nk_dtype_unknown_k) return NULL;
     if (dtype_argument && nk_shapes_output_dtype(dtype) == nk_dtype_unknown_k) {
         PyErr_Format(PyExc_ValueError, "Unsupported shapes dtype '%s'", nk_dtype_to_pybuffer_typestr(dtype));
@@ -533,7 +535,7 @@ cleanup:
  *  Python error naming it @p name. */
 static int shapes_output_buffer(PyObject *object, nk_dtype_t dtype, int rank, Py_ssize_t const *shape, char const *name,
                                 Py_buffer *buffer, nk_buffer_backing_t *backing, int on_gpu) {
-    if (!nk_get_writable_buffer(object, buffer, backing, on_gpu)) {
+    if (!nk_py_buffer_from_object(object, PyBUF_RECORDS, on_gpu, buffer, backing)) {
         buffer->obj = NULL;
         return 0;
     }
