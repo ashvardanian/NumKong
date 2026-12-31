@@ -22,7 +22,6 @@
 #include "numkong/types.h"              // `nk_size_t`
 #include "numkong/probability/serial.h" // `NUMKONG_F32_DIVISION_EPSILON`
 #include "numkong/cast/rvv.h"           // `nk_f16m1_to_f32m2_rvv_`, `nk_bf16m1_to_f32m2_rvv_`
-#include "numkong/spatial/rvv.h"        // `nk_f32m2_reciprocal_rvv_`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -147,8 +146,7 @@ NUMKONG_API nk_status_t nk_kullbackleibler_f32_rvv(nk_f32_t const *a, nk_f32_t c
         // ratio = max(a, ε) / max(b, ε)
         vfloat32m2_t a_eps_f32m2 = __riscv_vfmax_vf_f32m2(a_f32m2, NUMKONG_F32_DIVISION_EPSILON, vector_length);
         vfloat32m2_t b_eps_f32m2 = __riscv_vfmax_vf_f32m2(b_f32m2, NUMKONG_F32_DIVISION_EPSILON, vector_length);
-        vfloat32m2_t ratio_f32m2 = __riscv_vfmul_vv_f32m2(
-            a_eps_f32m2, nk_f32m2_reciprocal_rvv_(b_eps_f32m2, vector_length), vector_length);
+        vfloat32m2_t ratio_f32m2 = __riscv_vfdiv_vv_f32m2(a_eps_f32m2, b_eps_f32m2, vector_length);
         // log2(ratio)
         vfloat32m2_t log_ratio_f32m2 = nk_log2_f32m2_rvv_(ratio_f32m2, vector_length);
         // contribution = a * log2(a / b)
@@ -210,8 +208,7 @@ NUMKONG_API nk_status_t nk_kullbackleibler_f16_rvv(nk_f16_t const *a, nk_f16_t c
         // ratio = max(a, ε) / max(b, ε)
         vfloat32m2_t a_eps_f32m2 = __riscv_vfmax_vf_f32m2(a_f32m2, NUMKONG_F32_DIVISION_EPSILON, vector_length);
         vfloat32m2_t b_eps_f32m2 = __riscv_vfmax_vf_f32m2(b_f32m2, NUMKONG_F32_DIVISION_EPSILON, vector_length);
-        vfloat32m2_t ratio_f32m2 = __riscv_vfmul_vv_f32m2(
-            a_eps_f32m2, nk_f32m2_reciprocal_rvv_(b_eps_f32m2, vector_length), vector_length);
+        vfloat32m2_t ratio_f32m2 = __riscv_vfdiv_vv_f32m2(a_eps_f32m2, b_eps_f32m2, vector_length);
         vfloat32m2_t log_ratio_f32m2 = nk_log2_f32m2_rvv_(ratio_f32m2, vector_length);
         // contribution = a * log2(a / b)
         vfloat32m2_t contribution_f32m2 = __riscv_vfmul_vv_f32m2(a_f32m2, log_ratio_f32m2, vector_length);
@@ -242,8 +239,7 @@ NUMKONG_API nk_status_t nk_kullbackleibler_bf16_rvv(nk_bf16_t const *a, nk_bf16_
         // ratio = max(a, ε) / max(b, ε)
         vfloat32m2_t a_eps_f32m2 = __riscv_vfmax_vf_f32m2(a_f32m2, NUMKONG_F32_DIVISION_EPSILON, vector_length);
         vfloat32m2_t b_eps_f32m2 = __riscv_vfmax_vf_f32m2(b_f32m2, NUMKONG_F32_DIVISION_EPSILON, vector_length);
-        vfloat32m2_t ratio_f32m2 = __riscv_vfmul_vv_f32m2(
-            a_eps_f32m2, nk_f32m2_reciprocal_rvv_(b_eps_f32m2, vector_length), vector_length);
+        vfloat32m2_t ratio_f32m2 = __riscv_vfdiv_vv_f32m2(a_eps_f32m2, b_eps_f32m2, vector_length);
         vfloat32m2_t log_ratio_f32m2 = nk_log2_f32m2_rvv_(ratio_f32m2, vector_length);
         // contribution = a * log2(a / b)
         vfloat32m2_t contribution_f32m2 = __riscv_vfmul_vv_f32m2(a_f32m2, log_ratio_f32m2, vector_length);
@@ -278,9 +274,8 @@ NUMKONG_API nk_status_t nk_jensenshannon_f32_rvv(nk_f32_t const *a, nk_f32_t con
         vfloat32m2_t va_eps_f32m2 = __riscv_vfmax_vf_f32m2(va_f32m2, NUMKONG_F32_DIVISION_EPSILON, vector_length);
         vfloat32m2_t vb_eps_f32m2 = __riscv_vfmax_vf_f32m2(vb_f32m2, NUMKONG_F32_DIVISION_EPSILON, vector_length);
         vfloat32m2_t mean_eps_f32m2 = __riscv_vfmax_vf_f32m2(mean_f32m2, NUMKONG_F32_DIVISION_EPSILON, vector_length);
-        vfloat32m2_t mean_reciprocal_f32m2 = nk_f32m2_reciprocal_rvv_(mean_eps_f32m2, vector_length);
-        vfloat32m2_t ratio_a_f32m2 = __riscv_vfmul_vv_f32m2(va_eps_f32m2, mean_reciprocal_f32m2, vector_length);
-        vfloat32m2_t ratio_b_f32m2 = __riscv_vfmul_vv_f32m2(vb_eps_f32m2, mean_reciprocal_f32m2, vector_length);
+        vfloat32m2_t ratio_a_f32m2 = __riscv_vfdiv_vv_f32m2(va_eps_f32m2, mean_eps_f32m2, vector_length);
+        vfloat32m2_t ratio_b_f32m2 = __riscv_vfdiv_vv_f32m2(vb_eps_f32m2, mean_eps_f32m2, vector_length);
         // log2(ratio_a), log2(ratio_b)
         vfloat32m2_t log_ratio_a_f32m2 = nk_log2_f32m2_rvv_(ratio_a_f32m2, vector_length);
         vfloat32m2_t log_ratio_b_f32m2 = nk_log2_f32m2_rvv_(ratio_b_f32m2, vector_length);
@@ -317,7 +312,6 @@ NUMKONG_API nk_status_t nk_jensenshannon_f64_rvv(nk_f64_t const *a, nk_f64_t con
         vfloat64m4_t va_eps_f64m4 = __riscv_vfmax_vf_f64m4(va_f64m4, NUMKONG_F64_DIVISION_EPSILON, vector_length);
         vfloat64m4_t vb_eps_f64m4 = __riscv_vfmax_vf_f64m4(vb_f64m4, NUMKONG_F64_DIVISION_EPSILON, vector_length);
         vfloat64m4_t mean_eps_f64m4 = __riscv_vfmax_vf_f64m4(mean_f64m4, NUMKONG_F64_DIVISION_EPSILON, vector_length);
-        // Full precision division (not reciprocal approximation)
         vfloat64m4_t ratio_a_f64m4 = __riscv_vfdiv_vv_f64m4(va_eps_f64m4, mean_eps_f64m4, vector_length);
         vfloat64m4_t ratio_b_f64m4 = __riscv_vfdiv_vv_f64m4(vb_eps_f64m4, mean_eps_f64m4, vector_length);
         // log2(ratio_a), log2(ratio_b)
@@ -361,9 +355,8 @@ NUMKONG_API nk_status_t nk_jensenshannon_f16_rvv(nk_f16_t const *a, nk_f16_t con
         vfloat32m2_t va_eps_f32m2 = __riscv_vfmax_vf_f32m2(va_f32m2, NUMKONG_F32_DIVISION_EPSILON, vector_length);
         vfloat32m2_t vb_eps_f32m2 = __riscv_vfmax_vf_f32m2(vb_f32m2, NUMKONG_F32_DIVISION_EPSILON, vector_length);
         vfloat32m2_t mean_eps_f32m2 = __riscv_vfmax_vf_f32m2(mean_f32m2, NUMKONG_F32_DIVISION_EPSILON, vector_length);
-        vfloat32m2_t mean_reciprocal_f32m2 = nk_f32m2_reciprocal_rvv_(mean_eps_f32m2, vector_length);
-        vfloat32m2_t ratio_a_f32m2 = __riscv_vfmul_vv_f32m2(va_eps_f32m2, mean_reciprocal_f32m2, vector_length);
-        vfloat32m2_t ratio_b_f32m2 = __riscv_vfmul_vv_f32m2(vb_eps_f32m2, mean_reciprocal_f32m2, vector_length);
+        vfloat32m2_t ratio_a_f32m2 = __riscv_vfdiv_vv_f32m2(va_eps_f32m2, mean_eps_f32m2, vector_length);
+        vfloat32m2_t ratio_b_f32m2 = __riscv_vfdiv_vv_f32m2(vb_eps_f32m2, mean_eps_f32m2, vector_length);
         vfloat32m2_t log_ratio_a_f32m2 = nk_log2_f32m2_rvv_(ratio_a_f32m2, vector_length);
         vfloat32m2_t log_ratio_b_f32m2 = nk_log2_f32m2_rvv_(ratio_b_f32m2, vector_length);
         // contribution_a = a * log2(a / M), contribution_b = b * log2(b / M)
@@ -403,9 +396,8 @@ NUMKONG_API nk_status_t nk_jensenshannon_bf16_rvv(nk_bf16_t const *a, nk_bf16_t 
         vfloat32m2_t va_eps_f32m2 = __riscv_vfmax_vf_f32m2(va_f32m2, NUMKONG_F32_DIVISION_EPSILON, vector_length);
         vfloat32m2_t vb_eps_f32m2 = __riscv_vfmax_vf_f32m2(vb_f32m2, NUMKONG_F32_DIVISION_EPSILON, vector_length);
         vfloat32m2_t mean_eps_f32m2 = __riscv_vfmax_vf_f32m2(mean_f32m2, NUMKONG_F32_DIVISION_EPSILON, vector_length);
-        vfloat32m2_t mean_reciprocal_f32m2 = nk_f32m2_reciprocal_rvv_(mean_eps_f32m2, vector_length);
-        vfloat32m2_t ratio_a_f32m2 = __riscv_vfmul_vv_f32m2(va_eps_f32m2, mean_reciprocal_f32m2, vector_length);
-        vfloat32m2_t ratio_b_f32m2 = __riscv_vfmul_vv_f32m2(vb_eps_f32m2, mean_reciprocal_f32m2, vector_length);
+        vfloat32m2_t ratio_a_f32m2 = __riscv_vfdiv_vv_f32m2(va_eps_f32m2, mean_eps_f32m2, vector_length);
+        vfloat32m2_t ratio_b_f32m2 = __riscv_vfdiv_vv_f32m2(vb_eps_f32m2, mean_eps_f32m2, vector_length);
         vfloat32m2_t log_ratio_a_f32m2 = nk_log2_f32m2_rvv_(ratio_a_f32m2, vector_length);
         vfloat32m2_t log_ratio_b_f32m2 = nk_log2_f32m2_rvv_(ratio_b_f32m2, vector_length);
         // contribution_a = a * log2(a / M), contribution_b = b * log2(b / M)

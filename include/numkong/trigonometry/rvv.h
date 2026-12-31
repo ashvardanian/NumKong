@@ -42,9 +42,8 @@
 #if NUMKONG_ARCH_RISCV64_
 #if NUMKONG_ARCH_RISCV64_RVV_
 
-#include "numkong/types.h"       // `nk_f32_t`
-#include "numkong/cast/rvv.h"    // `nk_f16m1_to_f32m2_rvv_`
-#include "numkong/spatial/rvv.h" /* nk_f32m4_reciprocal_rvv_, nk_f32m2_reciprocal_rvv_, nk_f64m4_reciprocal_rvv_ */
+#include "numkong/types.h"    // `nk_f32_t`
+#include "numkong/cast/rvv.h" // `nk_f16m1_to_f32m2_rvv_`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -150,7 +149,7 @@ NUMKONG_INLINE vfloat32m4_t nk_f32m4_atan_rvv_(vfloat32m4_t inputs_f32m4, nk_siz
 
     // Check if values > 1 (need reciprocal)
     vbool8_t reciprocal_mask_b8 = __riscv_vmfgt_vf_f32m4_b8(values_f32m4, 1.0f, vector_length);
-    vfloat32m4_t reciprocal_values_f32m4 = nk_f32m4_reciprocal_rvv_(values_f32m4, vector_length);
+    vfloat32m4_t reciprocal_values_f32m4 = __riscv_vfrdiv_vf_f32m4(values_f32m4, 1.0f, vector_length);
     values_f32m4 = __riscv_vmerge_vvm_f32m4(values_f32m4, reciprocal_values_f32m4, reciprocal_mask_b8, vector_length);
 
     // Compute powers
@@ -210,8 +209,7 @@ NUMKONG_INLINE vfloat32m4_t nk_f32m4_atan2_rvv_(vfloat32m4_t ys_inputs_f32m4, vf
     ys_f32m4 = __riscv_vfneg_v_f32m4_mu(swap_mask_b8, ys_f32m4, saved_xs_f32m4, vector_length);
 
     // Compute ratio and powers
-    vfloat32m4_t ratio_f32m4 = __riscv_vfmul_vv_f32m4(ys_f32m4, nk_f32m4_reciprocal_rvv_(xs_f32m4, vector_length),
-                                                      vector_length);
+    vfloat32m4_t ratio_f32m4 = __riscv_vfdiv_vv_f32m4(ys_f32m4, xs_f32m4, vector_length);
     vfloat32m4_t ratio_squared_f32m4 = __riscv_vfmul_vv_f32m4(ratio_f32m4, ratio_f32m4, vector_length);
     vfloat32m4_t ratio_cubed_f32m4 = __riscv_vfmul_vv_f32m4(ratio_f32m4, ratio_squared_f32m4, vector_length);
 
@@ -425,7 +423,7 @@ NUMKONG_INLINE vfloat64m4_t nk_f64m4_atan_rvv_(vfloat64m4_t inputs_f64m4, nk_siz
 
     // Check if values > 1 (need reciprocal)
     vbool16_t reciprocal_mask_b16 = __riscv_vmfgt_vf_f64m4_b16(values_f64m4, 1.0, vector_length);
-    vfloat64m4_t reciprocal_values_f64m4 = nk_f64m4_reciprocal_rvv_(values_f64m4, vector_length);
+    vfloat64m4_t reciprocal_values_f64m4 = __riscv_vfrdiv_vf_f64m4(values_f64m4, 1.0, vector_length);
     values_f64m4 = __riscv_vmerge_vvm_f64m4(values_f64m4, reciprocal_values_f64m4, reciprocal_mask_b16, vector_length);
 
     // Compute powers
@@ -518,8 +516,7 @@ NUMKONG_INLINE vfloat64m4_t nk_f64m4_atan2_rvv_(vfloat64m4_t ys_inputs_f64m4, vf
     ys_f64m4 = __riscv_vfneg_v_f64m4_mu(swap_mask_b16, ys_f64m4, saved_xs_f64m4, vector_length);
 
     // Compute ratio and powers
-    vfloat64m4_t ratio_f64m4 = __riscv_vfmul_vv_f64m4(ys_f64m4, nk_f64m4_reciprocal_rvv_(xs_f64m4, vector_length),
-                                                      vector_length);
+    vfloat64m4_t ratio_f64m4 = __riscv_vfdiv_vv_f64m4(ys_f64m4, xs_f64m4, vector_length);
     vfloat64m4_t ratio_squared_f64m4 = __riscv_vfmul_vv_f64m4(ratio_f64m4, ratio_f64m4, vector_length);
     vfloat64m4_t ratio_cubed_f64m4 = __riscv_vfmul_vv_f64m4(ratio_f64m4, ratio_squared_f64m4, vector_length);
 
@@ -653,7 +650,7 @@ NUMKONG_INLINE vfloat32m2_t nk_f32m2_atan_for_f16_rvv_(vfloat32m2_t inputs_f32m2
 
     // Fold |x| > 1 into [0, 1] through atan(x) = π/2 - atan(1/x)
     vbool16_t reciprocal_mask_b16 = __riscv_vmfgt_vf_f32m2_b16(values_f32m2, 1.0f, vector_length);
-    vfloat32m2_t reciprocal_values_f32m2 = nk_f32m2_reciprocal_rvv_(values_f32m2, vector_length);
+    vfloat32m2_t reciprocal_values_f32m2 = __riscv_vfrdiv_vf_f32m2(values_f32m2, 1.0f, vector_length);
     values_f32m2 = __riscv_vmerge_vvm_f32m2(values_f32m2, reciprocal_values_f32m2, reciprocal_mask_b16, vector_length);
 
     // Degree-9 odd polynomial

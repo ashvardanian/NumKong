@@ -85,55 +85,6 @@ NUMKONG_INLINE vfloat64m1_t nk_rsqrt_f64m1_rvv_(vfloat64m1_t values_f64m1, size_
     return __riscv_vfmerge_vfm_f64m1(rsqrt_f64m1, 0.0, infinite_b64, vector_length);
 }
 
-/** Approximate reciprocal of f32 vector (m4) using vfrec7 + 2 Newton-Raphson steps. Achieves
- *  ~28-bit precision, sufficient for f32 (24-bit mantissa). */
-NUMKONG_INLINE vfloat32m4_t nk_f32m4_reciprocal_rvv_(vfloat32m4_t x_f32m4, nk_size_t vector_length) {
-    vfloat32m4_t est_f32m4 = __riscv_vfrec7_v_f32m4(x_f32m4, vector_length);
-    vfloat32m4_t two_f32m4 = __riscv_vfmv_v_f_f32m4(2.0f, vector_length);
-    // NR step 1: est = est * (2 - x * est)
-    est_f32m4 = __riscv_vfmul_vv_f32m4(
-        est_f32m4, __riscv_vfnmsac_vv_f32m4(two_f32m4, x_f32m4, est_f32m4, vector_length), vector_length);
-    // NR step 2: est = est * (2 - x * est)
-    two_f32m4 = __riscv_vfmv_v_f_f32m4(2.0f, vector_length);
-    est_f32m4 = __riscv_vfmul_vv_f32m4(
-        est_f32m4, __riscv_vfnmsac_vv_f32m4(two_f32m4, x_f32m4, est_f32m4, vector_length), vector_length);
-    return est_f32m4;
-}
-
-/** Approximate reciprocal of f32 vector (m2) using vfrec7 + 2 Newton-Raphson steps. Achieves
- *  ~28-bit precision, sufficient for f32 (24-bit mantissa). */
-NUMKONG_INLINE vfloat32m2_t nk_f32m2_reciprocal_rvv_(vfloat32m2_t x_f32m2, nk_size_t vector_length) {
-    vfloat32m2_t est_f32m2 = __riscv_vfrec7_v_f32m2(x_f32m2, vector_length);
-    vfloat32m2_t two_f32m2 = __riscv_vfmv_v_f_f32m2(2.0f, vector_length);
-    // NR step 1: est = est * (2 - x * est)
-    est_f32m2 = __riscv_vfmul_vv_f32m2(
-        est_f32m2, __riscv_vfnmsac_vv_f32m2(two_f32m2, x_f32m2, est_f32m2, vector_length), vector_length);
-    // NR step 2: est = est * (2 - x * est)
-    two_f32m2 = __riscv_vfmv_v_f_f32m2(2.0f, vector_length);
-    est_f32m2 = __riscv_vfmul_vv_f32m2(
-        est_f32m2, __riscv_vfnmsac_vv_f32m2(two_f32m2, x_f32m2, est_f32m2, vector_length), vector_length);
-    return est_f32m2;
-}
-
-/** Approximate reciprocal of f64 vector (m4) using vfrec7 + 3 Newton-Raphson steps. Achieves
- *  ~56-bit precision, sufficient for f64 (52-bit mantissa). */
-NUMKONG_INLINE vfloat64m4_t nk_f64m4_reciprocal_rvv_(vfloat64m4_t x_f64m4, nk_size_t vector_length) {
-    vfloat64m4_t est_f64m4 = __riscv_vfrec7_v_f64m4(x_f64m4, vector_length);
-    vfloat64m4_t two_f64m4 = __riscv_vfmv_v_f_f64m4(2.0, vector_length);
-    // NR step 1
-    est_f64m4 = __riscv_vfmul_vv_f64m4(
-        est_f64m4, __riscv_vfnmsac_vv_f64m4(two_f64m4, x_f64m4, est_f64m4, vector_length), vector_length);
-    // NR step 2
-    two_f64m4 = __riscv_vfmv_v_f_f64m4(2.0, vector_length);
-    est_f64m4 = __riscv_vfmul_vv_f64m4(
-        est_f64m4, __riscv_vfnmsac_vv_f64m4(two_f64m4, x_f64m4, est_f64m4, vector_length), vector_length);
-    // NR step 3
-    two_f64m4 = __riscv_vfmv_v_f_f64m4(2.0, vector_length);
-    est_f64m4 = __riscv_vfmul_vv_f64m4(
-        est_f64m4, __riscv_vfnmsac_vv_f64m4(two_f64m4, x_f64m4, est_f64m4, vector_length), vector_length);
-    return est_f64m4;
-}
-
 #pragma region I8 and U8 Integers
 
 NUMKONG_INLINE void nk_squared_distance_i8_rvv_(nk_i8_t const *a_scalars, nk_i8_t const *b_scalars,
