@@ -269,6 +269,16 @@ def test_row_distances_over_their_input_match_one_thread(np_rng: np.random.Gener
     assert results.count(results[0]) == len(results)
 
 
+@pytest.mark.parametrize(("distances", "shape"), [(nk.euclidean, (3,)), (nk.cdist, (3, 3))])
+def test_distances_refuse_read_only_outputs(distances, shape):
+    """Distances never overwrite a `bytes` object."""
+    zeros, ones = nk.zeros((3, 8), dtype="f32"), nk.ones((3, 8), dtype="f32")
+    storage = bytes(8 * math.prod(shape))
+    with pytest.raises(BufferError, match="writable"):
+        distances(zeros, ones, out=memoryview(storage).cast("d", shape))
+    assert not any(storage)
+
+
 @pytest.mark.parametrize("dtype", ["nvfp4", "mxfp4", "mxfp6e2m3", "mxfp6e3m2", "mxfp8e4m3", "mxfp8e5m2"])
 def test_block_scaled_ones_and_twos_differ_only_in_scale(capabilities, dtype: str):
     """Block-scaled vectors pass their code and scale planes, so ones and twos are a scale apart."""

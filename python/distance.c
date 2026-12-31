@@ -82,6 +82,15 @@ static nk_status_t row_distances_slice_(each_split_t const *split, nk_size_t beg
     return nk_success_k;
 }
 
+/** Parses a tensor as @c parse_tensor does, refusing a read-only one. */
+static int parse_writable_tensor(PyObject *object, Py_buffer *buffer, nk_matrix_or_vector_view_t *parsed,
+                                 nk_buffer_backing_t *backing) {
+    if (!parse_tensor(object, buffer, parsed, backing, nk_dtype_unknown_k)) return 0;
+    if (!buffer->readonly) return 1;
+    PyErr_SetString(PyExc_BufferError, "out must be writable");
+    return 0;
+}
+
 static PyObject *implement_dense_metric( //
     nk_kernel_kind_t metric_kind,        //
     PyObject *const *args, Py_ssize_t const positional_args_count, PyObject *args_names_tuple) {
@@ -153,7 +162,7 @@ static PyObject *implement_dense_metric( //
     if (!parse_rows(a_obj, &a_buffer, &a_parsed, &a_backing, dtype) ||
         !parse_rows(b_obj, &b_buffer, &b_parsed, &b_backing, dtype))
         goto cleanup;
-    if (out_obj && !parse_tensor(out_obj, &out_buffer, &out_parsed, &out_backing, nk_dtype_unknown_k)) goto cleanup;
+    if (out_obj && !parse_writable_tensor(out_obj, &out_buffer, &out_parsed, &out_backing)) goto cleanup;
 
     // Check dimensions
     if (a_parsed.columns != b_parsed.columns) {
@@ -639,7 +648,7 @@ static PyObject *implement_cdist(                        //
     if (!parse_tensor(a_obj, &a_buffer, &a_parsed, &a_backing, dtype) ||
         !parse_tensor(b_obj, &b_buffer, &b_parsed, &b_backing, dtype))
         goto cleanup;
-    if (out_obj && !parse_tensor(out_obj, &out_buffer, &out_parsed, &out_backing, nk_dtype_unknown_k)) goto cleanup;
+    if (out_obj && !parse_writable_tensor(out_obj, &out_buffer, &out_parsed, &out_backing)) goto cleanup;
 
     // Check dimensions
     if (a_parsed.columns != b_parsed.columns) {

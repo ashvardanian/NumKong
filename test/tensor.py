@@ -464,6 +464,8 @@ def test_resize_beyond_capacity_raises():
     t = nk.zeros((4, 4), dtype="f32")  # capacity 16
     with pytest.raises(ValueError, match="exceeds capacity"):
         t.resize(8, 8)  # 64 > 16
+    with pytest.raises(OverflowError):
+        t.resize(2**32, 2**32)
     assert t.shape == (4, 4)  # left unchanged
 
 
@@ -479,6 +481,15 @@ def test_reserve_grows_capacity_and_keeps_contents():
     assert memoryview(t).tolist() == before  # contents preserved across the move
     t.resize(8, 8)  # the grown capacity now admits a larger shape
     assert t.size == 64
+
+
+def test_reserve_refuses_a_capacity_whose_bytes_overflow():
+    """A refused `reserve` keeps the capacity and the contents."""
+    t = nk.iota((4,), 0, dtype="f32")
+    with pytest.raises(OverflowError):
+        t.reserve(2**62)
+    assert t.capacity == 4
+    assert memoryview(t).tolist() == [0, 1, 2, 3]
 
 
 def test_clear_keeps_capacity():
@@ -561,6 +572,8 @@ def test_block_scaled_tensors_resize_blocks_and_scales_together():
     assert s.shape == (2, 16)
     with pytest.raises(ValueError, match="exceeds element or scale capacity"):  # beyond capacity, fails atomically
         s.resize(4, 32)
+    with pytest.raises(OverflowError):
+        s.resize(2**34, 2**34)
     assert s.shape == (2, 16)
     with pytest.raises(ValueError, match="must be a multiple of block_size"):
         s.resize(2, 20)

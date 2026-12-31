@@ -476,6 +476,27 @@ static void Tensor_dealloc(PyObject *self) {
     PyObject_Free(self);
 }
 
+/** Counts the elements of @p shape and their bytes. */
+static int shape_sizes_checked_(nk_dtype_t dtype, size_t rank, Py_ssize_t const *shape, size_t *total_items,
+                                size_t *total_bytes) {
+    size_t const item_size = nk_dtype_bytes_per_value(dtype);
+    *total_items = 1;
+    for (size_t i = 0; i < rank; i++) {
+        if (shape[i] > 0 && *total_items > SIZE_MAX / (size_t)shape[i]) {
+            PyErr_SetString(PyExc_OverflowError, "Tensor shape too large");
+            return 0;
+        }
+        *total_items *= (size_t)shape[i];
+    }
+    size_t const total_values = dimensions_to_values(dtype, *total_items);
+    if (item_size > 0 && total_values > (SIZE_MAX - NUMKONG_TENSOR_PADDING_) / item_size) {
+        PyErr_SetString(PyExc_OverflowError, "Tensor allocation too large");
+        return 0;
+    }
+    *total_bytes = total_values * item_size;
+    return 1;
+}
+
 /** An owning Tensor of @p shape with no storage yet, @c capacity elements of @p total_bytes. */
 static Tensor *tensor_header_new(nk_dtype_t dtype, size_t rank, Py_ssize_t const *shape, size_t *total_bytes) {
     if (rank > NUMKONG_TENSOR_MAX_RANK) {
@@ -485,21 +506,8 @@ static Tensor *tensor_header_new(nk_dtype_t dtype, size_t rank, Py_ssize_t const
 
     if (!validate_packed_dimensions(dtype, rank, shape)) return NULL;
 
-    size_t const item_size = nk_dtype_bytes_per_value(dtype);
-    size_t total_items = 1;
-    for (size_t i = 0; i < rank; i++) {
-        if (shape[i] > 0 && total_items > SIZE_MAX / (size_t)shape[i]) {
-            PyErr_SetString(PyExc_OverflowError, "Tensor shape too large");
-            return NULL;
-        }
-        total_items *= (size_t)shape[i];
-    }
-    size_t const total_values = dimensions_to_values(dtype, total_items);
-    if (item_size > 0 && total_values > SIZE_MAX / item_size) {
-        PyErr_SetString(PyExc_OverflowError, "Tensor allocation too large");
-        return NULL;
-    }
-    *total_bytes = total_values * item_size;
+    size_t total_items;
+    if (!shape_sizes_checked_(dtype, rank, shape, &total_items, total_bytes)) return NULL;
 
     Tensor *tensor = PyObject_New(Tensor, TensorType);
     if (!tensor) {
@@ -1328,7 +1336,8 @@ static PyObject *Tensor_resize(PyObject *self, PyObject *const *args, Py_ssize_t
     if (parse_shape_args_(args, nargs, new_shape, &new_rank) != 0) return NULL;
 
     if (!validate_packed_dimensions(tensor->dtype, new_rank, new_shape)) return NULL;
-    size_t const new_total = shape_numel_(new_rank, new_shape);
+    size_t new_total, new_bytes;
+    if (!shape_sizes_checked_(tensor->dtype, new_rank, new_shape, &new_total, &new_bytes)) return NULL;
     size_t capacity;
     Py_ssize_t exports;
     Py_BEGIN_CRITICAL_SECTION(self);
@@ -1381,8 +1390,8 @@ static PyObject *Tensor_reserve(PyObject *self, PyObject *const *args, Py_ssize_
     Py_ssize_t const requested_shape[1] = {requested};
     if ((size_t)requested > tensor->capacity && !validate_packed_dimensions(tensor->dtype, 1, requested_shape))
         return NULL;
-    size_t const requested_bytes = dimensions_to_values(tensor->dtype, (size_t)requested) *
-                                   nk_dtype_bytes_per_value(tensor->dtype);
+    size_t requested_items, requested_bytes;
+    if (!shape_sizes_checked_(tensor->dtype, 1, requested_shape, &requested_items, &requested_bytes)) return NULL;
     nk_byte_t *data;
     Py_ssize_t exports;
     Py_BEGIN_CRITICAL_SECTION(self);
@@ -3936,12 +3945,15 @@ static PyObject *BlockScaledTensor_resize(PyObject *self, PyObject *const *args,
     for (size_t i = 0; i + 1 < rank; i++) scales_shape[i] = logical[i];
     scales_shape[rank - 1] = (Py_ssize_t)nk_block_scaled_scales_size((nk_size_t)last_dim, format);
 
+    // Scales never outnumber elements, so their count cannot overflow either
+    size_t elements_total, elements_bytes;
+    if (!shape_sizes_checked_(elements->dtype, rank, logical, &elements_total, &elements_bytes)) return NULL;
+
     // Judge both children before changing either, so a refusal leaves the pair unchanged.
     int exported, roomy;
     Py_BEGIN_CRITICAL_SECTION2(elements, block_scales);
     exported = elements->exports || block_scales->exports;
-    roomy = shape_numel_(rank, logical) <= elements->capacity &&
-            shape_numel_(rank, scales_shape) <= block_scales->capacity;
+    roomy = elements_total <= elements->capacity && shape_numel_(rank, scales_shape) <= block_scales->capacity;
     if (!exported && roomy) {
         tensor_set_contiguous_shape_(elements, rank, logical);
         tensor_set_contiguous_shape_(block_scales, rank, scales_shape);
