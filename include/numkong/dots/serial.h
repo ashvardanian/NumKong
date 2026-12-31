@@ -970,9 +970,9 @@ enum { nk_dots_tile_rows_k = 4, nk_dots_tile_columns_k = 8 };
  *
  *  Computes @c rows by @c columns cells of C, up to 4 × 4 or 1 × 8, over the whole depth, with the
  *  accumulators in registers. Callers pass @c rows, @c columns and @c diagonal as constants, so the
- *  compiler folds each shape into its own loop. Past @c columns_left the tile reads its first
- *  column again and stores nothing, and a @c diagonal tile leaves the cells below the diagonal
- *  alone. Both strides are in bytes, and @c b_sums is for compensated tiles.
+ *  compiler folds each shape into its own loop. The tile stops at @c columns_left, as the products
+ *  past it would be thrown away, and a @c diagonal tile leaves the cells below the diagonal alone.
+ *  Both strides are in bytes, and @c b_sums is for compensated tiles.
  *
  *  @param[in] tile_fn Full name of the function to define.
  *  @param[in] init_fn void fn(state_type *).
@@ -1026,6 +1026,7 @@ enum { nk_dots_tile_rows_k = 4, nk_dots_tile_columns_k = 8 };
             if (rows > 2) load_a_fn(a_rows[2] + value, &a_2);                                                         \
             if (rows > 3) load_a_fn(a_rows[3] + value, &a_3);                                                         \
             _Pragma("GCC unroll nk_dots_tile_columns_k") for (nk_size_t column = 0; column < columns; ++column) {     \
+                if (column >= columns_left) break;                                                                    \
                 load_b_fn(b_columns[column] + value, &b_vec);                                                         \
                 update_fn(&states[0][column], a_0, b_vec, value * (dimensions_per_value), depth_simd_dimensions);     \
                 if (rows > 1 && (!diagonal || column >= 1))                                                           \
@@ -1064,6 +1065,7 @@ enum { nk_dots_tile_rows_k = 4, nk_dots_tile_columns_k = 8 };
         nk_size_t const target_stride = whole ? c_stride : sizeof(edge[0]);                                           \
         _Pragma("GCC unroll nk_dots_tile_rows_k") for (nk_size_t row = 0; row < rows; ++row)                          \
             _Pragma("GCC unroll nk_dots_tile_columns_k") for (nk_size_t column = 0; column < columns; column += 4) {  \
+            if (column >= columns_left) break;                                                                        \
             nk_size_t const first = diagonal ? row : column;                                                          \
             result_vec_type results;                                                                                  \
             finalize_fn(&states[row][first], &states[row][first + 1], &states[row][first + 2],                        \
@@ -1119,6 +1121,7 @@ enum { nk_dots_tile_rows_k = 4, nk_dots_tile_columns_k = 8 };
             if (rows > 2) load_a_fn(a_rows[2] + value, &a_2);                                                         \
             if (rows > 3) load_a_fn(a_rows[3] + value, &a_3);                                                         \
             _Pragma("GCC unroll nk_dots_tile_columns_k") for (nk_size_t column = 0; column < columns; ++column) {     \
+                if (column >= columns_left) break;                                                                    \
                 load_b_fn(b_columns[column] + value, &b_vec);                                                         \
                 update_fn(&states[0][column], a_0, b_vec, value * (dimensions_per_value), depth_simd_dimensions);     \
                 if (rows > 1 && (!diagonal || column >= 1))                                                           \
@@ -1157,6 +1160,7 @@ enum { nk_dots_tile_rows_k = 4, nk_dots_tile_columns_k = 8 };
         nk_size_t const target_stride = whole ? c_stride : sizeof(edge[0]);                                           \
         _Pragma("GCC unroll nk_dots_tile_rows_k") for (nk_size_t row = 0; row < rows; ++row)                          \
             _Pragma("GCC unroll nk_dots_tile_columns_k") for (nk_size_t column = 0; column < columns; column += 4) {  \
+            if (column >= columns_left) break;                                                                        \
             nk_size_t const first = diagonal ? row : column;                                                          \
             result_vec_type results, sums;                                                                            \
             partial_load_sums_fn(b_sums + first, &sums,                                                               \
@@ -1225,13 +1229,19 @@ enum { nk_dots_row_block_k = 128, nk_dots_column_block_k = 2048 };
                             /*rows=*/(register_rows), /*columns=*/4, /*diagonal=*/0,                               \
                             (result_type *)nk_advance_bytes_(c, row * c_stride) + column, c_stride,                \
                             column_end - column);                                                                  \
-            for (nk_size_t column = column_first; column < column_end; column += 8)                                \
-                for (nk_size_t row = row_single; row < row_end; ++row)                                             \
-                    tile_fn((input_type const *)(a_first + row * a_stride), a_stride,                              \
-                            (packed_type const *)(b_values + column * b_stride), b_stride, b_sums + column, depth, \
-                            /*rows=*/1, /*columns=*/8, /*diagonal=*/0,                                             \
-                            (result_type *)nk_advance_bytes_(c, row * c_stride) + column, c_stride,                \
-                            column_end - column);                                                                  \
+            for (nk_size_t row = row_single; row < row_end; ++row) {                                               \
+                input_type const *a_row = (input_type const *)(a_first + row * a_stride);                          \
+                result_type *c_row = (result_type *)nk_advance_bytes_(c, row * c_stride);                          \
+                nk_size_t column = column_first;                                                                   \
+                for (; column + 8 <= column_end; column += 8)                                                      \
+                    tile_fn(a_row, a_stride, (packed_type const *)(b_values + column * b_stride), b_stride,        \
+                            b_sums + column, depth, /*rows=*/1, /*columns=*/8, /*diagonal=*/0, c_row + column,     \
+                            c_stride, /*columns_left=*/8);                                                         \
+                if (column < column_end)                                                                           \
+                    tile_fn(a_row, a_stride, (packed_type const *)(b_values + column * b_stride), b_stride,        \
+                            b_sums + column, depth, /*rows=*/1, /*columns=*/8, /*diagonal=*/0, c_row + column,     \
+                            c_stride, column_end - column);                                                        \
+            }                                                                                                      \
         }                                                                                                          \
     }
 
