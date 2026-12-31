@@ -27,21 +27,44 @@
 #include "matrix.h"         // `Tensor_matmul`
 #include "dlpack_interop.h" // `Tensor_dlpack`, `Tensor_dlpack_device`
 
-int buffers_shapes_match(Py_buffer const *first, Py_buffer const *second) {
-    if (first->ndim != second->ndim) {
-        PyErr_SetString(PyExc_ValueError, "Input tensor ranks don't match");
+/**
+ *  @brief Build a nk_tensor_view_t from any buffer-protocol object.
+ *
+ *  N-dimensional sibling of matrix_or_vector_from_object, which is limited to 1D/2D.
+ *  Caller must call PyBuffer_Release(buffer) when done with the view.
+ *
+ *  @param[in] object Python object exposing buffer protocol or __array_interface__.
+ *  @param[in] dtype_hint Override dtype; nk_dtype_unknown_k to infer from buffer format.
+ *  @param[out] buffer Output Py_buffer (caller must release with PyBuffer_Release).
+ *  @param[out] backing Backing storage for shape/strides (used by __array_interface__ fallback).
+ *  @param[out] view Output nk_tensor_view_t with borrowed pointers into buffer.
+ *  @return 1 on success, 0 on failure (Python exception set).
+ */
+static int tensor_view_from_object(PyObject *object, nk_dtype_t dtype_hint, Py_buffer *buffer,
+                                   nk_buffer_backing_t *backing, nk_tensor_view_t *view) {
+    if (!nk_py_buffer_from_object(object, PyBUF_RECORDS_RO, 0, buffer, backing)) return 0;
+    if ((size_t)buffer->ndim > NUMKONG_TENSOR_MAX_RANK) {
+        PyErr_Format(PyExc_ValueError, "rank %d exceeds maximum %d", buffer->ndim, NUMKONG_TENSOR_MAX_RANK);
+        PyBuffer_Release(buffer);
         return 0;
     }
-    for (int dimension = 0; dimension < first->ndim; ++dimension) {
-        if (first->shape[dimension] != second->shape[dimension]) {
-            PyErr_Format( //
-                PyExc_ValueError,
-                "Input tensor shapes don't match at dimension %d (%zd vs %zd). " //
-                "NumKong does not support implicit shape broadcasting.",
-                dimension, first->shape[dimension], second->shape[dimension]);
+    view->data = buffer->buf;
+    if (dtype_hint != nk_dtype_unknown_k) { view->dtype = dtype_hint; }
+    else {
+        view->dtype = resolve_nk_dtype_in_py_buffer(buffer);
+        if (view->dtype == nk_dtype_unknown_k) {
+            PyErr_Format(PyExc_ValueError, "Unsupported '%s' dtype specifier", buffer->format);
+            PyBuffer_Release(buffer);
             return 0;
         }
     }
+    if (!nk_buffer_logical_shape(buffer, view->dtype, backing)) {
+        PyBuffer_Release(buffer);
+        return 0;
+    }
+    view->rank = (size_t)buffer->ndim;
+    view->shape = buffer->shape;
+    view->strides = buffer->strides;
     return 1;
 }
 
@@ -74,8 +97,17 @@ static int py_buffers_may_overlap(Py_buffer const *first, Py_buffer const *secon
     return first_begin < second_end && second_begin < first_end;
 }
 
-nk_byte_t *validate_out_py_buffer(Py_buffer const *out_buffer, Py_buffer const *input_buffer,
-                                  nk_dtype_t expected_dtype) {
+/**
+ *  @brief Validate a caller-supplied @c out buffer for an operation that writes it densely.
+ *
+ *  Requires the expected dtype, C-contiguity — the layout linearize_cast_into writes, as it
+ *  derives destination offsets from shape alone — writability, and no address overlap with
+ *  @p input_buffer. Both buffers still carry byte shapes; the caller compares logical shapes.
+ *
+ *  @return The output base pointer, or NULL on error with a Python exception set.
+ */
+static nk_byte_t *validate_out_py_buffer(Py_buffer const *out_buffer, Py_buffer const *input_buffer,
+                                         nk_dtype_t expected_dtype) {
     nk_dtype_t const out_dtype = resolve_nk_dtype_in_py_buffer(out_buffer);
     if (out_dtype != expected_dtype) {
         PyErr_Format(PyExc_TypeError, "out dtype '%s' does not match expected '%s'", nk_dtype_python_name(out_dtype),
@@ -650,6 +682,35 @@ void PackedBuffer_dealloc(PyObject *self) {
     if (packed->storage) tensor_release_((PyObject *)packed->storage);
     Py_DECREF(Py_TYPE(self));
     PyObject_Free(self);
+}
+
+int device_capabilities(DLDevice device, nk_capability_t *capabilities) {
+    if (device.device_type != kDLCUDA && device.device_type != kDLROCM) {
+        PyErr_Format(PyExc_ValueError, "NumKong has no kernels for DLPack device type %d", (int)device.device_type);
+        return 0;
+    }
+    nk_status_t const status = device.device_type == kDLROCM
+                                   ? nk_capabilities_enabled_rocm((nk_size_t)device.device_id, capabilities)
+                                   : nk_capabilities_enabled_cuda((nk_size_t)device.device_id, capabilities);
+    if (status == nk_success_k && *capabilities) return 1;
+    PyErr_Format(PyExc_ValueError, "NumKong has no kernels for %s device %d: %s",
+                 device.device_type == kDLROCM ? "ROCm" : "CUDA", (int)device.device_id,
+                 status == nk_success_k ? "this build lacks its capabilities" : nk_status_name(status));
+    return 0;
+}
+
+int dispatch_device(PyObject *const *operands, size_t count, PyObject *out, char const *name,
+                    nk_capability_t *capabilities, nk_stream_or_threads_t *stream) {
+    DLDevice device;
+    if (!operands_device(operands, count, out, &device))
+        return PyErr_Format(PyExc_ValueError, "%s needs every operand and out on one device", name), -1;
+    if (device.device_type != kDLCPU && !device_capabilities(device, capabilities)) return -1;
+    if (!settle_stream(*capabilities, stream)) return -1;
+    if (!(*capabilities & nk_cap_gpus_k)) return *capabilities &= nk_cap_cpus_k, 0;
+    *capabilities &= nk_cap_gpus_k;
+    if (!out || out == Py_None)
+        return PyErr_Format(PyExc_ValueError, "%s on a GPU needs out=, a Tensor its device reaches", name), -1;
+    return 1;
 }
 
 PyObject *PackedBuffer_get_dtype(PyObject *self, void *closure) {
@@ -4919,7 +4980,7 @@ PyObject *api_moments(PyObject *self, PyObject *const *args, Py_ssize_t const na
     Py_buffer buffer;
     nk_buffer_backing_t backing;
     nk_tensor_view_t view;
-    if (!nk_py_tensor_view_from_object(args[0], parsed.dtype_override, &buffer, &backing, &view)) return NULL;
+    if (!tensor_view_from_object(args[0], parsed.dtype_override, &buffer, &backing, &view)) return NULL;
     PyObject *result = NULL;
     if (normalize_axes(&parsed, view.rank) < 0) {}
     else if (!parsed.axis_count) result = impl_moments_from_view(&view, parsed.capabilities, parsed.stream.handle);
@@ -4960,7 +5021,7 @@ PyObject *api_minmax(PyObject *self, PyObject *const *args, Py_ssize_t const nar
     Py_buffer buffer;
     nk_buffer_backing_t backing;
     nk_tensor_view_t view;
-    if (!nk_py_tensor_view_from_object(args[0], parsed.dtype_override, &buffer, &backing, &view)) return NULL;
+    if (!tensor_view_from_object(args[0], parsed.dtype_override, &buffer, &backing, &view)) return NULL;
     PyObject *result = NULL;
     if (normalize_axes(&parsed, view.rank) < 0) {}
     else if (!parsed.axis_count) result = impl_minmax_from_view(&view, parsed.capabilities, parsed.stream.handle);
@@ -5066,7 +5127,7 @@ PyObject *api_sum(PyObject *self, PyObject *const *args, Py_ssize_t const nargs,
     Py_buffer buffer;
     nk_buffer_backing_t backing;
     nk_tensor_view_t view;
-    if (!nk_py_tensor_view_from_object(args[0], nk_dtype_unknown_k, &buffer, &backing, &view)) return NULL;
+    if (!tensor_view_from_object(args[0], nk_dtype_unknown_k, &buffer, &backing, &view)) return NULL;
     reduce_args_t parsed;
     if (parse_reduce_kwargs(args + 1, nargs - 1, kwnames, view.rank, &parsed) < 0) {
         PyBuffer_Release(&buffer);
@@ -5097,7 +5158,7 @@ PyObject *api_norm(PyObject *self, PyObject *const *args, Py_ssize_t const nargs
     Py_buffer buffer;
     nk_buffer_backing_t backing;
     nk_tensor_view_t view;
-    if (!nk_py_tensor_view_from_object(args[0], nk_dtype_unknown_k, &buffer, &backing, &view)) return NULL;
+    if (!tensor_view_from_object(args[0], nk_dtype_unknown_k, &buffer, &backing, &view)) return NULL;
     reduce_args_t parsed;
     if (parse_reduce_kwargs(args + 1, nargs - 1, kwnames, view.rank, &parsed) < 0) {
         PyBuffer_Release(&buffer);
@@ -5131,7 +5192,7 @@ PyObject *api_min(PyObject *self, PyObject *const *args, Py_ssize_t const nargs,
     Py_buffer buffer;
     nk_buffer_backing_t backing;
     nk_tensor_view_t view;
-    if (!nk_py_tensor_view_from_object(args[0], nk_dtype_unknown_k, &buffer, &backing, &view)) return NULL;
+    if (!tensor_view_from_object(args[0], nk_dtype_unknown_k, &buffer, &backing, &view)) return NULL;
     reduce_args_t parsed;
     if (parse_reduce_kwargs(args + 1, nargs - 1, kwnames, view.rank, &parsed) < 0) {
         PyBuffer_Release(&buffer);
@@ -5167,7 +5228,7 @@ PyObject *api_max(PyObject *self, PyObject *const *args, Py_ssize_t const nargs,
     Py_buffer buffer;
     nk_buffer_backing_t backing;
     nk_tensor_view_t view;
-    if (!nk_py_tensor_view_from_object(args[0], nk_dtype_unknown_k, &buffer, &backing, &view)) return NULL;
+    if (!tensor_view_from_object(args[0], nk_dtype_unknown_k, &buffer, &backing, &view)) return NULL;
     reduce_args_t parsed;
     if (parse_reduce_kwargs(args + 1, nargs - 1, kwnames, view.rank, &parsed) < 0) {
         PyBuffer_Release(&buffer);
@@ -5203,7 +5264,7 @@ PyObject *api_argmin(PyObject *self, PyObject *const *args, Py_ssize_t const nar
     Py_buffer buffer;
     nk_buffer_backing_t backing;
     nk_tensor_view_t view;
-    if (!nk_py_tensor_view_from_object(args[0], nk_dtype_unknown_k, &buffer, &backing, &view)) return NULL;
+    if (!tensor_view_from_object(args[0], nk_dtype_unknown_k, &buffer, &backing, &view)) return NULL;
     reduce_args_t parsed;
     if (parse_reduce_kwargs(args + 1, nargs - 1, kwnames, view.rank, &parsed) < 0) {
         PyBuffer_Release(&buffer);
@@ -5243,7 +5304,7 @@ PyObject *api_argmax(PyObject *self, PyObject *const *args, Py_ssize_t const nar
     Py_buffer buffer;
     nk_buffer_backing_t backing;
     nk_tensor_view_t view;
-    if (!nk_py_tensor_view_from_object(args[0], nk_dtype_unknown_k, &buffer, &backing, &view)) return NULL;
+    if (!tensor_view_from_object(args[0], nk_dtype_unknown_k, &buffer, &backing, &view)) return NULL;
     reduce_args_t parsed;
     if (parse_reduce_kwargs(args + 1, nargs - 1, kwnames, view.rank, &parsed) < 0) {
         PyBuffer_Release(&buffer);

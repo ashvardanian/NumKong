@@ -390,24 +390,6 @@ nk_byte_t *ensure_contiguous_buffer(nk_byte_t const *src_data, nk_dtype_t src_dt
                                     size_t rank, Py_ssize_t const *shape, Py_ssize_t const *strides,
                                     size_t total_elements);
 
-/**
- *  @brief Validate that two buffers have identical shapes (element-wise compatibility).
- *  @return 1 if shapes match, 0 otherwise (with Python exception set).
- */
-int buffers_shapes_match(Py_buffer const *first, Py_buffer const *second);
-
-/**
- *  @brief Validate a caller-supplied @c out buffer for an operation that writes it densely.
- *
- *  Requires the expected dtype, C-contiguity — the layout linearize_cast_into writes, as it
- *  derives destination offsets from shape alone — writability, and no address overlap with
- *  @p input_buffer. Both buffers still carry byte shapes; the caller compares logical shapes.
- *
- *  @return The output base pointer, or NULL on error with a Python exception set.
- */
-nk_byte_t *validate_out_py_buffer(Py_buffer const *out_buffer, Py_buffer const *input_buffer,
-                                  nk_dtype_t expected_dtype);
-
 /** Compute the number of trailing contiguous dimensions shared across multiple buffers. */
 size_t shared_contiguous_tail_dimensions(Py_buffer const *buffers[], size_t buffer_count, size_t rank);
 

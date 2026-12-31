@@ -21,47 +21,11 @@
 #include "numkong/numkong.h" // `nk_dtype_t`, `nk_capability_t`
 
 #include "parallel.h" // `nk_stream_or_threads_t`
+#include "types.h"    // `nk_py_dtype_from_object`
 
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-/**
- *  @brief Parsed 1D/2D tensor argument from Python buffer protocol.
- *
- *  This structure holds the essential information extracted from a Python object that supports the
- *  buffer protocol, NumPy arrays, PyTorch tensors, etc. Only used for distance/metric APIs that
- *  expect 1D or 2D inputs.
- */
-typedef struct {
-
-    /** Pointer to the first element. */
-    nk_byte_t *data;
-
-    /** Vector size for 1D, or column count for 2D. */
-    size_t columns;
-
-    /** Number of vectors, 1 for 1D, num rows for 2D. */
-    size_t rows;
-
-    /** Stride between rows in bytes, 0 for 1D. */
-    size_t row_stride;
-
-    /** Number of dimensions, 1 or 2. */
-    size_t rank;
-
-    /** Logical dtype. */
-    nk_dtype_t dtype;
-
-    /** Scales of the first row's blocks, null unless @c dtype is block-scaled. */
-    nk_byte_t const *scales;
-
-    /** Stride between the scales of neighbouring rows in bytes, 0 for 1D. */
-    size_t scales_row_stride;
-
-    /** The NVFP4 multiplier, null without one. */
-    nk_f32_t const *tensor_scale;
-} nk_matrix_or_vector_view_t;
 
 /**
  *  @brief Lightweight view for stride-aware operations.
@@ -86,146 +50,11 @@ typedef struct {
     nk_byte_t *data;
 } nk_tensor_view_t;
 
-/** Metadata for a single dtype. */
-typedef struct {
-
-    /** Logical dtype enum value. */
-    nk_dtype_t dtype;
-
-    /** Human-readable name, e.g. "float32". */
-    char const *name;
-
-    /** Python buffer protocol format string. */
-    char const *pybuffer_typestr;
-
-    /** NumPy array interface typestr. */
-    char const *numpy_typestr;
-
-    /** Size in bytes per element. */
-    size_t item_size;
-} nk_dtype_conversion_info_t;
-
 /** Backing storage for shape/strides when synthesizing a Py_buffer from __array_interface__. */
 typedef struct {
     Py_ssize_t shape[NUMKONG_TENSOR_MAX_RANK];
     Py_ssize_t strides[NUMKONG_TENSOR_MAX_RANK];
 } nk_buffer_backing_t;
-
-/** Global dtype metadata table. */
-extern nk_dtype_conversion_info_t const nk_dtype_conversion_infos[];
-extern size_t const nk_dtype_table_size;
-
-/**
- *  @brief Look up metadata for a dtype.
- *  @param[in] dtype Logical dtype.
- *  @return Pointer to metadata, or NULL if not found.
- */
-nk_dtype_conversion_info_t const *nk_dtype_conversion_info(nk_dtype_t dtype);
-
-/**
- *  @brief Get byte size of a dtype.
- *  @param[in] dtype Logical dtype.
- *  @return Size in bytes, or 0 if unknown.
- */
-size_t nk_dtype_bytes_per_value(nk_dtype_t dtype);
-
-/**
- *  @brief Get human-readable name of a dtype.
- *  @param[in] dtype Logical dtype.
- *  @return Name string (e.g., "float32"), or "unknown" if not found.
- */
-char const *nk_dtype_python_name(nk_dtype_t dtype);
-
-/**
- *  @brief Get NumPy array interface typestr for a dtype.
- *  @param[in] dtype Logical dtype.
- *  @return Typestr (e.g., "<f4"), or "|V1" if not found.
- */
-char const *nk_dtype_to_numpy_typestr(nk_dtype_t dtype);
-
-/**
- *  @brief Get Python buffer protocol format string for a dtype.
- *  @param[in] dtype Logical dtype.
- *  @return Format string (e.g., "f"), or "unknown" if not found.
- */
-char const *nk_dtype_to_pybuffer_typestr(nk_dtype_t dtype);
-
-/** Promotes two dtypes to a common type following NumPy-like rules. */
-nk_dtype_t nk_dtype_promote(nk_dtype_t a, nk_dtype_t b);
-
-/**
- *  @brief Convert Python-style dtype string to logical dtype.
- *
- *  Handles NumPy format strings, Python struct format characters, and NumKong-specific names like
- *  "bfloat16" and "e4m3".
- *
- *  @param[in] name Format string from buffer protocol or user input.
- *  @return Logical dtype, or nk_dtype_unknown_k if not recognized.
- *  @see https://docs.python.org/3/library/struct.html#format-characters
- *  @see https://numpy.org/doc/stable/reference/arrays.interface.html
- */
-nk_dtype_t py_string_to_nk_dtype(char const *name, Py_ssize_t len);
-
-/**
- *  @brief Convert a Python object (type object or string) to logical dtype.
- *
- *  Accepts NumKong scalar type objects, e.g. nk.bf16, for O(1) pointer comparison, or falls
- *  back to string parsing via py_string_to_nk_dtype().
- *
- *  @param[in] obj Python type object or string.
- *  @return Logical dtype, or nk_dtype_unknown_k if not recognized.
- */
-nk_dtype_t nk_py_dtype_from_object(PyObject *obj);
-
-/** Whether a plain buffer can hold @p dtype, raising @c TypeError for a block-scaled one, whose
- *  kernels read scales the buffer does not have. */
-int check_plain_dtype(nk_dtype_t dtype);
-
-/** Resolve dtype from a Py_buffer, preferring the Tensor's dtype over the PEP 3118 format string,
- *  which may be a placeholder for exotic types. */
-nk_dtype_t resolve_nk_dtype_in_py_buffer(Py_buffer const *buffer);
-
-/**
- *  @brief Convert metric name string to kernel kind.
- *  @param[in] name Metric name (e.g., "l2", "dot", "angular").
- *  @param[in] len Length of the name string.
- *  @return Kernel kind, or nk_kernel_unknown_k if not recognized.
- */
-nk_kernel_kind_t py_string_to_nk_kernel_kind(char const *name, Py_ssize_t len);
-
-/**
- *  @brief Check string equality.
- *  @param[in] a First string.
- *  @param[in] b Second string.
- *  @return 1 if equal, 0 otherwise.
- */
-int same_string(char const *a, char const *b);
-
-/**
- *  @brief Check string equality with known lengths (memcmp-based).
- *  @param[in] input Input string.
- *  @param[in] input_len Length of input string.
- *  @param[in] literal Literal string to compare against.
- *  @param[in] literal_len Length of literal string.
- *  @return 1 if equal, 0 otherwise.
- */
-int same_string_n(char const *input, Py_ssize_t input_len, char const *literal, Py_ssize_t literal_len);
-
-/** Convert a scalar buffer to the appropriate Python number type. */
-PyObject *nk_scalar_buffer_to_py_number(nk_scalar_buffer_t const *buf, nk_dtype_t dtype);
-
-/**
- *  @brief Store a Python number (float, int, or complex) into a scalar buffer.
- *  @return 1 on success, 0 on error (with Python exception set).
- */
-int nk_py_scalar_buffer_from_object(PyObject *obj, nk_dtype_t dtype, nk_scalar_buffer_t *buf);
-
-/**
- *  @brief Write a scalar buffer result (including complex) to a NumPy output array element.
- *  @return 1 on success, 0 on error.
- */
-int nk_scalar_buffer_export(nk_scalar_buffer_t const *source, nk_dtype_t source_dtype, void *target,
-                            nk_dtype_t target_dtype);
 
 /**
  *  @brief Acquire a Py_buffer, falling back to __array_interface__ if needed.
@@ -287,52 +116,10 @@ void nk_py_workspace_close(nk_py_workspace_t *scratch);
 int nk_buffer_logical_shape(Py_buffer *buffer, nk_dtype_t dtype, nk_buffer_backing_t *backing);
 
 /**
- *  @brief Parse a Python tensor object into nk_matrix_or_vector_view_t.
- *
- *  Extracts buffer information from any Python object supporting the buffer protocol or
- *  __array_interface__. Validates that the tensor is 1D or 2D with contiguous rows.
- *
- *  @param[in] object Python object supporting buffer protocol.
- *  @param[in] flags As in @c nk_py_buffer_from_object.
- *  @param[in] dtype_hint Override dtype; nk_dtype_unknown_k to infer from buffer format.
- *  @param[out] buffer Output Py_buffer (caller must release with PyBuffer_Release).
- *  @param[out] backing Backing storage for shape/strides.
- *  @param[out] parsed Output nk_matrix_or_vector_view_t with extracted metadata.
- *  @return 1 on success, 0 on failure (Python exception set).
+ *  @brief Validate that two buffers have identical shapes (element-wise compatibility).
+ *  @return 1 if shapes match, 0 otherwise (with Python exception set).
  */
-int nk_py_matrix_or_vector_from_object(PyObject *object, int flags, nk_dtype_t dtype_hint, Py_buffer *buffer,
-                                       nk_buffer_backing_t *backing, nk_matrix_or_vector_view_t *parsed);
-
-/**
- *  @brief Build a nk_tensor_view_t from any buffer-protocol object.
- *
- *  N-dimensional sibling of nk_py_matrix_or_vector_from_object, which is limited to 1D/2D.
- *  Caller must call PyBuffer_Release(buffer) when done with the view.
- *
- *  @param[in] object Python object exposing buffer protocol or __array_interface__.
- *  @param[in] dtype_hint Override dtype; nk_dtype_unknown_k to infer from buffer format.
- *  @param[out] buffer Output Py_buffer (caller must release with PyBuffer_Release).
- *  @param[out] backing Backing storage for shape/strides (used by __array_interface__ fallback).
- *  @param[out] view Output nk_tensor_view_t with borrowed pointers into buffer.
- *  @return 1 on success, 0 on failure (Python exception set).
- */
-int nk_py_tensor_view_from_object(PyObject *object, nk_dtype_t dtype_hint, Py_buffer *buffer,
-                                  nk_buffer_backing_t *backing, nk_tensor_view_t *view);
-
-/**
- *  @brief Check if a Python object is a numeric scalar.
- *  @param[in] obj Python object.
- *  @return 1 if int or float, 0 otherwise.
- */
-int py_object_is_scalar(PyObject *obj);
-
-/**
- *  @brief Extract f64 value from a Python numeric scalar.
- *  @param[in] obj Python int or float.
- *  @param[out] value Output f64 value.
- *  @return 1 on success, 0 on failure.
- */
-int nk_py_f64_from_object(PyObject *obj, nk_f64_t *value);
+int buffers_shapes_match(Py_buffer const *first, Py_buffer const *second);
 
 /**
  *  @brief Parse the <tt>capabilities=</tt> value of a function whose GPU bits pick the device it

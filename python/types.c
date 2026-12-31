@@ -24,6 +24,531 @@
 
 #include "types.h"         // `NkBF16ScalarObject`
 #include "numpy_interop.h" // `nk_scalar_dtype`
+#include "tensor.h"        // `TensorType`
+
+nk_dtype_conversion_info_t const nk_dtype_conversion_infos[] = {
+    {nk_f64_k, "float64", "d", "<f8", sizeof(nk_f64_t)},
+    {nk_f32_k, "float32", "f", "<f4", sizeof(nk_f32_t)},
+    {nk_f16_k, "float16", "e", "<f2", sizeof(nk_f16_t)},
+    {nk_bf16_k, "bfloat16", "bf16", "<V2", sizeof(nk_bf16_t)},
+    {nk_e4m3_k, "e4m3", "e4m3", "|V1", sizeof(nk_e4m3_t)},
+    {nk_e5m2_k, "e5m2", "e5m2", "|V1", sizeof(nk_e5m2_t)},
+    {nk_e2m3_k, "e2m3", "e2m3", "|V1", sizeof(nk_e2m3_t)},
+    {nk_e3m2_k, "e3m2", "e3m2", "|V1", sizeof(nk_e3m2_t)},
+    {nk_i4_k, "int4", "i4", "|V1", sizeof(nk_i4x2_t)},
+    {nk_u4_k, "uint4", "u4", "|V1", sizeof(nk_u4x2_t)},
+    // Block-scaled building blocks: packed FP4 element nibble + the two scale-byte formats.
+    // E2M1 is a 4-bit nibble packed 2/byte, mirroring the int4/uint4 "|V1" byte-container view.
+    // UE8M0, MX pow-2 scale, and UE4M3, NVFP4 scale, are whole bytes viewed as opaque "|u1".
+    {nk_e2m1_k, "float4_e2m1", "e2m1", "|V1", sizeof(nk_e2m1x2_t)},
+    {nk_ue8m0_k, "float8_e8m0", "e8m0", "|u1", sizeof(nk_ue8m0_t)},
+    {nk_ue4m3_k, "ue4m3", "ue4m3", "|u1", sizeof(nk_ue4m3_t)},
+    {nk_f64c_k, "complex128", "Zd", "<c16", sizeof(nk_f64_t) * 2},
+    {nk_f32c_k, "complex64", "Zf", "<c8", sizeof(nk_f32_t) * 2},
+    {nk_f16c_k, "complex32", "Ze", "|V4", sizeof(nk_f16_t) * 2},
+    {nk_bf16c_k, "bfloat16c", "bcomplex32", "|V4", sizeof(nk_bf16_t) * 2},
+    {nk_u1_k, "uint1", "?", "|V1", sizeof(nk_u1x8_t)},
+    {nk_i8_k, "int8", "b", "|i1", sizeof(nk_i8_t)},
+    {nk_u8_k, "uint8", "B", "|u1", sizeof(nk_u8_t)},
+    {nk_i16_k, "int16", "h", "<i2", sizeof(nk_i16_t)},
+    {nk_u16_k, "uint16", "H", "<u2", sizeof(nk_u16_t)},
+#if SIZEOF_LONG == 4
+    // PEP 3118 format characters for integers depend on sizeof(long):
+    //     ILP32 / LLP64 — Windows, i386, WASM:    long = 4 bytes → 'l'/'L' = int32/uint32
+    //     LP64 — Linux x86_64, macOS arm64:       long = 8 bytes → 'l'/'L' = int64/uint64
+    // CPython's pyconfig.h provides SIZEOF_LONG on all platforms, and these must match
+    // `py_string_to_nk_dtype` so round-tripping through the buffer protocol works correctly.
+    {nk_i32_k, "int32", "l", "<i4", sizeof(nk_i32_t)},
+    {nk_u32_k, "uint32", "L", "<u4", sizeof(nk_u32_t)},
+    {nk_i64_k, "int64", "q", "<i8", sizeof(nk_i64_t)},
+    {nk_u64_k, "uint64", "Q", "<u8", sizeof(nk_u64_t)},
+#else
+    {nk_i32_k, "int32", "i", "<i4", sizeof(nk_i32_t)},
+    {nk_u32_k, "uint32", "I", "<u4", sizeof(nk_u32_t)},
+    {nk_i64_k, "int64", "l", "<i8", sizeof(nk_i64_t)},
+    {nk_u64_k, "uint64", "L", "<u8", sizeof(nk_u64_t)},
+#endif
+};
+
+size_t const nk_dtype_table_size = sizeof(nk_dtype_conversion_infos) / sizeof(nk_dtype_conversion_infos[0]);
+
+nk_dtype_conversion_info_t const *nk_dtype_conversion_info(nk_dtype_t dtype) {
+    for (size_t i = 0; i < nk_dtype_table_size; i++) {
+        if (nk_dtype_conversion_infos[i].dtype == dtype) return &nk_dtype_conversion_infos[i];
+    }
+    return NULL;
+}
+
+size_t nk_dtype_bytes_per_value(nk_dtype_t dtype) {
+    nk_dtype_conversion_info_t const *info = nk_dtype_conversion_info(dtype);
+    return info ? info->item_size : 0;
+}
+
+char const *nk_dtype_python_name(nk_dtype_t dtype) {
+    nk_dtype_conversion_info_t const *info = nk_dtype_conversion_info(dtype);
+    return info ? info->name : "unknown";
+}
+
+char const *nk_dtype_to_numpy_typestr(nk_dtype_t dtype) {
+    nk_dtype_conversion_info_t const *info = nk_dtype_conversion_info(dtype);
+    return info ? info->numpy_typestr : "|V1";
+}
+
+char const *nk_dtype_to_pybuffer_typestr(nk_dtype_t dtype) {
+    nk_dtype_conversion_info_t const *info = nk_dtype_conversion_info(dtype);
+    return info ? info->pybuffer_typestr : "unknown";
+}
+
+nk_dtype_t resolve_nk_dtype_in_py_buffer(Py_buffer const *buffer) {
+    if (buffer->obj && PyObject_TypeCheck(buffer->obj, TensorType)) return ((Tensor *)buffer->obj)->dtype;
+    return buffer->format ? py_string_to_nk_dtype(buffer->format, (Py_ssize_t)strlen(buffer->format))
+                          : nk_dtype_unknown_k;
+}
+
+/** Per-component bit width: for complex types returns the width of one component. */
+nk_size_t nk_dtype_component_bits_(nk_dtype_t dtype) {
+    nk_size_t bits = nk_dtype_bits(dtype);
+    if (nk_dtype_family(dtype) == nk_dtype_family_complex_float_k) bits /= 2;
+    return bits;
+}
+
+/** Returns the signed integer dtype at the given bit width, or nk_dtype_unknown_k. */
+nk_dtype_t nk_signed_int_at_bits_(nk_size_t bits) {
+    switch (bits) {
+    case 4: return nk_i4_k;
+    case 8: return nk_i8_k;
+    case 16: return nk_i16_k;
+    case 32: return nk_i32_k;
+    case 64: return nk_i64_k;
+    default: return nk_dtype_unknown_k;
+    }
+}
+
+/** Returns the unsigned integer dtype at the given bit width, or nk_dtype_unknown_k. */
+nk_dtype_t nk_unsigned_int_at_bits_(nk_size_t bits) {
+    switch (bits) {
+    case 4: return nk_u4_k;
+    case 8: return nk_u8_k;
+    case 16: return nk_u16_k;
+    case 32: return nk_u32_k;
+    case 64: return nk_u64_k;
+    default: return nk_dtype_unknown_k;
+    }
+}
+
+/** Returns the next power-of-two bit width, doubling from the given width. */
+nk_size_t nk_next_int_bits_(nk_size_t bits) {
+    if (bits < 8) return 8;
+    if (bits < 16) return 16;
+    if (bits < 32) return 32;
+    if (bits < 64) return 64;
+    return 0; // overflow
+}
+
+/** Returns the IEEE float dtype at the given bit width, or nk_dtype_unknown_k. */
+nk_dtype_t nk_float_at_bits_(nk_size_t bits) {
+    switch (bits) {
+    case 16: return nk_f16_k;
+    case 32: return nk_f32_k;
+    case 64: return nk_f64_k;
+    default: return nk_dtype_unknown_k;
+    }
+}
+
+/** Returns the complex dtype with components of the given bit width, or nk_dtype_unknown_k. */
+nk_dtype_t nk_complex_at_bits_(nk_size_t bits) {
+    switch (bits) {
+    case 16: return nk_f16c_k;
+    case 32: return nk_f32c_k;
+    case 64: return nk_f64c_k;
+    default: return nk_dtype_unknown_k;
+    }
+}
+
+/** Bit width of the narrowest IEEE float holding every value of a component of @p dtype, or 0. */
+nk_size_t nk_float_bits_holding_(nk_dtype_t dtype) {
+    nk_size_t const bits = nk_dtype_component_bits_(dtype);
+    switch (nk_dtype_family(dtype)) {
+    case nk_dtype_family_float_k: return nk_float_at_bits_(bits) == dtype ? bits : 32;
+    case nk_dtype_family_complex_float_k: return nk_complex_at_bits_(bits) == dtype ? bits : 32;
+    case nk_dtype_family_int_k:
+    case nk_dtype_family_uint_k: return bits >= 32 ? 64 : nk_next_int_bits_(bits < 8 ? 8 : bits);
+    default: return 0;
+    }
+}
+
+nk_dtype_t nk_dtype_promote(nk_dtype_t a, nk_dtype_t b) {
+    if (a == b) return a;
+
+    nk_dtype_family_t family_a = nk_dtype_family(a), family_b = nk_dtype_family(b);
+    nk_size_t bits_a = nk_dtype_component_bits_(a), bits_b = nk_dtype_component_bits_(b);
+    if (bits_a == 0 || bits_b == 0) return nk_dtype_unknown_k;
+
+    // Same integer family: return wider
+    if (family_a == family_b && family_a == nk_dtype_family_int_k)
+        return nk_signed_int_at_bits_(bits_a >= bits_b ? bits_a : bits_b);
+    if (family_a == family_b && family_a == nk_dtype_family_uint_k)
+        return nk_unsigned_int_at_bits_(bits_a >= bits_b ? bits_a : bits_b);
+
+    // Signed + unsigned → next wider signed if needed
+    if ((family_a == nk_dtype_family_int_k && family_b == nk_dtype_family_uint_k) ||
+        (family_a == nk_dtype_family_uint_k && family_b == nk_dtype_family_int_k)) {
+        nk_size_t unsigned_bits = (family_a == nk_dtype_family_uint_k) ? bits_a : bits_b;
+        nk_size_t signed_bits = (family_a == nk_dtype_family_int_k) ? bits_a : bits_b;
+        if (unsigned_bits >= signed_bits) return nk_signed_int_at_bits_(nk_next_int_bits_(unsigned_bits));
+        return nk_signed_int_at_bits_(signed_bits >= unsigned_bits ? signed_bits : unsigned_bits);
+    }
+
+    // Any float or complex operand → the narrowest IEEE float holding both, complex if either is
+    nk_size_t const float_bits_a = nk_float_bits_holding_(a), float_bits_b = nk_float_bits_holding_(b);
+    if (float_bits_a == 0 || float_bits_b == 0) return nk_dtype_unknown_k;
+    nk_size_t const float_bits = float_bits_a >= float_bits_b ? float_bits_a : float_bits_b;
+    int const either_complex = family_a == nk_dtype_family_complex_float_k ||
+                               family_b == nk_dtype_family_complex_float_k;
+    return either_complex ? nk_complex_at_bits_(float_bits) : nk_float_at_bits_(float_bits);
+}
+
+int same_string(char const *a, char const *b) { return strcmp(a, b) == 0; }
+
+int same_string_n(char const *input, Py_ssize_t input_length, char const *literal, Py_ssize_t literal_length) {
+    return input_length == literal_length && memcmp(input, literal, (size_t)input_length) == 0;
+}
+
+nk_dtype_t py_string_to_nk_dtype(char const *name, Py_ssize_t length) {
+    switch (length) {
+    case 1:
+        switch (name[0]) {
+        // Floating-point
+        case 'f': return nk_f32_k;
+        case 'e': return nk_f16_k;
+        case 'd': return nk_f64_k;
+        // Complex
+        case 'F': return nk_f32c_k;
+        case 'D': return nk_f64c_k;
+        case 'E': return nk_f16c_k;
+        // Boolean
+        case '?': return nk_u1_k;
+        // Signed integers
+        case 'b': return nk_i8_k;
+        case 'h': return nk_i16_k;
+        // Unsigned integers
+        case 'B': return nk_u8_k;
+        case 'H': return nk_u16_k;
+        // `int` is 32 bits and `long long` 64 everywhere; only `long` follows the platform
+        case 'i': return nk_i32_k;
+        case 'I': return nk_u32_k;
+        case 'q': return nk_i64_k;
+        case 'Q': return nk_u64_k;
+#if SIZEOF_LONG == 4
+        case 'l': return nk_i32_k;
+        case 'L': return nk_u32_k;
+#else
+        case 'l': return nk_i64_k;
+        case 'L': return nk_u64_k;
+#endif
+        }
+        break;
+
+    case 2:
+        // Complex: "Zf" → f32c, "Zd" → f64c, "Ze" → f16c
+        if (same_literal_(name, length, "Zf")) return nk_f32c_k;
+        if (same_literal_(name, length, "Zd")) return nk_f64c_k;
+        if (same_literal_(name, length, "Ze")) return nk_f16c_k;
+        // Buffer protocol shorthand
+        if (same_literal_(name, length, "<f")) return nk_f32_k;
+        if (same_literal_(name, length, "<e")) return nk_f16_k;
+        if (same_literal_(name, length, "<d")) return nk_f64_k;
+        if (same_literal_(name, length, "<F")) return nk_f32c_k;
+        if (same_literal_(name, length, "<D")) return nk_f64c_k;
+        if (same_literal_(name, length, "<E")) return nk_f16c_k;
+        if (same_literal_(name, length, "<b")) return nk_i8_k;
+        if (same_literal_(name, length, "<B")) return nk_u8_k;
+        if (same_literal_(name, length, "<h")) return nk_i16_k;
+        if (same_literal_(name, length, "<H")) return nk_u16_k;
+        if (same_literal_(name, length, "<i")) return nk_i32_k;
+        if (same_literal_(name, length, "<I")) return nk_u32_k;
+        if (same_literal_(name, length, "<q")) return nk_i64_k;
+        if (same_literal_(name, length, "<Q")) return nk_u64_k;
+#if SIZEOF_LONG == 4
+        if (same_literal_(name, length, "<l")) return nk_i32_k;
+        if (same_literal_(name, length, "<L")) return nk_u32_k;
+#else
+        if (same_literal_(name, length, "<l")) return nk_i64_k;
+        if (same_literal_(name, length, "<L")) return nk_u64_k;
+#endif
+        break;
+
+    case 3:
+        // Floating-point: "f16", "f32", "f64"
+        if (same_literal_(name, length, "f16")) return nk_f16_k;
+        if (same_literal_(name, length, "f32")) return nk_f32_k;
+        if (same_literal_(name, length, "f64")) return nk_f64_k;
+        // NumPy array interface typestr: "<f2", "<f4", "<f8"
+        if (same_literal_(name, length, "<f2")) return nk_f16_k;
+        if (same_literal_(name, length, "<f4")) return nk_f32_k;
+        if (same_literal_(name, length, "<f8")) return nk_f64_k;
+        // Complex typestr: "<F2", "<F4", "<F8"
+        if (same_literal_(name, length, "<F2")) return nk_f16c_k;
+        if (same_literal_(name, length, "<F4")) return nk_f32c_k;
+        if (same_literal_(name, length, "<F8")) return nk_f64c_k;
+        // Signed integers: "<i1", "<i2", "|i1", "|i2"
+        if (same_literal_(name, length, "<i1")) return nk_i8_k;
+        if (same_literal_(name, length, "|i1")) return nk_i8_k;
+        if (same_literal_(name, length, "<i2")) return nk_i16_k;
+        if (same_literal_(name, length, "|i2")) return nk_i16_k;
+        if (same_literal_(name, length, "<i4")) return nk_i32_k;
+        if (same_literal_(name, length, "|i4")) return nk_i32_k;
+        if (same_literal_(name, length, "<i8")) return nk_i64_k;
+        if (same_literal_(name, length, "|i8")) return nk_i64_k;
+        // Unsigned integers: "<u1", "<u2", "|u1", "|u2"
+        if (same_literal_(name, length, "<u1")) return nk_u8_k;
+        if (same_literal_(name, length, "|u1")) return nk_u8_k;
+        if (same_literal_(name, length, "<u2")) return nk_u16_k;
+        if (same_literal_(name, length, "|u2")) return nk_u16_k;
+        if (same_literal_(name, length, "<u4")) return nk_u32_k;
+        if (same_literal_(name, length, "|u4")) return nk_u32_k;
+        if (same_literal_(name, length, "<u8")) return nk_u64_k;
+        if (same_literal_(name, length, "|u8")) return nk_u64_k;
+        break;
+
+    case 4:
+        // Floating-point: "bf16", "e4m3", "e5m2", "e2m3", "e3m2", "int4"
+        if (same_literal_(name, length, "bf16")) return nk_bf16_k;
+        if (same_literal_(name, length, "e4m3")) return nk_e4m3_k;
+        if (same_literal_(name, length, "e5m2")) return nk_e5m2_k;
+        if (same_literal_(name, length, "e2m3")) return nk_e2m3_k;
+        if (same_literal_(name, length, "e3m2")) return nk_e3m2_k;
+        // Block-scaled element & scale singletons
+        if (same_literal_(name, length, "e2m1")) return nk_e2m1_k;
+        if (same_literal_(name, length, "e8m0")) return nk_ue8m0_k;
+        // Sub-byte integers
+        if (same_literal_(name, length, "int4")) return nk_i4_k;
+        if (same_literal_(name, length, "int8")) return nk_i8_k;
+        // Buffer protocol: "<c8" → f32c, "<c8" is 3 chars actually... no
+        // Complex: "<c8"=3 already handled above
+        break;
+
+    case 5:
+        if (same_literal_(name, length, "int16")) return nk_i16_k;
+        if (same_literal_(name, length, "int32")) return nk_i32_k;
+        if (same_literal_(name, length, "int64")) return nk_i64_k;
+        if (same_literal_(name, length, "uint1")) return nk_u1_k;
+        if (same_literal_(name, length, "uint4")) return nk_u4_k;
+        if (same_literal_(name, length, "uint8")) return nk_u8_k;
+        if (same_literal_(name, length, "bf16c")) return nk_bf16c_k;
+        // Composite block-scaled formats (block size implied by the scale dtype)
+        if (same_literal_(name, length, "nvfp4")) return nk_nvfp4_k;
+        if (same_literal_(name, length, "mxfp4")) return nk_mxfp4_k;
+        break;
+
+    case 6:
+        if (same_literal_(name, length, "uint16")) return nk_u16_k;
+        if (same_literal_(name, length, "uint32")) return nk_u32_k;
+        if (same_literal_(name, length, "uint64")) return nk_u64_k;
+        if (same_literal_(name, length, "mxint8")) return nk_mxint8_k;
+        break;
+
+    case 7:
+        if (same_literal_(name, length, "float16")) return nk_f16_k;
+        if (same_literal_(name, length, "float32")) return nk_f32_k;
+        if (same_literal_(name, length, "float64")) return nk_f64_k;
+        break;
+
+    case 8:
+        if (same_literal_(name, length, "bfloat16")) return nk_bf16_k;
+        break;
+
+    case 9:
+        if (same_literal_(name, length, "complex32")) return nk_f16c_k;
+        if (same_literal_(name, length, "complex64")) return nk_f32c_k;
+        if (same_literal_(name, length, "bfloat16c")) return nk_bf16c_k;
+        break;
+
+    case 10:
+        if (same_literal_(name, length, "complex128")) return nk_f64c_k;
+        if (same_literal_(name, length, "bcomplex32")) return nk_bf16c_k;
+        // Composite block-scaled MXFP6 / MXFP8 variants
+        if (same_literal_(name, length, "mxfp6e2m3")) return nk_mxfp6e2m3_k;
+        if (same_literal_(name, length, "mxfp6e3m2")) return nk_mxfp6e3m2_k;
+        if (same_literal_(name, length, "mxfp8e4m3")) return nk_mxfp8e4m3_k;
+        if (same_literal_(name, length, "mxfp8e5m2")) return nk_mxfp8e5m2_k;
+        break;
+
+    case 11:
+        if (same_literal_(name, length, "float8_e4m3")) return nk_e4m3_k;
+        if (same_literal_(name, length, "float8_e5m2")) return nk_e5m2_k;
+        if (same_literal_(name, length, "float6_e2m3")) return nk_e2m3_k;
+        if (same_literal_(name, length, "float6_e3m2")) return nk_e3m2_k;
+        // ml_dtypes element/scale typestrings for block-scaled buffers
+        if (same_literal_(name, length, "float4_e2m1")) return nk_e2m1_k;
+        if (same_literal_(name, length, "float8_e8m0")) return nk_ue8m0_k;
+        break;
+
+    case 13:
+        if (same_literal_(name, length, "float8_e4m3fn")) return nk_e4m3_k;
+        if (same_literal_(name, length, "float6_e2m3fn")) return nk_e2m3_k;
+        if (same_literal_(name, length, "float6_e3m2fn")) return nk_e3m2_k;
+        // ml_dtypes canonical FP4 element name
+        if (same_literal_(name, length, "float4_e2m1fn")) return nk_e2m1_k;
+        break;
+
+    case 14:
+        // ml_dtypes canonical UE8M0 MX scale name
+        if (same_literal_(name, length, "float8_e8m0fnu")) return nk_ue8m0_k;
+        break;
+
+    default: break;
+    }
+    // No byte-order prefix: a NumKong name, counting bits where NumPy's typestrings count bytes
+    return nk_dtype_named(name, (nk_size_t)length);
+}
+
+/**
+ *  @brief A type's fully qualified name, as Python 3.13's <tt>%T</tt> format prints it.
+ *
+ *  That is <tt>module.qualname</tt>, or the bare @c __qualname__ for @c builtins and @c __main__.
+ */
+static PyObject *nk_type_name(PyTypeObject *type) {
+    PyObject *qualname = PyType_GetQualName(type);
+    if (!qualname) return NULL;
+    PyObject *module = PyObject_GetAttrString((PyObject *)type, "__module__");
+    if (!module) PyErr_Clear();
+    if (!module || !PyUnicode_Check(module) || PyUnicode_CompareWithASCIIString(module, "builtins") == 0 ||
+        PyUnicode_CompareWithASCIIString(module, "__main__") == 0) {
+        Py_XDECREF(module);
+        return qualname;
+    }
+    PyObject *name = PyUnicode_FromFormat("%U.%U", module, qualname);
+    Py_DECREF(module);
+    Py_DECREF(qualname);
+    return name;
+}
+
+nk_dtype_t nk_py_dtype_from_object(PyObject *object) {
+    if (PyType_Check(object)) {
+        PyTypeObject *type = (PyTypeObject *)object;
+        if (type == NkBF16Scalar_Type) return nk_bf16_k;
+        if (type == NkF16Scalar_Type) return nk_f16_k;
+        if (type == NkE4M3Scalar_Type) return nk_e4m3_k;
+        if (type == NkE5M2Scalar_Type) return nk_e5m2_k;
+        if (type == NkE2M3Scalar_Type) return nk_e2m3_k;
+        if (type == NkE3M2Scalar_Type) return nk_e3m2_k;
+        PyObject *name = nk_type_name(type);
+        if (name) PyErr_Format(PyExc_ValueError, "Unsupported dtype type: %U", name);
+        Py_XDECREF(name);
+        return nk_dtype_unknown_k;
+    }
+    if (PyUnicode_Check(object)) {
+        Py_ssize_t name_length = 0;
+        char const *s = PyUnicode_AsUTF8AndSize(object, &name_length);
+        nk_dtype_t dtype = s ? py_string_to_nk_dtype(s, name_length) : nk_dtype_unknown_k;
+        if (dtype == nk_dtype_unknown_k) PyErr_Format(PyExc_ValueError, "Unsupported dtype: '%s'", s ? s : "");
+        return dtype;
+    }
+    PyObject *name = nk_type_name(Py_TYPE(object));
+    if (name) PyErr_Format(PyExc_TypeError, "Expected a string or type for 'dtype', got %U", name);
+    Py_XDECREF(name);
+    return nk_dtype_unknown_k;
+}
+
+int check_plain_dtype(nk_dtype_t dtype) {
+    if (!nk_dtype_is_block_scaled(dtype)) return 1;
+    PyErr_SetString(PyExc_TypeError, "a plain buffer has no block scales, use Tensor.cast() for a BlockScaledTensor");
+    return 0;
+}
+
+PyObject *nk_scalar_buffer_to_py_number(nk_scalar_buffer_t const *buffer, nk_dtype_t dtype) {
+    switch (dtype) {
+    case nk_f64_k: return PyFloat_FromDouble(buffer->f64);
+    case nk_f32_k: return PyFloat_FromDouble((double)buffer->f32);
+    case nk_f64c_k: return PyComplex_FromDoubles(buffer->f64c.real, buffer->f64c.imag);
+    case nk_f32c_k: return PyComplex_FromDoubles((double)buffer->f32c.real, (double)buffer->f32c.imag);
+    case nk_i64_k: return PyLong_FromLongLong(buffer->i64);
+    case nk_u64_k: return PyLong_FromUnsignedLongLong(buffer->u64);
+    case nk_i32_k: return PyLong_FromLong(buffer->i32);
+    case nk_u32_k: return PyLong_FromUnsignedLong(buffer->u32);
+    case nk_i16_k: return PyLong_FromLong(buffer->i16);
+    case nk_u16_k: return PyLong_FromUnsignedLong(buffer->u16);
+    case nk_i8_k: return PyLong_FromLong(buffer->i8);
+    case nk_u8_k: return PyLong_FromUnsignedLong(buffer->u8);
+    default: {
+        nk_scalar_buffer_t converted;
+        converted.f64 = 0;
+        nk_unused_(nk_scalar_buffer_cast(buffer, dtype, &converted, nk_f64_k));
+        return PyFloat_FromDouble(converted.f64);
+    }
+    }
+}
+
+int nk_py_scalar_buffer_from_object(PyObject *object, nk_dtype_t dtype, nk_scalar_buffer_t *buffer) {
+    memset(buffer, 0, sizeof(*buffer));
+    if ((nk_dtype_family(dtype) == nk_dtype_family_complex_float_k) && PyComplex_Check(object)) {
+        double const real = PyComplex_RealAsDouble(object), imag = PyComplex_ImagAsDouble(object);
+        switch (dtype) {
+        case nk_f64c_k:
+            buffer->f64c.real = real;
+            buffer->f64c.imag = imag;
+            return 1;
+        case nk_f32c_k:
+            buffer->f32c.real = (float)real;
+            buffer->f32c.imag = (float)imag;
+            return 1;
+        default: break;
+        }
+    }
+    nk_f64_t value;
+    if (!nk_py_f64_from_object(object, &value)) return 0;
+    buffer->f64 = value;
+    nk_unused_(nk_scalar_buffer_cast(buffer, nk_f64_k, buffer, dtype));
+    return 1;
+}
+
+int nk_scalar_buffer_export(                                   //
+    nk_scalar_buffer_t const *source, nk_dtype_t source_dtype, //
+    void *target, nk_dtype_t target_dtype) {                   //
+    nk_scalar_buffer_t converted;
+    if (nk_scalar_buffer_cast(source, source_dtype, &converted, target_dtype) != nk_success_k) return 0;
+    nk_size_t target_size = nk_dtype_bits(target_dtype) / NUMKONG_BITS_PER_BYTE;
+    nk_copy_bytes_(target, &converted, target_size);
+    return 1;
+}
+
+int py_object_is_scalar(PyObject *object) {
+    if (PyFloat_Check(object) || PyLong_Check(object)) return 1;
+    // Check for NumPy scalar types (0D arrays or numpy.generic subclasses)
+    if (PyNumber_Check(object)) {
+        // 0D NumPy arrays and scalars (e.g. np.int8(-11)) support the buffer protocol
+        // but have ndim == 0. Check if the object has an ndim attribute of 0.
+        PyObject *ndim_object = PyObject_GetAttrString(object, "ndim");
+        if (ndim_object) {
+            long rank = PyLong_AsLong(ndim_object);
+            Py_DECREF(ndim_object);
+            if (rank == 0) return 1;
+        }
+        else { PyErr_Clear(); }
+    }
+    return 0;
+}
+
+int nk_py_f64_from_object(PyObject *object, nk_f64_t *value) {
+    if (PyFloat_Check(object)) {
+        *value = PyFloat_AsDouble(object);
+        return !PyErr_Occurred();
+    }
+    else if (PyLong_Check(object)) {
+        *value = PyLong_AsDouble(object);
+        return !PyErr_Occurred();
+    }
+    // Handle NumPy scalars and 0D arrays via PyNumber_Float
+    PyObject *as_float = PyNumber_Float(object);
+    if (as_float) {
+        *value = PyFloat_AsDouble(as_float);
+        Py_DECREF(as_float);
+        return !PyErr_Occurred();
+    }
+    PyErr_Clear();
+    return 0;
+}
 
 static inline PyObject *richcompare_from_int(int comparison_result, int python_opcode) {
     int r;

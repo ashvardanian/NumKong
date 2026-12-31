@@ -9,7 +9,7 @@
  */
 #include "each.h"     // `api_fma`
 #include "parallel.h" // `nk_parallel_for_tiles`
-#include "tensor.h"   // `Tensor`, `buffers_shapes_match`
+#include "tensor.h"   // `Tensor`, `Tensor_new`
 
 /** Values a tile of a split elementwise call covers, so a tile is a few L1-sized strips. */
 static nk_size_t const each_tile_values_ = 8192;
