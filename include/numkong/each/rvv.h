@@ -209,7 +209,7 @@ NUMKONG_INLINE vfloat32m4_t nk_exp2_split_f32m4_rvv_(vfloat32m4_t input_f32m4, v
                                                      nk_size_t vector_length) {
     vfloat32m4_t x_f32m4 = __riscv_vfmin_vf_f32m4(input_f32m4, 100000.0f, vector_length);
     x_f32m4 = __riscv_vfmax_vf_f32m4(x_f32m4, -100000.0f, vector_length);
-    vint32m4_t const whole_raw_i32m4 = __riscv_vfcvt_x_f_v_i32m4(x_f32m4, vector_length);
+    vint32m4_t const whole_raw_i32m4 = __riscv_vfcvt_x_f_v_i32m4_rm(x_f32m4, __RISCV_FRM_RNE, vector_length);
     vfloat32m4_t reduced_f32m4 = __riscv_vfsub_vv_f32m4(
         x_f32m4, __riscv_vfcvt_f_x_v_f32m4(whole_raw_i32m4, vector_length), vector_length);
     vfloat32m4_t poly_f32m4 = __riscv_vfmv_v_f_f32m4(1.52527338e-5f, vector_length);
