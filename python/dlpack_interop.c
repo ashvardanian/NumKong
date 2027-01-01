@@ -381,6 +381,7 @@ static PyObject *nk_build_capsule(Tensor *tensor, int versioned, uint64_t flags)
 }
 
 char const doc_dlpack[] =                                                                                  //
+    "__dlpack__($self, /, *, stream=None, max_version=None, dl_device=None, copy=None)\n--\n\n"            //
     "Return a DLPack capsule for zero-copy exchange with any framework that implements the Python Array\n" //
     "API DLPack protocol.\n\n"                                                                             //
     "Args:\n"                                                                                              //
@@ -402,18 +403,15 @@ char const doc_dlpack[] =                                                       
     "  - PyArrow       (`Array.__dlpack__`,            PR apache/arrow#33984, Arrow >= 15.0.0)\n"          //
     "  - ONNX Runtime  (`OrtValue` DLPack,             PR microsoft/onnxruntime#23110)\n"                  //
     "  - spaCy / Thinc (cross-framework converter,     PR explosion/thinc#686)\n"                          //
-    "  - TVM, Apache MXNet, MLX, NNabla\n\n"                                                               //
-    "Signature:\n"                                                                                         //
-    "  >>> def __dlpack__(self, *, stream=None, max_version=None, dl_device=None, copy=None): ...";
+    "  - TVM, Apache MXNet, MLX, NNabla";
 
 char const doc_dlpack_device[] =                                                                       //
+    "__dlpack_device__($self, /)\n--\n\n"                                                              //
     "Return the DLPack device tuple for this tensor: (1, 0), kDLCPU, unless from_dlpack imported\n"    //
     "it from a GPU, which gives (2, ordinal) for kDLCUDA or (10, ordinal) for kDLROCM.\n\n"            //
     "Part of the Python Array API DLPack protocol; consumers such as PyTorch, NumPy, JAX, CuPy,\n"     //
     "TensorFlow, and PyArrow call this before `__dlpack__` to know whether a copy or stream sync is\n" //
-    "needed before crossing the framework boundary.\n\n"                                               //
-    "Signature:\n"                                                                                     //
-    "  >>> def __dlpack_device__(self, /): ...";
+    "needed before crossing the framework boundary.";
 
 PyObject *Tensor_dlpack(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
     if (nargs) {
@@ -539,6 +537,7 @@ int nk_dlpack_init(PyObject *module) {
 }
 
 char const doc_from_dlpack[] =                                                                            //
+    "from_dlpack($module, obj, /)\n--\n\n"                                                                //
     "Consume a DLPack capsule, or any object implementing __dlpack__, as a NumKong Tensor.\n\n"           //
     "Creates a zero-copy view; the underlying memory stays alive as long as the returned Tensor does.\n"  //
     "Implements the consumer side of the Python Array API DLPack protocol (data-apis/array-api#106).\n\n" //
@@ -570,9 +569,7 @@ char const doc_from_dlpack[] =                                                  
     "  - ONNX Runtime  `OrtValue` DLPack                    (microsoft/onnxruntime#23110)\n"              //
     "  - spaCy / Thinc cross-framework converter            (explosion/thinc#686)\n"                      //
     "  - MLX           `mx.array.__dlpack__`                (Apple Silicon, ml-explore/mlx#1159)\n"       //
-    "  - TVM, Apache MXNet, NNabla\n\n"                                                                   //
-    "Signature:\n"                                                                                        //
-    "  >>> def from_dlpack(obj, /): ...";
+    "  - TVM, Apache MXNet, NNabla";
 
 PyObject *api_from_dlpack(PyObject *self, PyObject *obj) {
     nk_unused_(self);

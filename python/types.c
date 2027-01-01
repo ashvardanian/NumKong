@@ -457,6 +457,14 @@ int check_plain_dtype(nk_dtype_t dtype) {
     return 0;
 }
 
+int check_item_size(nk_dtype_t dtype, Py_ssize_t item_size) {
+    if (!check_plain_dtype(dtype)) return 0;
+    if (dtype == nk_dtype_unknown_k || (Py_ssize_t)nk_dtype_bytes_per_value(dtype) == item_size) return 1;
+    PyErr_Format(PyExc_ValueError, "dtype has itemsize %zu but buffer has itemsize %zd",
+                 nk_dtype_bytes_per_value(dtype), item_size);
+    return 0;
+}
+
 PyObject *nk_scalar_buffer_to_py_number(nk_scalar_buffer_t const *buffer, nk_dtype_t dtype) {
     switch (dtype) {
     case nk_f64_k: return PyFloat_FromDouble(buffer->f64);
@@ -581,9 +589,9 @@ static PyObject *NkBF16Scalar_new(PyTypeObject *type, PyObject *args, PyObject *
 
     double value = 0.0;
     Py_ssize_t nargs = PyTuple_Size(args);
-    if (nargs > 1) {
+    if (nargs > 1 || (kwds && PyDict_Size(kwds))) {
         Py_DECREF(self);
-        PyErr_SetString(PyExc_TypeError, "bf16() takes at most 1 argument");
+        PyErr_SetString(PyExc_TypeError, "bf16() takes at most 1 argument, by position");
         return NULL;
     }
     if (nargs == 1) {
@@ -786,11 +794,11 @@ static int NkBF16Scalar_bool(NkBF16ScalarObject *self) {
 }
 
 static char const doc_bf16[] =                                                      //
-    "BFloat16 (16-bit) floating-point scalar.\n"                                    //
-    "\n"                                                                            //
+    "bf16(value=0, /)\n--\n\n"                                                      //
+    "BFloat16 (16-bit) floating-point scalar.\n\n"                                  //
     "Layout: sign(1) + exponent(8) + mantissa(7), bias=127.\n\n"                    //
     "Range: ±3.39e38, the same dynamic range as f32, epsilon at 1.0: ~7.81e-3.\n\n" //
-    "32,514 of 65,280 finite values (49.8%%) fall in [-1, +1].\n\n"                 //
+    "32,514 of 65,280 finite values (49.8%) fall in [-1, +1].\n\n"                  //
     "Wider dynamic range than f16 but lower precision (7 vs 10 mantissa bits).";
 
 PyTypeObject *NkBF16Scalar_Type;
@@ -861,9 +869,9 @@ static PyObject *NkE4M3Scalar_new(PyTypeObject *type, PyObject *args, PyObject *
 
     double value = 0.0;
     Py_ssize_t nargs = PyTuple_Size(args);
-    if (nargs > 1) {
+    if (nargs > 1 || (kwds && PyDict_Size(kwds))) {
         Py_DECREF(self);
-        PyErr_SetString(PyExc_TypeError, "e4m3() takes at most 1 argument");
+        PyErr_SetString(PyExc_TypeError, "e4m3() takes at most 1 argument, by position");
         return NULL;
     }
     if (nargs == 1) {
@@ -1065,12 +1073,12 @@ static int NkE4M3Scalar_bool(NkE4M3ScalarObject *self) {
     return f32_val != 0.0f;
 }
 
-static char const doc_e4m3[] =                                  //
-    "8-bit E4M3, an OCP FP8 format, floating-point scalar.\n"   //
-    "\n"                                                        //
-    "Layout: sign(1) + exponent(4) + mantissa(3), bias=7.\n\n"  //
-    "Range: ±448, no infinities (all-ones exponent = NaN).\n\n" //
-    "114 of 254 finite values (44.9%%) fall in [-1, +1].\n\n"   //
+static char const doc_e4m3[] =                                   //
+    "e4m3(value=0, /)\n--\n\n"                                   //
+    "8-bit E4M3, an OCP FP8 format, floating-point scalar.\n\n"  //
+    "Layout: sign(1) + exponent(4) + mantissa(3), bias=7.\n\n"   //
+    "Range: ±448, no infinities, NaN only as 0x7F and 0xFF.\n\n" //
+    "114 of 254 finite values (44.9%) fall in [-1, +1].\n\n"     //
     "Exact integer dot products via exponent-sum binning (29 bins).";
 
 PyTypeObject *NkE4M3Scalar_Type;
@@ -1109,9 +1117,9 @@ static PyObject *NkE5M2Scalar_new(PyTypeObject *type, PyObject *args, PyObject *
 
     double value = 0.0;
     Py_ssize_t nargs = PyTuple_Size(args);
-    if (nargs > 1) {
+    if (nargs > 1 || (kwds && PyDict_Size(kwds))) {
         Py_DECREF(self);
-        PyErr_SetString(PyExc_TypeError, "e5m2() takes at most 1 argument");
+        PyErr_SetString(PyExc_TypeError, "e5m2() takes at most 1 argument, by position");
         return NULL;
     }
     if (nargs == 1) {
@@ -1314,11 +1322,11 @@ static int NkE5M2Scalar_bool(NkE5M2ScalarObject *self) {
 }
 
 static char const doc_e5m2[] =                                                      //
-    "8-bit E5M2, an OCP FP8 format, floating-point scalar.\n"                       //
-    "\n"                                                                            //
+    "e5m2(value=0, /)\n--\n\n"                                                      //
+    "8-bit E5M2, an OCP FP8 format, floating-point scalar.\n\n"                     //
     "Layout: sign(1) + exponent(5) + mantissa(2), bias=15.\n\n"                     //
     "Range: ±57,344, supports infinities. Only 4 mantissa levels per exponent.\n\n" //
-    "122 of 248 finite values (49.2%%) fall in [-1, +1].\n\n"                       //
+    "122 of 248 finite values (49.2%) fall in [-1, +1].\n\n"                        //
     "High cancellation risk in dot products.";
 
 PyTypeObject *NkE5M2Scalar_Type;
@@ -1357,9 +1365,9 @@ static PyObject *NkF16Scalar_new(PyTypeObject *type, PyObject *args, PyObject *k
 
     double value = 0.0;
     Py_ssize_t nargs = PyTuple_Size(args);
-    if (nargs > 1) {
+    if (nargs > 1 || (kwds && PyDict_Size(kwds))) {
         Py_DECREF(self);
-        PyErr_SetString(PyExc_TypeError, "f16() takes at most 1 argument");
+        PyErr_SetString(PyExc_TypeError, "f16() takes at most 1 argument, by position");
         return NULL;
     }
     if (nargs == 1) {
@@ -1553,12 +1561,12 @@ static int NkF16Scalar_bool(NkF16ScalarObject *self) {
     return f32_val != 0.0f;
 }
 
-static char const doc_f16[] =                                       //
-    "IEEE 754 half-precision (16-bit) floating-point scalar.\n"     //
-    "\n"                                                            //
-    "Layout: sign(1) + exponent(5) + mantissa(10), bias=15.\n\n"    //
-    "Range: ±65,504, epsilon at 1.0: ~9.77e-4.\n\n"                 //
-    "30,722 of 63,488 finite values (48.4%%) fall in [-1, +1].\n\n" //
+static char const doc_f16[] =                                      //
+    "f16(value=0, /)\n--\n\n"                                      //
+    "IEEE 754 half-precision (16-bit) floating-point scalar.\n\n"  //
+    "Layout: sign(1) + exponent(5) + mantissa(10), bias=15.\n\n"   //
+    "Range: ±65,504, epsilon at 1.0: ~9.77e-4.\n\n"                //
+    "30,722 of 63,488 finite values (48.4%) fall in [-1, +1].\n\n" //
     "All arithmetic via f32 upcast/downcast.";
 
 PyTypeObject *NkF16Scalar_Type;
@@ -1597,9 +1605,9 @@ static PyObject *NkE2M3Scalar_new(PyTypeObject *type, PyObject *args, PyObject *
 
     double value = 0.0;
     Py_ssize_t nargs = PyTuple_Size(args);
-    if (nargs > 1) {
+    if (nargs > 1 || (kwds && PyDict_Size(kwds))) {
         Py_DECREF(self);
-        PyErr_SetString(PyExc_TypeError, "e2m3() takes at most 1 argument");
+        PyErr_SetString(PyExc_TypeError, "e2m3() takes at most 1 argument, by position");
         return NULL;
     }
     if (nargs == 1) {
@@ -1801,13 +1809,13 @@ static int NkE2M3Scalar_bool(NkE2M3ScalarObject *self) {
     return f32_val != 0.0f;
 }
 
-static char const doc_e2m3[] =                                                              //
-    "6-bit E2M3 micro-float scalar, padded to 8-bit storage.\n"                             //
-    "\n"                                                                                    //
-    "Layout: sign(1) + exponent(2) + mantissa(3), bias=1.\n\n"                              //
-    "Range: ±7.5, no infinities. Only 64 total codes.\n\n"                                  //
-    "18 of 64 codes (28.1%%) fall in [-1, +1]; poor resolution for normalized vectors.\n\n" //
-    "Exact integer dot products via exponent-sum binning (15 bins).";
+static char const doc_e2m3[] =                                                             //
+    "e2m3(value=0, /)\n--\n\n"                                                             //
+    "6-bit E2M3 micro-float scalar, padded to 8-bit storage.\n\n"                          //
+    "Layout: sign(1) + exponent(2) + mantissa(3), bias=1.\n\n"                             //
+    "Range: ±7.5, no infinities. Only 64 total codes.\n\n"                                 //
+    "18 of 64 codes (28.1%) fall in [-1, +1]; poor resolution for normalized vectors.\n\n" //
+    "Exact integer dot products, as every value times 16 is an integer.";
 
 PyTypeObject *NkE2M3Scalar_Type;
 
@@ -1845,9 +1853,9 @@ static PyObject *NkE3M2Scalar_new(PyTypeObject *type, PyObject *args, PyObject *
 
     double value = 0.0;
     Py_ssize_t nargs = PyTuple_Size(args);
-    if (nargs > 1) {
+    if (nargs > 1 || (kwds && PyDict_Size(kwds))) {
         Py_DECREF(self);
-        PyErr_SetString(PyExc_TypeError, "e3m2() takes at most 1 argument");
+        PyErr_SetString(PyExc_TypeError, "e3m2() takes at most 1 argument, by position");
         return NULL;
     }
     if (nargs == 1) {
@@ -2049,13 +2057,13 @@ static int NkE3M2Scalar_bool(NkE3M2ScalarObject *self) {
     return f32_val != 0.0f;
 }
 
-static char const doc_e3m2[] =                                  //
-    "6-bit E3M2 micro-float scalar, padded to 8-bit storage.\n" //
-    "\n"                                                        //
-    "Layout: sign(1) + exponent(3) + mantissa(2), bias=3.\n\n"  //
-    "Range: ±28, supports infinities. Only 64 total codes.\n\n" //
-    "26 of 64 codes (40.6%%) fall in [-1, +1].\n\n"             //
-    "Exact integer dot products via exponent-sum binning (15 bins).";
+static char const doc_e3m2[] =                                    //
+    "e3m2(value=0, /)\n--\n\n"                                    //
+    "6-bit E3M2 micro-float scalar, padded to 8-bit storage.\n\n" //
+    "Layout: sign(1) + exponent(3) + mantissa(2), bias=3.\n\n"    //
+    "Range: ±28, no infinities or NaNs. Only 64 total codes.\n\n" //
+    "26 of 64 codes (40.6%) fall in [-1, +1].\n\n"                //
+    "Exact integer dot products, as every value times 16 is an integer.";
 
 PyTypeObject *NkE3M2Scalar_Type;
 

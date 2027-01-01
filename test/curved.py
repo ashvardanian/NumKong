@@ -121,7 +121,7 @@ def test_curved_operands_match_the_metric():
     wider = np.eye(3, dtype=np.float32)
     with pytest.raises(ValueError, match="C-contiguous"):
         nk.bilinear(vector, vector, wider[:2, :2])
-    with pytest.raises(TypeError, match="element sizes"):
+    with pytest.raises(ValueError, match="dtype has itemsize"):
         nk.mahalanobis(vector, vector, matrix, dtype="f64")
 
 

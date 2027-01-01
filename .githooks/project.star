@@ -3,7 +3,7 @@
 # The library is C, CUDA tiers included: every include/numkong `.cuh` is C with `extern "C"` linkage.
 
 settings(
-    shared_sha256 = "33bd7c1c6f4ba73ff55b495082fa5bc410781c7971e5c98e4d738731d7632e23",
+    shared_sha256 = "f590ca3697abbab23f2cf22e1de8acf1c9ad81193a70223f2502cd571730b875",
     project_name = "NumKong",
     project_namespace = "ashvardanian::numkong",
     project_include_prefix = "numkong",

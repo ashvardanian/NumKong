@@ -167,27 +167,26 @@ cleanup:
 }
 
 char const doc_alignment[] =                                                                          //
-    "alignment(similarities, /, *, gap_open=0.0, gap_extend=0.0, out=None, workspace=None,\n"         //
-    "          capabilities=None, stream=None) -> tuple\n\n"                                          //
+    "alignment($module, similarities, /, *, gap_open=0.0, gap_extend=0.0, out=None, workspace=None, " //
+    "capabilities=None, stream=None)\n--\n\n"                                                         //
     "Semiglobal alignment of a similarity matrix with affine gaps, by Gotoh's states.\n\n"            //
     "Leading and trailing gaps are free, so the score is the best cell of the last row or\n"          //
     "column, or zero. Ties prefer the diagonal, then the row gap, then the column gap.\n\n"           //
     "Args:\n"                                                                                         //
-    "  similarities (array_like): The [rows,columns] float64 or float32 scores.\n"                    //
+    "  similarities (array_like): The [rows,columns] float64 or float32 scores, with\n"               //
+    "    contiguous rows.\n"                                                                          //
     "  gap_open (float, optional): The cost of a gap's first step.\n"                                 //
     "  gap_extend (float, optional): The cost of each further step of a gap.\n"                       //
     "  out (tuple, optional): The uint32 path rows and path columns, each of at least\n"              //
-    "    rows + columns values, a uint64 count and a float64 score, filled in place.\n"               //
+    "    rows + columns values, a uint64 count and a float64 score, which the kernel fills in\n"      //
+    "    place, as it lays them out.\n"                                                               //
     "  workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at\n"     //
     "    least `device.smallest_bytes` of `alignment_workspace(rows, columns, dtype)`. With it the\n" //
     "    call allocates nothing and, on a GPU, enqueues and returns; without it the call\n"           //
-    "    allocates `device.fastest_bytes` itself, and on a GPU waits on the device to free it.\n\n"   //
+    "    allocates `device.fastest_bytes` itself, and on a GPU frees it without waiting.\n\n"         //
     "Returns:\n"                                                                                      //
     "  tuple: The uint32 rows and columns of the matched pairs and the score, or out.\n\n"            //
-    "On a GPU, out= is required in memory the device reaches.\n\n"                                    //
-    "Signature:\n"                                                                                    //
-    "  >>> def alignment(similarities, /, *, gap_open=0.0, gap_extend=0.0, out=None,\n"               //
-    "  ...               workspace=None, capabilities=None, stream=None) -> tuple: ...";
+    "On a GPU, out= is required in memory the device reaches.";
 
 PyObject *api_alignment(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
     nk_unused_(self);
@@ -195,41 +194,38 @@ PyObject *api_alignment(PyObject *self, PyObject *const *args, Py_ssize_t nargs,
 }
 
 char const doc_warping[] =                                                                            //
-    "warping(costs, /, *, out=None, workspace=None, capabilities=None, stream=None) -> tuple\n\n"     //
+    "warping($module, costs, /, *, out=None, workspace=None, capabilities=None, stream=None)\n--\n\n" //
     "Dynamic time warping of a cost matrix, anchored at both corners.\n\n"                            //
     "Args:\n"                                                                                         //
-    "  costs (array_like): The [rows,columns] float64 or float32 costs.\n"                            //
-    "  out: As in alignment().\n"                                                                     //
+    "  costs (array_like): The [rows,columns] float64 or float32 costs, with contiguous\n"            //
+    "    rows.\n"                                                                                     //
+    "  out (tuple, optional): As in alignment(), with the cost in place of the score.\n"              //
     "  workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at\n"     //
     "    least `device.smallest_bytes` of `alignment_workspace(rows, columns, dtype)`. With it the\n" //
     "    call allocates nothing and, on a GPU, enqueues and returns; without it the call\n"           //
-    "    allocates `device.fastest_bytes` itself, and on a GPU waits on the device to free it.\n\n"   //
+    "    allocates `device.fastest_bytes` itself, and on a GPU frees it without waiting.\n\n"         //
     "Returns:\n"                                                                                      //
-    "  tuple: The uint32 rows and columns of the warping path and its cost, or out.\n\n"              //
-    "Signature:\n"                                                                                    //
-    "  >>> def warping(costs, /, *, out=None, workspace=None, capabilities=None,\n"                   //
-    "  ...             stream=None) -> tuple: ...";
+    "  tuple: The uint32 rows and columns of the warping path and its cost, or out.";
 
 PyObject *api_warping(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
     nk_unused_(self);
     return alignments_program_common(args, nargs, kwnames, nk_kernel_warping_k);
 }
 
-char const doc_superposition[] =                                                                         //
-    "superposition(a, b, pairs_a, pairs_b, /, *, out=None, capabilities=None, stream=None) -> tuple\n\n" //
-    "The proper rotation and translation taking the paired points of a onto b, b ~ R a + t.\n\n"         //
-    "Args:\n"                                                                                            //
-    "  a (array_like): The [a_count,3] moving points, float64 or float32.\n"                             //
-    "  b (array_like): The [b_count,3] target points, of the same dtype.\n"                              //
-    "  pairs_a (array_like): The uint32 index into a of each pair, like alignment()'s path rows.\n"      //
-    "  pairs_b (array_like): The uint32 index into b of each pair, as many as pairs_a.\n"                //
-    "  out (tuple, optional): The float64 rotation of 9 values, translation of 3 and RMSD.\n\n"          //
-    "Returns:\n"                                                                                         //
-    "  tuple: The [3,3] float64 rotation, the [3] translation and the RMSD, or out.\n\n"                 //
-    "On a GPU, out= is required in memory the device reaches.\n\n"                                       //
-    "Signature:\n"                                                                                       //
-    "  >>> def superposition(a, b, pairs_a, pairs_b, /, *, out=None, capabilities=None,\n"               //
-    "  ...                   stream=None) -> tuple: ...";
+char const doc_superposition[] =                                                                             //
+    "superposition($module, a, b, pairs_a, pairs_b, /, *, out=None, capabilities=None, stream=None)\n--\n\n" //
+    "The proper rotation and translation taking the paired points of a onto b, b ≈ R × a + t.\n\n"           //
+    "Args:\n"                                                                                                //
+    "  a (array_like): The [a_count,3] moving points, C-contiguous float64 or\n"                             //
+    "    float32.\n"                                                                                         //
+    "  b (array_like): The [b_count,3] target points, of the same dtype.\n"                                  //
+    "  pairs_a (array_like): The uint32 index into a of each pair, like alignment()'s path rows.\n"          //
+    "  pairs_b (array_like): The uint32 index into b of each pair, as many as pairs_a.\n"                    //
+    "  out (tuple, optional): The float64 rotation of 9 values, translation of 3 and RMSD,\n"                //
+    "    filled in place.\n\n"                                                                               //
+    "Returns:\n"                                                                                             //
+    "  tuple: The [3,3] float64 rotation, the [3] float64 translation and the RMSD, or out.\n\n"             //
+    "On a GPU, out= is required in memory the device reaches.";
 
 PyObject *api_superposition(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
     nk_unused_(self);
@@ -311,12 +307,9 @@ cleanup:
 }
 
 char const doc_alignment_workspace[] =                                                                 //
-    "alignment_workspace(rows, columns, dtype, /, *, capabilities=None, stream=None) -> Workspace\n\n" //
+    "alignment_workspace($module, rows, columns, dtype, /, *, capabilities=None, stream=None)\n--\n\n" //
     "The workspace alignment() and warping() take for a [rows,columns] matrix of dtype,\n"             //
-    "any buffer alignment included.\n\n"                                                               //
-    "Signature:\n"                                                                                     //
-    "  >>> def alignment_workspace(rows, columns, dtype, /, *, capabilities=None,\n"                   //
-    "  ...                         stream=None) -> Workspace: ...";
+    "any buffer alignment included.";
 
 PyObject *api_alignment_workspace(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
     nk_unused_(self);

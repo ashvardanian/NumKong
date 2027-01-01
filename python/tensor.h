@@ -83,7 +83,7 @@ typedef struct Tensor {
     nk_capability_t capabilities;
 
     /** The policy, like @c nk_allocator_init_pinned_best , that handed out @c data for
-     *  @c capabilities ; set only with them. */
+     *  @c capabilities and frees it, or NULL on the heap; unset in a view. */
     nk_status_t (*memory)(nk_allocator_t *allocator, nk_capability_t capabilities);
 } Tensor;
 

@@ -117,6 +117,10 @@ nk_dtype_t nk_py_dtype_from_object(PyObject *object);
  *  kernels read scales the buffer does not have. */
 int check_plain_dtype(nk_dtype_t dtype);
 
+/** Whether a plain buffer of @p item_size bytes per element can be read as @p dtype, raising what
+ *  @c check_plain_dtype does, or @c ValueError for another size. Unknown dtypes read any buffer. */
+int check_item_size(nk_dtype_t dtype, Py_ssize_t item_size);
+
 /** Resolve dtype from a Py_buffer, preferring the Tensor's dtype over the PEP 3118 format string,
  *  which may be a placeholder for exotic types. */
 nk_dtype_t resolve_nk_dtype_in_py_buffer(Py_buffer const *buffer);

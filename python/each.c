@@ -211,6 +211,30 @@ static int get_out_buffer(PyObject *out_obj, Py_buffer *out_buffer, nk_buffer_ba
     return nk_buffer_logical_shape(out_buffer, resolve_nk_dtype_in_py_buffer(out_buffer), out_backing);
 }
 
+/** The dtype add and multiply convert @p a_dtype and @p b_dtype into, which is @p out_dtype_obj if
+ *  given, or unknown with a Python error set. */
+static nk_dtype_t each_compute_dtype_(nk_dtype_t a_dtype, nk_dtype_t b_dtype, PyObject *out_dtype_obj) {
+    if (a_dtype == nk_dtype_unknown_k || b_dtype == nk_dtype_unknown_k) {
+        PyErr_SetString(PyExc_TypeError, "Unsupported input dtype");
+        return nk_dtype_unknown_k;
+    }
+    nk_dtype_t dtype = nk_dtype_promote(a_dtype, b_dtype);
+    if (dtype == nk_dtype_unknown_k) {
+        PyErr_Format(PyExc_TypeError, "Cannot promote dtypes '%s' and '%s'", nk_dtype_python_name(a_dtype),
+                     nk_dtype_python_name(b_dtype));
+        return nk_dtype_unknown_k;
+    }
+    if (out_dtype_obj && out_dtype_obj != Py_None) dtype = nk_py_dtype_from_object(out_dtype_obj);
+    // Input shapes count whole bytes, fewer than the values a conversion would write
+    if (dtype != nk_dtype_unknown_k && ((a_dtype != dtype && nk_dimensions_per_value(a_dtype) > 1) ||
+                                        (b_dtype != dtype && nk_dimensions_per_value(b_dtype) > 1))) {
+        PyErr_Format(PyExc_ValueError, "packed operands cannot be converted, got '%s' and '%s' to compute in '%s'",
+                     nk_dtype_python_name(a_dtype), nk_dtype_python_name(b_dtype), nk_dtype_python_name(dtype));
+        return nk_dtype_unknown_k;
+    }
+    return dtype;
+}
+
 /** Convert the compute-dtype staging buffer into the caller's possibly-strided output. */
 static void flush_cast_staging(nk_byte_t const *staging, nk_dtype_t compute_dtype, Py_buffer const *out_buffer,
                                nk_dtype_t out_dtype) {
@@ -305,22 +329,24 @@ static nk_status_t each_swiglu_slice_(each_split_t const *split, nk_size_t begin
  *  in-place case. Returns 1 on success, 0 with a Python error set. The caller always releases @p
  *  out_buffer, safe on the untouched, zeroed buffer of the allocate path.
  */
-char const doc_fma[] =                                                                               //
-    "Fused-Multiply-Add over 3 tensors of any rank, which must share the same shape.\n\n"            //
-    "Args:\n"                                                                                        //
-    "  a (Tensor): First vector.\n"                                                                  //
-    "  b (Tensor): Second vector.\n"                                                                 //
-    "  c (Tensor): Third vector.\n"                                                                  //
-    "  dtype (Union[IntegralType, FloatType], optional): Override the presumed numeric type name.\n" //
-    "  alpha (float, optional): First scale, 1.0 by default.\n"                                      //
-    "  beta (float, optional): Second scale, 1.0 by default.\n"                                      //
-    "  out (Tensor, optional): Vector for resulting distances.\n\n"                                  //
-    "Returns:\n"                                                                                     //
-    "  Tensor: The distances if `out` is not provided.\n"                                            //
-    "  None: If `out` is provided. Operation will be performed in-place.\n\n"                        //
-    "Equivalent to: `alpha * a * b + beta * c`.\n\n"                                                 //
-    "Signature:\n"                                                                                   //
-    "  >>> def fma(a, b, c, /, dtype, *, alpha, beta, out) -> Optional[Tensor]: ...";
+char const doc_fma[] =                                                                                  //
+    "fma($module, a, b, c, /, dtype=None, *, alpha=1, beta=1, out=None, capabilities=None, "            //
+    "stream=None)\n--\n\n"                                                                              //
+    "Compute alpha × a × b + beta × c element-wise over three tensors of one shape.\n\n"                //
+    "Args:\n"                                                                                           //
+    "  a (Tensor): First tensor, of any rank.\n"                                                        //
+    "  b (Tensor): Second tensor, of the shape of `a`.\n"                                               //
+    "  c (Tensor): Third tensor, of the shape of `a`.\n"                                                //
+    "  dtype (str or scalar type, optional): Input dtype to read every buffer as, overriding the one\n" //
+    "    they report.\n"                                                                                //
+    "  alpha (float or Tensor, optional): Scale of the product of `a` and `b`, 1 by default.\n"         //
+    "  beta (float or Tensor, optional): Scale of `c`, 1 by default.\n"                                 //
+    "  out (Tensor, optional): Output tensor for the result.\n\n"                                       //
+    "Returns:\n"                                                                                        //
+    "  Tensor: The result if `out` is not provided.\n"                                                  //
+    "  None: If `out` is provided.\n\n"                                                                 //
+    "On a GPU, `out=` is required and `alpha` and `beta` are 0-D Tensors of the scale\n"                //
+    "dtype the device reads.";
 
 PyObject *api_fma(PyObject *self, PyObject *const *args, Py_ssize_t const positional_args_count,
                   PyObject *args_names_tuple) {
@@ -401,6 +427,9 @@ PyObject *api_fma(PyObject *self, PyObject *const *args, Py_ssize_t const positi
         goto cleanup;
     }
     if (!buffers_shapes_match(&a_buffer, &b_buffer) || !buffers_shapes_match(&a_buffer, &c_buffer)) goto cleanup;
+    if (!check_item_size(dtype, a_buffer.itemsize) || !check_item_size(dtype, b_buffer.itemsize) ||
+        !check_item_size(dtype, c_buffer.itemsize))
+        goto cleanup;
 
     // Without a `dtype` override, all operands must share one known dtype; with it, all are reinterpreted.
     if (dtype == nk_dtype_unknown_k) {
@@ -475,21 +504,23 @@ cleanup:
     return return_obj;
 }
 
-char const doc_blend[] =                                                                             //
-    "Blend of 2 tensors of any rank, which must share the same shape.\n\n"                           //
-    "Args:\n"                                                                                        //
-    "  a (Tensor): First vector.\n"                                                                  //
-    "  b (Tensor): Second vector.\n"                                                                 //
-    "  dtype (Union[IntegralType, FloatType], optional): Override the presumed numeric type name.\n" //
-    "  alpha (float, optional): First scale, 1.0 by default.\n"                                      //
-    "  beta (float, optional): Second scale, 1.0 by default.\n"                                      //
-    "  out (Tensor, optional): Vector for resulting distances.\n\n"                                  //
-    "Returns:\n"                                                                                     //
-    "  Tensor: The distances if `out` is not provided.\n"                                            //
-    "  None: If `out` is provided. Operation will be performed in-place.\n\n"                        //
-    "Equivalent to: `alpha * a + beta * b`.\n\n"                                                     //
-    "Signature:\n"                                                                                   //
-    "  >>> def blend(a, b, /, dtype, *, alpha, beta, out) -> Optional[Tensor]: ...";
+char const doc_blend[] =                                                                                //
+    "blend($module, a, b, /, dtype=None, *, alpha=1, beta=1, out=None, capabilities=None, "             //
+    "stream=None)\n--\n\n"                                                                              //
+    "Compute alpha × a + beta × b element-wise over two tensors of one shape.\n\n"                      //
+    "Args:\n"                                                                                           //
+    "  a (Tensor): First tensor, of any rank.\n"                                                        //
+    "  b (Tensor): Second tensor, of the shape of `a`.\n"                                               //
+    "  dtype (str or scalar type, optional): Input dtype to read both buffers as, overriding the one\n" //
+    "    they report.\n"                                                                                //
+    "  alpha (float or Tensor, optional): Scale of `a`, 1 by default.\n"                                //
+    "  beta (float or Tensor, optional): Scale of `b`, 1 by default.\n"                                 //
+    "  out (Tensor, optional): Output tensor for the result.\n\n"                                       //
+    "Returns:\n"                                                                                        //
+    "  Tensor: The result if `out` is not provided.\n"                                                  //
+    "  None: If `out` is provided.\n\n"                                                                 //
+    "On a GPU, `out=` is required and `alpha` and `beta` are 0-D Tensors of the scale\n"                //
+    "dtype the device reads.";
 
 PyObject *api_blend(PyObject *self, PyObject *const *args, Py_ssize_t const positional_args_count,
                     PyObject *args_names_tuple) {
@@ -566,6 +597,7 @@ PyObject *api_blend(PyObject *self, PyObject *const *args, Py_ssize_t const posi
         goto cleanup;
     }
     if (!buffers_shapes_match(&a_buffer, &b_buffer)) goto cleanup;
+    if (!check_item_size(dtype, a_buffer.itemsize) || !check_item_size(dtype, b_buffer.itemsize)) goto cleanup;
 
     // Without a `dtype` override, both operands must share one known dtype; with it, both are reinterpreted.
     if (dtype == nk_dtype_unknown_k) {
@@ -638,20 +670,21 @@ cleanup:
     return return_obj;
 }
 
-char const doc_scale[] =                                                                             //
-    "Element-wise affine transformation of a tensor of any rank.\n\n"                                //
-    "Args:\n"                                                                                        //
-    "  a (Tensor): Input tensor of any rank.\n"                                                      //
-    "  dtype (Union[IntegralType, FloatType], optional): Override the presumed numeric type name.\n" //
-    "  alpha (float, optional): Multiplicative scale, 1.0 by default.\n"                             //
-    "  beta (float, optional): Additive offset, 0.0 by default.\n"                                   //
-    "  out (Tensor, optional): Vector for resulting output.\n\n"                                     //
-    "Returns:\n"                                                                                     //
-    "  Tensor: The result if `out` is not provided.\n"                                               //
-    "  None: If `out` is provided. Operation will be performed in-place.\n\n"                        //
-    "Equivalent to: `alpha * a + beta`.\n\n"                                                         //
-    "Signature:\n"                                                                                   //
-    "  >>> def scale(a, /, dtype, *, alpha, beta, out) -> Optional[Tensor]: ...";
+char const doc_scale[] =                                                                                     //
+    "scale($module, a, /, dtype=None, *, alpha=1, beta=0, out=None, capabilities=None, stream=None)\n--\n\n" //
+    "Compute alpha × a + beta element-wise over a tensor of any rank.\n\n"                                   //
+    "Args:\n"                                                                                                //
+    "  a (Tensor): Input tensor of any rank.\n"                                                              //
+    "  dtype (str or scalar type, optional): Input dtype to read `a` as, overriding the one\n"               //
+    "    it reports.\n"                                                                                      //
+    "  alpha (float or Tensor, optional): Multiplicative scale, 1 by default.\n"                             //
+    "  beta (float or Tensor, optional): Additive offset, 0 by default.\n"                                   //
+    "  out (Tensor, optional): Output tensor for the result.\n\n"                                            //
+    "Returns:\n"                                                                                             //
+    "  Tensor: The result if `out` is not provided.\n"                                                       //
+    "  None: If `out` is provided.\n\n"                                                                      //
+    "On a GPU, `out=` is required and `alpha` and `beta` are 0-D Tensors of the scale\n"                     //
+    "dtype the device reads.";
 
 PyObject *api_scale(PyObject *self, PyObject *const *args, Py_ssize_t const positional_args_count,
                     PyObject *args_names_tuple) {
@@ -723,6 +756,7 @@ PyObject *api_scale(PyObject *self, PyObject *const *args, Py_ssize_t const posi
         goto cleanup;
     }
 
+    if (!check_item_size(dtype, a_buffer.itemsize)) goto cleanup;
     if (dtype == nk_dtype_unknown_k) dtype = resolve_nk_dtype_in_py_buffer(&a_buffer);
     if (dtype == nk_dtype_unknown_k) {
         PyErr_SetString(PyExc_TypeError, "Input tensor must have a known dtype, check with `X.__array_interface__`");
@@ -789,22 +823,23 @@ cleanup:
 }
 
 char const doc_rmsnorm[] =                                                                                 //
+    "rmsnorm($module, x, /, gamma=None, *, out=None, groups=1, epsilon=1e-06, capabilities=None, "         //
+    "stream=None)\n--\n\n"                                                                                 //
     "Grouped RMSNorm: y = x * rsqrt(mean(x^2) + epsilon) * gamma.\n\n"                                     //
     "Each row, spanning all axes but the last, holds `groups` independent `columns`-vectors, normalized\n" //
     "separately, where `columns = x.shape[-1] // groups`.\n\n"                                             //
     "Args:\n"                                                                                              //
     "  x (Tensor): Input of dtype float32, bfloat16, or e4m3; last axis contiguous.\n"                     //
     "  gamma (Tensor, optional): Per-column float32 gain of length `columns`; None for unit scale.\n"      //
-    "  out (Tensor, optional): Output buffer (same shape/dtype as x); may alias x.\n"                      //
+    "  out (Tensor, optional): Output buffer of the shape and dtype of x; may alias x.\n"                  //
     "  groups (int, optional): Independent sub-vectors per row, 1 by default.\n"                           //
     "  epsilon (float, optional): Variance epsilon, 1e-6 by default.\n\n"                                  //
     "Notes:\n"                                                                                             //
     "  For e4m3, pass epsilon in code units and fold the output scale into gamma.\n\n"                     //
     "Returns:\n"                                                                                           //
     "  Tensor: The result if `out` is not provided.\n"                                                     //
-    "  None: If `out` is provided, an in-place operation.\n\n"                                             //
-    "Signature:\n"                                                                                         //
-    "  >>> def rmsnorm(x, gamma=None, /, *, out, groups, epsilon) -> Optional[Tensor]: ...";
+    "  None: If `out` is provided.\n\n"                                                                    //
+    "On a GPU, `out=` is required and every operand lives in memory the device reaches.";
 
 PyObject *api_rmsnorm(PyObject *self, PyObject *const *args, Py_ssize_t const positional_args_count,
                       PyObject *args_names_tuple) {
@@ -955,6 +990,8 @@ cleanup:
 }
 
 char const doc_rmscast[] =                                                                                 //
+    "rmscast($module, x, /, gamma=None, *, dtype, out=None, groups=1, epsilon=1e-06, "                     //
+    "capabilities=None, stream=None)\n--\n\n"                                                              //
     "Grouped RMSNorm of dot products back into the dtype they multiplied:\n"                               //
     "y = x * rsqrt(mean(x^2) + epsilon) * gamma, rounded like the cast into `dtype`.\n\n"                  //
     "Each row, spanning all axes but the last, holds `groups` independent `columns`-vectors, normalized\n" //
@@ -963,18 +1000,19 @@ char const doc_rmscast[] =                                                      
     "  x (Tensor): Dot products with a contiguous last axis: float32 for bfloat16, float16, e4m3,\n"       //
     "    e5m2, e2m3 and e3m2 outputs, float64 for float32, int32 for int8, uint32 for uint8.\n"            //
     "  gamma (Tensor, optional): Per-column float32 gain of length `columns`; None for unit scale.\n"      //
-    "  dtype: Output dtype name: bfloat16, float16, e4m3, e5m2, e2m3, e3m2, float32, int8 or uint8.\n"     //
+    "  dtype (str or scalar type): Output dtype, which names the dtype `x` must have:\n"                   //
+    "    bfloat16, float16, e4m3, e5m2, e2m3, e3m2, float32, int8 or uint8.\n"                             //
     "  out (Tensor, optional): Output buffer of the shape of x and of `dtype`.\n"                          //
     "  groups (int, optional): Independent sub-vectors per row, 1 by default.\n"                           //
-    "  epsilon (float, optional): Variance epsilon on the raw input, 1e-6 by default.\n\n"                 //
+    "  epsilon (float, optional): Variance epsilon, added to the mean square of the raw\n"                 //
+    "    input, 1e-6 by default.\n\n"                                                                      //
     "Notes:\n"                                                                                             //
     "  Integer outputs round to nearest even and saturate, with gamma carrying the quantization\n"         //
     "  scale; uint8 suits only non-negative activations.\n\n"                                              //
     "Returns:\n"                                                                                           //
     "  Tensor: The result if `out` is not provided.\n"                                                     //
     "  None: If `out` is provided.\n\n"                                                                    //
-    "Signature:\n"                                                                                         //
-    "  >>> def rmscast(x, gamma=None, /, *, dtype, out, groups, epsilon) -> Optional[Tensor]: ...";
+    "On a GPU, `out=` is required and every operand lives in memory the device reaches.";
 
 PyObject *api_rmscast(PyObject *self, PyObject *const *args, Py_ssize_t const positional_args_count,
                       PyObject *args_names_tuple) {
@@ -1136,21 +1174,21 @@ cleanup:
     return return_obj;
 }
 
-char const doc_swiglu[] =                                                                      //
-    "Fused SwiGLU: y = silu(gate_scale * gate) * up * output_scale.\n\n"                       //
-    "With up=None this reduces to plain SiLU: y = silu(gate_scale * gate) * output_scale.\n\n" //
-    "Args:\n"                                                                                  //
-    "  gate (Tensor): Gate input of dtype float32, bfloat16, or e4m3; last axis contiguous.\n" //
-    "  up (Tensor, optional): Up input, same shape/dtype as gate; None for plain SiLU.\n"      //
-    "  out (Tensor, optional): Output buffer (same shape/dtype as gate); may alias gate.\n"    //
-    "  gate_scale (float, optional): Tensor scale of gate, 1.0 by default.\n"                  //
-    "  output_scale (float, optional): Multiplier on the result, 1.0 by default.\n\n"          //
-    "Returns:\n"                                                                               //
-    "  Tensor: The result if `out` is not provided.\n"                                         //
-    "  None: If `out` is provided, an in-place operation.\n\n"                                 //
-    "Signature:\n"                                                                             //
-    "  >>> def swiglu(gate, up=None, /, *, out, gate_scale, output_scale)\n"                   //
-    "  ...     -> Optional[Tensor]: ...";
+char const doc_swiglu[] =                                                                       //
+    "swiglu($module, gate, /, up=None, *, out=None, gate_scale=1.0, output_scale=1.0, "         //
+    "capabilities=None, stream=None)\n--\n\n"                                                   //
+    "Fused SwiGLU: y = silu(gate_scale * gate) * up * output_scale.\n\n"                        //
+    "With up=None this reduces to plain SiLU: y = silu(gate_scale * gate) * output_scale.\n\n"  //
+    "Args:\n"                                                                                   //
+    "  gate (Tensor): Gate input of dtype float32, bfloat16, or e4m3; last axis contiguous.\n"  //
+    "  up (Tensor, optional): Up input, same shape/dtype as gate; None for plain SiLU.\n"       //
+    "  out (Tensor, optional): Output buffer of the shape and dtype of gate; may alias gate.\n" //
+    "  gate_scale (float, optional): Tensor scale of gate, 1.0 by default.\n"                   //
+    "  output_scale (float, optional): Multiplier on the result, 1.0 by default.\n\n"           //
+    "Returns:\n"                                                                                //
+    "  Tensor: The result if `out` is not provided.\n"                                          //
+    "  None: If `out` is provided.\n\n"                                                         //
+    "On a GPU, `out=` is required and every operand lives in memory the device reaches.";
 
 PyObject *api_swiglu(PyObject *self, PyObject *const *args, Py_ssize_t const positional_args_count,
                      PyObject *args_names_tuple) {
@@ -1284,26 +1322,31 @@ cleanup:
     return return_obj;
 }
 
-char const doc_add[] =                                                                       //
-    "Element-wise addition of two vectors or a vector and a scalar.\n\n"                     //
-    "Args:\n"                                                                                //
-    "  a (Union[Tensor, float, int]): First operand, a vector or a scalar.\n"                //
-    "  b (Union[Tensor, float, int]): Second operand, a vector or a scalar.\n"               //
-    "  out (Tensor, optional): Output buffer for the result.\n"                              //
-    "  a_dtype (Union[IntegralType, FloatType], optional): Override dtype for `a`.\n"        //
-    "  b_dtype (Union[IntegralType, FloatType], optional): Override dtype for `b`.\n"        //
-    "  out_dtype (Union[IntegralType, FloatType], optional): Override dtype for output.\n\n" //
-    "Returns:\n"                                                                             //
-    "  Tensor: The sum if `out` is not provided.\n"                                          //
-    "  None: If `out` is provided, an in-place operation.\n\n"                               //
-    "Equivalent to: `a + b`.\n\n"                                                            //
-    "Signature:\n"                                                                           //
-    "  >>> def add(a, b, /, *, out, a_dtype, b_dtype, out_dtype) -> Optional[Tensor]: ...";
+char const doc_add[] =                                                                                   //
+    "add($module, a, b, /, *, out=None, a_dtype=None, b_dtype=None, out_dtype=None, capabilities=None, " //
+    "stream=None)\n--\n\n"                                                                               //
+    "Add two tensors of one shape, or a tensor and a scalar, element-wise.\n\n"                          //
+    "Args:\n"                                                                                            //
+    "  a (Tensor, float or int): First operand, a tensor or a scalar.\n"                                 //
+    "  b (Tensor, float or int): Second operand, a tensor or a scalar.\n"                                //
+    "  out (Tensor, optional): Output buffer for the result.\n"                                          //
+    "  a_dtype (str or scalar type, optional): Input dtype to read `a` as, overriding the one\n"         //
+    "    it reports. Raises TypeError if `a` is a number.\n"                                             //
+    "  b_dtype (str or scalar type, optional): Input dtype to read `b` as, overriding the one\n"         //
+    "    it reports. Raises TypeError if `b` is a number.\n"                                             //
+    "  out_dtype (str or scalar type, optional): Override of the dtype of the result.\n\n"               //
+    "Returns:\n"                                                                                         //
+    "  Tensor: The result if `out` is not provided.\n"                                                   //
+    "  None: If `out` is provided.\n\n"                                                                  //
+    "Equivalent to: `a + b`.\n\n"                                                                        //
+    "On a GPU, `out=` is required, and both operands are contiguous tensors of the dtype of `out`.";
 
 /** Handle scalar + array addition: result = 1 * array + scalar. */
-static PyObject *add_scalar_array(PyObject *array_obj, PyObject *scalar_obj, PyObject *out_obj, PyObject *out_dtype_obj,
-                                  nk_capability_t capabilities, nk_stream_or_threads_t stream) {
+static PyObject *add_scalar_array(PyObject *array_obj, PyObject *scalar_obj, PyObject *out_obj, nk_dtype_t a_dtype,
+                                  PyObject *out_dtype_obj, nk_capability_t capabilities,
+                                  nk_stream_or_threads_t stream) {
     PyObject *return_obj = NULL;
+    nk_byte_t *a_promoted = NULL;
     nk_byte_t *cast_staging = NULL;
     Py_buffer a_buffer, out_buffer;
     nk_buffer_backing_t a_backing, out_backing;
@@ -1316,16 +1359,13 @@ static PyObject *add_scalar_array(PyObject *array_obj, PyObject *scalar_obj, PyO
                      NUMKONG_TENSOR_MAX_RANK);
         goto cleanup;
     }
+    if (!check_item_size(a_dtype, a_buffer.itemsize)) goto cleanup;
     if (out_obj && !get_out_buffer(out_obj, &out_buffer, &out_backing, 0)) goto cleanup;
     if (out_obj && !buffers_shapes_match(&a_buffer, &out_buffer)) goto cleanup;
 
-    nk_dtype_t dtype = resolve_nk_dtype_in_py_buffer(&a_buffer);
-    if (out_dtype_obj && out_dtype_obj != Py_None) { dtype = nk_py_dtype_from_object(out_dtype_obj); }
-    if (dtype == nk_dtype_unknown_k) {
-        if (!PyErr_Occurred())
-            PyErr_SetString(PyExc_TypeError, "unsupported buffer dtype for the requested elementwise operation");
-        goto cleanup;
-    }
+    if (a_dtype == nk_dtype_unknown_k) a_dtype = resolve_nk_dtype_in_py_buffer(&a_buffer);
+    nk_dtype_t const dtype = each_compute_dtype_(a_dtype, a_dtype, out_dtype_obj);
+    if (dtype == nk_dtype_unknown_k) goto cleanup;
 
     nk_each_scale_punned_t scale_kernel = NULL;
     nk_capability_t capability = nk_cap_serial_k;
@@ -1347,10 +1387,21 @@ static PyObject *add_scalar_array(PyObject *array_obj, PyObject *scalar_obj, PyO
             goto cleanup;
         }
 
+    // The kernel walks strides itself, so only another dtype needs a copy
+    Py_buffer input = a_buffer;
+    Py_ssize_t promoted_strides[NUMKONG_TENSOR_MAX_RANK];
+    if (a_dtype != dtype) {
+        a_promoted = ensure_contiguous_buffer(a_buffer.buf, a_dtype, dtype, (size_t)a_buffer.ndim, a_buffer.shape,
+                                              a_buffer.strides, total_elements);
+        if (!a_promoted) goto cleanup;
+        compute_contiguous_strides((size_t)a_buffer.ndim, a_buffer.shape, dtype, promoted_strides);
+        input.buf = a_promoted, input.itemsize = (Py_ssize_t)element_size, input.strides = promoted_strides;
+    }
+
     nk_byte_t *result_data = NULL;
     Py_ssize_t result_strides[NUMKONG_TENSOR_MAX_RANK];
     nk_dtype_t out_buffer_dtype = nk_dtype_unknown_k;
-    Py_buffer const *input_buffers[] = {&a_buffer};
+    Py_buffer const *input_buffers[] = {&input};
     int contiguous_tail = shared_contiguous_tail_dimensions(input_buffers, 1, a_buffer.ndim);
 
     // nk.add(np.int16([1,2,3]), 5) → returns new Tensor(int16)
@@ -1381,7 +1432,7 @@ static PyObject *add_scalar_array(PyObject *array_obj, PyObject *scalar_obj, PyO
     else {
         result_data = out_buffer.buf;
         for (int dim = 0; dim < a_buffer.ndim; ++dim) result_strides[dim] = out_buffer.strides[dim];
-        Py_buffer const *both_buffers[] = {&a_buffer, &out_buffer};
+        Py_buffer const *both_buffers[] = {&input, &out_buffer};
         contiguous_tail = shared_contiguous_tail_dimensions(both_buffers, 2, a_buffer.ndim);
         return_obj = Py_None;
         Py_INCREF(Py_None);
@@ -1394,8 +1445,8 @@ static PyObject *add_scalar_array(PyObject *array_obj, PyObject *scalar_obj, PyO
                     .alpha = &alpha_buf,
                     .beta = &beta_buf,
                     .shape = a_buffer.shape,
-                    .strides = {a_buffer.strides, result_strides},
-                    .data = {a_buffer.buf, result_data},
+                    .strides = {input.strides, result_strides},
+                    .data = {input.buf, result_data},
                     .rank = (size_t)a_buffer.ndim,
                     .contiguous_tail = (size_t)contiguous_tail};
     nk_status_t const status = each_nd_run_(&nd, each_scale_slice_, stream.threads);
@@ -1405,14 +1456,16 @@ static PyObject *add_scalar_array(PyObject *array_obj, PyObject *scalar_obj, PyO
 
 cleanup:
     if (cast_staging) PyMem_Free(cast_staging);
+    PyMem_Free(a_promoted);
     PyBuffer_Release(&a_buffer);
     PyBuffer_Release(&out_buffer);
     return return_obj;
 }
 
 /** Handle array + array addition using sum kernel with dtype promotion. */
-static PyObject *add_array_array(PyObject *a_obj, PyObject *b_obj, PyObject *out_obj, PyObject *out_dtype_obj,
-                                 nk_capability_t capabilities, nk_stream_or_threads_t stream, int on_gpu) {
+static PyObject *add_array_array(PyObject *a_obj, PyObject *b_obj, PyObject *out_obj, nk_dtype_t a_dtype,
+                                 nk_dtype_t b_dtype, PyObject *out_dtype_obj, nk_capability_t capabilities,
+                                 nk_stream_or_threads_t stream, int on_gpu) {
     PyObject *return_obj = NULL;
     nk_byte_t *a_promoted = NULL;
     nk_byte_t *b_promoted = NULL;
@@ -1431,35 +1484,16 @@ static PyObject *add_array_array(PyObject *a_obj, PyObject *b_obj, PyObject *out
         goto cleanup;
     }
     if (!nk_py_buffer_from_object(b_obj, PyBUF_RECORDS_RO, on_gpu, &b_buffer, &b_backing)) goto cleanup;
+    if (!check_item_size(a_dtype, a_buffer.itemsize) || !check_item_size(b_dtype, b_buffer.itemsize)) goto cleanup;
     if (out_obj && !get_out_buffer(out_obj, &out_buffer, &out_backing, on_gpu)) goto cleanup;
 
     if (!buffers_shapes_match(&a_buffer, &b_buffer)) goto cleanup;
     if (out_obj && !buffers_shapes_match(&a_buffer, &out_buffer)) goto cleanup;
 
-    nk_dtype_t a_dtype = resolve_nk_dtype_in_py_buffer(&a_buffer);
-    nk_dtype_t b_dtype = resolve_nk_dtype_in_py_buffer(&b_buffer);
-    if (a_dtype == nk_dtype_unknown_k || b_dtype == nk_dtype_unknown_k) {
-        PyErr_SetString(PyExc_TypeError, "Unsupported input dtype");
-        goto cleanup;
-    }
-
-    nk_dtype_t dtype;
-    if (a_dtype == b_dtype) { dtype = a_dtype; }
-    else {
-        dtype = nk_dtype_promote(a_dtype, b_dtype);
-        if (dtype == nk_dtype_unknown_k) {
-            PyErr_Format(PyExc_TypeError, "Cannot promote dtypes '%s' and '%s'", nk_dtype_python_name(a_dtype),
-                         nk_dtype_python_name(b_dtype));
-            goto cleanup;
-        }
-    }
-
-    if (out_dtype_obj && out_dtype_obj != Py_None) { dtype = nk_py_dtype_from_object(out_dtype_obj); }
-    if (dtype == nk_dtype_unknown_k) {
-        if (!PyErr_Occurred())
-            PyErr_SetString(PyExc_TypeError, "unsupported buffer dtype for the requested elementwise operation");
-        goto cleanup;
-    }
+    if (a_dtype == nk_dtype_unknown_k) a_dtype = resolve_nk_dtype_in_py_buffer(&a_buffer);
+    if (b_dtype == nk_dtype_unknown_k) b_dtype = resolve_nk_dtype_in_py_buffer(&b_buffer);
+    nk_dtype_t const dtype = each_compute_dtype_(a_dtype, b_dtype, out_dtype_obj);
+    if (dtype == nk_dtype_unknown_k) goto cleanup;
     // Promotion, strided gathers and cast outputs stage in host memory a GPU cannot read
     if (on_gpu && (a_dtype != dtype || b_dtype != dtype || resolve_nk_dtype_in_py_buffer(&out_buffer) != dtype ||
                    !strides_are_c_contiguous(dtype, a_buffer.ndim, a_buffer.shape, a_buffer.strides) ||
@@ -1590,6 +1624,7 @@ PyObject *api_add(PyObject *self, PyObject *const *args, Py_ssize_t const positi
         else if (PyUnicode_CompareWithASCIIString(key, "out_dtype") == 0 && !out_dtype_obj) { out_dtype_obj = value; }
         else if (!parse_dispatch_keyword(key, value, &capabilities, &stream)) return NULL;
     }
+    if (out_obj == Py_None) out_obj = NULL;
 
     int a_is_scalar = py_object_is_scalar(a_obj);
     int b_is_scalar = py_object_is_scalar(b_obj);
@@ -1599,42 +1634,61 @@ PyObject *api_add(PyObject *self, PyObject *const *args, Py_ssize_t const positi
         return NULL;
     }
 
+    nk_dtype_t a_dtype = nk_dtype_unknown_k, b_dtype = nk_dtype_unknown_k;
+    if (a_dtype_obj && a_dtype_obj != Py_None) {
+        a_dtype = nk_py_dtype_from_object(a_dtype_obj);
+        if (a_dtype == nk_dtype_unknown_k) return NULL;
+    }
+    if (b_dtype_obj && b_dtype_obj != Py_None) {
+        b_dtype = nk_py_dtype_from_object(b_dtype_obj);
+        if (b_dtype == nk_dtype_unknown_k) return NULL;
+    }
+    if ((a_is_scalar && a_dtype != nk_dtype_unknown_k) || (b_is_scalar && b_dtype != nk_dtype_unknown_k)) {
+        PyErr_Format(PyExc_TypeError, "%s_dtype reads the bytes of an array, and a number has none",
+                     a_is_scalar ? "a" : "b");
+        return NULL;
+    }
+
     // nk.add(5.0, np.float32([1,2,3])) → scalar + array
     if (a_is_scalar || b_is_scalar) {
         if (!check_cpu_dispatch(capabilities, &stream)) return NULL;
         PyObject *array_obj = a_is_scalar ? b_obj : a_obj;
         PyObject *scalar_obj = a_is_scalar ? a_obj : b_obj;
-        return add_scalar_array(array_obj, scalar_obj, out_obj, out_dtype_obj, capabilities, stream);
+        return add_scalar_array(array_obj, scalar_obj, out_obj, a_is_scalar ? b_dtype : a_dtype, out_dtype_obj,
+                                capabilities, stream);
     }
 
     // nk.add(np.float32([1,2,3]), np.float32([4,5,6])) → array + array
     PyObject *const operands[] = {a_obj, b_obj};
     int const on_gpu = dispatch_device(operands, 2, out_obj, "add", &capabilities, &stream);
     if (on_gpu < 0) return NULL;
-    return add_array_array(a_obj, b_obj, out_obj, out_dtype_obj, capabilities, stream, on_gpu);
+    return add_array_array(a_obj, b_obj, out_obj, a_dtype, b_dtype, out_dtype_obj, capabilities, stream, on_gpu);
 }
 
-char const doc_multiply[] =                                                                  //
-    "Element-wise multiplication of two vectors or a vector and a scalar.\n\n"               //
-    "Args:\n"                                                                                //
-    "  a (Union[Tensor, float, int]): First operand, a vector or a scalar.\n"                //
-    "  b (Union[Tensor, float, int]): Second operand, a vector or a scalar.\n"               //
-    "  out (Tensor, optional): Output buffer for the result.\n"                              //
-    "  a_dtype (Union[IntegralType, FloatType], optional): Override dtype for `a`.\n"        //
-    "  b_dtype (Union[IntegralType, FloatType], optional): Override dtype for `b`.\n"        //
-    "  out_dtype (Union[IntegralType, FloatType], optional): Override dtype for output.\n\n" //
-    "Returns:\n"                                                                             //
-    "  Tensor: The product if `out` is not provided.\n"                                      //
-    "  None: If `out` is provided, an in-place operation.\n\n"                               //
-    "Equivalent to: `a * b`.\n\n"                                                            //
-    "Signature:\n"                                                                           //
-    "  >>> def multiply(a, b, /, *, out, a_dtype, b_dtype, out_dtype) -> Optional[Tensor]: ...";
+char const doc_multiply[] =                                                                      //
+    "multiply($module, a, b, /, *, out=None, a_dtype=None, b_dtype=None, out_dtype=None, "       //
+    "capabilities=None, stream=None)\n--\n\n"                                                    //
+    "Multiply two tensors of one shape, or a tensor and a scalar, element-wise.\n\n"             //
+    "Args:\n"                                                                                    //
+    "  a (Tensor, float or int): First operand, a tensor or a scalar.\n"                         //
+    "  b (Tensor, float or int): Second operand, a tensor or a scalar.\n"                        //
+    "  out (Tensor, optional): Output buffer for the result.\n"                                  //
+    "  a_dtype (str or scalar type, optional): Input dtype to read `a` as, overriding the one\n" //
+    "    it reports. Raises TypeError if `a` is a number.\n"                                     //
+    "  b_dtype (str or scalar type, optional): Input dtype to read `b` as, overriding the one\n" //
+    "    it reports. Raises TypeError if `b` is a number.\n"                                     //
+    "  out_dtype (str or scalar type, optional): Override of the dtype of the result.\n\n"       //
+    "Returns:\n"                                                                                 //
+    "  Tensor: The result if `out` is not provided.\n"                                           //
+    "  None: If `out` is provided.\n\n"                                                          //
+    "Equivalent to: `a * b`.";
 
 /** Handle scalar * array multiplication: result = scalar * array + 0. */
-static PyObject *multiply_scalar_array(PyObject *array_obj, PyObject *scalar_obj, PyObject *out_obj,
+static PyObject *multiply_scalar_array(PyObject *array_obj, PyObject *scalar_obj, PyObject *out_obj, nk_dtype_t a_dtype,
                                        PyObject *out_dtype_obj, nk_capability_t capabilities,
                                        nk_stream_or_threads_t stream) {
     PyObject *return_obj = NULL;
+    nk_byte_t *a_promoted = NULL;
     nk_byte_t *cast_staging = NULL;
     Py_buffer a_buffer, out_buffer;
     nk_buffer_backing_t a_backing, out_backing;
@@ -1647,16 +1701,13 @@ static PyObject *multiply_scalar_array(PyObject *array_obj, PyObject *scalar_obj
                      NUMKONG_TENSOR_MAX_RANK);
         goto cleanup;
     }
+    if (!check_item_size(a_dtype, a_buffer.itemsize)) goto cleanup;
     if (out_obj && !get_out_buffer(out_obj, &out_buffer, &out_backing, 0)) goto cleanup;
     if (out_obj && !buffers_shapes_match(&a_buffer, &out_buffer)) goto cleanup;
 
-    nk_dtype_t dtype = resolve_nk_dtype_in_py_buffer(&a_buffer);
-    if (out_dtype_obj && out_dtype_obj != Py_None) { dtype = nk_py_dtype_from_object(out_dtype_obj); }
-    if (dtype == nk_dtype_unknown_k) {
-        if (!PyErr_Occurred())
-            PyErr_SetString(PyExc_TypeError, "unsupported buffer dtype for the requested elementwise operation");
-        goto cleanup;
-    }
+    if (a_dtype == nk_dtype_unknown_k) a_dtype = resolve_nk_dtype_in_py_buffer(&a_buffer);
+    nk_dtype_t const dtype = each_compute_dtype_(a_dtype, a_dtype, out_dtype_obj);
+    if (dtype == nk_dtype_unknown_k) goto cleanup;
 
     nk_each_scale_punned_t scale_kernel = NULL;
     nk_capability_t capability = nk_cap_serial_k;
@@ -1678,10 +1729,21 @@ static PyObject *multiply_scalar_array(PyObject *array_obj, PyObject *scalar_obj
             goto cleanup;
         }
 
+    // The kernel walks strides itself, so only another dtype needs a copy
+    Py_buffer input = a_buffer;
+    Py_ssize_t promoted_strides[NUMKONG_TENSOR_MAX_RANK];
+    if (a_dtype != dtype) {
+        a_promoted = ensure_contiguous_buffer(a_buffer.buf, a_dtype, dtype, (size_t)a_buffer.ndim, a_buffer.shape,
+                                              a_buffer.strides, total_elements);
+        if (!a_promoted) goto cleanup;
+        compute_contiguous_strides((size_t)a_buffer.ndim, a_buffer.shape, dtype, promoted_strides);
+        input.buf = a_promoted, input.itemsize = (Py_ssize_t)element_size, input.strides = promoted_strides;
+    }
+
     nk_byte_t *result_data = NULL;
     Py_ssize_t result_strides[NUMKONG_TENSOR_MAX_RANK];
     nk_dtype_t out_buffer_dtype = nk_dtype_unknown_k;
-    Py_buffer const *input_buffers[] = {&a_buffer};
+    Py_buffer const *input_buffers[] = {&input};
     int contiguous_tail = shared_contiguous_tail_dimensions(input_buffers, 1, a_buffer.ndim);
 
     // nk.multiply(np.float32([1,2,3]), 5.0) → returns new Tensor(float32)
@@ -1712,7 +1774,7 @@ static PyObject *multiply_scalar_array(PyObject *array_obj, PyObject *scalar_obj
     else {
         result_data = out_buffer.buf;
         for (int dim = 0; dim < a_buffer.ndim; ++dim) result_strides[dim] = out_buffer.strides[dim];
-        Py_buffer const *both_buffers[] = {&a_buffer, &out_buffer};
+        Py_buffer const *both_buffers[] = {&input, &out_buffer};
         contiguous_tail = shared_contiguous_tail_dimensions(both_buffers, 2, a_buffer.ndim);
         return_obj = Py_None;
         Py_INCREF(Py_None);
@@ -1725,8 +1787,8 @@ static PyObject *multiply_scalar_array(PyObject *array_obj, PyObject *scalar_obj
                     .alpha = &alpha_buf,
                     .beta = &beta_buf,
                     .shape = a_buffer.shape,
-                    .strides = {a_buffer.strides, result_strides},
-                    .data = {a_buffer.buf, result_data},
+                    .strides = {input.strides, result_strides},
+                    .data = {input.buf, result_data},
                     .rank = (size_t)a_buffer.ndim,
                     .contiguous_tail = (size_t)contiguous_tail};
     nk_status_t const status = each_nd_run_(&nd, each_scale_slice_, stream.threads);
@@ -1736,6 +1798,7 @@ static PyObject *multiply_scalar_array(PyObject *array_obj, PyObject *scalar_obj
 
 cleanup:
     if (cast_staging) PyMem_Free(cast_staging);
+    PyMem_Free(a_promoted);
     PyBuffer_Release(&a_buffer);
     PyBuffer_Release(&out_buffer);
     return return_obj;
@@ -1749,8 +1812,9 @@ static int out_zeroes_apart(Py_buffer const *out_buffer, nk_byte_t const *a, nk_
 }
 
 /** Handle array * array multiplication using fma kernel with dtype promotion. */
-static PyObject *multiply_array_array(PyObject *a_obj, PyObject *b_obj, PyObject *out_obj, PyObject *out_dtype_obj,
-                                      nk_capability_t capabilities, nk_stream_or_threads_t stream) {
+static PyObject *multiply_array_array(PyObject *a_obj, PyObject *b_obj, PyObject *out_obj, nk_dtype_t a_dtype,
+                                      nk_dtype_t b_dtype, PyObject *out_dtype_obj, nk_capability_t capabilities,
+                                      nk_stream_or_threads_t stream) {
     PyObject *return_obj = NULL;
     nk_byte_t *a_promoted = NULL;
     nk_byte_t *b_promoted = NULL;
@@ -1769,35 +1833,16 @@ static PyObject *multiply_array_array(PyObject *a_obj, PyObject *b_obj, PyObject
         goto cleanup;
     }
     if (!nk_py_buffer_from_object(b_obj, PyBUF_RECORDS_RO, 0, &b_buffer, &b_backing)) goto cleanup;
+    if (!check_item_size(a_dtype, a_buffer.itemsize) || !check_item_size(b_dtype, b_buffer.itemsize)) goto cleanup;
     if (out_obj && !get_out_buffer(out_obj, &out_buffer, &out_backing, 0)) goto cleanup;
 
     if (!buffers_shapes_match(&a_buffer, &b_buffer)) goto cleanup;
     if (out_obj && !buffers_shapes_match(&a_buffer, &out_buffer)) goto cleanup;
 
-    nk_dtype_t a_dtype = resolve_nk_dtype_in_py_buffer(&a_buffer);
-    nk_dtype_t b_dtype = resolve_nk_dtype_in_py_buffer(&b_buffer);
-    if (a_dtype == nk_dtype_unknown_k || b_dtype == nk_dtype_unknown_k) {
-        PyErr_SetString(PyExc_TypeError, "Unsupported input dtype");
-        goto cleanup;
-    }
-
-    nk_dtype_t dtype;
-    if (a_dtype == b_dtype) { dtype = a_dtype; }
-    else {
-        dtype = nk_dtype_promote(a_dtype, b_dtype);
-        if (dtype == nk_dtype_unknown_k) {
-            PyErr_Format(PyExc_TypeError, "Cannot promote dtypes '%s' and '%s'", nk_dtype_python_name(a_dtype),
-                         nk_dtype_python_name(b_dtype));
-            goto cleanup;
-        }
-    }
-
-    if (out_dtype_obj && out_dtype_obj != Py_None) { dtype = nk_py_dtype_from_object(out_dtype_obj); }
-    if (dtype == nk_dtype_unknown_k) {
-        if (!PyErr_Occurred())
-            PyErr_SetString(PyExc_TypeError, "unsupported buffer dtype for the requested elementwise operation");
-        goto cleanup;
-    }
+    if (a_dtype == nk_dtype_unknown_k) a_dtype = resolve_nk_dtype_in_py_buffer(&a_buffer);
+    if (b_dtype == nk_dtype_unknown_k) b_dtype = resolve_nk_dtype_in_py_buffer(&b_buffer);
+    nk_dtype_t const dtype = each_compute_dtype_(a_dtype, b_dtype, out_dtype_obj);
+    if (dtype == nk_dtype_unknown_k) goto cleanup;
 
     nk_each_fma_punned_t fma_kernel = NULL;
     nk_capability_t capability = nk_cap_serial_k;
@@ -1934,6 +1979,7 @@ PyObject *api_multiply(PyObject *self, PyObject *const *args, Py_ssize_t const p
         else if (PyUnicode_CompareWithASCIIString(key, "out_dtype") == 0 && !out_dtype_obj) { out_dtype_obj = value; }
         else if (!parse_dispatch_keyword(key, value, &capabilities, &stream)) return NULL;
     }
+    if (out_obj == Py_None) out_obj = NULL;
     // Its fma zeroes out and reads α and β on the host, so a GPU kernel cannot serve it
     if (!check_cpu_dispatch(capabilities, &stream)) return NULL;
 
@@ -1945,15 +1991,31 @@ PyObject *api_multiply(PyObject *self, PyObject *const *args, Py_ssize_t const p
         return NULL;
     }
 
+    nk_dtype_t a_dtype = nk_dtype_unknown_k, b_dtype = nk_dtype_unknown_k;
+    if (a_dtype_obj && a_dtype_obj != Py_None) {
+        a_dtype = nk_py_dtype_from_object(a_dtype_obj);
+        if (a_dtype == nk_dtype_unknown_k) return NULL;
+    }
+    if (b_dtype_obj && b_dtype_obj != Py_None) {
+        b_dtype = nk_py_dtype_from_object(b_dtype_obj);
+        if (b_dtype == nk_dtype_unknown_k) return NULL;
+    }
+    if ((a_is_scalar && a_dtype != nk_dtype_unknown_k) || (b_is_scalar && b_dtype != nk_dtype_unknown_k)) {
+        PyErr_Format(PyExc_TypeError, "%s_dtype reads the bytes of an array, and a number has none",
+                     a_is_scalar ? "a" : "b");
+        return NULL;
+    }
+
     // nk.multiply(5.0, np.float32([1,2,3])) → scalar * array
     if (a_is_scalar || b_is_scalar) {
         PyObject *array_obj = a_is_scalar ? b_obj : a_obj;
         PyObject *scalar_obj = a_is_scalar ? a_obj : b_obj;
-        return multiply_scalar_array(array_obj, scalar_obj, out_obj, out_dtype_obj, capabilities, stream);
+        return multiply_scalar_array(array_obj, scalar_obj, out_obj, a_is_scalar ? b_dtype : a_dtype, out_dtype_obj,
+                                     capabilities, stream);
     }
 
     // nk.multiply(np.float32([1,2,3]), np.float32([4,5,6])) → array * array
-    return multiply_array_array(a_obj, b_obj, out_obj, out_dtype_obj, capabilities, stream);
+    return multiply_array_array(a_obj, b_obj, out_obj, a_dtype, b_dtype, out_dtype_obj, capabilities, stream);
 }
 
 /** Acquires @p given as an f32 output shaped like @p like, or allocates one, as a new reference. */
@@ -2033,6 +2095,8 @@ static nk_status_t each_swiglu_gradients_slice_(each_split_t const *split, nk_si
 }
 
 char const doc_swiglu_gradients[] =                                                                        //
+    "swiglu_gradients($module, gate, up, y_gradient, /, *, gate_gradient=None, up_gradient=None, "         //
+    "gate_scale=1.0, output_scale=1.0, capabilities=None, stream=None)\n--\n\n"                            //
     "Gradients of the fused SwiGLU of swiglu(), in float32, recomputed from its inputs.\n\n"               //
     "Args:\n"                                                                                              //
     "  gate (Tensor): The forward's gate of dtype float32, float16 or bfloat16; last axis contiguous.\n"   //
@@ -2045,10 +2109,7 @@ char const doc_swiglu_gradients[] =                                             
     "  stream (Stream, optional): A Stream.cpu() of threads to share the call, or None for one.\n\n"       //
     "Returns:\n"                                                                                           //
     "  tuple[Tensor, Optional[Tensor]]: The gate and up gradients, the given ones or new ones,\n"          //
-    "    with None for up under plain SiLU.\n\n"                                                           //
-    "Signature:\n"                                                                                         //
-    "  >>> def swiglu_gradients(gate, up, y_gradient, /, *, gate_gradient, up_gradient,\n"                 //
-    "  ...                      gate_scale, output_scale, stream) -> tuple: ...";
+    "    with None for up under plain SiLU.";
 
 PyObject *api_swiglu_gradients(PyObject *self, PyObject *const *args, Py_ssize_t const positional_args_count,
                                PyObject *args_names_tuple) {
@@ -2216,13 +2277,16 @@ static int each_f32_all_finite_(nk_f32_t const *values, nk_size_t count) {
 }
 
 char const doc_rmsnorm_gradients[] =                                                                     //
+    "rmsnorm_gradients($module, x, gamma, y_gradient, /, *, out=None, gamma_gradient=None, groups=1, "   //
+    "epsilon=1e-06, capabilities=None, stream=None)\n--\n\n"                                             //
     "Gradients of the grouped RMSNorm of rmsnorm(), in float32, recomputed from its input.\n\n"          //
     "Args:\n"                                                                                            //
     "  x (Tensor): The forward's input of dtype float32, float16 or bfloat16; last axis contiguous.\n"   //
     "  gamma (Tensor, optional): The forward's float32 gain of length `columns`; None for unit scale.\n" //
     "  y_gradient (Tensor): float32 gradient of the forward's output, shaped like x.\n"                  //
     "  out (Tensor, optional): float32 gradient of x, shaped like x, such as a slice of a wider one.\n"  //
-    "  gamma_gradient (Tensor, optional): float32 gradient of gamma, overwritten by the row sum.\n"      //
+    "  gamma_gradient (Tensor, optional): float32 vector of `columns` values, overwritten with\n"        //
+    "    the sum over all rows.\n"                                                                       //
     "  groups (int, optional): Independent sub-vectors per row, 1 by default.\n"                         //
     "  epsilon (float, optional): The forward's variance epsilon, 1e-6 by default.\n"                    //
     "  stream (Stream, optional): A Stream.cpu() of threads to share the call, or None for one.\n\n"     //
@@ -2231,10 +2295,7 @@ char const doc_rmsnorm_gradients[] =                                            
     "  thread count.\n\n"                                                                                //
     "Returns:\n"                                                                                         //
     "  tuple[Tensor, Optional[Tensor]]: The gradients of x and gamma, the given ones or new ones,\n"     //
-    "    with None for gamma when gamma is None.\n\n"                                                    //
-    "Signature:\n"                                                                                       //
-    "  >>> def rmsnorm_gradients(x, gamma, y_gradient, /, *, out, gamma_gradient, groups,\n"             //
-    "  ...                       epsilon, stream) -> tuple: ...";
+    "    with None for gamma when gamma is None.";
 
 PyObject *api_rmsnorm_gradients(PyObject *self, PyObject *const *args, Py_ssize_t const positional_args_count,
                                 PyObject *args_names_tuple) {
@@ -2497,6 +2558,8 @@ cleanup:
 }
 
 char const doc_crossentropy[] =                                                                       //
+    "crossentropy($module, logits, targets, /, *, out=None, log_sum_exp=None, capabilities=None, "    //
+    "stream=None)\n--\n\n"                                                                            //
     "Softmax cross-entropy of each row of logits against its target class, in float32.\n\n"           //
     "Args:\n"                                                                                         //
     "  logits (Tensor): Rows of class logits of dtype float32 or bfloat16; last axis contiguous.\n"   //
@@ -2507,9 +2570,7 @@ char const doc_crossentropy[] =                                                 
     "  stream (Stream, optional): A Stream.cpu() of threads to share the call, or None for one.\n\n"  //
     "Returns:\n"                                                                                      //
     "  Tensor: The losses if `out` is not provided.\n"                                                //
-    "  None: If `out` is provided.\n\n"                                                               //
-    "Signature:\n"                                                                                    //
-    "  >>> def crossentropy(logits, targets, /, *, out, log_sum_exp, stream) -> Optional[Tensor]: ...";
+    "  None: If `out` is provided.";
 
 PyObject *api_crossentropy(PyObject *self, PyObject *const *args, Py_ssize_t const positional_args_count,
                            PyObject *args_names_tuple) {
@@ -2518,6 +2579,8 @@ PyObject *api_crossentropy(PyObject *self, PyObject *const *args, Py_ssize_t con
 }
 
 char const doc_crossentropy_gradients[] =                                                                 //
+    "crossentropy_gradients($module, logits, targets, /, *, out=None, losses=None, log_sum_exp=None, "    //
+    "scale=1.0, capabilities=None, stream=None)\n--\n\n"                                                  //
     "Gradient of the softmax cross-entropy of crossentropy() for its logits, in float32:\n"               //
     "scale * (softmax(logits) - one_hot(targets)), in the same single pass that finds the losses.\n\n"    //
     "Args:\n"                                                                                             //
@@ -2531,10 +2594,7 @@ char const doc_crossentropy_gradients[] =                                       
     "  stream (Stream, optional): A Stream.cpu() of threads to share the call, or None for one.\n\n"      //
     "Returns:\n"                                                                                          //
     "  Tensor: The gradient if `out` is not provided.\n"                                                  //
-    "  None: If `out` is provided.\n\n"                                                                   //
-    "Signature:\n"                                                                                        //
-    "  >>> def crossentropy_gradients(logits, targets, /, *, out, losses, log_sum_exp,\n"                 //
-    "  ...                             scale, stream) -> Optional[Tensor]: ...";
+    "  None: If `out` is provided.";
 
 PyObject *api_crossentropy_gradients(PyObject *self, PyObject *const *args, Py_ssize_t const positional_args_count,
                                      PyObject *args_names_tuple) {

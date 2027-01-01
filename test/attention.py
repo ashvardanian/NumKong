@@ -10,6 +10,8 @@ Author: Ash Vardanian
 Date: July 7, 2026
 """
 
+from array import array
+
 import pytest
 from base import (
     GPU,
@@ -559,6 +561,23 @@ def test_attention_gradients_on_a_gpu_fill_their_outputs_as_the_cpu_returns(np_r
         assert_allclose(np.asarray(found), wanted, atol=1e-3 * max(1.0, np.abs(wanted).max()), rtol=1e-3)
 
 
+def test_attention_options_of_none_read_as_omitted():
+    """`None`, the default of every option, gives what leaving it out gives, in packs, passes and workspaces."""
+    tokens, offsets = nk.hash((5, 2, 16), dtype="u8").cast("bf16"), array("I", [0, 2, 5])
+    pack_defaults, defaults = {"key_lengths": None, "depth": None}, {"scale": None, "depth": None}
+    kv = nk.AttentionPackedMatrix(tokens, tokens, key_offsets=offsets, **pack_defaults)
+    geometry = {"query_offsets": offsets, "key_value_head_count": 2}
+    log_sum_exp = nk.zeros((5, 2), dtype="f32")
+    out = nk.attention_packed(tokens, kv, **geometry, out=None, log_sum_exp=log_sum_exp, **defaults)
+    assert out == nk.attention_packed(tokens, kv, **geometry)
+    geometry |= {"output": out, "output_gradient": out, "log_sum_exp": log_sum_exp}
+    gradients = nk.attention_packed_gradients(tokens, kv, **geometry, **defaults)
+    assert gradients == nk.attention_packed_gradients(tokens, kv, **geometry)
+    for workspace in (nk.attention_packed_workspace, nk.attention_packed_gradients_workspace):
+        geometry = {"query_offsets": offsets, "key_value_head_count": 2}
+        assert workspace(tokens, kv, **geometry, depth=None) == workspace(tokens, kv, **geometry)
+
+
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
 def test_attention_refuses_malformed_offsets_and_operands():
     """Malformed operands and offsets, and the retired diagonal and window keywords, raise before any kernel runs."""
@@ -676,11 +695,12 @@ def test_rope_rotates_halves_out_of_place_and_in_place(capabilities, geom, dtype
     y_out = np.asarray(nk_y if dtype == "float32" else nk_y.cast("f32"))
     assert_allclose(y_out, expected, atol=atol, rtol=rtol)
 
-    # In-place: out defaults to x.
-    nk_inplace = make_nk(x_raw, dtype)
-    nk.attention_rope(nk_inplace, cos, sin, head_count, depth, capabilities=capabilities)
-    y_inplace = np.asarray(nk_inplace if dtype == "float32" else nk_inplace.cast("f32"))
-    assert_allclose(y_inplace, expected, atol=atol, rtol=rtol)
+    # In-place: out defaults to x, and None reads as omitted.
+    for omitted in ({}, {"out": None}):
+        nk_inplace = make_nk(x_raw, dtype)
+        nk.attention_rope(nk_inplace, cos, sin, head_count, depth, capabilities=capabilities, **omitted)
+        y_inplace = np.asarray(nk_inplace if dtype == "float32" else nk_inplace.cast("f32"))
+        assert_allclose(y_inplace, expected, atol=atol, rtol=rtol)
 
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")

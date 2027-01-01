@@ -803,6 +803,68 @@ def test_multiply_reads_numpy_buffers_and_keeps_negative_zeros(dtype: str, np_rn
 
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
+@pytest.mark.parametrize("kernel", [nk.add, nk.multiply], ids=["add", "multiply"])
+def test_add_and_multiply_read_operands_as_the_dtypes_they_are_given(kernel):
+    """`a_dtype` and `b_dtype` reread the bytes of an array before promotion, and have none to read in a number."""
+    stored, others = np.array([1, 2, 250, 4], dtype=np.uint8), np.array([3, 5, 7, 9], dtype=np.uint8)
+    signed = stored.view(np.int8)
+    for actual, expected in (
+        (kernel(stored, others, a_dtype="int8"), kernel(signed, others)),
+        (kernel(others, stored, a_dtype=None, b_dtype="int8"), kernel(others, signed)),
+        (kernel(stored, 2, a_dtype="int8"), kernel(signed, 2)),
+        (kernel(2, stored, b_dtype="int8"), kernel(2, signed)),
+    ):
+        assert actual.dtype == expected.dtype
+        np.testing.assert_array_equal(np.asarray(actual), np.asarray(expected))
+    for operands, keyword in (((stored, others), "a_dtype"), ((2, stored), "b_dtype")):
+        with pytest.raises(ValueError, match="dtype has itemsize 8 but buffer has itemsize 1"):
+            kernel(*operands, **{keyword: "float64"})
+        with pytest.raises(ValueError, match="Unsupported dtype"):
+            kernel(*operands, **{keyword: "int7"})
+    with pytest.raises(TypeError, match="a_dtype reads the bytes of an array"):
+        kernel(2, stored, a_dtype="int8")
+
+
+@pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
+@pytest.mark.parametrize("kernel", [nk.add, nk.multiply], ids=["add", "multiply"])
+@pytest.mark.parametrize(
+    ("dtype", "out_dtype"), [("float32", "float64"), ("float64", "float32"), ("uint8", "float32"), ("float32", "int16")]
+)
+def test_add_and_multiply_by_a_number_convert_the_array_to_out_dtype(kernel, dtype: str, out_dtype: str):
+    """With a number, `out_dtype` converts the array before the kernel runs, strided or not, and into `out` alike."""
+    stored = np.arange(1, 41, dtype=dtype).reshape(5, 8)
+    for array in (stored, stored[:, ::2], stored[::-1].T):
+        expected = (array + 2 if kernel is nk.add else array * 2).astype(out_dtype)
+        actual = np.asarray(kernel(array, 2, out_dtype=out_dtype))
+        assert actual.dtype == expected.dtype
+        np.testing.assert_array_equal(actual, expected)
+        scattered = np.zeros((*array.shape, 2), dtype="float64")
+        assert kernel(2, array, out=scattered[..., 0], out_dtype=out_dtype) is None
+        np.testing.assert_array_equal(scattered[..., 0], expected)
+        assert not scattered[..., 1].any()
+
+
+@pytest.mark.parametrize("kernel", [nk.add, nk.multiply], ids=["add", "multiply"])
+@pytest.mark.parametrize("dtype", ["int4", "uint4", "uint1"])
+def test_add_and_multiply_refuse_to_convert_packed_operands(kernel, dtype: str):
+    """A packed operand has no kernel in its own dtype, and is refused in any other instead of losing values."""
+    packed = nk.ones((8,), dtype=dtype)
+    plain = nk.ones((packed.nbytes,), dtype="u8")
+    for call in (
+        lambda: kernel(packed, plain),
+        lambda: kernel(plain, packed),
+        lambda: kernel(plain, plain, a_dtype=dtype),
+        lambda: kernel(packed, packed, out_dtype="f32"),
+        lambda: kernel(packed, 2, out_dtype="f32"),
+    ):
+        with pytest.raises(ValueError, match=f"packed operands cannot be converted, got .*'{packed.dtype}'"):
+            call()
+    for call in (lambda: kernel(packed, 2), lambda: kernel(plain, 2, out_dtype=dtype)):
+        with pytest.raises(nk.MissingKernelError):
+            call()
+
+
+@pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
 def test_multiply_out_ignores_previous_contents():
     """nk.multiply() never reads what `out` held, whether contiguous, strided or aliased."""
     a = np.array([2.0, np.inf, -3.0, 0.5] * 3, dtype="float32")

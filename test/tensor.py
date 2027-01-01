@@ -18,6 +18,7 @@ import concurrent.futures
 import gc
 import multiprocessing
 import operator
+import pickle
 import time
 import warnings
 from collections.abc import Callable
@@ -1887,6 +1888,88 @@ def test_dtype_of_none_reads_as_omitted(call: Callable, keyword: str):
     assert call(rows, **{keyword: None}) == call(rows)
 
 
+def test_functions_survive_a_pickle_round_trip():
+    """A function names the importable `numkong` as its module, so worker processes can be handed one."""
+    assert pickle.loads(pickle.dumps(nk.cdist)) is nk.cdist
+
+
+@pytest.mark.parametrize(
+    ("function", "dtype"),
+    [
+        ("dot", "f32"),
+        ("vdot", "complex64"),
+        ("sqeuclidean", "f32"),
+        ("angular", "f32"),
+        ("euclidean", "f32"),
+        ("hamming", "u8"),
+        ("jaccard", "u32"),
+        ("jensenshannon", "f32"),
+        ("kullbackleibler", "f32"),
+        ("cdist", "f32"),
+        ("add", "f32"),
+        ("multiply", "f32"),
+    ],
+)
+def test_out_of_none_reads_as_omitted(function: str, dtype: str):
+    """`out=None`, the default the stub names, returns the new tensor that leaving `out` out returns."""
+    rows, twos = nk.ones((4, 32), dtype=dtype), nk.full((4, 32), 2, dtype=dtype)
+    result = getattr(nk, function)(rows, twos, out=None)
+    assert isinstance(result, nk.Tensor)
+    assert result == getattr(nk, function)(rows, twos)
+
+
+@pytest.mark.parametrize(
+    ("function", "dtype", "out_dtype"),
+    [
+        ("dot", "f32", "f32"),
+        ("vdot", "complex64", "complex64"),
+        ("sqeuclidean", "f32", "f32"),
+        ("angular", "f32", "f32"),
+        ("euclidean", "f32", "f32"),
+        ("hamming", "u8", "f32"),
+        ("jaccard", "u32", "f32"),
+        ("jensenshannon", "f32", "f32"),
+        ("kullbackleibler", "f32", "f32"),
+        ("cdist", "f32", "f32"),
+    ],
+)
+def test_distances_of_two_vectors_fill_out(function: str, dtype: str, out_dtype: str):
+    """Two vectors write the distance they return without `out` into its one element, and refuse any other size."""
+    ones, twos = nk.ones((32,), dtype=dtype), nk.full((32,), 2, dtype=dtype)
+    distance = getattr(nk, function)(ones, twos)
+    for shape in ((), (1,), (1, 1)):
+        out = nk.full(shape, 77, dtype=out_dtype)
+        assert getattr(nk, function)(ones, twos, out=out) is None
+        assert out == nk.full(shape, distance.real, dtype=out_dtype)
+    for shape in ((0,), (2,), (1, 2)):
+        with pytest.raises(ValueError, match="exactly one element"):
+            getattr(nk, function)(ones, twos, out=nk.zeros(shape, dtype=out_dtype))
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        pytest.param(lambda rows, dtype: nk.dot(rows[0], rows[0], dtype), id="dot"),
+        pytest.param(lambda rows, dtype: nk.cdist(rows, rows, "dot", dtype=dtype), id="cdist"),
+        pytest.param(lambda rows, dtype: nk.bilinear(rows[0], rows[0], rows, dtype), id="bilinear"),
+        pytest.param(lambda rows, dtype: nk.fma(rows, rows, rows, dtype), id="fma"),
+        pytest.param(lambda rows, dtype: nk.blend(rows, rows, dtype), id="blend"),
+        pytest.param(lambda rows, dtype: nk.scale(rows, dtype), id="scale"),
+        pytest.param(lambda rows, dtype: nk.sin(rows, dtype), id="sin"),
+        pytest.param(lambda rows, dtype: nk.dots_symmetric(rows, dtype=dtype), id="dots_symmetric"),
+        pytest.param(lambda rows, dtype: nk.dots_symmetric_workspace(rows, dtype=dtype), id="dots_symmetric_workspace"),
+        pytest.param(lambda rows, dtype: nk.DotsPackedMatrix(rows, dtype), id="DotsPackedMatrix"),
+    ],
+)
+def test_functions_refuse_a_dtype_of_another_item_size(call: Callable):
+    """`dtype` reads the stored elements one for one, so a wider or a narrower one raises instead of misreading them."""
+    rows = nk.ones((32, 32), dtype="f32")
+    call(rows, "float32")
+    for dtype in ("float64", "bf16"):
+        with pytest.raises(ValueError, match="dtype has itemsize . but buffer has itemsize 4"):
+            call(rows, dtype)
+
+
 @pytest.mark.parametrize(
     "call",
     [
@@ -1895,6 +1978,7 @@ def test_dtype_of_none_reads_as_omitted(call: Callable, keyword: str):
         pytest.param(lambda rows, dtype: nk.cdist(rows, rows, "dot", dtype=dtype), id="cdist"),
         pytest.param(lambda rows, dtype: nk.dots_symmetric(rows, dtype=dtype), id="dots_symmetric"),
         pytest.param(lambda rows, dtype: nk.dots_symmetric_workspace(rows, dtype=dtype), id="dots_symmetric_workspace"),
+        pytest.param(lambda rows, dtype: nk.DotsPackedMatrix(rows, dtype), id="DotsPackedMatrix"),
         pytest.param(lambda rows, dtype: nk.moments(rows, dtype=dtype), id="moments"),
         pytest.param(lambda rows, dtype: nk.cast(rows, dtype), id="cast"),
         pytest.param(lambda rows, dtype: nk.empty((4, 32), dtype=dtype), id="empty"),

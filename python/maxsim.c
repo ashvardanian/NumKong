@@ -116,26 +116,25 @@ static PyObject *MaxSimPackedMatrix_tp_new(PyTypeObject *type, PyObject *args, P
     return new_through_fastcall(MaxSimPackedMatrix_pack, type, args, kwds);
 }
 
-static char const doc_MaxSimPackedMatrix[] =                                  //
-    "Pack a 2D matrix for MaxSim late-interaction scoring.\n\n"               //
-    "Args:\n"                                                                 //
-    "  b (array_like): Source matrix with shape [vectors,depth] and\n"        //
-    "    contiguous rows. Packing fuses no transposition: transpose a\n"      //
-    "    depth-major matrix into a contiguous copy first.\n"                  //
-    "  dtype (str, optional): Packing dtype. Default: inferred from input.\n" //
-    "    Supported values: 'bf16', 'f16', 'f32'.\n\n"                         //
-    "Returns:\n"                                                              //
-    "  MaxSimPackedMatrix: Opaque packed matrix for maxsim_packed().\n\n"     //
-    "Signature:\n"                                                            //
-    "  >>> def __new__(cls, b, /, dtype=None) -> MaxSimPackedMatrix: ...";
+static char const doc_MaxSimPackedMatrix[] =                                                 //
+    "MaxSimPackedMatrix(b, /, dtype=None, *, capabilities=None, stream=None)\n--\n\n"        //
+    "Pack a 2D matrix for MaxSim late-interaction scoring.\n\n"                              //
+    "Args:\n"                                                                                //
+    "  b (array_like): Source matrix with shape [vectors,depth] and\n"                       //
+    "    contiguous rows. Packing fuses no transposition: transpose a\n"                     //
+    "    depth-major matrix into a contiguous copy first.\n"                                 //
+    "  dtype (str or scalar type, optional): Packing dtype. Default: inferred from input.\n" //
+    "    Supported values: 'bf16', 'f16', 'f32'.\n\n"                                        //
+    "Returns:\n"                                                                             //
+    "  MaxSimPackedMatrix: Opaque packed matrix for maxsim_packed().";
 
-static char const doc_MaxSimPackedMatrix_assign[] =                                                  //
-    "Pack another matrix of the pack's dtype into the memory the pack holds, which must fit it.\n\n" //
-    "Signature:\n"                                                                                   //
-    "  >>> def assign(self, b, /) -> None: ...";
+static char const doc_MaxSimPackedMatrix_assign[] =                  //
+    "assign($self, b, /, *, capabilities=None, stream=None)\n--\n\n" //
+    "Pack another matrix of the pack's dtype into the memory the pack holds, which must fit it.";
 
 static PyMethodDef MaxSimPackedMatrix_methods[] = {
     {"pack_size", (PyCFunction)MaxSimPackedMatrix_pack_size, METH_CLASS | METH_FASTCALL | METH_KEYWORDS,
+     "pack_size($type, vectors, depth, /, dtype, *, capabilities=None)\n--\n\n" //
      "Return packed buffer size in bytes for given dimensions and dtype."},
     {"assign", (PyCFunction)MaxSimPackedMatrix_pack, METH_FASTCALL | METH_KEYWORDS, doc_MaxSimPackedMatrix_assign},
     {NULL, NULL, 0, NULL},
@@ -284,16 +283,14 @@ cleanup:
 }
 
 char const doc_maxsim_packed[] =                                                                    //
-    "maxsim_packed(queries, documents, /, *, stream=None) -> float\n\n"                             //
+    "maxsim_packed($module, queries, documents, /, *, capabilities=None, stream=None)\n--\n\n"      //
     "Compute MaxSim late-interaction score between two packed matrices.\n\n"                        //
     "Args:\n"                                                                                       //
     "  queries (MaxSimPackedMatrix): Packed query vectors.\n"                                       //
     "  documents (MaxSimPackedMatrix): Packed document vectors.\n"                                  //
     "  stream (Stream, optional): A Stream.cpu(), which runs on one thread whatever its count.\n\n" //
     "Returns:\n"                                                                                    //
-    "  float: Sum of per-query minimum angular distances.\n\n"                                      //
-    "Signature:\n"                                                                                  //
-    "  >>> def maxsim_packed(queries, documents, /, *, stream=None) -> float: ...";
+    "  float: Sum of per-query minimum angular distances.";
 
 static PyObject *maxsim_result_to_py_number(                                      //
     nk_maxsim_packed_punned_t kernel, nk_stream_t stream, nk_dtype_t input_dtype, //

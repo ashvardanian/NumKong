@@ -74,6 +74,14 @@ static int matrix_or_vector_from_object(PyObject *object, int flags, nk_dtype_t 
         return 0;
     }
 
+    // Real storage also holds complex values as interleaved components, two stored elements each
+    int const interleaved = nk_dtype_family(dtype_hint) == nk_dtype_family_complex_float_k &&
+                            (Py_ssize_t)nk_dtype_bytes_per_value(dtype_hint) == 2 * buffer->itemsize;
+    if (!interleaved && !check_item_size(dtype_hint, buffer->itemsize)) {
+        PyBuffer_Release(buffer);
+        return 0;
+    }
+
     parsed->data = buffer->buf;
     parsed->scales = NULL, parsed->scales_row_stride = 0, parsed->tensor_scale = NULL;
     if (dtype_hint != nk_dtype_unknown_k) { parsed->dtype = dtype_hint; }
@@ -110,6 +118,11 @@ static int matrix_or_vector_from_object(PyObject *object, int flags, nk_dtype_t 
         parsed->columns = buffer->shape[1];
         parsed->rows = buffer->shape[0];
         parsed->row_stride = buffer->strides[0];
+    }
+    // Only an output can hold its one value without dimensions
+    else if (buffer->ndim == 0 && (flags & PyBUF_WRITABLE)) {
+        parsed->columns = parsed->rows = 1;
+        parsed->row_stride = 0;
     }
     else {
         PyErr_SetString(PyExc_ValueError, "Input tensors must be 1D or 2D");
@@ -243,6 +256,7 @@ static PyObject *implement_dense_metric( //
         else if (PyUnicode_CompareWithASCIIString(key, "out_dtype") == 0 && !out_dtype_obj) { out_dtype_obj = value; }
         else if (!parse_dispatch_keyword(key, value, &capabilities, &stream)) return NULL;
     }
+    if (out_obj == Py_None) out_obj = NULL;
     if (!check_cpu_dispatch(capabilities, &stream)) return NULL;
 
     // Convert `dtype_obj` to `dtype`
@@ -338,7 +352,8 @@ static PyObject *implement_dense_metric( //
     // If the distance is computed between two vectors, rather than matrices, return a scalar
     nk_dtype_t const kernel_out_dtype = nk_kernel_output_dtype(metric_kind, dtype);
     block_scaled_reference_t a_reference, b_reference;
-    if (a_parsed.rank == 1 && b_parsed.rank == 1) {
+    int const two_vectors = a_parsed.rank == 1 && b_parsed.rank == 1;
+    if (two_vectors && !out_obj) {
         nk_scalar_buffer_t distance;
         if (check_status(metric(row_operand(&a_parsed, 0, &a_reference), row_operand(&b_parsed, 0, &b_reference),
                                 a_columns, &distance, stream.handle)))
@@ -362,9 +377,13 @@ static PyObject *implement_dense_metric( //
         distances_stride = distances_obj->strides[0];
     }
     else {
+        if (two_vectors && (out_parsed.rows != 1 || out_parsed.columns != 1)) {
+            PyErr_SetString(PyExc_ValueError, "Output tensor for two vectors must hold exactly one element");
+            goto cleanup;
+        }
         // The result is `count_pairs` values written along axis 0; reject an output that is rank-0
         // (no `strides[0]`/`shape[0]`) or too small to hold them, rather than overflowing its buffer.
-        if (out_buffer.ndim < 1 || (size_t)out_buffer.shape[0] < count_pairs) {
+        if (!two_vectors && (out_buffer.ndim < 1 || (size_t)out_buffer.shape[0] < count_pairs)) {
             PyErr_Format(PyExc_ValueError, "Output tensor must be at least 1-D with %zu or more elements along axis 0",
                          count_pairs);
             goto cleanup;
@@ -378,7 +397,7 @@ static PyObject *implement_dense_metric( //
             goto cleanup;
         }
         distances_start = out_parsed.data;
-        distances_stride = out_buffer.strides[0];
+        distances_stride = two_vectors ? 0 : out_buffer.strides[0];
         //? Logic suggests to return `None` in in-place mode...
         //? SciPy decided differently.
         return_obj = Py_None;
@@ -506,11 +525,9 @@ static PyObject *implement_curved_metric( //
     }
     if (dtype == nk_dtype_unknown_k) dtype = a_parsed.dtype;
 
-    Py_ssize_t const item_size = (Py_ssize_t)nk_dtype_bytes_per_value(dtype);
-    if (a_buffer.itemsize != item_size || b_buffer.itemsize != item_size || c_buffer.itemsize != item_size) {
-        PyErr_SetString(PyExc_TypeError, "Input element sizes must match the requested dtype");
+    if (!check_item_size(dtype, a_buffer.itemsize) || !check_item_size(dtype, b_buffer.itemsize) ||
+        !check_item_size(dtype, c_buffer.itemsize))
         goto cleanup;
-    }
 
     // Look up the metric and the capability
     nk_metric_curved_punned_t metric = NULL;
@@ -763,7 +780,12 @@ static PyObject *implement_cdist(                        //
         PyErr_SetString(PyExc_ValueError, "Collections can't be empty");
         goto cleanup;
     }
-    if (out_obj &&
+    int const two_vectors = a_parsed.rank == 1 && b_parsed.rank == 1;
+    if (out_obj && two_vectors && (out_parsed.rows != 1 || out_parsed.columns != 1)) {
+        PyErr_SetString(PyExc_ValueError, "Output tensor for two vectors must hold exactly one element");
+        goto cleanup;
+    }
+    if (out_obj && !two_vectors &&
         (out_parsed.rank != 2 || out_buffer.shape[0] != a_parsed.rows || out_buffer.shape[1] != b_parsed.rows)) {
         PyErr_Format(PyExc_ValueError, "Output tensor must have shape (%zu, %zu)", a_parsed.rows, b_parsed.rows);
         goto cleanup;
@@ -824,12 +846,24 @@ static PyObject *implement_cdist(                        //
                                                     &capability);
     if (!check_status(found)) goto cleanup;
 
-    // If the distance is computed between two vectors, rather than matrices, return a scalar
+    if (out_obj && nk_dtype_bytes_per_value(out_parsed.dtype) != nk_dtype_bytes_per_value(out_dtype)) {
+        PyErr_Format( //
+            PyExc_LookupError, "Output tensor scalar type must be compatible with the output type ('%s' and '%s'/'%s')",
+            nk_dtype_to_pybuffer_typestr(out_dtype), out_buffer.format ? out_buffer.format : "nil",
+            nk_dtype_to_pybuffer_typestr(out_parsed.dtype));
+        goto cleanup;
+    }
+
+    // If the distance is computed between two vectors, return a scalar or write it into `out`
     nk_dtype_t const kernel_out_dtype = nk_kernel_output_dtype(metric_kind, dtype);
-    if (a_parsed.rank == 1 && b_parsed.rank == 1) {
+    if (two_vectors) {
         nk_scalar_buffer_t distance;
-        if (check_status(metric(a_parsed.data, b_parsed.data, a_columns, &distance, stream.handle)))
-            return_obj = nk_scalar_buffer_to_py_number(&distance, kernel_out_dtype);
+        if (!check_status(metric(a_parsed.data, b_parsed.data, a_columns, &distance, stream.handle))) goto cleanup;
+        if (out_obj) {
+            nk_scalar_buffer_export(&distance, kernel_out_dtype, out_parsed.data, out_dtype);
+            return_obj = Py_NewRef(Py_None);
+        }
+        else return_obj = nk_scalar_buffer_to_py_number(&distance, kernel_out_dtype);
         goto cleanup;
     }
 
@@ -854,14 +888,6 @@ static PyObject *implement_cdist(                        //
         distances_columns_stride = distances_obj->strides[1];
     }
     else {
-        if (nk_dtype_bytes_per_value(out_parsed.dtype) != nk_dtype_bytes_per_value(out_dtype)) {
-            PyErr_Format( //
-                PyExc_LookupError,
-                "Output tensor scalar type must be compatible with the output type ('%s' and '%s'/'%s')",
-                nk_dtype_to_pybuffer_typestr(out_dtype), out_buffer.format ? out_buffer.format : "nil",
-                nk_dtype_to_pybuffer_typestr(out_parsed.dtype));
-            goto cleanup;
-        }
         distances_start = out_parsed.data;
         distances_rows_stride = out_buffer.strides[0];
         distances_columns_stride = out_buffer.strides[1];
@@ -996,26 +1022,30 @@ static nk_kernel_kind_t py_string_to_nk_kernel_kind(char const *name, Py_ssize_t
     return nk_kernel_unknown_k;
 }
 
-char const doc_cdist[] =                                                                              //
-    "Compute pairwise distances between two input sets.\n\n"                                          //
-    "Args:\n"                                                                                         //
-    "  a (Tensor): First matrix.\n"                                                                   //
-    "  b (Tensor): Second matrix.\n"                                                                  //
-    "  metric (str, optional): One of 'euclidean', 'sqeuclidean', 'angular' or 'dot', defaulting\n"   //
-    "    to 'euclidean'.\n"                                                                           //
-    "  out (Tensor, optional): Output matrix to store the result.\n"                                  //
-    "  dtype (Union[IntegralType, FloatType, ComplexType], optional): Override the presumed input\n"  //
-    "    type name.\n"                                                                                //
-    "  out_dtype (Union[FloatType, ComplexType], optional): Result type, default is 'float64'.\n"     //
-    "  stream (Stream, optional): A Stream.cpu() of threads to share the call, or None for one.\n\n"  //
-    "Returns:\n"                                                                                      //
-    "  Tensor: Pairwise distances between all inputs.\n\n"                                            //
-    "Equivalent to: `scipy.spatial.distance.cdist`.\n\n"                                              //
-    "GPU tensors raise BufferError, as packing b and mirroring a symmetric result both need device\n" //
-    "memory NumKong cannot allocate: use DotsPackedMatrix(b, out=...) with the _packed functions\n"   //
-    "instead.\n\n"                                                                                    //
-    "Signature:\n"                                                                                    //
-    "  >>> def cdist(a, b, /, metric, *, dtype, out, out_dtype, stream) -> Optional[Tensor]: ...";
+char const doc_cdist[] =                                                                                   //
+    "cdist($module, a, b, /, metric='euclidean', *, dtype=None, out=None, out_dtype=None, "                //
+    "capabilities=None, stream=None)\n--\n\n"                                                              //
+    "Compute distances between every row of `a` and every row of `b`.\n\n"                                 //
+    "Args:\n"                                                                                              //
+    "  a (Tensor): First vector or matrix.\n"                                                              //
+    "  b (Tensor): Second vector or matrix, of the dtype of `a`.\n"                                        //
+    "  metric (str, optional): Name of the distance, like 'euclidean', 'sqeuclidean', 'angular' or\n"      //
+    "    'dot', defaulting to 'euclidean'.\n"                                                              //
+    "  dtype (str or scalar type, optional): Input dtype to read both buffers as, overriding the one\n"    //
+    "    they report.\n"                                                                                   //
+    "  out (Tensor, optional): Output matrix for the distances, or one element for two vectors.\n"         //
+    "  out_dtype (str or scalar type, optional): Result dtype, by default that of `out`, else\n"           //
+    "    'float64', or 'complex128' for complex input.\n"                                                  //
+    "  stream (Stream, optional): A Stream.cpu() of threads to share the call, or None for one.\n\n"       //
+    "Returns:\n"                                                                                           //
+    "  float, int or complex: The distance between two vectors if `out` is not provided.\n"                //
+    "  Tensor: The [rows,columns] distances, a row per row of `a` and a column per row of `b`, if `out`\n" //
+    "    is not provided.\n"                                                                               //
+    "  None: If `out` is provided.\n\n"                                                                    //
+    "Equivalent to: `scipy.spatial.distance.cdist`.\n\n"                                                   //
+    "GPU tensors raise BufferError, as packing b and mirroring a symmetric result both need device\n"      //
+    "memory NumKong cannot allocate: use DotsPackedMatrix(b, out=...) with the _packed functions\n"        //
+    "instead.";
 
 PyObject *api_cdist( //
     PyObject *self, PyObject *const *args, Py_ssize_t const positional_args_count, PyObject *args_names_tuple) {
@@ -1069,6 +1099,7 @@ PyObject *api_cdist( //
         else if (PyUnicode_CompareWithASCIIString(key, "metric") == 0 && !metric_obj) { metric_obj = value; }
         else if (!parse_dispatch_keyword(key, value, &capabilities, &stream)) return NULL;
     }
+    if (out_obj == Py_None) out_obj = NULL;
     if (!check_cpu_dispatch(capabilities, &stream)) return NULL;
 
     // Convert `metric_obj` to `metric_str` and to `metric_kind`
@@ -1101,298 +1132,347 @@ PyObject *api_cdist( //
     return implement_cdist(a_obj, b_obj, out_obj, metric_kind, dtype, out_dtype, capabilities, stream);
 }
 
-char const doc_euclidean_pointer[] = "Return an integer pointer to the `numkong.euclidean` kernel.";
+char const doc_euclidean_pointer[] =                  //
+    "pointer_to_euclidean($module, dtype, /)\n--\n\n" //
+    "Return the address of the `euclidean` kernel for `dtype`, as an integer.";
 PyObject *api_euclidean_pointer(PyObject *self, PyObject *dtype_obj) {
     return implement_pointer_access(nk_kernel_euclidean_k, dtype_obj);
 }
-char const doc_sqeuclidean_pointer[] = "Return an integer pointer to the `numkong.sqeuclidean` kernel.";
+char const doc_sqeuclidean_pointer[] =                  //
+    "pointer_to_sqeuclidean($module, dtype, /)\n--\n\n" //
+    "Return the address of the `sqeuclidean` kernel for `dtype`, as an integer.";
 PyObject *api_sqeuclidean_pointer(PyObject *self, PyObject *dtype_obj) {
     return implement_pointer_access(nk_kernel_sqeuclidean_k, dtype_obj);
 }
-char const doc_angular_pointer[] = "Return an integer pointer to the `numkong.angular` kernel.";
+char const doc_angular_pointer[] =                  //
+    "pointer_to_angular($module, dtype, /)\n--\n\n" //
+    "Return the address of the `angular` kernel for `dtype`, as an integer.";
 PyObject *api_angular_pointer(PyObject *self, PyObject *dtype_obj) {
     return implement_pointer_access(nk_kernel_angular_k, dtype_obj);
 }
-char const doc_dot_pointer[] = "Return an integer pointer to the `numkong.dot` kernel.";
+char const doc_dot_pointer[] =                  //
+    "pointer_to_dot($module, dtype, /)\n--\n\n" //
+    "Return the address of the `dot` kernel for `dtype`, as an integer.";
 PyObject *api_dot_pointer(PyObject *self, PyObject *dtype_obj) {
     return implement_pointer_access(nk_kernel_dot_k, dtype_obj);
 }
-char const doc_vdot_pointer[] = "Return an integer pointer to the `numkong.vdot` kernel.";
+char const doc_vdot_pointer[] =                  //
+    "pointer_to_vdot($module, dtype, /)\n--\n\n" //
+    "Return the address of the `vdot` kernel for `dtype`, as an integer.";
 PyObject *api_vdot_pointer(PyObject *self, PyObject *dtype_obj) {
     return implement_pointer_access(nk_kernel_vdot_k, dtype_obj);
 }
-char const doc_kullbackleibler_pointer[] = "Return an integer pointer to the `numkong.kullbackleibler` kernel.";
+char const doc_kullbackleibler_pointer[] =                  //
+    "pointer_to_kullbackleibler($module, dtype, /)\n--\n\n" //
+    "Return the address of the `kullbackleibler` kernel for `dtype`, as an integer.";
 PyObject *api_kullbackleibler_pointer(PyObject *self, PyObject *dtype_obj) {
     return implement_pointer_access(nk_kernel_kullbackleibler_k, dtype_obj);
 }
-char const doc_jensenshannon_pointer[] = "Return an integer pointer to the `numkong.jensenshannon` kernel.";
+char const doc_jensenshannon_pointer[] =                  //
+    "pointer_to_jensenshannon($module, dtype, /)\n--\n\n" //
+    "Return the address of the `jensenshannon` kernel for `dtype`, as an integer.";
 PyObject *api_jensenshannon_pointer(PyObject *self, PyObject *dtype_obj) {
     return implement_pointer_access(nk_kernel_jensenshannon_k, dtype_obj);
 }
-char const doc_hamming_pointer[] = "Return an integer pointer to the `numkong.hamming` kernel.";
+char const doc_hamming_pointer[] = "Return the address of the `hamming` kernel for `dtype`, as an integer.";
 PyObject *api_hamming_pointer(PyObject *self, PyObject *dtype_obj) {
     return implement_pointer_access(nk_kernel_hamming_k, dtype_obj);
 }
-char const doc_jaccard_pointer[] = "Return an integer pointer to the `numkong.jaccard` kernel.";
+char const doc_jaccard_pointer[] = "Return the address of the `jaccard` kernel for `dtype`, as an integer.";
 PyObject *api_jaccard_pointer(PyObject *self, PyObject *dtype_obj) {
     return implement_pointer_access(nk_kernel_jaccard_k, dtype_obj);
 }
 
-char const doc_euclidean[] =                                                                         //
-    "Compute Euclidean distances between two matrices.\n\n"                                          //
-    "Args:\n"                                                                                        //
-    "  a (Union[Tensor, BlockScaledTensor]): First matrix or vector.\n"                              //
-    "  b (Union[Tensor, BlockScaledTensor]): Second matrix or vector.\n"                             //
-    "  dtype (Union[IntegralType, FloatType], optional): Override the presumed input type name.\n"   //
-    "    Supported values: 'f64', 'f32', 'f16', 'bf16', 'e4m3', 'e5m2', 'e2m3', 'e3m2',\n"           //
-    "    'i8', 'u8', 'i4', 'u4'.\n"                                                                  //
-    "  out (Tensor, optional): Vector for resulting distances. Allocates a new tensor by default.\n" //
-    "  out_dtype (FloatType, optional): Result type, default is 'float64'.\n\n"                      //
-    "Returns:\n"                                                                                     //
-    "  Tensor: The distances if `out` is not provided.\n"                                            //
-    "  None: If `out` is provided. Operation will be performed in-place.\n\n"                        //
-    "Equivalent to: `scipy.spatial.distance.euclidean`.\n\n"                                         //
-    "Signature:\n"                                                                                   //
-    "  >>> def euclidean(a, b, /, dtype, *, out, out_dtype) -> Optional[Tensor]: ...";
+char const doc_euclidean[] =                                                                             //
+    "euclidean($module, a, b, /, dtype=None, *, out=None, out_dtype=None, capabilities=None, "           //
+    "stream=None)\n--\n\n"                                                                               //
+    "Compute the Euclidean distance between two vectors.\n\n"                                            //
+    "Two vectors give a scalar, or fill the one element of `out`. Matrices pair row i of `a` with\n"     //
+    "row i of `b`, a single row pairing with every row of the other.\n\n"                                //
+    "Args:\n"                                                                                            //
+    "  a (Tensor or BlockScaledTensor): First real or integer vector or matrix.\n"                       //
+    "  b (Tensor or BlockScaledTensor): Second real or integer vector or matrix, of the dtype of `a`.\n" //
+    "  dtype (str or scalar type, optional): Input dtype to read both buffers as, overriding the one\n"  //
+    "    they report. Supported values: 'f64', 'f32', 'f16', 'bf16', 'e4m3', 'e5m2', 'e2m3', 'e3m2',\n"  //
+    "    'i8', 'u8', 'i4', 'u4'.\n"                                                                      //
+    "  out (Tensor, optional): Output vector for the results. Allocates a new tensor by default.\n"      //
+    "  out_dtype (str or scalar type, optional): Result dtype, by default that of `out`, else\n"         //
+    "    'float64'.\n\n"                                                                                 //
+    "Returns:\n"                                                                                         //
+    "  float: The distance of two vectors if `out` is not provided.\n"                                   //
+    "  Tensor: One distance per pair of rows if `out` is not provided.\n"                                //
+    "  None: If `out` is provided.\n\n"                                                                  //
+    "Equivalent to: `scipy.spatial.distance.euclidean`.";
 
 PyObject *api_euclidean(PyObject *self, PyObject *const *args, Py_ssize_t const positional_args_count,
                         PyObject *args_names_tuple) {
     return implement_dense_metric(nk_kernel_euclidean_k, args, positional_args_count, args_names_tuple);
 }
 
-char const doc_sqeuclidean[] =                                                                       //
-    "Compute squared Euclidean distances between two matrices.\n\n"                                  //
-    "Args:\n"                                                                                        //
-    "  a (Union[Tensor, BlockScaledTensor]): First matrix or vector.\n"                              //
-    "  b (Union[Tensor, BlockScaledTensor]): Second matrix or vector.\n"                             //
-    "  dtype (Union[IntegralType, FloatType], optional): Override the presumed input type name.\n"   //
-    "    Supported values: 'f64', 'f32', 'f16', 'bf16', 'e4m3', 'e5m2', 'e2m3', 'e3m2',\n"           //
-    "    'e2m1', 'i8', 'u8', 'i4', 'u4', 'u1'.\n"                                                    //
-    "  out (Tensor, optional): Vector for resulting distances. Allocates a new tensor by default.\n" //
-    "  out_dtype (FloatType, optional): Result type, default is 'float64'.\n\n"                      //
-    "Returns:\n"                                                                                     //
-    "  Tensor: The distances if `out` is not provided.\n"                                            //
-    "  None: If `out` is provided. Operation will be performed in-place.\n\n"                        //
-    "Equivalent to: `scipy.spatial.distance.sqeuclidean`.\n\n"                                       //
-    "Signature:\n"                                                                                   //
-    "  >>> def sqeuclidean(a, b, /, dtype, *, out, out_dtype) -> Optional[Tensor]: ...";
+char const doc_sqeuclidean[] =                                                                           //
+    "sqeuclidean($module, a, b, /, dtype=None, *, out=None, out_dtype=None, capabilities=None, "         //
+    "stream=None)\n--\n\n"                                                                               //
+    "Compute the squared Euclidean distance between two vectors.\n\n"                                    //
+    "Two vectors give a scalar, or fill the one element of `out`. Matrices pair row i of `a` with\n"     //
+    "row i of `b`, a single row pairing with every row of the other.\n\n"                                //
+    "Args:\n"                                                                                            //
+    "  a (Tensor or BlockScaledTensor): First real or integer vector or matrix.\n"                       //
+    "  b (Tensor or BlockScaledTensor): Second real or integer vector or matrix, of the dtype of `a`.\n" //
+    "  dtype (str or scalar type, optional): Input dtype to read both buffers as, overriding the one\n"  //
+    "    they report. Supported values: 'f64', 'f32', 'f16', 'bf16', 'e4m3', 'e5m2', 'e2m3', 'e3m2',\n"  //
+    "    'e2m1', 'i8', 'u8', 'i4', 'u4', 'u1'.\n"                                                        //
+    "  out (Tensor, optional): Output vector for the results. Allocates a new tensor by default.\n"      //
+    "  out_dtype (str or scalar type, optional): Result dtype, by default that of `out`, else\n"         //
+    "    'float64'.\n\n"                                                                                 //
+    "Returns:\n"                                                                                         //
+    "  float or int: The distance of two vectors if `out` is not provided.\n"                            //
+    "  Tensor: One distance per pair of rows if `out` is not provided.\n"                                //
+    "  None: If `out` is provided.\n\n"                                                                  //
+    "Equivalent to: `scipy.spatial.distance.sqeuclidean`.";
 
 PyObject *api_sqeuclidean(PyObject *self, PyObject *const *args, Py_ssize_t const positional_args_count,
                           PyObject *args_names_tuple) {
     return implement_dense_metric(nk_kernel_sqeuclidean_k, args, positional_args_count, args_names_tuple);
 }
 
-char const doc_angular[] =                                                                           //
-    "Compute angular distances between two matrices.\n\n"                                            //
-    "Args:\n"                                                                                        //
-    "  a (Union[Tensor, BlockScaledTensor]): First matrix or vector.\n"                              //
-    "  b (Union[Tensor, BlockScaledTensor]): Second matrix or vector.\n"                             //
-    "  dtype (Union[IntegralType, FloatType], optional): Override the presumed input type name.\n"   //
-    "    Supported values: 'f64', 'f32', 'f16', 'bf16', 'e4m3', 'e5m2', 'e2m3', 'e3m2',\n"           //
-    "    'i8', 'u8', 'i4', 'u4'.\n"                                                                  //
-    "  out (Tensor, optional): Vector for resulting distances. Allocates a new tensor by default.\n" //
-    "  out_dtype (FloatType, optional): Result type, default is 'float64'.\n\n"                      //
-    "Returns:\n"                                                                                     //
-    "  Tensor: The distances if `out` is not provided.\n"                                            //
-    "  None: If `out` is provided. Operation will be performed in-place.\n\n"                        //
-    "Equivalent to: `scipy.spatial.distance.cosine`.\n\n"                                            //
-    "Signature:\n"                                                                                   //
-    "  >>> def angular(a, b, /, dtype, *, out, out_dtype) -> Optional[Tensor]: ...";
+char const doc_angular[] =                                                                               //
+    "angular($module, a, b, /, dtype=None, *, out=None, out_dtype=None, capabilities=None, "             //
+    "stream=None)\n--\n\n"                                                                               //
+    "Compute the angular distance, also known as cosine distance, between two vectors.\n\n"              //
+    "Two vectors give a scalar, or fill the one element of `out`. Matrices pair row i of `a` with\n"     //
+    "row i of `b`, a single row pairing with every row of the other.\n\n"                                //
+    "Args:\n"                                                                                            //
+    "  a (Tensor or BlockScaledTensor): First real or integer vector or matrix.\n"                       //
+    "  b (Tensor or BlockScaledTensor): Second real or integer vector or matrix, of the dtype of `a`.\n" //
+    "  dtype (str or scalar type, optional): Input dtype to read both buffers as, overriding the one\n"  //
+    "    they report. Supported values: 'f64', 'f32', 'f16', 'bf16', 'e4m3', 'e5m2', 'e2m3', 'e3m2',\n"  //
+    "    'i8', 'u8', 'i4', 'u4'.\n"                                                                      //
+    "  out (Tensor, optional): Output vector for the results. Allocates a new tensor by default.\n"      //
+    "  out_dtype (str or scalar type, optional): Result dtype, by default that of `out`, else\n"         //
+    "    'float64'.\n\n"                                                                                 //
+    "Returns:\n"                                                                                         //
+    "  float: The distance of two vectors if `out` is not provided.\n"                                   //
+    "  Tensor: One distance per pair of rows if `out` is not provided.\n"                                //
+    "  None: If `out` is provided.\n\n"                                                                  //
+    "Equivalent to: `scipy.spatial.distance.cosine`.";
 
 PyObject *api_angular(PyObject *self, PyObject *const *args, Py_ssize_t const positional_args_count,
                       PyObject *args_names_tuple) {
     return implement_dense_metric(nk_kernel_angular_k, args, positional_args_count, args_names_tuple);
 }
 
-char const doc_dot[] =                                                                                 //
-    "Compute the dot product between two matrices, real or complex.\n\n"                               //
-    "Args:\n"                                                                                          //
-    "  a (Union[Tensor, BlockScaledTensor]): First matrix or vector.\n"                                //
-    "  b (Union[Tensor, BlockScaledTensor]): Second matrix or vector.\n"                               //
-    "  dtype (Union[IntegralType, FloatType, ComplexType], optional): Override the input type.\n"      //
-    "    Supported values: 'f64', 'f32', 'f16', 'bf16', 'e4m3', 'e5m2', 'e2m3', 'e3m2', 'i8', 'u8',\n" //
-    "    'e2m1', 'i4', 'u4', 'u1', 'complex64', 'complex128', 'complex32', 'bcomplex32'.\n"            //
-    "  out (Tensor, optional): Vector for resulting distances. Allocates a new tensor by default.\n"   //
-    "  out_dtype (Union[FloatType, ComplexType], optional): Result type, default is 'float64'.\n\n"    //
-    "Returns:\n"                                                                                       //
-    "  Tensor: The distances if `out` is not provided.\n"                                              //
-    "  None: If `out` is provided. Operation will be performed in-place.\n\n"                          //
-    "Similar to `numpy.inner`.\n\n"                                                                    //
-    "Signature:\n"                                                                                     //
-    "  >>> def dot(a, b, /, dtype, *, out, out_dtype) -> Optional[Tensor]: ...";
+char const doc_dot[] =                                                                                       //
+    "dot($module, a, b, /, dtype=None, *, out=None, out_dtype=None, capabilities=None, stream=None)\n--\n\n" //
+    "Compute the dot product of two real or complex vectors.\n\n"                                            //
+    "Two vectors give a scalar, or fill the one element of `out`. Matrices pair row i of `a` with\n"         //
+    "row i of `b`, a single row pairing with every row of the other.\n\n"                                    //
+    "Args:\n"                                                                                                //
+    "  a (Tensor or BlockScaledTensor): First real or complex vector or matrix.\n"                           //
+    "  b (Tensor or BlockScaledTensor): Second real or complex vector or matrix, of the dtype of `a`.\n"     //
+    "  dtype (str or scalar type, optional): Input dtype to read both buffers as, overriding the one\n"      //
+    "    they report. Supported values: 'f64', 'f32', 'f16', 'bf16', 'e4m3', 'e5m2', 'e2m3', 'e3m2',\n"      //
+    "    'i8', 'u8', 'e2m1', 'i4', 'u4', 'u1', 'complex64', 'complex128', 'complex32', 'bcomplex32'.\n"      //
+    "  out (Tensor, optional): Output vector for the results. Allocates a new tensor by default.\n"          //
+    "  out_dtype (str or scalar type, optional): Result dtype, by default that of `out`, else\n"             //
+    "    'float64', or 'complex128' for complex input.\n\n"                                                  //
+    "Returns:\n"                                                                                             //
+    "  float, int or complex: The product of two vectors if `out` is not provided.\n"                        //
+    "  Tensor: One product per pair of rows if `out` is not provided.\n"                                     //
+    "  None: If `out` is provided.\n\n"                                                                      //
+    "Similar to `numpy.dot`, but pairing the rows of matrices.";
 
 PyObject *api_dot(PyObject *self, PyObject *const *args, Py_ssize_t const positional_args_count,
                   PyObject *args_names_tuple) {
     return implement_dense_metric(nk_kernel_dot_k, args, positional_args_count, args_names_tuple);
 }
 
-char const doc_vdot[] =                                                                              //
-    "Compute the conjugate dot product between two complex matrices.\n\n"                            //
-    "Args:\n"                                                                                        //
-    "  a (Tensor): First complex matrix or vector.\n"                                                //
-    "  b (Tensor): Second complex matrix or vector.\n"                                               //
-    "  dtype (ComplexType, optional): Override the presumed input type name.\n"                      //
-    "    Supported values: 'complex64', 'complex128', 'complex32', 'bcomplex32'.\n"                  //
-    "  out (Tensor, optional): Vector for resulting distances. Allocates a new tensor by default.\n" //
-    "  out_dtype (Union[ComplexType], optional): Result type, default is 'float64'.\n\n"             //
-    "Returns:\n"                                                                                     //
-    "  Tensor: The distances if `out` is not provided.\n"                                            //
-    "  None: If `out` is provided. Operation will be performed in-place.\n\n"                        //
-    "Equivalent to: `numpy.vdot`.\n\n"                                                               //
-    "Signature:\n"                                                                                   //
-    "  >>> def vdot(a, b, /, dtype, *, out, out_dtype) -> Optional[Tensor]: ...";
+char const doc_vdot[] =                                                                                 //
+    "vdot($module, a, b, /, dtype=None, *, out=None, out_dtype=None, capabilities=None, "               //
+    "stream=None)\n--\n\n"                                                                              //
+    "Compute the dot product of two complex vectors, conjugating the first.\n\n"                        //
+    "Two vectors give a scalar, or fill the one element of `out`. Matrices pair row i of `a` with\n"    //
+    "row i of `b`, a single row pairing with every row of the other.\n\n"                               //
+    "Args:\n"                                                                                           //
+    "  a (Tensor): First complex vector or matrix.\n"                                                   //
+    "  b (Tensor): Second complex vector or matrix, of the dtype of `a`.\n"                             //
+    "  dtype (str or scalar type, optional): Input dtype to read both buffers as, overriding the one\n" //
+    "    they report. Supported values: 'complex64', 'complex128', 'complex32', 'bcomplex32'.\n"        //
+    "  out (Tensor, optional): Output vector for the results. Allocates a new tensor by default.\n"     //
+    "  out_dtype (str or scalar type, optional): Result dtype, by default that of `out`, else\n"        //
+    "    'complex128'.\n\n"                                                                             //
+    "Returns:\n"                                                                                        //
+    "  complex: The product of two vectors if `out` is not provided.\n"                                 //
+    "  Tensor: One product per pair of rows if `out` is not provided.\n"                                //
+    "  None: If `out` is provided.\n\n"                                                                 //
+    "Equivalent to: `numpy.vdot`.";
 
 PyObject *api_vdot(PyObject *self, PyObject *const *args, Py_ssize_t const positional_args_count,
                    PyObject *args_names_tuple) {
     return implement_dense_metric(nk_kernel_vdot_k, args, positional_args_count, args_names_tuple);
 }
 
-char const doc_kullbackleibler[] =                                                                   //
-    "Compute Kullback-Leibler divergences between two matrices.\n\n"                                 //
-    "Args:\n"                                                                                        //
-    "  a (Tensor): First floating-point matrix or vector.\n"                                         //
-    "  b (Tensor): Second floating-point matrix or vector.\n"                                        //
-    "  dtype (FloatType, optional): Override the presumed input type name.\n"                        //
-    "    Supported values: 'f64', 'f32', 'f16', 'bf16'.\n"                                           //
-    "  out (Tensor, optional): Vector for resulting distances. Allocates a new tensor by default.\n" //
-    "  out_dtype (FloatType, optional): Result type, default is 'float64'.\n\n"                      //
-    "Returns:\n"                                                                                     //
-    "  Tensor: The distances if `out` is not provided.\n"                                            //
-    "  None: If `out` is provided. Operation will be performed in-place.\n\n"                        //
-    "Equivalent to: `scipy.special.kl_div`.\n\n"                                                     //
-    "Signature:\n"                                                                                   //
-    "  >>> def kullbackleibler(a, b, /, dtype, *, out, out_dtype) -> Optional[Tensor]: ...";
+char const doc_kullbackleibler[] =                                                                      //
+    "kullbackleibler($module, a, b, /, dtype=None, *, out=None, out_dtype=None, capabilities=None, "    //
+    "stream=None)\n--\n\n"                                                                              //
+    "Compute the Kullback-Leibler divergence between two probability distributions.\n\n"                //
+    "Two vectors give a scalar, or fill the one element of `out`. Matrices pair row i of `a` with\n"    //
+    "row i of `b`, a single row pairing with every row of the other.\n\n"                               //
+    "Args:\n"                                                                                           //
+    "  a (Tensor): First probability vector or matrix.\n"                                               //
+    "  b (Tensor): Second probability vector or matrix, of the dtype of `a`.\n"                         //
+    "  dtype (str or scalar type, optional): Input dtype to read both buffers as, overriding the one\n" //
+    "    they report. Supported values: 'f64', 'f32', 'f16', 'bf16'.\n"                                 //
+    "  out (Tensor, optional): Output vector for the results. Allocates a new tensor by default.\n"     //
+    "  out_dtype (str or scalar type, optional): Result dtype, by default that of `out`, else\n"        //
+    "    'float64'.\n\n"                                                                                //
+    "Returns:\n"                                                                                        //
+    "  float: The divergence of two vectors if `out` is not provided.\n"                                //
+    "  Tensor: One divergence per pair of rows if `out` is not provided.\n"                             //
+    "  None: If `out` is provided.\n\n"                                                                 //
+    "Similar to: `scipy.special.kl_div`, summed over the elements.";
 
 PyObject *api_kullbackleibler(PyObject *self, PyObject *const *args, Py_ssize_t const positional_args_count,
                               PyObject *args_names_tuple) {
     return implement_dense_metric(nk_kernel_kullbackleibler_k, args, positional_args_count, args_names_tuple);
 }
 
-char const doc_jensenshannon[] =                                                                     //
-    "Compute Jensen-Shannon distances between two matrices.\n\n"                                     //
-    "Args:\n"                                                                                        //
-    "  a (Tensor): First floating-point matrix or vector.\n"                                         //
-    "  b (Tensor): Second floating-point matrix or vector.\n"                                        //
-    "  dtype (FloatType, optional): Override the presumed input type name.\n"                        //
-    "    Supported values: 'f64', 'f32', 'f16', 'bf16'.\n"                                           //
-    "  out (Tensor, optional): Vector for resulting distances. Allocates a new tensor by default.\n" //
-    "  out_dtype (FloatType, optional): Result type, default is 'float64'.\n\n"                      //
-    "Returns:\n"                                                                                     //
-    "  Tensor: The distances if `out` is not provided.\n"                                            //
-    "  None: If `out` is provided. Operation will be performed in-place.\n\n"                        //
-    "Equivalent to: `scipy.spatial.distance.jensenshannon`.\n\n"                                     //
-    "Signature:\n"                                                                                   //
-    "  >>> def jensenshannon(a, b, /, dtype, *, out, out_dtype) -> Optional[Tensor]: ...";
+char const doc_jensenshannon[] =                                                                        //
+    "jensenshannon($module, a, b, /, dtype=None, *, out=None, out_dtype=None, capabilities=None, "      //
+    "stream=None)\n--\n\n"                                                                              //
+    "Compute the Jensen-Shannon distance between two probability distributions.\n\n"                    //
+    "Two vectors give a scalar, or fill the one element of `out`. Matrices pair row i of `a` with\n"    //
+    "row i of `b`, a single row pairing with every row of the other.\n\n"                               //
+    "Args:\n"                                                                                           //
+    "  a (Tensor): First probability vector or matrix.\n"                                               //
+    "  b (Tensor): Second probability vector or matrix, of the dtype of `a`.\n"                         //
+    "  dtype (str or scalar type, optional): Input dtype to read both buffers as, overriding the one\n" //
+    "    they report. Supported values: 'f64', 'f32', 'f16', 'bf16'.\n"                                 //
+    "  out (Tensor, optional): Output vector for the results. Allocates a new tensor by default.\n"     //
+    "  out_dtype (str or scalar type, optional): Result dtype, by default that of `out`, else\n"        //
+    "    'float64'.\n\n"                                                                                //
+    "Returns:\n"                                                                                        //
+    "  float: The distance of two vectors if `out` is not provided.\n"                                  //
+    "  Tensor: One distance per pair of rows if `out` is not provided.\n"                               //
+    "  None: If `out` is provided.\n\n"                                                                 //
+    "Equivalent to: `scipy.spatial.distance.jensenshannon`.";
 
 PyObject *api_jensenshannon(PyObject *self, PyObject *const *args, Py_ssize_t const positional_args_count,
                             PyObject *args_names_tuple) {
     return implement_dense_metric(nk_kernel_jensenshannon_k, args, positional_args_count, args_names_tuple);
 }
 
-char const doc_hamming[] =                                                                           //
-    "Compute Hamming distances between two matrices.\n\n"                                            //
-    "Args:\n"                                                                                        //
-    "  a (Tensor): First binary matrix or vector.\n"                                                 //
-    "  b (Tensor): Second binary matrix or vector.\n"                                                //
-    "  dtype (IntegralType, optional): Override the presumed input type name.\n"                     //
-    "    Supported values: 'u1', 'u8'.\n"                                                            //
-    "  out (Tensor, optional): Vector for resulting distances. Allocates a new tensor by default.\n" //
-    "  out_dtype (FloatType, optional): Result type, default is 'float64'.\n\n"                      //
-    "Returns:\n"                                                                                     //
-    "  Tensor: The distances if `out` is not provided.\n"                                            //
-    "  None: If `out` is provided. Operation will be performed in-place.\n\n"                        //
-    "Similar to: `scipy.spatial.distance.hamming`.\n\n"                                              //
-    "Signature:\n"                                                                                   //
-    "  >>> def hamming(a, b, /, dtype, *, out, out_dtype) -> Optional[Tensor]: ...";
+char const doc_hamming[] =                                                                              //
+    "hamming($module, a, b, /, dtype=None, *, out=None, out_dtype=None, capabilities=None, "            //
+    "stream=None)\n--\n\n"                                                                              //
+    "Compute the Hamming distance between two binary vectors.\n\n"                                      //
+    "Two vectors give a scalar, or fill the one element of `out`. Matrices pair row i of `a` with\n"    //
+    "row i of `b`, a single row pairing with every row of the other.\n\n"                               //
+    "Args:\n"                                                                                           //
+    "  a (Tensor): First binary vector or matrix.\n"                                                    //
+    "  b (Tensor): Second binary vector or matrix, of the dtype of `a`.\n"                              //
+    "  dtype (str or scalar type, optional): Input dtype to read both buffers as, overriding the one\n" //
+    "    they report. Supported values: 'u1', 'u8'.\n"                                                  //
+    "  out (Tensor, optional): Output vector for the results. Allocates a new tensor by default.\n"     //
+    "  out_dtype (str or scalar type, optional): Result dtype, by default that of `out`, else\n"        //
+    "    'float64'.\n\n"                                                                                //
+    "Returns:\n"                                                                                        //
+    "  int: The distance of two vectors if `out` is not provided.\n"                                    //
+    "  Tensor: One distance per pair of rows if `out` is not provided.\n"                               //
+    "  None: If `out` is provided.\n\n"                                                                 //
+    "Similar to: `scipy.spatial.distance.hamming`.";
 
 PyObject *api_hamming(PyObject *self, PyObject *const *args, Py_ssize_t const positional_args_count,
                       PyObject *args_names_tuple) {
     return implement_dense_metric(nk_kernel_hamming_k, args, positional_args_count, args_names_tuple);
 }
 
-char const doc_jaccard[] =                                                                           //
-    "Compute Jaccard distances, the bitwise Tanimoto metric, between two matrices.\n\n"              //
-    "Args:\n"                                                                                        //
-    "  a (Tensor): First binary matrix or vector.\n"                                                 //
-    "  b (Tensor): Second binary matrix or vector.\n"                                                //
-    "  dtype (IntegralType, optional): Override the presumed input type name.\n"                     //
-    "    Supported values: 'u1', 'u16', 'u32'.\n"                                                    //
-    "  out (Tensor, optional): Vector for resulting distances. Allocates a new tensor by default.\n" //
-    "  out_dtype (FloatType, optional): Result type, default is 'float64'.\n\n"                      //
-    "Returns:\n"                                                                                     //
-    "  Tensor: The distances if `out` is not provided.\n"                                            //
-    "  None: If `out` is provided. Operation will be performed in-place.\n\n"                        //
-    "Similar to: `scipy.spatial.distance.jaccard`.\n\n"                                              //
-    "Signature:\n"                                                                                   //
-    "  >>> def jaccard(a, b, /, dtype, *, out, out_dtype) -> Optional[Tensor]: ...";
+char const doc_jaccard[] =                                                                              //
+    "jaccard($module, a, b, /, dtype=None, *, out=None, out_dtype=None, capabilities=None, "            //
+    "stream=None)\n--\n\n"                                                                              //
+    "Compute the Jaccard distance, the bitwise Tanimoto metric, between two binary vectors.\n\n"        //
+    "Two vectors give a scalar, or fill the one element of `out`. Matrices pair row i of `a` with\n"    //
+    "row i of `b`, a single row pairing with every row of the other.\n\n"                               //
+    "Args:\n"                                                                                           //
+    "  a (Tensor): First binary vector or matrix.\n"                                                    //
+    "  b (Tensor): Second binary vector or matrix, of the dtype of `a`.\n"                              //
+    "  dtype (str or scalar type, optional): Input dtype to read both buffers as, overriding the one\n" //
+    "    they report. Supported values: 'u1', 'u16', 'u32'.\n"                                          //
+    "  out (Tensor, optional): Output vector for the results. Allocates a new tensor by default.\n"     //
+    "  out_dtype (str or scalar type, optional): Result dtype, by default that of `out`, else\n"        //
+    "    'float64'.\n\n"                                                                                //
+    "Returns:\n"                                                                                        //
+    "  float: The distance of two vectors if `out` is not provided.\n"                                  //
+    "  Tensor: One distance per pair of rows if `out` is not provided.\n"                               //
+    "  None: If `out` is provided.\n\n"                                                                 //
+    "Similar to: `scipy.spatial.distance.jaccard`.";
 
 PyObject *api_jaccard(PyObject *self, PyObject *const *args, Py_ssize_t const positional_args_count,
                       PyObject *args_names_tuple) {
     return implement_dense_metric(nk_kernel_jaccard_k, args, positional_args_count, args_names_tuple);
 }
 
-char const doc_bilinear[] =                                                                                 //
-    "Compute the bilinear form aᵀ × M × b of two vectors under a metric tensor M.\n\n"                      //
-    "Args:\n"                                                                                               //
-    "  a (Tensor): First contiguous vector of length d.\n"                                                  //
-    "  b (Tensor): Second contiguous vector of length d.\n"                                                 //
-    "  metric_tensor (Tensor): C-contiguous [d,d] matrix C in a.T @ C @ b.\n"                               //
-    "  dtype (str, optional): Interpret all three buffers as this dtype without changing element size.\n\n" //
-    "Returns:\n"                                                                                            //
-    "  float or complex: The bilinear form.\n\n"                                                            //
-    "For complex vectors the first operand is transposed without conjugation.\n\n"                          //
-    "Signature:\n"                                                                                          //
-    "  >>> def bilinear(a, b, metric_tensor, /, dtype=None) -> float | complex: ...";
+char const doc_bilinear[] =                                                                            //
+    "bilinear($module, a, b, metric_tensor, /, dtype=None, *, capabilities=None, stream=None)\n--\n\n" //
+    "Compute the bilinear form aᵀ × M × b of two vectors under a metric tensor M.\n\n"                 //
+    "Args:\n"                                                                                          //
+    "  a (Tensor): First contiguous vector of length d.\n"                                             //
+    "  b (Tensor): Second contiguous vector of length d.\n"                                            //
+    "  metric_tensor (Tensor): C-contiguous [d,d] matrix M defining the bilinear form.\n"              //
+    "  dtype (str or scalar type, optional): Interpret all three buffers as this dtype without\n"      //
+    "    changing element size.\n\n"                                                                   //
+    "Returns:\n"                                                                                       //
+    "  float or complex: The bilinear form.\n\n"                                                       //
+    "Like `numpy.dot(a, metric_tensor @ b)`, it does not conjugate the first vector of a complex pair.";
 
 PyObject *api_bilinear(PyObject *self, PyObject *const *args, Py_ssize_t const positional_args_count,
                        PyObject *args_names_tuple) {
     return implement_curved_metric(nk_kernel_bilinear_k, args, positional_args_count, args_names_tuple);
 }
 
-char const doc_mahalanobis[] =                                                                              //
-    "Compute the Mahalanobis distance between two vectors given an inverse covariance matrix.\n\n"          //
-    "Args:\n"                                                                                               //
-    "  a (Tensor): First contiguous vector of length d.\n"                                                  //
-    "  b (Tensor): Second contiguous vector of length d.\n"                                                 //
-    "  inverse_covariance (Tensor): C-contiguous [d,d] inverse covariance matrix.\n"                        //
-    "  dtype (str, optional): Interpret all three buffers as this dtype without changing element size.\n\n" //
-    "Returns:\n"                                                                                            //
-    "  float: The Mahalanobis distance.\n\n"                                                                //
-    "Equivalent to: `scipy.spatial.distance.mahalanobis`.\n\n"                                              //
-    "Signature:\n"                                                                                          //
-    "  >>> def mahalanobis(a, b, inverse_covariance, /, dtype=None) -> float: ...";
+char const doc_mahalanobis[] =                                                                     //
+    "mahalanobis($module, a, b, inverse_covariance, /, dtype=None, *, capabilities=None, "         //
+    "stream=None)\n--\n\n"                                                                         //
+    "Compute the Mahalanobis distance between two vectors given an inverse covariance matrix.\n\n" //
+    "Args:\n"                                                                                      //
+    "  a (Tensor): First contiguous vector of length d.\n"                                         //
+    "  b (Tensor): Second contiguous vector of length d.\n"                                        //
+    "  inverse_covariance (Tensor): C-contiguous [d,d] inverse covariance matrix.\n"               //
+    "  dtype (str or scalar type, optional): Interpret all three buffers as this dtype without\n"  //
+    "    changing element size.\n\n"                                                               //
+    "Returns:\n"                                                                                   //
+    "  float: The Mahalanobis distance.\n\n"                                                       //
+    "Equivalent to: `scipy.spatial.distance.mahalanobis`.";
 
 PyObject *api_mahalanobis(PyObject *self, PyObject *const *args, Py_ssize_t const positional_args_count,
                           PyObject *args_names_tuple) {
     return implement_curved_metric(nk_kernel_mahalanobis_k, args, positional_args_count, args_names_tuple);
 }
 
-char const doc_sparse_intersect[] =                              //
-    "Compute the intersection of two sorted integer arrays.\n\n" //
-    "Args:\n"                                                    //
-    "  a (Tensor): First sorted integer array.\n"                //
-    "  b (Tensor): Second sorted integer array.\n\n"             //
-    "Returns:\n"                                                 //
-    "  int: The number of intersecting elements.\n\n"            //
-    "Similar to: `numpy.intersect1d`.\n\n"                       //
-    "Signature:\n"                                               //
-    "  >>> def sparse_intersect(a, b, /) -> int: ...";
+char const doc_sparse_intersect[] =                                                 //
+    "sparse_intersect($module, a, b, /, *, capabilities=None, stream=None)\n--\n\n" //
+    "Count the elements two sorted integer arrays share.\n\n"                       //
+    "Args:\n"                                                                       //
+    "  a (Tensor): First sorted integer array.\n"                                   //
+    "  b (Tensor): Second sorted integer array.\n\n"                                //
+    "Returns:\n"                                                                    //
+    "  int: The number of intersecting elements.\n\n"                               //
+    "Similar to: `numpy.intersect1d`, returning the size of the intersection rather than its elements.";
 
 PyObject *api_sparse_intersect(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
     return implement_sparse_metric(nk_kernel_sparse_intersect_k, args, nargs, kwnames);
 }
 
 char const doc_sparse_dot[] =                                                                       //
-    "Compute the weighted sparse dot product of two sorted index arrays.\n\n"                       //
+    "sparse_dot($module, a_indices, a_weights, b_indices, b_weights, /, *, capabilities=None, "     //
+    "stream=None)\n--\n\n"                                                                          //
+    "Compute the weighted dot product of two sparse vectors over their shared indices.\n\n"         //
     "Args:\n"                                                                                       //
     "  a_indices (Tensor): First sorted index array, uint16 or uint32.\n"                           //
     "  a_weights (Tensor): Weight array corresponding to a_indices, bf16 or float32.\n"             //
     "  b_indices (Tensor): Second sorted index array, matching a_indices' dtype.\n"                 //
     "  b_weights (Tensor): Weight array corresponding to b_indices, matching a_weights' dtype.\n\n" //
     "Returns:\n"                                                                                    //
-    "  float: The weighted dot product of intersecting indices.\n\n"                                //
-    "Signature:\n"                                                                                  //
-    "  >>> def sparse_dot(a_indices, a_weights, b_indices, b_weights, /) -> float: ...";
+    "  float: The weighted dot product of intersecting indices.";
 
 PyObject *api_sparse_dot(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
     nk_unused_(self);

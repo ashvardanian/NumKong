@@ -86,12 +86,12 @@ static PyObject *GeospatialPackedMatrix_pack_size(PyObject *cls, PyObject *const
 }
 
 static char const doc_GeospatialPackedMatrix_copy[] =                                            //
-    "copy(capabilities, *, stream=None)\n\n"                                                     //
+    "copy($self, /, capabilities, *, stream=None)\n--\n\n"                                       //
     "Copy the pack into the unified memory of `capabilities`, which the packed functions of\n"   //
     "those capabilities read in place and the host reads as usual. The copy lives until it is\n" //
     "gone, so keep it past nk.stream_synchronize().\n\n"                                         //
     "Args:\n"                                                                                    //
-    "  capabilities (int): A producer's mask, like nk.capabilities_enabled_cuda(0).\n"           //
+    "  capabilities (Capability): A producer's mask, like nk.capabilities_enabled_cuda(0).\n"    //
     "  stream (Stream, optional): A stream of that vendor, naming the device the copy is made\n" //
     "    on, or None for the default.\n\n"                                                       //
     "Returns:\n"                                                                                 //
@@ -144,41 +144,45 @@ static PyObject *GeospatialPackedMatrix_tp_new(PyTypeObject *type, PyObject *arg
     return new_through_fastcall(GeospatialPackedMatrix_pack, type, args, kwds);
 }
 
-static char const doc_HaversinesPackedMatrix[] =                                           //
-    "Pack points as unit vectors on the mean sphere for haversines_packed().\n\n"          //
-    "One serial routine packs for every capability, so a pack is in the same layout\n"     //
-    "on every machine.\n\n"                                                                //
-    "Args:\n"                                                                              //
-    "  latitudes (array_like): Latitudes of shape [points] in radians, cast to float64.\n" //
-    "  longitudes (array_like): Longitudes of shape [points] in radians, cast to\n"        //
-    "    float64.\n\n"                                                                     //
-    "Returns:\n"                                                                           //
-    "  HaversinesPackedMatrix: The packed points.\n\n"                                     //
-    "Signature:\n"                                                                         //
-    "  >>> def __new__(cls, latitudes, longitudes, /) -> HaversinesPackedMatrix: ...";
+static char const doc_HaversinesPackedMatrix[] =                                                       //
+    "HaversinesPackedMatrix(latitudes, longitudes, /, *, capabilities=None, stream=None)\n--\n\n"      //
+    "Pack points as unit vectors on the mean sphere for haversines_packed().\n\n"                      //
+    "One serial routine packs for every CPU capability, so a pack is in the same layout\n"             //
+    "on every machine.\n\n"                                                                            //
+    "The kernels read the point count from a header ahead of the planar arrays, so a pack cannot be\n" //
+    "indexed or sliced. On a GPU, the contiguous float64 points live in memory the device reaches,\n"  //
+    "and the pack lands in unified memory of its own, as copy() places one.\n\n"                       //
+    "Args:\n"                                                                                          //
+    "  latitudes (array_like): Latitudes of shape [points] in radians, cast to float64.\n"             //
+    "  longitudes (array_like): Longitudes of shape [points] in radians, cast to\n"                    //
+    "    float64.\n\n"                                                                                 //
+    "Returns:\n"                                                                                       //
+    "  HaversinesPackedMatrix: The packed points.";
 
-static char const doc_VincentysPackedMatrix[] =                                            //
-    "Pack points as their longitudes and the sines and cosines of their reduced\n"         //
-    "latitudes on the WGS-84 ellipsoid for vincentys_packed().\n\n"                        //
-    "One serial routine packs for every capability, so a pack is in the same layout\n"     //
-    "on every machine.\n\n"                                                                //
-    "Args:\n"                                                                              //
-    "  latitudes (array_like): Latitudes of shape [points] in radians, cast to float64.\n" //
-    "  longitudes (array_like): Longitudes of shape [points] in radians, cast to\n"        //
-    "    float64.\n\n"                                                                     //
-    "Returns:\n"                                                                           //
-    "  VincentysPackedMatrix: The packed points.\n\n"                                      //
-    "Signature:\n"                                                                         //
-    "  >>> def __new__(cls, latitudes, longitudes, /) -> VincentysPackedMatrix: ...";
+static char const doc_VincentysPackedMatrix[] =                                                        //
+    "VincentysPackedMatrix(latitudes, longitudes, /, *, capabilities=None, stream=None)\n--\n\n"       //
+    "Pack points as their longitudes and the sines and cosines of their reduced\n"                     //
+    "latitudes on the WGS-84 ellipsoid for vincentys_packed().\n\n"                                    //
+    "One serial routine packs for every CPU capability, so a pack is in the same layout\n"             //
+    "on every machine.\n\n"                                                                            //
+    "The kernels read the point count from a header ahead of the planar arrays, so a pack cannot be\n" //
+    "indexed or sliced. On a GPU, the contiguous float64 points live in memory the device reaches,\n"  //
+    "and the pack lands in unified memory of its own, as copy() places one.\n\n"                       //
+    "Args:\n"                                                                                          //
+    "  latitudes (array_like): Latitudes of shape [points] in radians, cast to float64.\n"             //
+    "  longitudes (array_like): Longitudes of shape [points] in radians, cast to\n"                    //
+    "    float64.\n\n"                                                                                 //
+    "Returns:\n"                                                                                       //
+    "  VincentysPackedMatrix: The packed points.";
 
-static char const doc_GeospatialPackedMatrix_assign[] =                          //
-    "Pack other points into the memory the pack holds, which must fit them.\n\n" //
-    "Signature:\n"                                                               //
-    "  >>> def assign(self, latitudes, longitudes, /) -> None: ...";
+static char const doc_GeospatialPackedMatrix_assign[] =                                  //
+    "assign($self, latitudes, longitudes, /, *, capabilities=None, stream=None)\n--\n\n" //
+    "Pack other points into the memory the pack holds, which must fit them.";
 
 static PyMethodDef GeospatialPackedMatrix_methods[] = {
     {"pack_size", (PyCFunction)GeospatialPackedMatrix_pack_size, METH_CLASS | METH_FASTCALL | METH_KEYWORDS,
-     "pack_size(points, /, *, capabilities=None)\n\nReturn the bytes a pack of points takes for capabilities."},
+     "pack_size($type, points, /, *, capabilities=None)\n--\n\n" //
+     "Return the bytes a pack of the given number of points takes for `capabilities`."},
     {"assign", (PyCFunction)GeospatialPackedMatrix_pack, METH_FASTCALL | METH_KEYWORDS,
      doc_GeospatialPackedMatrix_assign},
     {"copy", (PyCFunction)GeospatialPackedMatrix_copy, METH_FASTCALL | METH_KEYWORDS, doc_GeospatialPackedMatrix_copy},
@@ -413,52 +417,48 @@ static PyObject *geospatial_packed_common(PyObject *const *args, Py_ssize_t narg
     return NULL;
 }
 
-char const doc_haversines_packed[] =                                                         //
-    "haversines_packed(a, b, /, *, out=None, capabilities=None, stream=None) -> Tensor\n\n"  //
-    "Great-circle distances in metres between every point of a and every point of b,\n"      //
-    "on the sphere of the IUGG mean Earth radius, 6,371,008.8 m.\n\n"                        //
-    "Each is 2R · atan2(‖a − b‖, ‖a + b‖) over unit vectors, which stays conditioned at\n"   //
-    "every separation from a millimetre to the antipode, and reads within 0.5% of the\n"     //
-    "ellipsoidal geodesic.\n\n"                                                              //
-    "Args:\n"                                                                                //
-    "  a (HaversinesPackedMatrix): Row points, copied to a GPU's unified memory by\n"        //
-    "    a.copy(capabilities) to run there.\n"                                               //
-    "  b (HaversinesPackedMatrix): Column points, copied as a is.\n"                         //
-    "  out (Tensor, optional): The [rows,columns] float64 output with contiguous rows,\n"    //
-    "    required in memory the device reaches for packs on a GPU.\n"                        //
-    "  capabilities (Capability, optional): The CPUs by default, or the GPU of the packs.\n" //
-    "  stream (Stream, optional): The GPU stream to queue on, or a Stream.cpu(), which\n"    //
-    "    runs on one thread whatever its count. On a GPU the call returns early.\n\n"        //
-    "Returns:\n"                                                                             //
-    "  Tensor: The [rows,columns] float64 distances, or `out` when given.\n\n"               //
-    "Signature:\n"                                                                           //
-    "  >>> def haversines_packed(a, b, /, *, out=None, capabilities=None, stream=None) -> Tensor: ...";
+char const doc_haversines_packed[] =                                                           //
+    "haversines_packed($module, a, b, /, *, out=None, capabilities=None, stream=None)\n--\n\n" //
+    "Great-circle distances in metres between every point of a and every point of b,\n"        //
+    "on the sphere of the IUGG mean Earth radius, 6,371,008.8 m.\n\n"                          //
+    "Each is 2R · atan2(‖a − b‖, ‖a + b‖) over unit vectors, which stays conditioned at\n"     //
+    "every separation from a millimetre to the antipode, and reads within 0.5% of the\n"       //
+    "ellipsoidal geodesic.\n\n"                                                                //
+    "Args:\n"                                                                                  //
+    "  a (HaversinesPackedMatrix): Row points, copied to a GPU's unified memory by\n"          //
+    "    a.copy(capabilities) to run there.\n"                                                 //
+    "  b (HaversinesPackedMatrix): Column points, copied as a is.\n"                           //
+    "  out (Tensor, optional): The [rows,columns] float64 output with contiguous rows,\n"      //
+    "    required in memory the device reaches for packs on a GPU.\n"                          //
+    "  capabilities (Capability, optional): The CPUs by default, or the GPU of the packs.\n"   //
+    "  stream (Stream, optional): The GPU stream to queue on, or a Stream.cpu(), which\n"      //
+    "    runs on one thread whatever its count. On a GPU the call returns early.\n\n"          //
+    "Returns:\n"                                                                               //
+    "  Tensor: The [rows,columns] float64 distances, or `out` when given.";
 
 PyObject *api_haversines_packed(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
     nk_unused_(self);
     return geospatial_packed_common(args, nargs, kwnames, HaversinesPackedMatrixType, nk_kernel_haversines_packed_k);
 }
 
-char const doc_vincentys_packed[] =                                                          //
-    "vincentys_packed(a, b, /, *, out=None, capabilities=None, stream=None) -> Tensor\n\n"   //
-    "Geodesic distances in metres between every point of a and every point of b, on\n"       //
-    "the WGS-84 ellipsoid.\n\n"                                                              //
-    "Vincenty's inverse formula iterates until the longitude settles within 1e-12\n"         //
-    "radians. A pair still unsettled after 100 iterations, which happens only near the\n"    //
-    "antipode, reports its last iterate.\n\n"                                                //
-    "Args:\n"                                                                                //
-    "  a (VincentysPackedMatrix): Row points, copied to a GPU's unified memory by\n"         //
-    "    a.copy(capabilities) to run there.\n"                                               //
-    "  b (VincentysPackedMatrix): Column points, copied as a is.\n"                          //
-    "  out (Tensor, optional): The [rows,columns] float64 output with contiguous rows,\n"    //
-    "    required in memory the device reaches for packs on a GPU.\n"                        //
-    "  capabilities (Capability, optional): The CPUs by default, or the GPU of the packs.\n" //
-    "  stream (Stream, optional): The GPU stream to queue on, or a Stream.cpu(), which\n"    //
-    "    runs on one thread whatever its count. On a GPU the call returns early.\n\n"        //
-    "Returns:\n"                                                                             //
-    "  Tensor: The [rows,columns] float64 distances, or `out` when given.\n\n"               //
-    "Signature:\n"                                                                           //
-    "  >>> def vincentys_packed(a, b, /, *, out=None, capabilities=None, stream=None) -> Tensor: ...";
+char const doc_vincentys_packed[] =                                                           //
+    "vincentys_packed($module, a, b, /, *, out=None, capabilities=None, stream=None)\n--\n\n" //
+    "Geodesic distances in metres between every point of a and every point of b, on\n"        //
+    "the WGS-84 ellipsoid.\n\n"                                                               //
+    "Vincenty's inverse formula iterates until the longitude settles within 1e-12\n"          //
+    "radians. A pair still unsettled after 100 iterations, which happens only near the\n"     //
+    "antipode, reports its last iterate.\n\n"                                                 //
+    "Args:\n"                                                                                 //
+    "  a (VincentysPackedMatrix): Row points, copied to a GPU's unified memory by\n"          //
+    "    a.copy(capabilities) to run there.\n"                                                //
+    "  b (VincentysPackedMatrix): Column points, copied as a is.\n"                           //
+    "  out (Tensor, optional): The [rows,columns] float64 output with contiguous rows,\n"     //
+    "    required in memory the device reaches for packs on a GPU.\n"                         //
+    "  capabilities (Capability, optional): The CPUs by default, or the GPU of the packs.\n"  //
+    "  stream (Stream, optional): The GPU stream to queue on, or a Stream.cpu(), which\n"     //
+    "    runs on one thread whatever its count. On a GPU the call returns early.\n\n"         //
+    "Returns:\n"                                                                              //
+    "  Tensor: The [rows,columns] float64 distances, or `out` when given.";
 
 PyObject *api_vincentys_packed(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
     nk_unused_(self);
@@ -489,7 +489,7 @@ static nk_status_t sqeuclideans3d_tile_(nk_size_t tile_index, nk_size_t worker_i
 }
 
 char const doc_sqeuclideans3d[] =                                                                    //
-    "sqeuclideans3d(a, b, /, *, stream=None) -> Tensor\n\n"                                          //
+    "sqeuclideans3d($module, a, b, /, *, capabilities=None, stream=None)\n--\n\n"                    //
     "Squared Euclidean distances between every point of a and every point of b in 3D.\n\n"           //
     "Integer results are exact whenever every axis difference fits 32 bits, which\n"                 //
     "Earth-fixed centimetres below 4,359 km of altitude always satisfy. Float64 inputs\n"            //
@@ -500,9 +500,7 @@ char const doc_sqeuclideans3d[] =                                               
     "  stream (Stream, optional): A Stream.cpu() of threads to share the call, or None for one.\n\n" //
     "Returns:\n"                                                                                     //
     "  Tensor: The [rows,columns] squared distances, uint64 for int32 points and\n"                  //
-    "    float64 for float64 ones.\n\n"                                                              //
-    "Signature:\n"                                                                                   //
-    "  >>> def sqeuclideans3d(a, b, /, *, stream=None) -> Tensor: ...";
+    "    float64 for float64 ones.";
 
 PyObject *api_sqeuclideans3d(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
     nk_unused_(self);
