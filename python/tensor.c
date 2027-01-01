@@ -48,6 +48,10 @@ static int tensor_view_from_object(PyObject *object, nk_dtype_t dtype_hint, Py_b
         PyBuffer_Release(buffer);
         return 0;
     }
+    if (!check_item_size(dtype_hint, buffer->itemsize)) {
+        PyBuffer_Release(buffer);
+        return 0;
+    }
     view->data = buffer->buf;
     if (dtype_hint != nk_dtype_unknown_k) { view->dtype = dtype_hint; }
     else {
@@ -488,7 +492,7 @@ static void Tensor_dealloc(PyObject *self) {
     Py_DECREF(Py_TYPE(self)); // also for pooled headers, as `PyObject_Init` takes the reference again
     if (tensor->parent == NULL) {
         // The stream it was made on may be gone by now, so naming none waits for the device instead
-        if (tensor->capabilities) {
+        if (tensor->memory) {
             size_t const bytes = dimensions_to_values(tensor->dtype, tensor->capacity) *
                                  nk_dtype_bytes_per_value(tensor->dtype);
             nk_allocator_t allocator;
@@ -555,6 +559,7 @@ static Tensor *tensor_header_new(nk_dtype_t dtype, size_t rank, Py_ssize_t const
     tensor->exports = 0;
     tensor->device = (DLDevice) {kDLCPU, 0};
     tensor->capabilities = 0;
+    tensor->memory = NULL;
 
     for (size_t i = 0; i < NUMKONG_TENSOR_MAX_RANK; i++) {
         tensor->shape[i] = (i < rank) ? shape[i] : 0;
@@ -774,6 +779,7 @@ static Tensor *Tensor_scalar(nk_dtype_t dtype, void const *value) {
     tensor->data = NULL;
     tensor->capacity = 1;
     tensor->capabilities = 0;
+    tensor->memory = NULL;
     tensor->exports = 0;
     tensor->device = (DLDevice) {kDLCPU, 0};
     for (size_t i = 0; i < NUMKONG_TENSOR_MAX_RANK; i++) {
@@ -1370,17 +1376,16 @@ static int shape_from_arguments_(PyObject *const *args, Py_ssize_t nargs, Py_ssi
 }
 
 char const doc_method_resize[] =                                                                      //
+    "resize($self, /, *shape)\n--\n\n"                                                                //
     "Reshape in place within the allocated capacity, without moving the data buffer.\n\n"             //
     "Unlike reshape(), this mutates the tensor in place and keeps data_ptr stable. It fails if the\n" //
-    "new element count exceeds capacity() (call reserve() to grow first), if the tensor is a view\n"  //
+    "new element count exceeds `capacity` (call reserve() to grow first), if the tensor is a view\n"  //
     "or in memory capabilities= placed, or while a view, memoryview, NumPy array or DLPack capsule\n" //
     "of it is alive.\n\n"                                                                             //
     "Args:\n"                                                                                         //
     "  *shape: New dimensions, ints or a single shape tuple.\n\n"                                     //
     "Returns:\n"                                                                                      //
-    "  Tensor: self.\n\n"                                                                             //
-    "Signature:\n"                                                                                    //
-    "  >>> def resize(self, *shape: int) -> 'Tensor': ...\n";
+    "  Tensor: self.";
 
 static PyObject *Tensor_resize(PyObject *self, PyObject *const *args, Py_ssize_t nargs) {
     Tensor *tensor = (Tensor *)self;
@@ -1388,7 +1393,7 @@ static PyObject *Tensor_resize(PyObject *self, PyObject *const *args, Py_ssize_t
         PyErr_SetString(PyExc_ValueError, "cannot resize a view; only owning tensors are resizable");
         return NULL;
     }
-    if (tensor->capabilities) {
+    if (tensor->memory) {
         PyErr_SetString(PyExc_BufferError, "cannot resize memory that capabilities= placed");
         return NULL;
     }
@@ -1419,16 +1424,15 @@ static PyObject *Tensor_resize(PyObject *self, PyObject *const *args, Py_ssize_t
 }
 
 char const doc_method_reserve[] =                                                                          //
+    "reserve($self, capacity, /)\n--\n\n"                                                                  //
     "Grow the allocated capacity to at least `capacity` elements, reallocating if needed.\n\n"             //
-    "Preserves the current contents; a no-op when capacity() is already large enough. May move the data\n" //
+    "Preserves the current contents; a no-op when `capacity` is already large enough. May move the data\n" //
     "buffer, so it fails while a view, memoryview, NumPy array or DLPack capsule of it is alive. Fails\n"  //
     "on a view and in memory capabilities= placed, too.\n\n"                                               //
     "Args:\n"                                                                                              //
     "  capacity: Minimum element capacity to guarantee.\n\n"                                               //
     "Returns:\n"                                                                                           //
-    "  None.\n\n"                                                                                          //
-    "Signature:\n"                                                                                         //
-    "  >>> def reserve(self, capacity: int) -> None: ...\n";
+    "  None.";
 
 static PyObject *Tensor_reserve(PyObject *self, PyObject *const *args, Py_ssize_t nargs) {
     Tensor *tensor = (Tensor *)self;
@@ -1436,7 +1440,7 @@ static PyObject *Tensor_reserve(PyObject *self, PyObject *const *args, Py_ssize_
         PyErr_SetString(PyExc_ValueError, "cannot reserve on a view; only owning tensors own storage");
         return NULL;
     }
-    if (tensor->capabilities) {
+    if (tensor->memory) {
         PyErr_SetString(PyExc_BufferError, "cannot reserve memory that capabilities= placed");
         return NULL;
     }
@@ -1473,14 +1477,13 @@ static PyObject *Tensor_reserve(PyObject *self, PyObject *const *args, Py_ssize_
 }
 
 char const doc_method_clear[] =                                                                   //
+    "clear($self, /)\n--\n\n"                                                                     //
     "Reset to an empty shape, size 0, while keeping the allocated capacity.\n\n"                  //
     "The buffer can be refilled via resize() without reallocating. Fails on a view, in memory\n"  //
     "capabilities= placed, or while a view, memoryview, NumPy array or DLPack capsule of it is\n" //
     "alive.\n\n"                                                                                  //
     "Returns:\n"                                                                                  //
-    "  None.\n\n"                                                                                 //
-    "Signature:\n"                                                                                //
-    "  >>> def clear(self) -> None: ...\n";
+    "  None.";
 
 static PyObject *Tensor_clear(PyObject *self, PyObject *ignored) {
     nk_unused_(ignored);
@@ -1489,7 +1492,7 @@ static PyObject *Tensor_clear(PyObject *self, PyObject *ignored) {
         PyErr_SetString(PyExc_ValueError, "cannot clear a view");
         return NULL;
     }
-    if (tensor->capabilities) {
+    if (tensor->memory) {
         PyErr_SetString(PyExc_BufferError, "cannot clear memory that capabilities= placed");
         return NULL;
     }
@@ -1540,16 +1543,17 @@ static Tensor *Tensor_view_object(PyObject *owner, nk_byte_t *data_ptr, nk_dtype
 }
 
 static PyGetSetDef Tensor_getset[] = {
-    {"shape", Tensor_get_shape, NULL, "Shape of the array", NULL},
-    {"dtype", Tensor_get_dtype, NULL, "Data type of the array", NULL},
+    {"shape", Tensor_get_shape, NULL, "Shape of the tensor as a tuple of logical dimensions", NULL},
+    {"dtype", Tensor_get_dtype, NULL, "Data type of the tensor elements, such as 'float64'", NULL},
     {"ndim", Tensor_get_ndim, NULL, "Number of dimensions", NULL},
     {"size", Tensor_get_size, NULL, "Total number of elements", NULL},
     {"nbytes", Tensor_get_nbytes, NULL, "Total bytes of data", NULL},
     {"strides", Tensor_get_strides, NULL, "Strides in bytes", NULL},
     {"itemsize", Tensor_get_itemsize, NULL, "Size of one element in bytes", NULL},
-    {"T", Tensor_get_T, NULL, "Transposed view of the array", NULL},
-    {"__array_interface__", Tensor_get_array_interface, NULL, "NumPy array interface", NULL},
-    {"is_contiguous", Tensor_get_is_contiguous, NULL, "Whether the tensor is C-contiguous", NULL},
+    {"T", Tensor_get_T, NULL, "Transposed view of the tensor", NULL},
+    {"__array_interface__", Tensor_get_array_interface, NULL,
+     "NumPy array interface dictionary for legacy interoperability", NULL},
+    {"is_contiguous", Tensor_get_is_contiguous, NULL, "Whether the tensor is C-contiguous in memory", NULL},
     {"data_ptr", Tensor_get_data_ptr, NULL, "Integer address of the data buffer", NULL},
     {"capacity", Tensor_get_capacity, NULL, "Allocated element capacity of the owned buffer (>= size)", NULL},
     {NULL, NULL, NULL, NULL, NULL},
@@ -1604,28 +1608,26 @@ static nk_byte_t *validate_out_buffer(Tensor *source, PyObject *out_obj, nk_dtyp
     return out->data;
 }
 
-char const doc_method_copy[] =                                                          //
-    "Return a deep copy of the tensor.\n\n"                                             //
-    "Args:\n"                                                                           //
-    "  out (Tensor, optional): Pre-allocated destination of the same dtype\n"           //
-    "    and shape, C-contiguous, sharing no bytes with this one. When given,\n"        //
-    "    the copy writes into it with no allocation and returns `out`.\n"               //
-    "  capabilities (int, optional): A producer's mask, like\n"                         //
-    "    nk.capabilities_enabled_cuda(0), placing the copy in the `memory` of that\n"   //
-    "    device. It then refuses resize(), reserve() and clear(), and frees with the\n" //
-    "    tensor and its views. Takes no `out`.\n"                                       //
-    "  memory (MemoryKind, optional): `PINNED`, the default, host memory the\n"         //
-    "    device reads and copies without staging; `DEVICE`, which only the device\n"    //
-    "    addresses; or `UNIFIED`, whose pages migrate to whichever side touches\n"      //
-    "    them. Metal and the CPU address all three from the host.\n"                    //
-    "  stream (Stream, optional): A stream of that vendor, naming the device, or\n"     //
-    "    None for the default. `DEVICE` memory of CUDA and ROCm needs one. The copy\n"  //
-    "    follows the work queued on it and finishes before the call returns.\n\n"       //
-    "Returns:\n"                                                                        //
-    "  Tensor: Independent copy, or `out` when provided.\n\n"                           //
-    "Signature:\n"                                                                      //
-    "  >>> def copy(self, /, *, out=None, capabilities=None,\n"                         //
-    "  ...          memory=MemoryKind.PINNED, stream=None): ...";
+char const doc_method_copy[] =                                                                              //
+    "copy($self, /, *, out=None, capabilities=None, memory=numkong.MemoryKind.PINNED, stream=None)\n--\n\n" //
+    "Return a deep copy of the tensor.\n\n"                                                                 //
+    "Args:\n"                                                                                               //
+    "  out (Tensor, optional): Pre-allocated destination of the same dtype\n"                               //
+    "    and shape, C-contiguous, sharing no bytes with this one. When given,\n"                            //
+    "    the copy writes into it with no allocation and returns `out`.\n"                                   //
+    "  capabilities (Capability, optional): A producer's mask, like\n"                                      //
+    "    nk.capabilities_enabled_cuda(0), placing the copy in the `memory` of that\n"                       //
+    "    device. It then refuses resize(), reserve() and clear(), and frees with the\n"                     //
+    "    tensor and its views. Takes no `out`.\n"                                                           //
+    "  memory (MemoryKind, optional): `PINNED`, the default, host memory the\n"                             //
+    "    device reads and copies without staging; `DEVICE`, which only the device\n"                        //
+    "    addresses; or `UNIFIED`, whose pages migrate to whichever side touches\n"                          //
+    "    them. Metal and the CPU address all three from the host.\n"                                        //
+    "  stream (Stream, optional): A stream of that vendor, naming the device, or\n"                         //
+    "    None for the default. `DEVICE` memory of CUDA and ROCm needs one. The copy\n"                      //
+    "    follows the work queued on it and finishes before the call returns.\n\n"                           //
+    "Returns:\n"                                                                                            //
+    "  Tensor: Independent copy, or `out` when provided.";
 
 PyObject *Tensor_copy(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
     Tensor *tensor = (Tensor *)self;
@@ -1716,14 +1718,13 @@ PyObject *Tensor_copy(PyObject *self, PyObject *const *args, Py_ssize_t nargs, P
     return (PyObject *)result;
 }
 
-char const doc_method_reshape[] =                                                     //
-    "Return a tensor reshaped to the given dimensions.\n\n"                           //
-    "Args:\n"                                                                         //
-    "  *dims (int): New dimensions. Total element count must match the original.\n\n" //
-    "Returns:\n"                                                                      //
-    "  Tensor: Reshaped view, or a copy if the layout requires it.\n\n"               //
-    "Signature:\n"                                                                    //
-    "  >>> def reshape(self, *dims): ...";
+char const doc_method_reshape[] =                                                      //
+    "reshape($self, /, *shape)\n--\n\n"                                                //
+    "Return a tensor reshaped to the given dimensions.\n\n"                            //
+    "Args:\n"                                                                          //
+    "  *shape (int): New dimensions. Total element count must match the original.\n\n" //
+    "Returns:\n"                                                                       //
+    "  Tensor: Reshaped view, or a copy if the layout requires it.";
 
 PyObject *Tensor_reshape(PyObject *self, PyObject *const *args, Py_ssize_t nargs) {
     Tensor *tensor = (Tensor *)self;
@@ -1804,6 +1805,7 @@ PyObject *Tensor_reshape(PyObject *self, PyObject *const *args, Py_ssize_t nargs
 }
 
 char const doc_method_flatten[] =                                                        //
+    "flatten($self, /, *, out=None)\n--\n\n"                                             //
     "Return a flattened 1D view of the tensor.\n\n"                                      //
     "Args:\n"                                                                            //
     "  out (Tensor, optional): Pre-allocated 1D destination of the same dtype, length\n" //
@@ -1811,9 +1813,7 @@ char const doc_method_flatten[] =                                               
     "    returned.\n\n"                                                                  //
     "Returns:\n"                                                                         //
     "  Tensor: 1D view when contiguous and `out` is omitted; otherwise a 1D copy, or\n"  //
-    "    the provided `out`.\n\n"                                                        //
-    "Signature:\n"                                                                       //
-    "  >>> def flatten(self, /, *, out=None): ...";
+    "    the provided `out`.";
 
 PyObject *Tensor_flatten(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
     Tensor *tensor = (Tensor *)self;
@@ -1865,14 +1865,13 @@ PyObject *Tensor_flatten(PyObject *self, PyObject *const *args, Py_ssize_t nargs
     return (PyObject *)result;
 }
 
-char const doc_method_squeeze[] =                                                         //
-    "Remove dimensions of size 1.\n\n"                                                    //
-    "Args:\n"                                                                             //
-    "  *axes (int, optional): Specific axes to squeeze. If omitted, all size-1 axes.\n\n" //
-    "Returns:\n"                                                                          //
-    "  Tensor: View with the specified size-1 dimensions removed.\n\n"                    //
-    "Signature:\n"                                                                        //
-    "  >>> def squeeze(self, /, *axes): ...";
+char const doc_method_squeeze[] =                                                            //
+    "squeeze($self, /, *axes)\n--\n\n"                                                       //
+    "Remove dimensions of size 1.\n\n"                                                       //
+    "Args:\n"                                                                                //
+    "  *axes (int, optional): At most one axis to squeeze. If omitted, all size-1 axes.\n\n" //
+    "Returns:\n"                                                                             //
+    "  Tensor: View with the specified size-1 dimensions removed.";
 
 PyObject *Tensor_squeeze(PyObject *self, PyObject *const *args, Py_ssize_t nargs) {
     Tensor *tensor = (Tensor *)self;
@@ -2452,6 +2451,25 @@ static int parse_reduce_kwargs(PyObject *const *args, Py_ssize_t nargs, PyObject
     return normalize_axes(parsed, tensor_rank);
 }
 
+/** Reads the bytes of @p view as @p dtype, as Tensor() does, and its shape into @p shape. */
+static int reduce_view_as_dtype(nk_tensor_view_t *view, nk_dtype_t dtype, Py_ssize_t *shape) {
+    if (dtype == nk_dtype_unknown_k || dtype == view->dtype) return 1;
+    Py_ssize_t const item_size = (Py_ssize_t)nk_dtype_bytes_per_value(view->dtype);
+    if (!check_item_size(dtype, item_size)) return 0;
+    for (size_t i = 0; i != view->rank; ++i) shape[i] = storage_extent(view->dtype, view->rank, view->shape, i);
+    size_t const dimensions_per_value = nk_dimensions_per_value(dtype);
+    if (view->rank && dimensions_per_value > 1) {
+        size_t const last = view->rank - 1;
+        if (shape[last] > 1 && view->strides[last] != item_size)
+            return (PyErr_Format(PyExc_ValueError, "packed dtype '%s' needs a contiguous last axis",
+                                 nk_dtype_python_name(dtype)),
+                    0);
+        shape[last] *= (Py_ssize_t)dimensions_per_value;
+    }
+    view->dtype = dtype, view->shape = shape;
+    return 1;
+}
+
 /**
  *  @brief Compute output shape for multi-axis reduction. Returns output rank.
  *  @param[in] axes Sorted array of axes to reduce, length @p axis_count.
@@ -2535,7 +2553,8 @@ static int reduce_along_axes(nk_byte_t const *data, Py_ssize_t const *shape, Py_
 static PyObject *reduce_axis_dispatch(nk_tensor_view_t const *view, reduce_args_t const *parsed,
                                       nk_dtype_t const *out_dtypes, size_t out_count, reduce_slice_fn_t on_slice) {
     // Packed kernels walk whole bytes of the last axis, so every slice must span it.
-    if (nk_dimensions_per_value(view->dtype) > 1 && (size_t)parsed->axes[parsed->axis_count - 1] + 1 != view->rank) {
+    if (parsed->axis_count && nk_dimensions_per_value(view->dtype) > 1 &&
+        (size_t)parsed->axes[parsed->axis_count - 1] + 1 != view->rank) {
         PyErr_Format(PyExc_NotImplementedError, "packed dtype '%s' can only reduce along axes that include the last",
                      nk_dtype_python_name(view->dtype));
         return NULL;
@@ -2546,8 +2565,12 @@ static PyObject *reduce_axis_dispatch(nk_tensor_view_t const *view, reduce_args_
         return NULL;
     }
     Py_ssize_t out_shape[NUMKONG_TENSOR_MAX_RANK];
-    size_t out_rank = reduce_output_shape(view->shape, view->rank, parsed->axes, parsed->axis_count, parsed->keepdims,
-                                          out_shape);
+    size_t out_rank = 0;
+    if (parsed->axis_count)
+        out_rank = reduce_output_shape(view->shape, view->rank, parsed->axes, parsed->axis_count, parsed->keepdims,
+                                       out_shape);
+    else if (parsed->keepdims)
+        for (; out_rank != view->rank; ++out_rank) out_shape[out_rank] = 1;
     Tensor *results[reduce_outputs_max_k] = {NULL};
     int failed = 0;
     for (size_t i = 0; i < out_count && !failed; ++i) {
@@ -2556,6 +2579,14 @@ static PyObject *reduce_axis_dispatch(nk_tensor_view_t const *view, reduce_args_
             Py_INCREF((PyObject *)(results[i] = parsed->out[i]));
     }
     if (failed) goto finish;
+
+    if (!parsed->axis_count) {
+        nk_scalar_buffer_t elements[reduce_outputs_max_k] = {0};
+        failed = on_slice(view, parsed, elements) < 0;
+        for (size_t j = 0; j < out_count && !failed; ++j)
+            memcpy(results[j]->data, elements + j, nk_dtype_bytes_per_value(out_dtypes[j]));
+        goto finish;
+    }
 
     // Fast path: single-axis reduction with contiguous non-axis dims → pointer-increment loop.
     if (parsed->axis_count == 1 && view->rank >= 2) {
@@ -2616,10 +2647,10 @@ static int reduce_dispatch_device(PyObject *input, reduce_args_t *parsed, char c
                            &parsed->capabilities, &parsed->stream);
 }
 
-/** Reduces all of @p tensor read as @p dtype in one launch of the @p kind kernel, into the 0-D
+/** Reduces all of @p tensor read as @p view in one launch of the @p kind kernel, into the 0-D
  *  Tensors of out=, as a GPU writes its results only where it reaches, and returns them. */
-static PyObject *reduce_on_gpu(Tensor *tensor, reduce_args_t const *parsed, nk_dtype_t dtype, nk_kernel_kind_t kind,
-                               nk_dtype_t const *out_dtypes, size_t out_count) {
+static PyObject *reduce_on_gpu(Tensor *tensor, nk_tensor_view_t const *view, reduce_args_t const *parsed,
+                               nk_kernel_kind_t kind, nk_dtype_t const *out_dtypes, size_t out_count) {
     char const *name = nk_kernel_name(kind);
     // The kernel reduces one strided lane per call, so per-axis slices would each take a launch
     if (parsed->axis_count || parsed->out_count != out_count)
@@ -2631,11 +2662,12 @@ static PyObject *reduce_on_gpu(Tensor *tensor, reduce_args_t const *parsed, nk_d
         if (validate_reduce_out(parsed->out[i], NULL, 0, out_dtypes[i]) < 0) return NULL;
     nk_kernel_punned_t kernel = NULL;
     nk_capability_t capability = 0;
-    if (!check_status(nk_find_kernel_punned(kind, dtype, parsed->capabilities, &kernel, &capability))) return NULL;
+    if (!check_status(nk_find_kernel_punned(kind, view->dtype, parsed->capabilities, &kernel, &capability)))
+        return NULL;
     nk_size_t count = 1;
-    for (size_t i = 0; i != tensor->rank; ++i) count *= (nk_size_t)tensor->shape[i];
-    nk_size_t const stride = tensor->rank ? (nk_size_t)tensor->strides[tensor->rank - 1]
-                                          : nk_dtype_bytes_per_value(dtype);
+    for (size_t i = 0; i != view->rank; ++i) count *= (nk_size_t)view->shape[i];
+    nk_size_t const stride = view->rank ? (nk_size_t)view->strides[view->rank - 1]
+                                        : nk_dtype_bytes_per_value(view->dtype);
     Tensor *const *out = parsed->out;
     nk_status_t const status = kind == nk_kernel_reduce_moments_k
                                    ? ((nk_reduce_moments_punned_t)kernel)(tensor->data, count, stride, out[0]->data,
@@ -2656,30 +2688,35 @@ static int moments_slice(nk_tensor_view_t const *slice, reduce_args_t const *par
                                &sumsq_dtype);
 }
 
-char const doc_method_moments[] =                                                                  //
-    "Return the sum and sum-of-squares, or per-slice pairs along one or more axes.\n\n"            //
-    "Args:\n"                                                                                      //
-    "  axis (int or tuple of ints, optional): Axis or axes to reduce along, defaulting to None,\n" //
-    "    which reduces all elements.\n"                                                            //
-    "  keepdims (bool, optional): Keep the reduced axis as a size-1 dimension. Default False.\n"   //
-    "  out (tuple of Tensors, optional): Pre-allocated sum and sum-of-squares outputs.\n\n"        //
-    "Returns:\n"                                                                                   //
-    "  Pair of scalars when axis is None.\n"                                                       //
-    "  Pair of Tensors with per-slice sums and sums of squares when axis is given.\n\n"            //
-    "Signature:\n"                                                                                 //
-    "  >>> def moments(self, /, axis=None, *, keepdims=False, out=None): ...";
+char const doc_method_moments[] =                                                                        //
+    "moments($self, /, axis=None, *, keepdims=False, out=None, dtype=None, capabilities=None, "          //
+    "stream=None)\n--\n\n"                                                                               //
+    "Return the sum and sum-of-squares, or per-slice pairs along one or more axes.\n\n"                  //
+    "Args:\n"                                                                                            //
+    "  axis (int or tuple of ints, optional): Axis or axes to reduce along, defaulting to None,\n"       //
+    "    which reduces all elements.\n"                                                                  //
+    "  keepdims (bool, optional): Keep the reduced axis as a size-1 dimension. Default False.\n"         //
+    "  out (tuple of Tensors, optional): Pre-allocated sum and sum-of-squares outputs.\n"                //
+    "  dtype (str or scalar type, optional): Input dtype to read the tensor as, overriding its own.\n\n" //
+    "Returns:\n"                                                                                         //
+    "  Pair of scalars when axis is None; `out` if given.\n"                                             //
+    "  Pair of Tensors with per-slice sums and sums of squares when axis is given.\n\n"                  //
+    "On a GPU, the tensor is C-contiguous and reduced whole, into `out=` of two 0-D Tensors there.";
 
 PyObject *Tensor_moments(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
     Tensor *t = (Tensor *)self;
     reduce_args_t parsed;
     if (parse_reduce_options(args, nargs, kwnames, &parsed) < 0) return NULL;
-    nk_dtype_t const dtype = parsed.dtype_override == nk_dtype_unknown_k ? t->dtype : parsed.dtype_override;
-    nk_dtype_t const out_dtypes[2] = {nk_reduce_moments_sum_dtype(dtype), nk_reduce_moments_sumsq_dtype(dtype)};
+    nk_tensor_view_t view = {t->dtype, t->rank, t->shape, t->strides, t->data};
+    Py_ssize_t shape[NUMKONG_TENSOR_MAX_RANK];
+    if (!reduce_view_as_dtype(&view, parsed.dtype_override, shape)) return NULL;
+    nk_dtype_t const out_dtypes[2] = {nk_reduce_moments_sum_dtype(view.dtype),
+                                      nk_reduce_moments_sumsq_dtype(view.dtype)};
     int const on_gpu = reduce_dispatch_device(self, &parsed, "moments");
-    if (on_gpu) return on_gpu < 0 ? NULL : reduce_on_gpu(t, &parsed, dtype, nk_kernel_reduce_moments_k, out_dtypes, 2);
+    if (on_gpu) return on_gpu < 0 ? NULL : reduce_on_gpu(t, &view, &parsed, nk_kernel_reduce_moments_k, out_dtypes, 2);
     if (normalize_axes(&parsed, t->rank) < 0) return NULL;
-    nk_tensor_view_t view = {dtype, t->rank, t->shape, t->strides, t->data};
-    if (!parsed.axis_count) return impl_moments_from_view(&view, parsed.capabilities, parsed.stream.handle);
+    if (!parsed.axis_count && !parsed.out_count)
+        return impl_moments_from_view(&view, parsed.capabilities, parsed.stream.handle);
     return reduce_axis_dispatch(&view, &parsed, out_dtypes, 2, moments_slice);
 }
 
@@ -2693,32 +2730,38 @@ static int minmax_slice(nk_tensor_view_t const *slice, reduce_args_t const *pars
     return result;
 }
 
-char const doc_method_minmax[] =                                                                   //
-    "Return the extremes with their indices, or per-slice ones along one or more axes.\n\n"        //
-    "Args:\n"                                                                                      //
-    "  axis (int or tuple of ints, optional): Axis or axes to reduce along, defaulting to None,\n" //
-    "    which reduces all elements.\n"                                                            //
-    "  keepdims (bool, optional): Keep the reduced axis as a size-1 dimension. Default False.\n"   //
-    "  out (tuple of Tensors, optional): Pre-allocated min, argmin, max and argmax outputs.\n\n"   //
-    "Returns:\n"                                                                                   //
-    "  (min_val, min_index, max_val, max_index) when axis is None, or None if all are NaN.\n"      //
-    "  Four Tensors with per-slice extremes and uint64 indices within each slice when axis is\n"   //
-    "    given; an all-NaN slice reports 2**64 - 1 as both indices.\n\n"                           //
-    "Signature:\n"                                                                                 //
-    "  >>> def minmax(self, /, axis=None, *, keepdims=False, out=None): ...";
+char const doc_method_minmax[] =                                                                         //
+    "minmax($self, /, axis=None, *, keepdims=False, out=None, dtype=None, capabilities=None, "           //
+    "stream=None)\n--\n\n"                                                                               //
+    "Return the extremes with their indices, or per-slice ones along one or more axes.\n\n"              //
+    "Args:\n"                                                                                            //
+    "  axis (int or tuple of ints, optional): Axis or axes to reduce along, defaulting to None,\n"       //
+    "    which reduces all elements.\n"                                                                  //
+    "  keepdims (bool, optional): Keep the reduced axis as a size-1 dimension. Default False.\n"         //
+    "  out (tuple of Tensors, optional): Pre-allocated min, argmin, max and argmax outputs.\n"           //
+    "  dtype (str or scalar type, optional): Input dtype to read the tensor as, overriding its own.\n\n" //
+    "Returns:\n"                                                                                         //
+    "  (min_val, min_index, max_val, max_index) when axis is None, or None if all are NaN;\n"            //
+    "    `out` if given.\n"                                                                              //
+    "  Four Tensors with per-slice extremes and uint64 indices within each slice when axis is\n"         //
+    "    given; an all-NaN slice reports 2**64 - 1 as both indices.\n\n"                                 //
+    "On a GPU, the tensor is C-contiguous and reduced whole, into `out=` of four 0-D Tensors\n"          //
+    "there, where an all-NaN input reports 2**64 - 1 as both indices.";
 
 PyObject *Tensor_minmax(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
     Tensor *t = (Tensor *)self;
     reduce_args_t parsed;
     if (parse_reduce_options(args, nargs, kwnames, &parsed) < 0) return NULL;
-    nk_dtype_t const dtype = parsed.dtype_override == nk_dtype_unknown_k ? t->dtype : parsed.dtype_override;
-    nk_dtype_t const value_dtype = nk_reduce_minmax_value_dtype(dtype);
+    nk_tensor_view_t view = {t->dtype, t->rank, t->shape, t->strides, t->data};
+    Py_ssize_t shape[NUMKONG_TENSOR_MAX_RANK];
+    if (!reduce_view_as_dtype(&view, parsed.dtype_override, shape)) return NULL;
+    nk_dtype_t const value_dtype = nk_reduce_minmax_value_dtype(view.dtype);
     nk_dtype_t const out_dtypes[4] = {value_dtype, nk_u64_k, value_dtype, nk_u64_k};
     int const on_gpu = reduce_dispatch_device(self, &parsed, "minmax");
-    if (on_gpu) return on_gpu < 0 ? NULL : reduce_on_gpu(t, &parsed, dtype, nk_kernel_reduce_minmax_k, out_dtypes, 4);
+    if (on_gpu) return on_gpu < 0 ? NULL : reduce_on_gpu(t, &view, &parsed, nk_kernel_reduce_minmax_k, out_dtypes, 4);
     if (normalize_axes(&parsed, t->rank) < 0) return NULL;
-    nk_tensor_view_t view = {dtype, t->rank, t->shape, t->strides, t->data};
-    if (!parsed.axis_count) return impl_minmax_from_view(&view, parsed.capabilities, parsed.stream.handle);
+    if (!parsed.axis_count && !parsed.out_count)
+        return impl_minmax_from_view(&view, parsed.capabilities, parsed.stream.handle);
     return reduce_axis_dispatch(&view, &parsed, out_dtypes, 4, minmax_slice);
 }
 
@@ -2775,25 +2818,28 @@ static int norm_slice(nk_tensor_view_t const *slice, reduce_args_t const *parsed
     return result;
 }
 
-char const doc_method_sum[] =                                                                      //
-    "Return the sum of all elements, or per-slice sums along one or more axes.\n\n"                //
-    "Args:\n"                                                                                      //
-    "  axis (int or tuple of ints, optional): Axis or axes to reduce along, defaulting to None,\n" //
-    "    which reduces all elements.\n"                                                            //
-    "  keepdims (bool, optional): Keep the reduced axis as a size-1 dimension. Default False.\n"   //
-    "  out (Tensor, optional): Pre-allocated output tensor for the result.\n\n"                    //
-    "Returns:\n"                                                                                   //
-    "  Scalar sum when axis is None.\n"                                                            //
-    "  Tensor of per-slice sums when axis is given.\n\n"                                           //
-    "Signature:\n"                                                                                 //
-    "  >>> def sum(self, /, axis=None, *, keepdims=False, out=None): ...";
+char const doc_method_sum[] =                                                                            //
+    "sum($self, /, axis=None, *, keepdims=False, out=None, dtype=None, capabilities=None, "              //
+    "stream=None)\n--\n\n"                                                                               //
+    "Return the sum of all elements, or per-slice sums along one or more axes.\n\n"                      //
+    "Args:\n"                                                                                            //
+    "  axis (int or tuple of ints, optional): Axis or axes to reduce along, defaulting to None,\n"       //
+    "    which reduces all elements.\n"                                                                  //
+    "  keepdims (bool, optional): Keep the reduced axis as a size-1 dimension. Default False.\n"         //
+    "  out (Tensor, optional): Pre-allocated output tensor for the result.\n"                            //
+    "  dtype (str or scalar type, optional): Input dtype to read the tensor as, overriding its own.\n\n" //
+    "Returns:\n"                                                                                         //
+    "  Scalar sum when axis is None; `out` if given.\n"                                                  //
+    "  Tensor of per-slice sums when axis is given.";
 
 static PyObject *Tensor_sum(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
     Tensor *tensor = (Tensor *)self;
     nk_tensor_view_t view = {tensor->dtype, tensor->rank, tensor->shape, tensor->strides, tensor->data};
     reduce_args_t parsed;
     if (!tensor_on_host(tensor) || parse_reduce_kwargs(args, nargs, kwnames, view.rank, &parsed) < 0) return NULL;
-    if (parsed.axis_count == 0) {
+    Py_ssize_t shape[NUMKONG_TENSOR_MAX_RANK];
+    if (!reduce_view_as_dtype(&view, parsed.dtype_override, shape)) return NULL;
+    if (!parsed.axis_count && !parsed.out_count) {
         nk_scalar_buffer_t sum_buf, sumsq_buf;
         nk_dtype_t sum_dtype, sumsq_dtype;
         if (impl_reduce_moments(&view, parsed.capabilities, parsed.stream.handle, &sum_buf, &sum_dtype, &sumsq_buf,
@@ -2805,25 +2851,28 @@ static PyObject *Tensor_sum(PyObject *self, PyObject *const *args, Py_ssize_t na
     return reduce_axis_dispatch(&view, &parsed, &out_dtype, 1, sum_slice);
 }
 
-char const doc_method_norm[] =                                                                     //
-    "Return the L2 norm, or per-slice norms along one or more axes.\n\n"                           //
-    "Args:\n"                                                                                      //
-    "  axis (int or tuple of ints, optional): Axis or axes to reduce along, defaulting to None,\n" //
-    "    which reduces all elements.\n"                                                            //
-    "  keepdims (bool, optional): Keep the reduced axis as a size-1 dimension. Default False.\n"   //
-    "  out (Tensor, optional): Pre-allocated output tensor for the result.\n\n"                    //
-    "Returns:\n"                                                                                   //
-    "  Scalar L2 norm when axis is None.\n"                                                        //
-    "  Tensor of per-slice norms when axis is given.\n\n"                                          //
-    "Signature:\n"                                                                                 //
-    "  >>> def norm(self, /, axis=None, *, keepdims=False, out=None): ...";
+char const doc_method_norm[] =                                                                           //
+    "norm($self, /, axis=None, *, keepdims=False, out=None, dtype=None, capabilities=None, "             //
+    "stream=None)\n--\n\n"                                                                               //
+    "Return the L2 norm, or per-slice norms along one or more axes.\n\n"                                 //
+    "Args:\n"                                                                                            //
+    "  axis (int or tuple of ints, optional): Axis or axes to reduce along, defaulting to None,\n"       //
+    "    which reduces all elements.\n"                                                                  //
+    "  keepdims (bool, optional): Keep the reduced axis as a size-1 dimension. Default False.\n"         //
+    "  out (Tensor, optional): Pre-allocated output tensor for the result.\n"                            //
+    "  dtype (str or scalar type, optional): Input dtype to read the tensor as, overriding its own.\n\n" //
+    "Returns:\n"                                                                                         //
+    "  Scalar L2 norm when axis is None; `out` if given.\n"                                              //
+    "  Tensor of per-slice norms when axis is given.";
 
 static PyObject *Tensor_norm(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
     Tensor *tensor = (Tensor *)self;
     nk_tensor_view_t view = {tensor->dtype, tensor->rank, tensor->shape, tensor->strides, tensor->data};
     reduce_args_t parsed;
     if (!tensor_on_host(tensor) || parse_reduce_kwargs(args, nargs, kwnames, view.rank, &parsed) < 0) return NULL;
-    if (parsed.axis_count == 0) {
+    Py_ssize_t shape[NUMKONG_TENSOR_MAX_RANK];
+    if (!reduce_view_as_dtype(&view, parsed.dtype_override, shape)) return NULL;
+    if (!parsed.axis_count && !parsed.out_count) {
         nk_scalar_buffer_t sum_buf, sumsq_buf;
         nk_dtype_t sum_dtype, sumsq_dtype;
         if (impl_reduce_moments(&view, parsed.capabilities, parsed.stream.handle, &sum_buf, &sum_dtype, &sumsq_buf,
@@ -2836,25 +2885,28 @@ static PyObject *Tensor_norm(PyObject *self, PyObject *const *args, Py_ssize_t n
     return reduce_axis_dispatch(&view, &parsed, &out_dtype, 1, norm_slice);
 }
 
-char const doc_method_min[] =                                                                      //
-    "Return the minimum element, or per-slice minimums along one or more axes.\n\n"                //
-    "Args:\n"                                                                                      //
-    "  axis (int or tuple of ints, optional): Axis or axes to reduce along, defaulting to None,\n" //
-    "    which reduces all elements.\n"                                                            //
-    "  keepdims (bool, optional): Keep the reduced axis as a size-1 dimension. Default False.\n"   //
-    "  out (Tensor, optional): Pre-allocated output tensor for the result.\n\n"                    //
-    "Returns:\n"                                                                                   //
-    "  Scalar minimum when axis is None; None if all elements are NaN.\n"                          //
-    "  Tensor of per-slice minimums when axis is given.\n\n"                                       //
-    "Signature:\n"                                                                                 //
-    "  >>> def min(self, /, axis=None, *, keepdims=False, out=None): ...";
+char const doc_method_min[] =                                                                            //
+    "min($self, /, axis=None, *, keepdims=False, out=None, dtype=None, capabilities=None, "              //
+    "stream=None)\n--\n\n"                                                                               //
+    "Return the minimum element, or per-slice minimums along one or more axes.\n\n"                      //
+    "Args:\n"                                                                                            //
+    "  axis (int or tuple of ints, optional): Axis or axes to reduce along, defaulting to None,\n"       //
+    "    which reduces all elements.\n"                                                                  //
+    "  keepdims (bool, optional): Keep the reduced axis as a size-1 dimension. Default False.\n"         //
+    "  out (Tensor, optional): Pre-allocated output tensor for the result.\n"                            //
+    "  dtype (str or scalar type, optional): Input dtype to read the tensor as, overriding its own.\n\n" //
+    "Returns:\n"                                                                                         //
+    "  Scalar minimum when axis is None; None if all elements are NaN; `out` if given.\n"                //
+    "  Tensor of per-slice minimums when axis is given.";
 
 static PyObject *Tensor_min(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
     Tensor *tensor = (Tensor *)self;
     nk_tensor_view_t view = {tensor->dtype, tensor->rank, tensor->shape, tensor->strides, tensor->data};
     reduce_args_t parsed;
     if (!tensor_on_host(tensor) || parse_reduce_kwargs(args, nargs, kwnames, view.rank, &parsed) < 0) return NULL;
-    if (parsed.axis_count == 0) {
+    Py_ssize_t shape[NUMKONG_TENSOR_MAX_RANK];
+    if (!reduce_view_as_dtype(&view, parsed.dtype_override, shape)) return NULL;
+    if (!parsed.axis_count && !parsed.out_count) {
         nk_scalar_buffer_t min_buf, max_buf;
         nk_dtype_t min_dtype, max_dtype;
         size_t min_idx, max_idx;
@@ -2868,25 +2920,28 @@ static PyObject *Tensor_min(PyObject *self, PyObject *const *args, Py_ssize_t na
     return reduce_axis_dispatch(&view, &parsed, &out_dtype, 1, min_slice);
 }
 
-char const doc_method_max[] =                                                                      //
-    "Return the maximum element, or per-slice maximums along one or more axes.\n\n"                //
-    "Args:\n"                                                                                      //
-    "  axis (int or tuple of ints, optional): Axis or axes to reduce along, defaulting to None,\n" //
-    "    which reduces all elements.\n"                                                            //
-    "  keepdims (bool, optional): Keep the reduced axis as a size-1 dimension. Default False.\n"   //
-    "  out (Tensor, optional): Pre-allocated output tensor for the result.\n\n"                    //
-    "Returns:\n"                                                                                   //
-    "  Scalar maximum when axis is None; None if all elements are NaN.\n"                          //
-    "  Tensor of per-slice maximums when axis is given.\n\n"                                       //
-    "Signature:\n"                                                                                 //
-    "  >>> def max(self, /, axis=None, *, keepdims=False, out=None): ...";
+char const doc_method_max[] =                                                                            //
+    "max($self, /, axis=None, *, keepdims=False, out=None, dtype=None, capabilities=None, "              //
+    "stream=None)\n--\n\n"                                                                               //
+    "Return the maximum element, or per-slice maximums along one or more axes.\n\n"                      //
+    "Args:\n"                                                                                            //
+    "  axis (int or tuple of ints, optional): Axis or axes to reduce along, defaulting to None,\n"       //
+    "    which reduces all elements.\n"                                                                  //
+    "  keepdims (bool, optional): Keep the reduced axis as a size-1 dimension. Default False.\n"         //
+    "  out (Tensor, optional): Pre-allocated output tensor for the result.\n"                            //
+    "  dtype (str or scalar type, optional): Input dtype to read the tensor as, overriding its own.\n\n" //
+    "Returns:\n"                                                                                         //
+    "  Scalar maximum when axis is None; None if all elements are NaN; `out` if given.\n"                //
+    "  Tensor of per-slice maximums when axis is given.";
 
 static PyObject *Tensor_max(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
     Tensor *tensor = (Tensor *)self;
     nk_tensor_view_t view = {tensor->dtype, tensor->rank, tensor->shape, tensor->strides, tensor->data};
     reduce_args_t parsed;
     if (!tensor_on_host(tensor) || parse_reduce_kwargs(args, nargs, kwnames, view.rank, &parsed) < 0) return NULL;
-    if (parsed.axis_count == 0) {
+    Py_ssize_t shape[NUMKONG_TENSOR_MAX_RANK];
+    if (!reduce_view_as_dtype(&view, parsed.dtype_override, shape)) return NULL;
+    if (!parsed.axis_count && !parsed.out_count) {
         nk_scalar_buffer_t min_buf, max_buf;
         nk_dtype_t min_dtype, max_dtype;
         size_t min_idx, max_idx;
@@ -2900,25 +2955,28 @@ static PyObject *Tensor_max(PyObject *self, PyObject *const *args, Py_ssize_t na
     return reduce_axis_dispatch(&view, &parsed, &out_dtype, 1, max_slice);
 }
 
-char const doc_method_argmin[] =                                                                      //
-    "Return the index of the minimum element, or per-slice indices along an axis.\n\n"                //
-    "Args:\n"                                                                                         //
-    "  axis (int, optional): Axis to reduce along, defaulting to None, which reduces all elements.\n" //
-    "  keepdims (bool, optional): Keep the reduced axis as a size-1 dimension. Default False.\n"      //
-    "  out (Tensor, optional): Pre-allocated output tensor for the result.\n\n"                       //
-    "Returns:\n"                                                                                      //
-    "  Integer index when axis is None.\n"                                                            //
-    "  Tensor of per-slice indices when axis is given.\n\n"                                           //
-    "Signature:\n"                                                                                    //
-    "  >>> def argmin(self, /, axis=None, *, keepdims=False, out=None): ...";
+char const doc_method_argmin[] =                                                                         //
+    "argmin($self, /, axis=None, *, keepdims=False, out=None, dtype=None, capabilities=None, "           //
+    "stream=None)\n--\n\n"                                                                               //
+    "Return the index of the minimum element, or per-slice indices along an axis.\n\n"                   //
+    "Args:\n"                                                                                            //
+    "  axis (int, optional): Axis to reduce along, defaulting to None, which reduces all elements.\n"    //
+    "  keepdims (bool, optional): Keep the reduced axis as a size-1 dimension. Default False.\n"         //
+    "  out (Tensor, optional): Pre-allocated output tensor for the result.\n"                            //
+    "  dtype (str or scalar type, optional): Input dtype to read the tensor as, overriding its own.\n\n" //
+    "Returns:\n"                                                                                         //
+    "  Integer index when axis is None; None if all elements are NaN; `out` if given.\n"                 //
+    "  Tensor of per-slice indices when axis is given.";
 
 static PyObject *Tensor_argmin(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
     Tensor *tensor = (Tensor *)self;
     nk_tensor_view_t view = {tensor->dtype, tensor->rank, tensor->shape, tensor->strides, tensor->data};
     reduce_args_t parsed;
     if (!tensor_on_host(tensor) || parse_reduce_kwargs(args, nargs, kwnames, view.rank, &parsed) < 0) return NULL;
+    Py_ssize_t shape[NUMKONG_TENSOR_MAX_RANK];
+    if (!reduce_view_as_dtype(&view, parsed.dtype_override, shape)) return NULL;
     if (parsed.axis_count > 1) return (PyErr_SetString(PyExc_TypeError, "argmin does not support tuple axis"), NULL);
-    if (parsed.axis_count == 0) {
+    if (!parsed.axis_count && !parsed.out_count) {
         nk_scalar_buffer_t min_buf, max_buf;
         nk_dtype_t min_dtype, max_dtype;
         size_t min_idx, max_idx;
@@ -2932,25 +2990,28 @@ static PyObject *Tensor_argmin(PyObject *self, PyObject *const *args, Py_ssize_t
     return reduce_axis_dispatch(&view, &parsed, &out_dtype, 1, argmin_slice);
 }
 
-char const doc_method_argmax[] =                                                                      //
-    "Return the index of the maximum element, or per-slice indices along an axis.\n\n"                //
-    "Args:\n"                                                                                         //
-    "  axis (int, optional): Axis to reduce along, defaulting to None, which reduces all elements.\n" //
-    "  keepdims (bool, optional): Keep the reduced axis as a size-1 dimension. Default False.\n"      //
-    "  out (Tensor, optional): Pre-allocated output tensor for the result.\n\n"                       //
-    "Returns:\n"                                                                                      //
-    "  Integer index when axis is None.\n"                                                            //
-    "  Tensor of per-slice indices when axis is given.\n\n"                                           //
-    "Signature:\n"                                                                                    //
-    "  >>> def argmax(self, /, axis=None, *, keepdims=False, out=None): ...";
+char const doc_method_argmax[] =                                                                         //
+    "argmax($self, /, axis=None, *, keepdims=False, out=None, dtype=None, capabilities=None, "           //
+    "stream=None)\n--\n\n"                                                                               //
+    "Return the index of the maximum element, or per-slice indices along an axis.\n\n"                   //
+    "Args:\n"                                                                                            //
+    "  axis (int, optional): Axis to reduce along, defaulting to None, which reduces all elements.\n"    //
+    "  keepdims (bool, optional): Keep the reduced axis as a size-1 dimension. Default False.\n"         //
+    "  out (Tensor, optional): Pre-allocated output tensor for the result.\n"                            //
+    "  dtype (str or scalar type, optional): Input dtype to read the tensor as, overriding its own.\n\n" //
+    "Returns:\n"                                                                                         //
+    "  Integer index when axis is None; None if all elements are NaN; `out` if given.\n"                 //
+    "  Tensor of per-slice indices when axis is given.";
 
 static PyObject *Tensor_argmax(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
     Tensor *tensor = (Tensor *)self;
     nk_tensor_view_t view = {tensor->dtype, tensor->rank, tensor->shape, tensor->strides, tensor->data};
     reduce_args_t parsed;
     if (!tensor_on_host(tensor) || parse_reduce_kwargs(args, nargs, kwnames, view.rank, &parsed) < 0) return NULL;
+    Py_ssize_t shape[NUMKONG_TENSOR_MAX_RANK];
+    if (!reduce_view_as_dtype(&view, parsed.dtype_override, shape)) return NULL;
     if (parsed.axis_count > 1) return (PyErr_SetString(PyExc_TypeError, "argmax does not support tuple axis"), NULL);
-    if (parsed.axis_count == 0) {
+    if (!parsed.axis_count && !parsed.out_count) {
         nk_scalar_buffer_t min_buf, max_buf;
         nk_dtype_t min_dtype, max_dtype;
         size_t min_idx, max_idx;
@@ -3100,25 +3161,24 @@ static PyObject *Tensor_encode_block_scaled(Tensor *tensor, nk_dtype_t target_dt
     return (PyObject *)result;
 }
 
-char const doc_method_cast[] =                                                             //
-    "Cast the tensor to a different dtype.\n\n"                                            //
-    "Args:\n"                                                                              //
-    "  dtype (str): Target data type. Standard dtypes, such as 'float32' or 'bf16',\n"     //
-    "    return a Tensor; block-scaled dtypes ('nvfp4', 'mxfp4', 'mxfp8e4m3',\n"           //
-    "    ...) quantize along the last axis and return a BlockScaledTensor.\n"              //
-    "  out (Tensor, optional): Pre-allocated destination. When given, conversion writes\n" //
-    "    into it with no allocation; must match the target dtype and source shape.\n"      //
-    "    Unsupported for block-scaled targets; returns `out`.\n"                           //
-    "  capabilities (Capability, optional): A GPU mask, like\n"                            //
-    "    nk.capabilities_enabled_cuda(0), casts on that GPU, as does a CUDA or ROCm\n"     //
-    "    tensor from from_dlpack(); both the tensor and `out` must be C-contiguous\n"      //
-    "    in memory the device reaches. The call returns before the cast finishes.\n"       //
-    "  stream (Stream, optional): The GPU stream to queue on, or a Stream.cpu(),\n"        //
-    "    which runs on one thread whatever its count.\n\n"                                 //
-    "Returns:\n"                                                                           //
-    "  Tensor or BlockScaledTensor: Converted result, or `out` when provided.\n\n"         //
-    "Signature:\n"                                                                         //
-    "  >>> def cast(self, dtype, /, *, out=None, capabilities=None, stream=None): ...";
+char const doc_method_cast[] =                                                                        //
+    "cast($self, dtype, /, *, out=None, capabilities=None, stream=None)\n--\n\n"                      //
+    "Cast the tensor to a different dtype.\n\n"                                                       //
+    "Args:\n"                                                                                         //
+    "  dtype (str or scalar type): Target data type. Standard dtypes, such as 'float32' or 'bf16',\n" //
+    "    return a Tensor; block-scaled dtypes ('nvfp4', 'mxfp4', 'mxfp8e4m3',\n"                      //
+    "    ...) quantize along the last axis and return a BlockScaledTensor.\n"                         //
+    "  out (Tensor, optional): Pre-allocated destination. When given, conversion writes\n"            //
+    "    into it with no allocation; must match the target dtype and source shape.\n"                 //
+    "    Unsupported for block-scaled targets; returns `out`.\n"                                      //
+    "  capabilities (Capability, optional): A GPU mask, like\n"                                       //
+    "    nk.capabilities_enabled_cuda(0), casts on that GPU into the required out=, as does a\n"      //
+    "    CUDA or ROCm tensor from from_dlpack(); both the tensor and `out` must be C-contiguous\n"    //
+    "    in memory the device reaches. The call returns before the cast finishes.\n"                  //
+    "  stream (Stream, optional): The GPU stream to queue on, or a Stream.cpu(),\n"                   //
+    "    which runs on one thread whatever its count.\n\n"                                            //
+    "Returns:\n"                                                                                      //
+    "  Tensor or BlockScaledTensor: Converted result, or `out` when provided.";
 
 PyObject *Tensor_cast(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
     Tensor *tensor = (Tensor *)self;
@@ -3193,9 +3253,10 @@ PyObject *Tensor_cast(PyObject *self, PyObject *const *args, Py_ssize_t nargs, P
 }
 
 char const doc_cast[] =                                                                   //
-    "Cast a buffer-protocol input to a NumKong dtype.\n\n"                                //
+    "cast($module, a, dtype, /, *, out=None, capabilities=None, stream=None)\n--\n\n"     //
+    "Cast an N-D buffer to `dtype` without first copying it into a Tensor.\n\n"           //
     "Args:\n"                                                                             //
-    "  a: Input buffer with arbitrary rank and strides.\n"                                //
+    "  a: Input buffer with arbitrary rank and strides, C-contiguous on a GPU.\n"         //
     "  dtype: Target NumKong dtype name.\n"                                               //
     "  out: Optional writable C-contiguous output buffer with the exact input shape\n"    //
     "    and requested dtype. It must not overlap `a`, and a GPU needs it.\n"             //
@@ -3207,9 +3268,7 @@ char const doc_cast[] =                                                         
     "Notes:\n"                                                                            //
     "  Unlike `Tensor(a).cast(dtype)`, the input is never staged through a Tensor.\n"     //
     "  Narrower floating formats round ties to even. Float-to-integer casts round\n"      //
-    "  ties to even, saturate overflow and infinity, and map NaN to zero.\n\n"            //
-    "Signature:\n"                                                                        //
-    "  >>> def cast(a, dtype, /, *, out=None, capabilities=None, stream=None) -> Tensor: ...";
+    "  ties to even, saturate overflow and infinity, and map NaN to zero.";
 
 PyObject *api_cast(PyObject *self, PyObject *const *args, Py_ssize_t const nargs, PyObject *kwnames) {
     nk_unused_(self);
@@ -3297,15 +3356,14 @@ cleanup:
 }
 
 char const doc_method___array__[] =                                                       //
+    "__array__($self, /, dtype=None, *, copy=None)\n--\n\n"                               //
     "Convert to a NumPy array.\n\n"                                                       //
     "Args:\n"                                                                             //
     "  dtype (str, optional): Desired NumPy dtype, defaulting to None, which preserves\n" //
     "    the original.\n"                                                                 //
-    "  copy (bool, optional): If True, force a copy. Default None.\n\n"                   //
+    "  copy (bool, optional): Accepted and ignored.\n\n"                                  //
     "Returns:\n"                                                                          //
-    "  numpy.ndarray: Array sharing data when possible.\n\n"                              //
-    "Signature:\n"                                                                        //
-    "  >>> def __array__(self, /, dtype=None, *, copy=None): ...";
+    "  numpy.ndarray: Array sharing data when possible.";
 
 static PyObject *Tensor___array__(PyObject *self_obj, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
     PyObject *dtype_arg = NULL;
@@ -3815,14 +3873,8 @@ static PyObject *Tensor_tp_new(PyTypeObject *type, PyObject *args, PyObject *kwd
     nk_dtype_t dtype;
     if (dtype_obj && dtype_obj != Py_None) {
         dtype = nk_py_dtype_from_object(dtype_obj);
-        if (dtype == nk_dtype_unknown_k) {
+        if (dtype == nk_dtype_unknown_k || !check_item_size(dtype, view.itemsize)) {
             PyBuffer_Release(&view);
-            return NULL;
-        }
-        if ((Py_ssize_t)nk_dtype_bytes_per_value(dtype) != view.itemsize) {
-            PyBuffer_Release(&view);
-            PyErr_Format(PyExc_ValueError, "dtype has itemsize %zu but buffer has itemsize %zd",
-                         nk_dtype_bytes_per_value(dtype), view.itemsize);
             return NULL;
         }
     }
@@ -3864,8 +3916,21 @@ static PyObject *Tensor_tp_new(PyTypeObject *type, PyObject *args, PyObject *kwd
 
 PyTypeObject *TensorType;
 
+static char const doc_Tensor[] =                                                                           //
+    "Tensor(array_like, /, *, dtype=None)\n--\n\n"                                                         //
+    "N-dimensional tensor with a NumPy-like API over NumKong's type system and the buffer protocol.\n\n"   //
+    "Packed dtypes 'uint1', 'int4', 'uint4', and 'e2m1' count logical dimensions in `shape`; the last\n"   //
+    "dimension must be a multiple of the values per byte, and the buffer protocol,\n"                      //
+    "`__array_interface__`, `nbytes`, and DLPack expose whole bytes.\n\n"                                  //
+    "The `+`, `-` and `*` operators take another Tensor of the same shape and dtype or a scalar, and\n"    //
+    "`@` takes a DotsPackedMatrix. float() and int() take a 0-D tensor, and unary + copies.\n\n"           //
+    "Args:\n"                                                                                              //
+    "  array_like (array_like): Buffer-protocol object whose data to copy.\n"                              //
+    "  dtype (str or scalar type, optional): Input dtype of the same item size to read `array_like` as,\n" //
+    "    overriding the one it reports. Packed dtypes read its bytes.";
+
 static PyType_Slot Tensor_slots[] = {
-    {Py_tp_doc, (void *)"N-dimensional tensor with full NumPy-like API, supporting NumKong's type system"},
+    {Py_tp_doc, (void *)doc_Tensor},
     {Py_tp_dealloc, (void *)Tensor_dealloc},
     {Py_tp_new, (void *)Tensor_tp_new},
     {Py_bf_getbuffer, (void *)Tensor_getbuffer},
@@ -3973,6 +4038,7 @@ static PyObject *BlockScaledTensor_get_capacity(PyObject *self, void *closure) {
 }
 
 char const doc_method_scaled_resize[] =                                                               //
+    "resize($self, /, *shape)\n--\n\n"                                                                //
     "Resize the packed elements and per-block scales in lockstep, within capacity, without moving\n"  //
     "either buffer.\n\n"                                                                              //
     "Atomic: fails, unchanged, if either child would exceed capacity, if the last axis is not a\n"    //
@@ -3980,9 +4046,7 @@ char const doc_method_scaled_resize[] =                                         
     "Args:\n"                                                                                         //
     "  *shape: New logical dimensions, ints or a single shape tuple.\n\n"                             //
     "Returns:\n"                                                                                      //
-    "  BlockScaledTensor: self.\n\n"                                                                  //
-    "Signature:\n"                                                                                    //
-    "  >>> def resize(self, *shape: int) -> 'BlockScaledTensor': ...\n";
+    "  BlockScaledTensor: self.";
 
 static PyObject *BlockScaledTensor_resize(PyObject *self, PyObject *const *args, Py_ssize_t nargs) {
     BlockScaledTensor *scaled = (BlockScaledTensor *)self;
@@ -4046,14 +4110,14 @@ static PyGetSetDef BlockScaledTensor_getset[] = {
     {NULL, NULL, NULL, NULL, NULL},
 };
 
-char const doc_method_scaled_cast[] =                                                    //
-    "Materialize the block-scaled tensor to a dense dtype.\n\n"                          //
-    "Args:\n"                                                                            //
-    "  dtype (str): Target dense dtype, for example 'float32', 'float16' or 'bf16'.\n\n" //
-    "Returns:\n"                                                                         //
-    "  Tensor: Dequantized dense tensor of the requested dtype.\n\n"                     //
-    "Signature:\n"                                                                       //
-    "  >>> def cast(self, dtype, /): ...";
+char const doc_method_scaled_cast[] =                                                           //
+    "cast($self, dtype, /)\n--\n\n"                                                             //
+    "Materialize to a dense dtype, or transcode to another block-scaled dtype.\n\n"             //
+    "Args:\n"                                                                                   //
+    "  dtype (str or scalar type): Target dtype, for example 'float32', 'bf16' or 'mxfp4'.\n\n" //
+    "Returns:\n"                                                                                //
+    "  Tensor: Dequantized dense tensor of the requested dtype.\n"                              //
+    "  BlockScaledTensor: Requantized tensor for a block-scaled dtype.";
 
 /** Transcode a @c BlockScaledTensor into another block-scaled format, e.g. NVFP4 → MXFP8. */
 static PyObject *BlockScaledTensor_transcode(BlockScaledTensor *scaled, nk_dtype_t target_dtype) {
@@ -4387,21 +4451,19 @@ static PyObject *BlockScaledTensor_subscript(PyObject *self, PyObject *key) {
     return BlockScaledTensor_view_from(scaled, elem_view, scale_view);
 }
 
-char const doc_method_scaled_copy[] =                                                           //
-    "Return a deep copy of the packed elements and per-block scales, as Tensor.copy() copies\n" //
-    "each, keeping the dtype, block size and tensor scale.\n\n"                                 //
-    "Args:\n"                                                                                   //
-    "  capabilities (int, optional): A producer's mask, like\n"                                 //
-    "    nk.capabilities_enabled_metal(0), placing both copies in the `memory` of\n"            //
-    "    that device.\n"                                                                        //
-    "  memory (MemoryKind, optional): `PINNED`, the default, `DEVICE` or `UNIFIED`.\n"          //
-    "  stream (Stream, optional): A stream of that vendor, naming the device,\n"                //
-    "    or None for the default.\n\n"                                                          //
-    "Returns:\n"                                                                                //
-    "  BlockScaledTensor: Independent copy.\n\n"                                                //
-    "Signature:\n"                                                                              //
-    "  >>> def copy(self, /, *, capabilities=None, memory=MemoryKind.PINNED,\n"                 //
-    "  ...          stream=None) -> 'BlockScaledTensor': ...";
+char const doc_method_scaled_copy[] =                                                             //
+    "copy($self, /, *, capabilities=None, memory=numkong.MemoryKind.PINNED, stream=None)\n--\n\n" //
+    "Return a deep copy of the packed elements and per-block scales, as Tensor.copy() copies\n"   //
+    "each, keeping the dtype, block size and tensor scale.\n\n"                                   //
+    "Args:\n"                                                                                     //
+    "  capabilities (Capability, optional): A producer's mask, like\n"                            //
+    "    nk.capabilities_enabled_metal(0), placing both copies in the `memory` of\n"              //
+    "    that device.\n"                                                                          //
+    "  memory (MemoryKind, optional): `PINNED`, the default, `DEVICE` or `UNIFIED`.\n"            //
+    "  stream (Stream, optional): A stream of that vendor, naming the device,\n"                  //
+    "    or None for the default.\n\n"                                                            //
+    "Returns:\n"                                                                                  //
+    "  BlockScaledTensor: Independent copy.";
 
 static PyObject *BlockScaledTensor_copy(PyObject *self, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames) {
     BlockScaledTensor *scaled = (BlockScaledTensor *)self;
@@ -4448,9 +4510,14 @@ static PyMethodDef BlockScaledTensor_methods[] = {
 
 PyTypeObject *BlockScaledTensorType;
 
+static char const doc_BlockScaledTensor[] =                                                               //
+    "Block-scaled tensor: the OCP MX family plus NVIDIA NVFP4.\n\n"                                       //
+    "Holds packed elements, per-block scales, and an optional per-tensor scale. Produced by\n"            //
+    "`Tensor.cast('nvfp4')`, `Tensor.cast('mxfp4')`, and similar block-scaled targets. Indexing slices\n" //
+    "elements and block scales in lockstep, so the last axis must stay block-aligned.";
+
 static PyType_Slot BlockScaledTensor_slots[] = {
-    {Py_tp_doc, (void *)"Block-scaled tensor (OCP MX family + NVIDIA NVFP4): packed elements, per-block scales, " //
-                        "optional per-tensor scale. Produced by Tensor.cast('nvfp4'/'mxfp4'/...)."},
+    {Py_tp_doc, (void *)doc_BlockScaledTensor},
     {Py_tp_dealloc, (void *)BlockScaledTensor_dealloc},
     {Py_mp_subscript, (void *)BlockScaledTensor_subscript},
     {Py_tp_getset, BlockScaledTensor_getset},
@@ -4507,18 +4574,17 @@ static int tensor_fill_affine(Tensor *tensor, nk_f64_t first, nk_f64_t step) {
     return 1;
 }
 
-char const doc_from_pointer[] =                                                        //
-    "Create a zero-copy Tensor view from a raw memory address.\n\n"                    //
-    "Args:\n"                                                                          //
-    "  address: Integer memory address of the data buffer.\n"                          //
-    "  shape: Shape of the array, an int or a tuple of ints.\n"                        //
-    "  dtype: Data type string, for example 'float32' or 'bf16'.\n"                    //
-    "  strides: Optional byte strides, defaulting to C-contiguous.\n"                  //
-    "  owner: Optional Python object to prevent garbage collection of the source.\n\n" //
-    "Returns:\n"                                                                       //
-    "  Tensor: Non-owning view into the given memory.\n\n"                             //
-    "Signature:\n"                                                                     //
-    "  >>> def from_pointer(address, shape, dtype, /, *, strides=None, owner=None): ...";
+char const doc_from_pointer[] =                                                            //
+    "from_pointer($module, address, shape, dtype, /, *, strides=None, owner=None)\n--\n\n" //
+    "Create a zero-copy Tensor view from a raw memory address.\n\n"                        //
+    "Args:\n"                                                                              //
+    "  address: Integer memory address of the data buffer.\n"                              //
+    "  shape: Shape of the array, an int or a tuple of ints.\n"                            //
+    "  dtype: Data type string, for example 'float32' or 'bf16'.\n"                        //
+    "  strides: Optional byte strides, defaulting to C-contiguous.\n"                      //
+    "  owner: Optional Python object to prevent garbage collection of the source.\n\n"     //
+    "Returns:\n"                                                                           //
+    "  Tensor: Non-owning view into the given memory.";
 
 PyObject *api_from_pointer(PyObject *self, PyObject *const *args, Py_ssize_t const nargs, PyObject *kwnames) {
     nk_unused_(self);
@@ -4644,23 +4710,22 @@ static Tensor *tensor_to_fill_from_keywords(char const *verb, PyObject *shape_ob
     return NULL;
 }
 
-char const doc_empty[] =                                                               //
-    "Create an uninitialized Tensor with the given shape.\n\n"                         //
-    "Args:\n"                                                                          //
-    "  shape: Shape of the array.\n"                                                   //
-    "  dtype: Data type, defaulting to 'float32'.\n"                                   //
-    "  capabilities (int, optional): A producer's mask, like\n"                        //
-    "    nk.capabilities_enabled_cuda(0), allocating in the `memory` of that device\n" //
-    "    as Tensor.copy() does, and refusing resize() and reserve().\n"                //
-    "  memory (MemoryKind, optional): `PINNED`, the default, `DEVICE` or `UNIFIED`.\n" //
-    "  stream (Stream, optional): A stream of that vendor, naming the device,\n"       //
-    "    or None for the default. `DEVICE` memory of CUDA and ROCm needs one,\n"       //
-    "    and is allocated in its order.\n\n"                                           //
-    "Returns:\n"                                                                       //
-    "  Tensor: Uninitialized array.\n\n"                                               //
-    "Signature:\n"                                                                     //
-    "  >>> def empty(shape, /, *, dtype='float32', capabilities=None,\n"               //
-    "  ...           memory=MemoryKind.PINNED, stream=None): ...";
+char const doc_empty[] =                                                                                 //
+    "empty($module, shape, /, *, dtype='float32', capabilities=None, memory=numkong.MemoryKind.PINNED, " //
+    "stream=None)\n--\n\n"                                                                               //
+    "Create an uninitialized Tensor with the given shape.\n\n"                                           //
+    "Args:\n"                                                                                            //
+    "  shape: Shape of the array.\n"                                                                     //
+    "  dtype: Data type, defaulting to 'float32'.\n"                                                     //
+    "  capabilities (Capability, optional): A producer's mask, like\n"                                   //
+    "    nk.capabilities_enabled_cuda(0), allocating in the `memory` of that device\n"                   //
+    "    as Tensor.copy() does, and refusing resize() and reserve().\n"                                  //
+    "  memory (MemoryKind, optional): `PINNED`, the default, `DEVICE` or `UNIFIED`.\n"                   //
+    "  stream (Stream, optional): A stream of that vendor, naming the device,\n"                         //
+    "    or None for the default. `DEVICE` memory of CUDA and ROCm is allocated in\n"                    //
+    "    its order, and raises ValueError without one.\n\n"                                              //
+    "Returns:\n"                                                                                         //
+    "  Tensor: Uninitialized array.";
 
 PyObject *api_empty(PyObject *self, PyObject *const *args, Py_ssize_t const nargs, PyObject *kwnames) {
     nk_unused_(self);
@@ -4669,18 +4734,17 @@ PyObject *api_empty(PyObject *self, PyObject *const *args, Py_ssize_t const narg
     return (PyObject *)tensor_from_keywords("empty", args[0], args + nargs, kwnames);
 }
 
-char const doc_zeros[] =                                                      //
-    "Create a Tensor filled with zeros.\n\n"                                  //
-    "Args:\n"                                                                 //
-    "  shape: Shape of the array.\n"                                          //
-    "  dtype: Data type, defaulting to 'float32'.\n"                          //
-    "  capabilities, memory, stream: As in empty(), but the CPU writes the\n" //
-    "    values, so CUDA and ROCm `DEVICE` memory raises BufferError.\n\n"    //
-    "Returns:\n"                                                              //
-    "  Tensor: Array of zeros.\n\n"                                           //
-    "Signature:\n"                                                            //
-    "  >>> def zeros(shape, /, *, dtype='float32', capabilities=None,\n"      //
-    "  ...           memory=MemoryKind.PINNED, stream=None): ...";
+char const doc_zeros[] =                                                                                 //
+    "zeros($module, shape, /, *, dtype='float32', capabilities=None, memory=numkong.MemoryKind.PINNED, " //
+    "stream=None)\n--\n\n"                                                                               //
+    "Create a Tensor filled with zeros.\n\n"                                                             //
+    "Args:\n"                                                                                            //
+    "  shape: Shape of the array.\n"                                                                     //
+    "  dtype: Data type, defaulting to 'float32'.\n"                                                     //
+    "  capabilities, memory, stream: As in empty(), but the CPU writes the\n"                            //
+    "    values, so CUDA and ROCm `DEVICE` memory raises BufferError.\n\n"                               //
+    "Returns:\n"                                                                                         //
+    "  Tensor: Array of zeros.";
 
 PyObject *api_zeros(PyObject *self, PyObject *const *args, Py_ssize_t const nargs, PyObject *kwnames) {
     nk_unused_(self);
@@ -4696,18 +4760,17 @@ PyObject *api_zeros(PyObject *self, PyObject *const *args, Py_ssize_t const narg
     return (PyObject *)result;
 }
 
-char const doc_ones[] =                                                       //
-    "Create a Tensor filled with ones.\n\n"                                   //
-    "Args:\n"                                                                 //
-    "  shape: Shape of the array.\n"                                          //
-    "  dtype: Data type, defaulting to 'float32'.\n"                          //
-    "  capabilities, memory, stream: As in empty(), but the CPU writes the\n" //
-    "    values, so CUDA and ROCm `DEVICE` memory raises BufferError.\n\n"    //
-    "Returns:\n"                                                              //
-    "  Tensor: Array of ones.\n\n"                                            //
-    "Signature:\n"                                                            //
-    "  >>> def ones(shape, /, *, dtype='float32', capabilities=None,\n"       //
-    "  ...          memory=MemoryKind.PINNED, stream=None): ...";
+char const doc_ones[] =                                                                                 //
+    "ones($module, shape, /, *, dtype='float32', capabilities=None, memory=numkong.MemoryKind.PINNED, " //
+    "stream=None)\n--\n\n"                                                                              //
+    "Create a Tensor filled with ones.\n\n"                                                             //
+    "Args:\n"                                                                                           //
+    "  shape: Shape of the array.\n"                                                                    //
+    "  dtype: Data type, defaulting to 'float32'.\n"                                                    //
+    "  capabilities, memory, stream: As in empty(), but the CPU writes the\n"                           //
+    "    values, so CUDA and ROCm `DEVICE` memory raises BufferError.\n\n"                              //
+    "Returns:\n"                                                                                        //
+    "  Tensor: Array of ones.";
 
 PyObject *api_ones(PyObject *self, PyObject *const *args, Py_ssize_t const nargs, PyObject *kwnames) {
     nk_unused_(self);
@@ -4717,19 +4780,18 @@ PyObject *api_ones(PyObject *self, PyObject *const *args, Py_ssize_t const nargs
     return (PyObject *)result;
 }
 
-char const doc_full[] =                                                             //
-    "Create a Tensor filled with a given value.\n\n"                                //
-    "Args:\n"                                                                       //
-    "  shape: Shape of the array.\n"                                                //
-    "  fill_value: Value to fill the array with.\n"                                 //
-    "  dtype: Data type, defaulting to 'float32'.\n"                                //
-    "  capabilities, memory, stream: As in empty(), but the CPU writes the\n"       //
-    "    values, so CUDA and ROCm `DEVICE` memory raises BufferError.\n\n"          //
-    "Returns:\n"                                                                    //
-    "  Tensor: Array filled with fill_value.\n\n"                                   //
-    "Signature:\n"                                                                  //
-    "  >>> def full(shape, fill_value, /, *, dtype='float32', capabilities=None,\n" //
-    "  ...          memory=MemoryKind.PINNED, stream=None): ...";
+char const doc_full[] =                                                           //
+    "full($module, shape, fill_value, /, *, dtype='float32', capabilities=None, " //
+    "memory=numkong.MemoryKind.PINNED, stream=None)\n--\n\n"                      //
+    "Create a Tensor filled with a given value.\n\n"                              //
+    "Args:\n"                                                                     //
+    "  shape: Shape of the array.\n"                                              //
+    "  fill_value: Value to fill the array with.\n"                               //
+    "  dtype: Data type, defaulting to 'float32'.\n"                              //
+    "  capabilities, memory, stream: As in empty(), but the CPU writes the\n"     //
+    "    values, so CUDA and ROCm `DEVICE` memory raises BufferError.\n\n"        //
+    "Returns:\n"                                                                  //
+    "  Tensor: Array filled with fill_value.";
 
 PyObject *api_full(PyObject *self, PyObject *const *args, Py_ssize_t const nargs, PyObject *kwnames) {
     nk_unused_(self);
@@ -4746,15 +4808,14 @@ PyObject *api_full(PyObject *self, PyObject *const *args, Py_ssize_t const nargs
 }
 
 char const doc_iota[] =                                           //
+    "iota($module, shape, /, seed=0, *, dtype='float32')\n--\n\n" //
     "Create a Tensor with incrementing values.\n\n"               //
     "Args:\n"                                                     //
     "  shape: Shape of the array.\n"                              //
     "  seed: Starting value, defaulting to 0.\n"                  //
     "  dtype: Data type, defaulting to 'float32'.\n\n"            //
     "Returns:\n"                                                  //
-    "  Tensor: Array with elements seed, seed+1, seed+2, ...\n\n" //
-    "Signature:\n"                                                //
-    "  >>> def iota(shape, seed=0, /, *, dtype='float32'): ...";
+    "  Tensor: Array with elements seed, seed+1, seed+2, ...";
 
 PyObject *api_iota(PyObject *self, PyObject *const *args, Py_ssize_t const nargs, PyObject *kwnames) {
     nk_unused_(self);
@@ -4797,16 +4858,15 @@ PyObject *api_iota(PyObject *self, PyObject *const *args, Py_ssize_t const nargs
     return (PyObject *)result;
 }
 
-char const doc_diagonal[] =                                          //
-    "Create an [n,n] Tensor with seed on the diagonal.\n\n"          //
-    "Args:\n"                                                        //
-    "  n: Size of the square matrix.\n"                              //
-    "  seed: Diagonal value, defaulting to 1.\n"                     //
-    "  dtype: Data type, defaulting to 'float32'.\n\n"               //
-    "Returns:\n"                                                     //
-    "  Tensor: [n,n] matrix with seed on diagonal, 0 elsewhere.\n\n" //
-    "Signature:\n"                                                   //
-    "  >>> def diagonal(n, seed=1, /, *, dtype='float32'): ...";
+char const doc_diagonal[] =                                       //
+    "diagonal($module, n, /, seed=1, *, dtype='float32')\n--\n\n" //
+    "Create an [n,n] Tensor with seed on the main diagonal.\n\n"  //
+    "Args:\n"                                                     //
+    "  n: Size of the square matrix.\n"                           //
+    "  seed: Diagonal value, defaulting to 1.\n"                  //
+    "  dtype: Data type, defaulting to 'float32'.\n\n"            //
+    "Returns:\n"                                                  //
+    "  Tensor: [n,n] matrix with seed on diagonal, 0 elsewhere.";
 
 PyObject *api_diagonal(PyObject *self, PyObject *const *args, Py_ssize_t const nargs, PyObject *kwnames) {
     nk_unused_(self);
@@ -4890,16 +4950,16 @@ static inline uint64_t splitmix64(uint64_t x) {
     return x;
 }
 
-char const doc_hash[] =                                                    //
-    "Create a Tensor filled with deterministic pseudo-random bits.\n\n"    //
-    "Args:\n"                                                              //
-    "  shape: Shape of the array.\n"                                       //
-    "  seed: Hash seed, defaulting to 0.\n"                                //
-    "  dtype: Data type, defaulting to 'float32'.\n\n"                     //
-    "Returns:\n"                                                           //
-    "  Tensor: Array with hashed bit patterns reinterpreted as dtype.\n\n" //
-    "Signature:\n"                                                         //
-    "  >>> def hash(shape, seed=0, /, *, dtype='float32'): ...";
+char const doc_hash[] =                                                                                  //
+    "hash($module, shape, /, seed=0, *, dtype='float32')\n--\n\n"                                        //
+    "Create a Tensor filled with deterministic pseudo-random bits, the same bytes for the same shape,\n" //
+    "dtype and seed.\n\n"                                                                                //
+    "Args:\n"                                                                                            //
+    "  shape: Shape of the array.\n"                                                                     //
+    "  seed: Hash seed, defaulting to 0.\n"                                                              //
+    "  dtype: Data type, defaulting to 'float32'.\n\n"                                                   //
+    "Returns:\n"                                                                                         //
+    "  Tensor: Array with hashed bit patterns reinterpreted as dtype.";
 
 PyObject *api_hash(PyObject *self, PyObject *const *args, Py_ssize_t const nargs, PyObject *kwnames) {
     nk_unused_(self);
@@ -4953,20 +5013,21 @@ PyObject *api_hash(PyObject *self, PyObject *const *args, Py_ssize_t const nargs
     return (PyObject *)result;
 }
 
-char const doc_reduce_moments[] =                                                                  //
-    "Return the sum and sum-of-squares, or per-slice pairs along one or more axes.\n\n"            //
-    "Args:\n"                                                                                      //
-    "  a: Input array, a Tensor, NumPy array, or any buffer-protocol object.\n"                    //
-    "  axis (int or tuple of ints, optional): Axis or axes to reduce along, defaulting to None,\n" //
-    "    which reduces all elements.\n"                                                            //
-    "  keepdims (bool, optional): Keep the reduced axis as a size-1 dimension. Default False.\n"   //
-    "  out (tuple of Tensors, optional): Pre-allocated sum and sum-of-squares outputs.\n"          //
-    "  dtype (str, optional): Override the presumed input element type.\n\n"                       //
-    "Returns:\n"                                                                                   //
-    "  Pair of scalars when axis is None.\n"                                                       //
-    "  Pair of Tensors with per-slice sums and sums of squares when axis is given.\n\n"            //
-    "Signature:\n"                                                                                 //
-    "  >>> def moments(a, /, axis=None, *, keepdims=False, out=None, dtype=None): ...";
+char const doc_reduce_moments[] =                                                                            //
+    "moments($module, a, /, axis=None, *, keepdims=False, out=None, dtype=None, capabilities=None, "         //
+    "stream=None)\n--\n\n"                                                                                   //
+    "Return the sum and sum-of-squares, or per-slice pairs along one or more axes.\n\n"                      //
+    "Args:\n"                                                                                                //
+    "  a: Input array, a Tensor, NumPy array, or any buffer-protocol object.\n"                              //
+    "  axis (int or tuple of ints, optional): Axis or axes to reduce along, defaulting to None,\n"           //
+    "    which reduces all elements.\n"                                                                      //
+    "  keepdims (bool, optional): Keep the reduced axis as a size-1 dimension. Default False.\n"             //
+    "  out (tuple of Tensors, optional): Pre-allocated sum and sum-of-squares outputs.\n"                    //
+    "  dtype (str or scalar type, optional): Input dtype to read `a` as, overriding the one it reports.\n\n" //
+    "Returns:\n"                                                                                             //
+    "  Pair of scalars when axis is None; `out` if given.\n"                                                 //
+    "  Pair of Tensors with per-slice sums and sums of squares when axis is given.\n\n"                      //
+    "On a GPU, `a` is a C-contiguous Tensor reduced whole, into `out=` of two 0-D Tensors there.";
 
 PyObject *api_moments(PyObject *self, PyObject *const *args, Py_ssize_t const nargs, PyObject *kwnames) {
     nk_unused_(self);
@@ -4983,7 +5044,8 @@ PyObject *api_moments(PyObject *self, PyObject *const *args, Py_ssize_t const na
     if (!tensor_view_from_object(args[0], parsed.dtype_override, &buffer, &backing, &view)) return NULL;
     PyObject *result = NULL;
     if (normalize_axes(&parsed, view.rank) < 0) {}
-    else if (!parsed.axis_count) result = impl_moments_from_view(&view, parsed.capabilities, parsed.stream.handle);
+    else if (!parsed.axis_count && !parsed.out_count)
+        result = impl_moments_from_view(&view, parsed.capabilities, parsed.stream.handle);
     else {
         nk_dtype_t const out_dtypes[2] = {nk_reduce_moments_sum_dtype(view.dtype),
                                           nk_reduce_moments_sumsq_dtype(view.dtype)};
@@ -4993,21 +5055,24 @@ PyObject *api_moments(PyObject *self, PyObject *const *args, Py_ssize_t const na
     return result;
 }
 
-char const doc_reduce_minmax[] =                                                                   //
-    "Return the extremes with their indices, or per-slice ones along one or more axes.\n\n"        //
-    "Args:\n"                                                                                      //
-    "  a: Input array, a Tensor, NumPy array, or any buffer-protocol object.\n"                    //
-    "  axis (int or tuple of ints, optional): Axis or axes to reduce along, defaulting to None,\n" //
-    "    which reduces all elements.\n"                                                            //
-    "  keepdims (bool, optional): Keep the reduced axis as a size-1 dimension. Default False.\n"   //
-    "  out (tuple of Tensors, optional): Pre-allocated min, argmin, max and argmax outputs.\n"     //
-    "  dtype (str, optional): Override the presumed input element type.\n\n"                       //
-    "Returns:\n"                                                                                   //
-    "  (min_val, min_index, max_val, max_index) when axis is None, or None if all are NaN.\n"      //
-    "  Four Tensors with per-slice extremes and uint64 indices within each slice when axis is\n"   //
-    "    given; an all-NaN slice reports 2**64 - 1 as both indices.\n\n"                           //
-    "Signature:\n"                                                                                 //
-    "  >>> def minmax(a, /, axis=None, *, keepdims=False, out=None, dtype=None): ...";
+char const doc_reduce_minmax[] =                                                                             //
+    "minmax($module, a, /, axis=None, *, keepdims=False, out=None, dtype=None, capabilities=None, "          //
+    "stream=None)\n--\n\n"                                                                                   //
+    "Return the extremes with their indices, or per-slice ones along one or more axes.\n\n"                  //
+    "Args:\n"                                                                                                //
+    "  a: Input array, a Tensor, NumPy array, or any buffer-protocol object.\n"                              //
+    "  axis (int or tuple of ints, optional): Axis or axes to reduce along, defaulting to None,\n"           //
+    "    which reduces all elements.\n"                                                                      //
+    "  keepdims (bool, optional): Keep the reduced axis as a size-1 dimension. Default False.\n"             //
+    "  out (tuple of Tensors, optional): Pre-allocated min, argmin, max and argmax outputs.\n"               //
+    "  dtype (str or scalar type, optional): Input dtype to read `a` as, overriding the one it reports.\n\n" //
+    "Returns:\n"                                                                                             //
+    "  (min_val, min_index, max_val, max_index) when axis is None, or None if all are NaN;\n"                //
+    "    `out` if given.\n"                                                                                  //
+    "  Four Tensors with per-slice extremes and uint64 indices within each slice when axis is\n"             //
+    "    given; an all-NaN slice reports 2**64 - 1 as both indices.\n\n"                                     //
+    "On a GPU, `a` is a C-contiguous Tensor reduced whole, into `out=` of four 0-D Tensors\n"                //
+    "there, where an all-NaN input reports 2**64 - 1 as both indices.";
 
 PyObject *api_minmax(PyObject *self, PyObject *const *args, Py_ssize_t const nargs, PyObject *kwnames) {
     nk_unused_(self);
@@ -5024,7 +5089,8 @@ PyObject *api_minmax(PyObject *self, PyObject *const *args, Py_ssize_t const nar
     if (!tensor_view_from_object(args[0], parsed.dtype_override, &buffer, &backing, &view)) return NULL;
     PyObject *result = NULL;
     if (normalize_axes(&parsed, view.rank) < 0) {}
-    else if (!parsed.axis_count) result = impl_minmax_from_view(&view, parsed.capabilities, parsed.stream.handle);
+    else if (!parsed.axis_count && !parsed.out_count)
+        result = impl_minmax_from_view(&view, parsed.capabilities, parsed.stream.handle);
     else {
         nk_dtype_t const value_dtype = nk_reduce_minmax_value_dtype(view.dtype);
         nk_dtype_t const out_dtypes[4] = {value_dtype, nk_u64_k, value_dtype, nk_u64_k};
@@ -5034,90 +5100,90 @@ PyObject *api_minmax(PyObject *self, PyObject *const *args, Py_ssize_t const nar
     return result;
 }
 
-char const doc_reduce_sum[] =                                                                       //
-    "Return the sum of all elements, or per-slice sums along one or more axes.\n\n"                 //
-    "Args:\n"                                                                                       //
-    "  a: Input array, a Tensor, NumPy array, or any buffer-protocol object.\n"                     //
-    "  axis (int or tuple of ints, optional): Axis or axes to reduce along, defaulting to None,\n"  //
-    "    which reduces all elements.\n"                                                             //
-    "  keepdims (bool, optional): Keep the reduced axis as a size-1 dimension. Default False.\n"    //
-    "  out (Tensor, optional): Pre-allocated output tensor for the result.\n"                       //
-    "  dtype (str, optional): Override the presumed input element type.\n"                          //
-    "  stream (Stream, optional): A Stream.cpu(), which runs on one thread whatever its count.\n\n" //
-    "Returns:\n"                                                                                    //
-    "  Scalar sum when axis is None.\n"                                                             //
-    "  Tensor of per-slice sums when axis is given.\n\n"                                            //
-    "Signature:\n"                                                                                  //
-    "  >>> def sum(a, /, axis=None, *, keepdims=False, out=None, dtype=None, stream=None): ...";
-char const doc_reduce_norm[] =                                                                      //
-    "Return the L2 norm, or per-slice norms along one or more axes.\n\n"                            //
-    "Args:\n"                                                                                       //
-    "  a: Input array, a Tensor, NumPy array, or any buffer-protocol object.\n"                     //
-    "  axis (int or tuple of ints, optional): Axis or axes to reduce along, defaulting to None,\n"  //
-    "    which reduces all elements.\n"                                                             //
-    "  keepdims (bool, optional): Keep the reduced axis as a size-1 dimension. Default False.\n"    //
-    "  out (Tensor, optional): Pre-allocated output tensor for the result.\n"                       //
-    "  dtype (str, optional): Override the presumed input element type.\n"                          //
-    "  stream (Stream, optional): A Stream.cpu(), which runs on one thread whatever its count.\n\n" //
-    "Returns:\n"                                                                                    //
-    "  Scalar L2 norm when axis is None.\n"                                                         //
-    "  Tensor of per-slice norms when axis is given.\n\n"                                           //
-    "Signature:\n"                                                                                  //
-    "  >>> def norm(a, /, axis=None, *, keepdims=False, out=None, dtype=None, stream=None): ...";
-char const doc_reduce_min[] =                                                                      //
-    "Return the minimum element, or per-slice minimums along one or more axes.\n\n"                //
-    "Args:\n"                                                                                      //
-    "  a: Input array, a Tensor, NumPy array, or any buffer-protocol object.\n"                    //
-    "  axis (int or tuple of ints, optional): Axis or axes to reduce along, defaulting to None,\n" //
-    "    which reduces all elements.\n"                                                            //
-    "  keepdims (bool, optional): Keep the reduced axis as a size-1 dimension. Default False.\n"   //
-    "  out (Tensor, optional): Pre-allocated output tensor for the result.\n"                      //
-    "  dtype (str, optional): Override the presumed input element type.\n\n"                       //
-    "Returns:\n"                                                                                   //
-    "  Scalar minimum when axis is None; None if all elements are NaN.\n"                          //
-    "  Tensor of per-slice minimums when axis is given.\n\n"                                       //
-    "Signature:\n"                                                                                 //
-    "  >>> def min(a, /, axis=None, *, keepdims=False, out=None, dtype=None): ...";
-char const doc_reduce_max[] =                                                                      //
-    "Return the maximum element, or per-slice maximums along one or more axes.\n\n"                //
-    "Args:\n"                                                                                      //
-    "  a: Input array, a Tensor, NumPy array, or any buffer-protocol object.\n"                    //
-    "  axis (int or tuple of ints, optional): Axis or axes to reduce along, defaulting to None,\n" //
-    "    which reduces all elements.\n"                                                            //
-    "  keepdims (bool, optional): Keep the reduced axis as a size-1 dimension. Default False.\n"   //
-    "  out (Tensor, optional): Pre-allocated output tensor for the result.\n"                      //
-    "  dtype (str, optional): Override the presumed input element type.\n\n"                       //
-    "Returns:\n"                                                                                   //
-    "  Scalar maximum when axis is None; None if all elements are NaN.\n"                          //
-    "  Tensor of per-slice maximums when axis is given.\n\n"                                       //
-    "Signature:\n"                                                                                 //
-    "  >>> def max(a, /, axis=None, *, keepdims=False, out=None, dtype=None): ...";
-char const doc_reduce_argmin[] =                                                                      //
-    "Return the index of the minimum element, or per-slice indices along an axis.\n\n"                //
-    "Args:\n"                                                                                         //
-    "  a: Input array, a Tensor, NumPy array, or any buffer-protocol object.\n"                       //
-    "  axis (int, optional): Axis to reduce along, defaulting to None, which reduces all elements.\n" //
-    "  keepdims (bool, optional): Keep the reduced axis as a size-1 dimension. Default False.\n"      //
-    "  out (Tensor, optional): Pre-allocated output tensor for the result.\n"                         //
-    "  dtype (str, optional): Override the presumed input element type.\n\n"                          //
-    "Returns:\n"                                                                                      //
-    "  Integer index when axis is None.\n"                                                            //
-    "  Tensor of per-slice indices when axis is given.\n\n"                                           //
-    "Signature:\n"                                                                                    //
-    "  >>> def argmin(a, /, axis=None, *, keepdims=False, out=None, dtype=None): ...";
-char const doc_reduce_argmax[] =                                                                      //
-    "Return the index of the maximum element, or per-slice indices along an axis.\n\n"                //
-    "Args:\n"                                                                                         //
-    "  a: Input array, a Tensor, NumPy array, or any buffer-protocol object.\n"                       //
-    "  axis (int, optional): Axis to reduce along, defaulting to None, which reduces all elements.\n" //
-    "  keepdims (bool, optional): Keep the reduced axis as a size-1 dimension. Default False.\n"      //
-    "  out (Tensor, optional): Pre-allocated output tensor for the result.\n"                         //
-    "  dtype (str, optional): Override the presumed input element type.\n\n"                          //
-    "Returns:\n"                                                                                      //
-    "  Integer index when axis is None.\n"                                                            //
-    "  Tensor of per-slice indices when axis is given.\n\n"                                           //
-    "Signature:\n"                                                                                    //
-    "  >>> def argmax(a, /, axis=None, *, keepdims=False, out=None, dtype=None): ...";
+char const doc_reduce_sum[] =                                                                              //
+    "sum($module, a, /, axis=None, *, keepdims=False, out=None, dtype=None, capabilities=None, "           //
+    "stream=None)\n--\n\n"                                                                                 //
+    "Return the sum of all elements, or per-slice sums along one or more axes.\n\n"                        //
+    "Args:\n"                                                                                              //
+    "  a: Input array, a Tensor, NumPy array, or any buffer-protocol object.\n"                            //
+    "  axis (int or tuple of ints, optional): Axis or axes to reduce along, defaulting to None,\n"         //
+    "    which reduces all elements.\n"                                                                    //
+    "  keepdims (bool, optional): Keep the reduced axis as a size-1 dimension. Default False.\n"           //
+    "  out (Tensor, optional): Pre-allocated output tensor for the result.\n"                              //
+    "  dtype (str or scalar type, optional): Input dtype to read `a` as, overriding the one it reports.\n" //
+    "  stream (Stream, optional): A Stream.cpu(), which runs on one thread whatever its count.\n\n"        //
+    "Returns:\n"                                                                                           //
+    "  Scalar sum when axis is None; `out` if given.\n"                                                    //
+    "  Tensor of per-slice sums when axis is given.";
+char const doc_reduce_norm[] =                                                                             //
+    "norm($module, a, /, axis=None, *, keepdims=False, out=None, dtype=None, capabilities=None, "          //
+    "stream=None)\n--\n\n"                                                                                 //
+    "Return the L2 norm, or per-slice norms along one or more axes.\n\n"                                   //
+    "Args:\n"                                                                                              //
+    "  a: Input array, a Tensor, NumPy array, or any buffer-protocol object.\n"                            //
+    "  axis (int or tuple of ints, optional): Axis or axes to reduce along, defaulting to None,\n"         //
+    "    which reduces all elements.\n"                                                                    //
+    "  keepdims (bool, optional): Keep the reduced axis as a size-1 dimension. Default False.\n"           //
+    "  out (Tensor, optional): Pre-allocated output tensor for the result.\n"                              //
+    "  dtype (str or scalar type, optional): Input dtype to read `a` as, overriding the one it reports.\n" //
+    "  stream (Stream, optional): A Stream.cpu(), which runs on one thread whatever its count.\n\n"        //
+    "Returns:\n"                                                                                           //
+    "  Scalar L2 norm when axis is None; `out` if given.\n"                                                //
+    "  Tensor of per-slice norms when axis is given.";
+char const doc_reduce_min[] =                                                                                //
+    "min($module, a, /, axis=None, *, keepdims=False, out=None, dtype=None, capabilities=None, "             //
+    "stream=None)\n--\n\n"                                                                                   //
+    "Return the minimum element, or per-slice minimums along one or more axes.\n\n"                          //
+    "Args:\n"                                                                                                //
+    "  a: Input array, a Tensor, NumPy array, or any buffer-protocol object.\n"                              //
+    "  axis (int or tuple of ints, optional): Axis or axes to reduce along, defaulting to None,\n"           //
+    "    which reduces all elements.\n"                                                                      //
+    "  keepdims (bool, optional): Keep the reduced axis as a size-1 dimension. Default False.\n"             //
+    "  out (Tensor, optional): Pre-allocated output tensor for the result.\n"                                //
+    "  dtype (str or scalar type, optional): Input dtype to read `a` as, overriding the one it reports.\n\n" //
+    "Returns:\n"                                                                                             //
+    "  Scalar minimum when axis is None; None if all elements are NaN; `out` if given.\n"                    //
+    "  Tensor of per-slice minimums when axis is given.";
+char const doc_reduce_max[] =                                                                                //
+    "max($module, a, /, axis=None, *, keepdims=False, out=None, dtype=None, capabilities=None, "             //
+    "stream=None)\n--\n\n"                                                                                   //
+    "Return the maximum element, or per-slice maximums along one or more axes.\n\n"                          //
+    "Args:\n"                                                                                                //
+    "  a: Input array, a Tensor, NumPy array, or any buffer-protocol object.\n"                              //
+    "  axis (int or tuple of ints, optional): Axis or axes to reduce along, defaulting to None,\n"           //
+    "    which reduces all elements.\n"                                                                      //
+    "  keepdims (bool, optional): Keep the reduced axis as a size-1 dimension. Default False.\n"             //
+    "  out (Tensor, optional): Pre-allocated output tensor for the result.\n"                                //
+    "  dtype (str or scalar type, optional): Input dtype to read `a` as, overriding the one it reports.\n\n" //
+    "Returns:\n"                                                                                             //
+    "  Scalar maximum when axis is None; None if all elements are NaN; `out` if given.\n"                    //
+    "  Tensor of per-slice maximums when axis is given.";
+char const doc_reduce_argmin[] =                                                                             //
+    "argmin($module, a, /, axis=None, *, keepdims=False, out=None, dtype=None, capabilities=None, "          //
+    "stream=None)\n--\n\n"                                                                                   //
+    "Return the index of the minimum element, or per-slice indices along an axis.\n\n"                       //
+    "Args:\n"                                                                                                //
+    "  a: Input array, a Tensor, NumPy array, or any buffer-protocol object.\n"                              //
+    "  axis (int, optional): Axis to reduce along, defaulting to None, which reduces all elements.\n"        //
+    "  keepdims (bool, optional): Keep the reduced axis as a size-1 dimension. Default False.\n"             //
+    "  out (Tensor, optional): Pre-allocated output tensor for the result.\n"                                //
+    "  dtype (str or scalar type, optional): Input dtype to read `a` as, overriding the one it reports.\n\n" //
+    "Returns:\n"                                                                                             //
+    "  Integer index when axis is None; None if all elements are NaN; `out` if given.\n"                     //
+    "  Tensor of per-slice indices when axis is given.";
+char const doc_reduce_argmax[] =                                                                             //
+    "argmax($module, a, /, axis=None, *, keepdims=False, out=None, dtype=None, capabilities=None, "          //
+    "stream=None)\n--\n\n"                                                                                   //
+    "Return the index of the maximum element, or per-slice indices along an axis.\n\n"                       //
+    "Args:\n"                                                                                                //
+    "  a: Input array, a Tensor, NumPy array, or any buffer-protocol object.\n"                              //
+    "  axis (int, optional): Axis to reduce along, defaulting to None, which reduces all elements.\n"        //
+    "  keepdims (bool, optional): Keep the reduced axis as a size-1 dimension. Default False.\n"             //
+    "  out (Tensor, optional): Pre-allocated output tensor for the result.\n"                                //
+    "  dtype (str or scalar type, optional): Input dtype to read `a` as, overriding the one it reports.\n\n" //
+    "Returns:\n"                                                                                             //
+    "  Integer index when axis is None; None if all elements are NaN; `out` if given.\n"                     //
+    "  Tensor of per-slice indices when axis is given.";
 
 PyObject *api_sum(PyObject *self, PyObject *const *args, Py_ssize_t const nargs, PyObject *kwnames) {
     nk_unused_(self);
@@ -5133,11 +5199,15 @@ PyObject *api_sum(PyObject *self, PyObject *const *args, Py_ssize_t const nargs,
         PyBuffer_Release(&buffer);
         return NULL;
     }
-    if (parsed.dtype_override != nk_dtype_unknown_k) view.dtype = parsed.dtype_override;
+    Py_ssize_t shape[NUMKONG_TENSOR_MAX_RANK];
+    if (!reduce_view_as_dtype(&view, parsed.dtype_override, shape)) {
+        PyBuffer_Release(&buffer);
+        return NULL;
+    }
 
     nk_dtype_t const out_dtype = nk_reduce_moments_sum_dtype(view.dtype);
     PyObject *result;
-    if (parsed.axis_count == 0) {
+    if (!parsed.axis_count && !parsed.out_count) {
         nk_scalar_buffer_t sum_buf, sumsq_buf;
         nk_dtype_t sum_dtype, sumsq_dtype;
         if (impl_reduce_moments(&view, parsed.capabilities, parsed.stream.handle, &sum_buf, &sum_dtype, &sumsq_buf,
@@ -5164,11 +5234,15 @@ PyObject *api_norm(PyObject *self, PyObject *const *args, Py_ssize_t const nargs
         PyBuffer_Release(&buffer);
         return NULL;
     }
-    if (parsed.dtype_override != nk_dtype_unknown_k) view.dtype = parsed.dtype_override;
+    Py_ssize_t shape[NUMKONG_TENSOR_MAX_RANK];
+    if (!reduce_view_as_dtype(&view, parsed.dtype_override, shape)) {
+        PyBuffer_Release(&buffer);
+        return NULL;
+    }
 
     nk_dtype_t const out_dtype = nk_f64_k;
     PyObject *result;
-    if (parsed.axis_count == 0) {
+    if (!parsed.axis_count && !parsed.out_count) {
         nk_scalar_buffer_t sum_buf, sumsq_buf;
         nk_dtype_t sum_dtype, sumsq_dtype;
         if (impl_reduce_moments(&view, parsed.capabilities, parsed.stream.handle, &sum_buf, &sum_dtype, &sumsq_buf,
@@ -5198,11 +5272,15 @@ PyObject *api_min(PyObject *self, PyObject *const *args, Py_ssize_t const nargs,
         PyBuffer_Release(&buffer);
         return NULL;
     }
-    if (parsed.dtype_override != nk_dtype_unknown_k) view.dtype = parsed.dtype_override;
+    Py_ssize_t shape[NUMKONG_TENSOR_MAX_RANK];
+    if (!reduce_view_as_dtype(&view, parsed.dtype_override, shape)) {
+        PyBuffer_Release(&buffer);
+        return NULL;
+    }
 
     nk_dtype_t const out_dtype = nk_reduce_minmax_value_dtype(view.dtype);
     PyObject *result;
-    if (parsed.axis_count == 0) {
+    if (!parsed.axis_count && !parsed.out_count) {
         nk_scalar_buffer_t min_buf, max_buf;
         nk_dtype_t min_dtype, max_dtype;
         size_t min_idx, max_idx;
@@ -5234,11 +5312,15 @@ PyObject *api_max(PyObject *self, PyObject *const *args, Py_ssize_t const nargs,
         PyBuffer_Release(&buffer);
         return NULL;
     }
-    if (parsed.dtype_override != nk_dtype_unknown_k) view.dtype = parsed.dtype_override;
+    Py_ssize_t shape[NUMKONG_TENSOR_MAX_RANK];
+    if (!reduce_view_as_dtype(&view, parsed.dtype_override, shape)) {
+        PyBuffer_Release(&buffer);
+        return NULL;
+    }
 
     nk_dtype_t const out_dtype = nk_reduce_minmax_value_dtype(view.dtype);
     PyObject *result;
-    if (parsed.axis_count == 0) {
+    if (!parsed.axis_count && !parsed.out_count) {
         nk_scalar_buffer_t min_buf, max_buf;
         nk_dtype_t min_dtype, max_dtype;
         size_t min_idx, max_idx;
@@ -5274,11 +5356,15 @@ PyObject *api_argmin(PyObject *self, PyObject *const *args, Py_ssize_t const nar
         PyBuffer_Release(&buffer);
         return (PyErr_SetString(PyExc_TypeError, "argmin does not support tuple axis"), NULL);
     }
-    if (parsed.dtype_override != nk_dtype_unknown_k) view.dtype = parsed.dtype_override;
+    Py_ssize_t shape[NUMKONG_TENSOR_MAX_RANK];
+    if (!reduce_view_as_dtype(&view, parsed.dtype_override, shape)) {
+        PyBuffer_Release(&buffer);
+        return NULL;
+    }
 
     nk_dtype_t const out_dtype = nk_i64_k;
     PyObject *result;
-    if (parsed.axis_count == 0) {
+    if (!parsed.axis_count && !parsed.out_count) {
         nk_scalar_buffer_t min_buf, max_buf;
         nk_dtype_t min_dtype, max_dtype;
         size_t min_idx, max_idx;
@@ -5314,11 +5400,15 @@ PyObject *api_argmax(PyObject *self, PyObject *const *args, Py_ssize_t const nar
         PyBuffer_Release(&buffer);
         return (PyErr_SetString(PyExc_TypeError, "argmax does not support tuple axis"), NULL);
     }
-    if (parsed.dtype_override != nk_dtype_unknown_k) view.dtype = parsed.dtype_override;
+    Py_ssize_t shape[NUMKONG_TENSOR_MAX_RANK];
+    if (!reduce_view_as_dtype(&view, parsed.dtype_override, shape)) {
+        PyBuffer_Release(&buffer);
+        return NULL;
+    }
 
     nk_dtype_t const out_dtype = nk_i64_k;
     PyObject *result;
-    if (parsed.axis_count == 0) {
+    if (!parsed.axis_count && !parsed.out_count) {
         nk_scalar_buffer_t min_buf, max_buf;
         nk_dtype_t min_dtype, max_dtype;
         size_t min_idx, max_idx;

@@ -336,6 +336,11 @@ static PyObject *capability_type = NULL;
 /** The @c numkong.MemoryKind enum of every <tt>memory=</tt> argument, built at import. */
 static PyObject *memory_kind_type = NULL;
 static char const *const memory_kind_names[] = {"PINNED", "DEVICE", "UNIFIED"};
+static char const *const memory_kind_docs[] = {
+    "Host memory the device reads and copies without staging, for results the host reads.",
+    "Memory only the device addresses, for inputs uploaded once and scratch.",
+    "Memory both address, whose pages migrate to whichever side touches them.",
+};
 static nk_py_allocator_init_t const memory_kind_allocators[] = {
     nk_allocator_init_pinned_best, nk_allocator_init_device_best, nk_allocator_init_unified_best};
 enum { memory_kinds_count_k = sizeof(memory_kind_names) / sizeof(memory_kind_names[0]) };
@@ -478,20 +483,21 @@ static PyStructSequence_Desc workspace_shape_description = {
     "numkong.WorkspaceShape",
     "The sizes one block of scratch accepts: `smallest_bytes`, any size from `fastest_bytes` up,\n" //
     "and, when `bytes_per_slot` is not 0, every size between them. Both sizes already hold the\n"   //
-    "alignment slack of a buffer starting anywhere.",
+    "alignment slack of a buffer starting anywhere. Allocating `fastest_bytes` runs at full speed.",
     workspace_shape_fields,
     3,
 };
 
 static PyStructSequence_Field workspace_fields[] = {
-    {"host", "Pages the calling thread reads and writes without waiting for the stream."},
-    {"device", "Memory where the stream computes: host pages on the CPU, device memory on a GPU."},
+    {"host", "Pages the calling thread reads and writes without waiting for the stream, which NumKong allocates."},
+    {"device",
+     "Memory where the stream computes, which `workspace=` takes: host pages on the CPU, else device memory."},
     {NULL, NULL},
 };
 
 static PyStructSequence_Desc workspace_description = {
     "numkong.Workspace",
-    "The scratch a call can use, one `WorkspaceShape` per side of its stream.",
+    "The scratch a call can use, one `WorkspaceShape` per side of its stream, as every workspace query reports.",
     workspace_fields,
     2,
 };
@@ -685,13 +691,12 @@ static PyObject *capabilities_reported(nk_status_t (*query)(nk_capability_t *cap
 }
 
 static char const doc_configure_thread_cpu[] =                                                       //
+    "configure_thread_cpu($module, capabilities, /)\n--\n\n"                                         //
     "Prepare the calling thread for kernels of `capabilities`, like Arm's FPCR or AMX tiles.\n\n"    //
     "The library already asks for AMX tiles for the whole process as it loads; call this on every\n" //
     "thread whose kernels need more.\n\n"                                                            //
     "Args:\n"                                                                                        //
-    "  capabilities (Capability): The mask kernels on this thread run with.\n\n"                     //
-    "Signature:\n"                                                                                   //
-    "  >>> def configure_thread_cpu(capabilities, /) -> None: ...";
+    "  capabilities (Capability): The mask kernels on this thread run with.";
 
 static PyObject *api_configure_thread_cpu(PyObject *self, PyObject *capabilities) {
     nk_unused_(self);
@@ -701,37 +706,95 @@ static PyObject *api_configure_thread_cpu(PyObject *self, PyObject *capabilities
     Py_RETURN_NONE;
 }
 
-static char const doc_count_devices[] =                                          //
-    "Count the GPUs of one vendor this process sees.\n\n"                        //
-    "Returns:\n"                                                                 //
-    "  int: Zero without that runtime or without its kernels in this build.\n\n" //
-    "Signature:\n"                                                               //
-    "  >>> def count_devices_cuda() -> int: ...  # _rocm and _metal alike";
+static char const doc_count_devices_cuda[] =              //
+    "count_devices_cuda($module, /)\n--\n\n"              //
+    "Count the GPUs of one vendor this process sees.\n\n" //
+    "Returns:\n"                                          //
+    "  int: Zero without that runtime or without its kernels in this build.";
 
-static char const doc_capabilities_detected[] =                                                    //
+static char const doc_count_devices_rocm[] =              //
+    "count_devices_rocm($module, /)\n--\n\n"              //
+    "Count the GPUs of one vendor this process sees.\n\n" //
+    "Returns:\n"                                          //
+    "  int: Zero without that runtime or without its kernels in this build.";
+
+static char const doc_count_devices_metal[] =             //
+    "count_devices_metal($module, /)\n--\n\n"             //
+    "Count the GPUs of one vendor this process sees.\n\n" //
+    "Returns:\n"                                          //
+    "  int: Zero without that runtime or without its kernels in this build.";
+
+static char const doc_capabilities_detected_cuda[] =                                               //
+    "capabilities_detected_cuda($module, ordinal, /)\n--\n\n"                                      //
     "Get the capabilities one GPU can execute, from its runtime.\n\n"                              //
     "Args:\n"                                                                                      //
     "  ordinal (int): The device's index, as its vendor's runtime numbers them.\n\n"               //
     "Returns:\n"                                                                                   //
     "  Capability: One flag per capability; GPU bits sit above every member, so they print as a\n" //
-    "    number. Raises ValueError past the devices this process sees.\n\n"                        //
-    "Signature:\n"                                                                                 //
-    "  >>> def capabilities_detected_cuda(ordinal, /) -> Capability: ...  # _rocm and _metal alike";
+    "    number. Raises ValueError past the devices this process sees.";
 
-static char const doc_capabilities_compiled[] =                                  //
-    "Get the GPU capabilities this binary holds code for that one GPU runs.\n\n" //
-    "Returns:\n"                                                                 //
-    "  Capability: Raises ValueError past the devices this process sees.\n\n"    //
-    "Signature:\n"                                                               //
-    "  >>> def capabilities_compiled_cuda(ordinal, /) -> Capability: ...  # _rocm and _metal alike";
+static char const doc_capabilities_detected_rocm[] =                                               //
+    "capabilities_detected_rocm($module, ordinal, /)\n--\n\n"                                      //
+    "Get the capabilities one GPU can execute, from its runtime.\n\n"                              //
+    "Args:\n"                                                                                      //
+    "  ordinal (int): The device's index, as its vendor's runtime numbers them.\n\n"               //
+    "Returns:\n"                                                                                   //
+    "  Capability: One flag per capability; GPU bits sit above every member, so they print as a\n" //
+    "    number. Raises ValueError past the devices this process sees.";
 
-static char const doc_capabilities_enabled[] =                                                       //
-    "Get the mask one GPU dispatches with: what it executes and this binary holds kernels for.\n\n"  //
-    "Pass it as `capabilities=` with a stream of that device, to `stream_synchronize`, and to the\n" //
-    "`copy` methods placing tensors and shape packs in unified memory. Raises ValueError past the\n" //
-    "devices this process sees.\n\n"                                                                 //
-    "Signature:\n"                                                                                   //
-    "  >>> def capabilities_enabled_cuda(ordinal, /) -> Capability: ...  # _rocm and _metal alike";
+static char const doc_capabilities_detected_metal[] =                                              //
+    "capabilities_detected_metal($module, ordinal, /)\n--\n\n"                                     //
+    "Get the capabilities one GPU can execute, from its runtime.\n\n"                              //
+    "Args:\n"                                                                                      //
+    "  ordinal (int): The device's index, as its vendor's runtime numbers them.\n\n"               //
+    "Returns:\n"                                                                                   //
+    "  Capability: One flag per capability; GPU bits sit above every member, so they print as a\n" //
+    "    number. Raises ValueError past the devices this process sees.";
+
+static char const doc_capabilities_compiled_cuda[] =                                 //
+    "capabilities_compiled_cuda($module, ordinal, /)\n--\n\n"                        //
+    "Get the GPU capabilities this binary holds code for that one GPU runs.\n\n"     //
+    "Args:\n"                                                                        //
+    "  ordinal (int): The device's index, as its vendor's runtime numbers them.\n\n" //
+    "Returns:\n"                                                                     //
+    "  Capability: Raises ValueError past the devices this process sees.";
+
+static char const doc_capabilities_compiled_rocm[] =                                 //
+    "capabilities_compiled_rocm($module, ordinal, /)\n--\n\n"                        //
+    "Get the GPU capabilities this binary holds code for that one GPU runs.\n\n"     //
+    "Args:\n"                                                                        //
+    "  ordinal (int): The device's index, as its vendor's runtime numbers them.\n\n" //
+    "Returns:\n"                                                                     //
+    "  Capability: Raises ValueError past the devices this process sees.";
+
+static char const doc_capabilities_compiled_metal[] =                                //
+    "capabilities_compiled_metal($module, ordinal, /)\n--\n\n"                       //
+    "Get the GPU capabilities this binary holds code for that one GPU runs.\n\n"     //
+    "Args:\n"                                                                        //
+    "  ordinal (int): The device's index, as its vendor's runtime numbers them.\n\n" //
+    "Returns:\n"                                                                     //
+    "  Capability: Raises ValueError past the devices this process sees.";
+
+static char const doc_capabilities_enabled_cuda[] =                                                   //
+    "capabilities_enabled_cuda($module, ordinal, /)\n--\n\n"                                          //
+    "Get the mask one GPU dispatches with: what it executes and this binary holds kernels for.\n\n"   //
+    "Pass it as `capabilities=` with a stream of that device, to `stream_synchronize`, and to the\n"  //
+    "`copy` methods placing tensors and packs in memory the device reaches. Raises ValueError past\n" //
+    "the devices this process sees.";
+
+static char const doc_capabilities_enabled_rocm[] =                                                   //
+    "capabilities_enabled_rocm($module, ordinal, /)\n--\n\n"                                          //
+    "Get the mask one GPU dispatches with: what it executes and this binary holds kernels for.\n\n"   //
+    "Pass it as `capabilities=` with a stream of that device, to `stream_synchronize`, and to the\n"  //
+    "`copy` methods placing tensors and packs in memory the device reaches. Raises ValueError past\n" //
+    "the devices this process sees.";
+
+static char const doc_capabilities_enabled_metal[] =                                                  //
+    "capabilities_enabled_metal($module, ordinal, /)\n--\n\n"                                         //
+    "Get the mask one GPU dispatches with: what it executes and this binary holds kernels for.\n\n"   //
+    "Pass it as `capabilities=` with a stream of that device, to `stream_synchronize`, and to the\n"  //
+    "`copy` methods placing tensors and packs in memory the device reaches. Raises ValueError past\n" //
+    "the devices this process sees.";
 
 static PyObject *api_count_devices_cuda(PyObject *self, PyObject *unused) {
     nk_unused_(self), nk_unused_(unused);
@@ -783,12 +846,11 @@ static PyObject *api_capabilities_enabled_metal(PyObject *self, PyObject *ordina
 }
 
 static char const doc_stream_synchronize[] =                                             //
+    "stream_synchronize($module, /, capabilities, stream=None)\n--\n\n"                  //
     "Wait for everything queued on a stream of the device `capabilities` describes.\n\n" //
     "Args:\n"                                                                            //
     "  capabilities (Capability): A mask like `capabilities_enabled_cuda(0)` reports.\n" //
-    "  stream (Stream, optional): The stream, or None for the default one.\n\n"          //
-    "Signature:\n"                                                                       //
-    "  >>> def stream_synchronize(capabilities, stream=None) -> None: ...";
+    "  stream (Stream, optional): The stream, or None for the default one.";
 
 static PyObject *api_stream_synchronize(PyObject *self, PyObject *const *args, Py_ssize_t const positional_count,
                                         PyObject *keywords) {
@@ -822,41 +884,63 @@ static PyObject *api_stream_synchronize(PyObject *self, PyObject *const *args, P
     Py_RETURN_NONE;
 }
 
-static char const doc_Stream[] =                                                                      //
-    "A stream on one device, for every `stream=`: one this object opens and frees once its work is\n" //
-    "done, or one it adopts, which stays its owner's. One of the CPU holds only a thread count,\n"    //
-    "and without a stream a CPU call runs on the calling thread alone.\n\n"                           //
-    "Signature:\n"                                                                                    //
-    "  >>> class Stream:\n"                                                                           //
-    "  ...     @classmethod\n"                                                                        //
-    "  ...     def cpu(cls, threads=0, /) -> Stream: ...\n"                                           //
-    "  ...     @classmethod\n"                                                                        //
-    "  ...     def cuda(cls, ordinal, /) -> Stream: ...\n"                                            //
-    "  ...     @classmethod\n"                                                                        //
-    "  ...     def rocm(cls, ordinal, /) -> Stream: ...\n"                                            //
-    "  ...     @classmethod\n"                                                                        //
-    "  ...     def metal(cls, ordinal, /) -> Stream: ...\n"                                           //
-    "  ...     @classmethod\n"                                                                        //
-    "  ...     def adopt_cuda(cls, ordinal, handle, /) -> Stream: ...\n"                              //
-    "  ...     @classmethod\n"                                                                        //
-    "  ...     def adopt_rocm(cls, ordinal, handle, /) -> Stream: ...\n"                              //
-    "  ...     @classmethod\n"                                                                        //
-    "  ...     def adopt_metal(cls, ordinal, handle, /) -> Stream: ...";
+static char const doc_Stream[] =                                                                       //
+    "A stream on one device, for every `stream=`: one this object opens and frees once its work is\n"  //
+    "done, or one it adopts, which stays its owner's. One of the CPU holds only a thread count, and\n" //
+    "without a stream a CPU call runs on the calling thread alone, and a GPU call on its default\n"    //
+    "stream. A CPU stream for a GPU call, or a GPU stream for a CPU one, raises BufferError.\n\n"      //
+    "The thread count never changes the bytes of a result. `maxsim_packed`, `haversines_packed`,\n"    //
+    "`vincentys_packed`, `sum`, `norm` and `cast` run on one thread whatever it is.";
 
 static char const doc_Stream_cpu[] =                                                              //
+    "cpu($type, threads=0, /)\n--\n\n"                                                            //
     "Share CPU calls between threads, the calling one included, as their `stream=`.\n\n"          //
     "Args:\n"                                                                                     //
     "  threads (int): How many, where 0 is every core this process's affinity mask allows now.\n" //
-    "    A negative count raises ValueError.\n\n"                                                 //
-    "Signature:\n"                                                                                //
-    "  >>> def cpu(cls, threads=0, /) -> Stream: ...";
+    "    A negative count raises ValueError.";
 
-static char const doc_Stream_open[] =                                                       //
+static char const doc_Stream_cuda[] =                                                       //
+    "cuda($type, ordinal, /)\n--\n\n"                                                       //
     "Open a stream on one device of this vendor, raising ValueError past the last one.\n\n" //
     "Args:\n"                                                                               //
     "  ordinal (int): The device's index, as its vendor's runtime numbers them.";
 
-static char const doc_Stream_adopt[] =                                                              //
+static char const doc_Stream_rocm[] =                                                       //
+    "rocm($type, ordinal, /)\n--\n\n"                                                       //
+    "Open a stream on one device of this vendor, raising ValueError past the last one.\n\n" //
+    "Args:\n"                                                                               //
+    "  ordinal (int): The device's index, as its vendor's runtime numbers them.";
+
+static char const doc_Stream_metal[] =                                                      //
+    "metal($type, ordinal, /)\n--\n\n"                                                      //
+    "Open a stream on one device of this vendor, raising ValueError past the last one.\n\n" //
+    "Args:\n"                                                                               //
+    "  ordinal (int): The device's index, as its vendor's runtime numbers them.";
+
+static char const doc_Stream_adopt_cuda[] =                                                         //
+    "adopt_cuda($type, ordinal, handle, /)\n--\n\n"                                                 //
+    "Wrap a stream another library made, which stays its owner's and must outlive this object.\n\n" //
+    "Raises ValueError past the last device of this vendor.\n\n"                                    //
+    "Args:\n"                                                                                       //
+    "  ordinal (int): The device the stream belongs to, as its vendor's runtime numbers them.\n"    //
+    "  handle (int): The `cudaStream_t`, `hipStream_t` or `id<MTLCommandQueue>` pointer, where 0\n" //
+    "    is the vendor's default stream.\n\n"                                                       //
+    "Example:\n"                                                                                    //
+    "  >>> nk.Stream.adopt_cuda(0, torch.cuda.current_stream().cuda_stream)";
+
+static char const doc_Stream_adopt_rocm[] =                                                         //
+    "adopt_rocm($type, ordinal, handle, /)\n--\n\n"                                                 //
+    "Wrap a stream another library made, which stays its owner's and must outlive this object.\n\n" //
+    "Raises ValueError past the last device of this vendor.\n\n"                                    //
+    "Args:\n"                                                                                       //
+    "  ordinal (int): The device the stream belongs to, as its vendor's runtime numbers them.\n"    //
+    "  handle (int): The `cudaStream_t`, `hipStream_t` or `id<MTLCommandQueue>` pointer, where 0\n" //
+    "    is the vendor's default stream.\n\n"                                                       //
+    "Example:\n"                                                                                    //
+    "  >>> nk.Stream.adopt_cuda(0, torch.cuda.current_stream().cuda_stream)";
+
+static char const doc_Stream_adopt_metal[] =                                                        //
+    "adopt_metal($type, ordinal, handle, /)\n--\n\n"                                                //
     "Wrap a stream another library made, which stays its owner's and must outlive this object.\n\n" //
     "Raises ValueError past the last device of this vendor.\n\n"                                    //
     "Args:\n"                                                                                       //
@@ -948,12 +1032,12 @@ static void Stream_dealloc(PyObject *self) {
 
 static PyMethodDef Stream_methods[] = {
     {"cpu", (PyCFunction)Stream_cpu, METH_CLASS | METH_FASTCALL, doc_Stream_cpu},
-    {"cuda", Stream_cuda, METH_CLASS | METH_O, doc_Stream_open},
-    {"rocm", Stream_rocm, METH_CLASS | METH_O, doc_Stream_open},
-    {"metal", Stream_metal, METH_CLASS | METH_O, doc_Stream_open},
-    {"adopt_cuda", (PyCFunction)Stream_adopt_cuda, METH_CLASS | METH_FASTCALL, doc_Stream_adopt},
-    {"adopt_rocm", (PyCFunction)Stream_adopt_rocm, METH_CLASS | METH_FASTCALL, doc_Stream_adopt},
-    {"adopt_metal", (PyCFunction)Stream_adopt_metal, METH_CLASS | METH_FASTCALL, doc_Stream_adopt},
+    {"cuda", Stream_cuda, METH_CLASS | METH_O, doc_Stream_cuda},
+    {"rocm", Stream_rocm, METH_CLASS | METH_O, doc_Stream_rocm},
+    {"metal", Stream_metal, METH_CLASS | METH_O, doc_Stream_metal},
+    {"adopt_cuda", (PyCFunction)Stream_adopt_cuda, METH_CLASS | METH_FASTCALL, doc_Stream_adopt_cuda},
+    {"adopt_rocm", (PyCFunction)Stream_adopt_rocm, METH_CLASS | METH_FASTCALL, doc_Stream_adopt_rocm},
+    {"adopt_metal", (PyCFunction)Stream_adopt_metal, METH_CLASS | METH_FASTCALL, doc_Stream_adopt_metal},
     {NULL, NULL, 0, NULL},
 };
 
@@ -1133,18 +1217,18 @@ static PyMethodDef nk_methods[] = {
 
     // Capabilities of the CPU and each GPU, which take a device ordinal, and the stream join
     {"configure_thread_cpu", api_configure_thread_cpu, METH_O, doc_configure_thread_cpu},
-    {"count_devices_cuda", api_count_devices_cuda, METH_NOARGS, doc_count_devices},
-    {"capabilities_detected_cuda", api_capabilities_detected_cuda, METH_O, doc_capabilities_detected},
-    {"capabilities_compiled_cuda", api_capabilities_compiled_cuda, METH_O, doc_capabilities_compiled},
-    {"capabilities_enabled_cuda", api_capabilities_enabled_cuda, METH_O, doc_capabilities_enabled},
-    {"count_devices_rocm", api_count_devices_rocm, METH_NOARGS, doc_count_devices},
-    {"capabilities_detected_rocm", api_capabilities_detected_rocm, METH_O, doc_capabilities_detected},
-    {"capabilities_compiled_rocm", api_capabilities_compiled_rocm, METH_O, doc_capabilities_compiled},
-    {"capabilities_enabled_rocm", api_capabilities_enabled_rocm, METH_O, doc_capabilities_enabled},
-    {"count_devices_metal", api_count_devices_metal, METH_NOARGS, doc_count_devices},
-    {"capabilities_detected_metal", api_capabilities_detected_metal, METH_O, doc_capabilities_detected},
-    {"capabilities_compiled_metal", api_capabilities_compiled_metal, METH_O, doc_capabilities_compiled},
-    {"capabilities_enabled_metal", api_capabilities_enabled_metal, METH_O, doc_capabilities_enabled},
+    {"count_devices_cuda", api_count_devices_cuda, METH_NOARGS, doc_count_devices_cuda},
+    {"capabilities_detected_cuda", api_capabilities_detected_cuda, METH_O, doc_capabilities_detected_cuda},
+    {"capabilities_compiled_cuda", api_capabilities_compiled_cuda, METH_O, doc_capabilities_compiled_cuda},
+    {"capabilities_enabled_cuda", api_capabilities_enabled_cuda, METH_O, doc_capabilities_enabled_cuda},
+    {"count_devices_rocm", api_count_devices_rocm, METH_NOARGS, doc_count_devices_rocm},
+    {"capabilities_detected_rocm", api_capabilities_detected_rocm, METH_O, doc_capabilities_detected_rocm},
+    {"capabilities_compiled_rocm", api_capabilities_compiled_rocm, METH_O, doc_capabilities_compiled_rocm},
+    {"capabilities_enabled_rocm", api_capabilities_enabled_rocm, METH_O, doc_capabilities_enabled_rocm},
+    {"count_devices_metal", api_count_devices_metal, METH_NOARGS, doc_count_devices_metal},
+    {"capabilities_detected_metal", api_capabilities_detected_metal, METH_O, doc_capabilities_detected_metal},
+    {"capabilities_compiled_metal", api_capabilities_compiled_metal, METH_O, doc_capabilities_compiled_metal},
+    {"capabilities_enabled_metal", api_capabilities_enabled_metal, METH_O, doc_capabilities_enabled_metal},
     {"stream_synchronize", (PyCFunction)api_stream_synchronize, METH_FASTCALL | METH_KEYWORDS, doc_stream_synchronize},
 
     // Sentinel
@@ -1156,54 +1240,121 @@ static void nk_module_free(void *unused) {
     nk_tensor_view_freelist_clear();
 }
 
-static char const doc_module[] =                                                                       //
-    "Portable mixed-precision BLAS-like vector math library for x86 and Arm.\n"                        //
-    "\n"                                                                                               //
-    "Performance Recommendations:\n"                                                                   //
-    " - Avoid converting to NumPy arrays. NumKong works with any tensor implementation\n"              //
-    "   compatible with the Python buffer protocol, including PyTorch and TensorFlow.\n"               //
-    " - In low-latency environments, provide the output array with the `out=` parameter\n"             //
-    "   to avoid expensive memory allocations on the hot path.\n"                                      //
-    " - When the application allows, prefer low-precision numeric types.\n"                            //
-    "   Whenever possible, use 'bf16' and 'f16' over 'f32'. Consider quantizing to 'i8'\n"             //
-    "   and 'u8' for highest hardware compatibility and performance.\n"                                //
-    " - If you only need relative proximity rather than absolute distance, prefer simpler\n"           //
-    "   kernels such as squared Euclidean distance over Euclidean distance.\n"                         //
-    " - Use row-major contiguous matrix representations. Strides between rows do not have\n"           //
-    "   a significant impact on performance, but most HPC packages explicitly ban\n"                   //
-    "   non-contiguous rows where nearby cells within a row have multi-byte gaps.\n"                   //
-    " - The CPython runtime has noticeable overhead for function calls, so consider batching\n"        //
-    "   kernel invocations. Many kernels compute 1-to-1 distances between vectors, as well as\n"       //
-    "   1-to-N and N-to-N distances between batches of vectors packed into matrices.\n"                //
-    "\n"                                                                                               //
-    "Dispatch:\n"                                                                                      //
-    " - Kernel-running functions take `capabilities=`, a `Capability` mask defaulting to\n"            //
-    "   `capabilities_enabled_cpu`, which a packed operand must have been packed with.\n"              //
-    " - They also take `stream=`, a `Stream` to queue on a GPU or share a CPU call between threads.\n" //
-    " - CUDA and ROCm tensors from `from_dlpack` run `DotsPackedMatrix` and the dots, angulars and\n"  //
-    "   euclideans `_packed` and `_symmetric` functions with `capabilities_enabled_cuda(ordinal)`\n"   //
-    "   of their device, into an `out=` on the same device. Every other function refuses them.\n"      //
-    "\n"                                                                                               //
-    "Example:\n"                                                                                       //
-    "  >>> import numkong\n"                                                                           //
-    "  >>> numkong.euclidean(a, b)\n"                                                                  //
-    "\n"                                                                                               //
-    "Mixed-precision 1-to-N example with numeric types missing in NumPy, but present in PyTorch:\n"    //
-    "  >>> import numkong\n"                                                                           //
-    "  >>> import torch\n"                                                                             //
-    "  >>> a = torch.randn(1536, dtype=torch.bfloat16)\n"                                              //
-    "  >>> b = torch.randn((100, 1536), dtype=torch.bfloat16)\n"                                       //
-    "  >>> c = torch.zeros(100, dtype=torch.float32)\n"                                                //
+static char const doc_module[] =                                                                          //
+    "Portable mixed-precision BLAS-like vector math library for x86 and Arm.\n"                           //
+    "\n"                                                                                                  //
+    "Performance Recommendations:\n"                                                                      //
+    " - Avoid converting to NumPy arrays. NumKong works with any tensor implementation\n"                 //
+    "   compatible with the Python buffer protocol, including PyTorch and TensorFlow.\n"                  //
+    " - In low-latency environments, provide the output array with the `out=` parameter\n"                //
+    "   to avoid expensive memory allocations on the hot path.\n"                                         //
+    " - When the application allows, prefer low-precision numeric types.\n"                               //
+    "   Whenever possible, use 'bf16' and 'f16' over 'f32'. Consider quantizing to 'i8'\n"                //
+    "   and 'u8' for highest hardware compatibility and performance.\n"                                   //
+    " - If you only need relative proximity rather than absolute distance, prefer simpler\n"              //
+    "   kernels such as squared Euclidean distance over Euclidean distance.\n"                            //
+    " - Use row-major contiguous matrix representations. Strides between rows do not have\n"              //
+    "   a significant impact on performance, but most HPC packages explicitly ban\n"                      //
+    "   non-contiguous rows where nearby cells within a row have multi-byte gaps.\n"                      //
+    " - The CPython runtime has noticeable overhead for function calls, so consider batching\n"           //
+    "   kernel invocations. Many kernels compute 1-to-1 distances between vectors, as well as\n"          //
+    "   1-to-N and N-to-N distances between batches of vectors packed into matrices.\n"                   //
+    "\n"                                                                                                  //
+    "Dispatch:\n"                                                                                         //
+    " - Kernel-running functions take `capabilities=`, a `Capability` mask defaulting to\n"               //
+    "   `capabilities_enabled_cpu`, which a packed operand must have been packed with.\n"                 //
+    " - They also take `stream=`, a `Stream` to queue on a GPU or share a CPU call between threads.\n"    //
+    " - CUDA and ROCm tensors from `from_dlpack` run `DotsPackedMatrix` and the dots, angulars and\n"     //
+    "   euclideans `_packed` and `_symmetric` functions with `capabilities_enabled_cuda(ordinal)`\n"      //
+    "   of their device, into an `out=` on the same device. Functions without GPU kernels refuse them.\n" //
+    "\n"                                                                                                  //
+    "Example:\n"                                                                                          //
+    "  >>> import numkong\n"                                                                              //
+    "  >>> numkong.euclidean(a, b)\n"                                                                     //
+    "\n"                                                                                                  //
+    "Mixed-precision 1-to-N example with numeric types missing in NumPy, but present in PyTorch:\n"       //
+    "  >>> import numkong\n"                                                                              //
+    "  >>> import torch\n"                                                                                //
+    "  >>> a = torch.randn(1536, dtype=torch.bfloat16)\n"                                                 //
+    "  >>> b = torch.randn((100, 1536), dtype=torch.bfloat16)\n"                                          //
+    "  >>> c = torch.zeros(100, dtype=torch.float32)\n"                                                   //
     "  >>> numkong.euclidean(a, b, dtype='bfloat16', out=c)\n";
 
 static PyModuleDef nk_module = {
-    PyModuleDef_HEAD_INIT, .m_name = "NumKong",     .m_doc = doc_module,
+    PyModuleDef_HEAD_INIT, .m_name = "numkong",     .m_doc = doc_module,
     .m_size = -1,          .m_methods = nk_methods, .m_free = nk_module_free,
 };
 
+static char const doc_Capability[] =                                                                      //
+    "CPU SIMD capabilities, one bit each, as the `capabilities_*` functions report and set them.\n\n"     //
+    "As `capabilities=` a mask bounds what a call may run, every CPU one by default. A GPU mask runs\n"   //
+    "it on that GPU, which needs `out=` there, and raises BufferError in a function without GPU\n"        //
+    "kernels. Dots, attention and MaxSim packs have a layout per tier, so packing them and the\n"         //
+    "functions over them raise MissingKernelError for a mask selecting another pack kernel than the\n"    //
+    "pack's device does.\n\n"                                                                             //
+    "Three masks describe this CPU:\n"                                                                    //
+    " - `capabilities_detected_cpu`: What it can execute, whether or not its kernels were compiled in.\n" //
+    " - `capabilities_compiled_cpu`: What this binary holds kernels for, whether or not it runs them.\n"  //
+    " - `capabilities_enabled_cpu`: What kernels run within, both of the above, settled at load.";
+
+static char const doc_MemoryKind[] = //
+    "The memory a copy or a new Tensor takes for a GPU mask, or the heap for a CPU one.";
+
+/** What each @c Capability member means. */
+static struct {
+    char const *name, *doc;
+} const capability_docs[] = {
+    {"SERIAL", "Serial code without SIMD, available on every CPU."},
+    {"NEON", "Arm NEON, the AArch64 Advanced SIMD baseline."},
+    {"NEONHALF", "NEON with half-precision arithmetic, FEAT_FP16."},
+    {"NEONBFDOT", "NEON with BFloat16 dot products, FEAT_BF16."},
+    {"NEONFHM", "NEON with half-precision multiply-accumulate into single precision, FEAT_FHM."},
+    {"NEONSDOT", "NEON with 8-bit integer dot products, FEAT_DotProd."},
+    {"NEONFP8", "NEON with FP8 dot products, FEAT_FP8DOT4."},
+    {"SVE", "Arm Scalable Vector Extension."},
+    {"SVEHALF", "SVE with half-precision arithmetic."},
+    {"SVESDOT", "SVE with 8-bit integer matrix multiplies, FEAT_I8MM."},
+    {"SVEBFDOT", "SVE with BFloat16 dot products."},
+    {"SVE2", "Arm SVE2."},
+    {"SME", "Arm Scalable Matrix Extension."},
+    {"SMEF64", "SME with double-precision outer products, FEAT_SME_F64F64."},
+    {"SMEBI32", "SME with binary outer products into 32-bit integers, SME_BI32I32."},
+    {"HASWELL", "x86 AVX2, FMA, F16C, BMI1 and BMI2, as on Intel Haswell."},
+    {"ALDER", "`HASWELL` plus AVX-VNNI, as on Intel Alder Lake."},
+    {"SIERRA", "`ALDER` plus AVX-VNNI-INT8, as on Intel Sierra Forest."},
+    {"SKYLAKE", "`HASWELL` plus AVX-512 F, DQ, BW and VL, as on Intel Skylake-X."},
+    {"ICELAKE", "`SKYLAKE` plus AVX-512 VNNI, IFMA, BITALG, VBMI, VBMI2 and VPOPCNTDQ, as on Ice Lake."},
+    {"GENOA", "`SKYLAKE` plus AVX-512 BF16 and VNNI, as on AMD Genoa."},
+    {"TURIN", "`GENOA` plus AVX-512 VBMI2 and VP2INTERSECT, as on AMD Turin."},
+    {"SAPPHIRE", "`SKYLAKE` plus AVX-512 FP16, as on Intel Sapphire Rapids."},
+    {"DIAMOND", "`SAPPHIRE` plus AVX10.2, as on Intel Diamond Rapids."},
+    {"SAPPHIREAMX", "`SAPPHIRE` and `GENOA` plus AMX tiles with BF16 and INT8, as on Intel Sapphire Rapids."},
+    {"GRANITEAMX", "`SAPPHIREAMX` plus AMX-FP16, as on Intel Granite Rapids."},
+    {"DIAMONDAMX", "`SAPPHIREAMX` plus AMX-FP8 and AMX-AVX512, as on Intel Diamond Rapids."},
+    {"RVV", "RISC-V Vector extension."},
+    {"RVVBF16", "RVV with BFloat16 widening multiply-accumulate, Zvfbfwma."},
+    {"RVVHALF", "RVV with half-precision arithmetic, Zvfh."},
+    {"RVVBB", "RVV with basic bit manipulation, Zvbb."},
+    {"V128", "WebAssembly 128-bit SIMD."},
+    {"V128RELAXED", "WebAssembly Relaxed SIMD."},
+    {"POWERVSX", "IBM Power VSX at ISA 3.0, as on POWER9."},
+    {"LOONGSONASX", "LoongArch LASX 256-bit SIMD."},
+    {"POWERMMA", "IBM Power VSX plus the ISA 3.1 Matrix-Multiply Assist, as on POWER10."},
+};
+
+/** Sets the @c __doc__ of @p object , or of its @p member unless NULL; 0 raises. */
+static int enum_document(PyObject *object, char const *member, char const *doc) {
+    PyObject *const target = member ? PyObject_GetAttrString(object, member) : Py_NewRef(object);
+    PyObject *const text = target ? PyUnicode_FromString(doc) : NULL;
+    int const documented = text && PyObject_SetAttrString(target, "__doc__", text) == 0;
+    Py_XDECREF(text);
+    Py_XDECREF(target);
+    return documented;
+}
+
 /** Builds the @c numkong enum @p name over the @p base of Python's @c enum module, stealing
  *  @p members, or returns NULL with a Python exception set. */
-static PyObject *enum_type_new(char const *base, char const *name, PyObject *members) {
+static PyObject *enum_type_new(char const *base, char const *name, char const *doc, PyObject *members) {
     PyObject *enum_module = members ? PyImport_ImportModule("enum") : NULL;
     PyObject *enum_base = enum_module ? PyObject_GetAttrString(enum_module, base) : NULL;
     PyObject *enum_name = enum_base ? PyUnicode_FromString(name) : NULL;
@@ -1220,6 +1371,7 @@ static PyObject *enum_type_new(char const *base, char const *name, PyObject *mem
     Py_XDECREF(enum_base);
     Py_XDECREF(enum_module);
     Py_XDECREF(members);
+    if (type && !enum_document(type, NULL, doc)) Py_CLEAR(type);
     return type;
 }
 
@@ -1235,7 +1387,10 @@ static PyObject *capability_type_new(void) {
         if (!value || PyDict_SetItemString(members, name, value) < 0) Py_CLEAR(members);
         Py_XDECREF(value);
     }
-    return enum_type_new("IntFlag", "Capability", members);
+    PyObject *type = enum_type_new("IntFlag", "Capability", doc_Capability, members);
+    for (size_t i = 0; type && i != sizeof(capability_docs) / sizeof(capability_docs[0]); ++i)
+        if (!enum_document(type, capability_docs[i].name, capability_docs[i].doc)) Py_CLEAR(type);
+    return type;
 }
 
 /** Builds the @c MemoryKind IntEnum, each member an index into @c memory_kind_allocators. */
@@ -1246,7 +1401,10 @@ static PyObject *memory_kind_type_new(void) {
         if (!value || PyDict_SetItemString(members, memory_kind_names[kind], value) < 0) Py_CLEAR(members);
         Py_XDECREF(value);
     }
-    return enum_type_new("IntEnum", "MemoryKind", members);
+    PyObject *type = enum_type_new("IntEnum", "MemoryKind", doc_MemoryKind, members);
+    for (long kind = 0; type && kind != memory_kinds_count_k; ++kind)
+        if (!enum_document(type, memory_kind_names[kind], memory_kind_docs[kind])) Py_CLEAR(type);
+    return type;
 }
 
 PyMODINIT_FUNC PyInit__numkong(void) {

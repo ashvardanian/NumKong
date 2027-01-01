@@ -503,6 +503,19 @@ def test_dots_packed_gradients_refuse_misaligned_and_read_only_outputs():
             nk.dots_packed_gradients(a, packed, c_gradient, a_gradient=a_gradient)
 
 
+def test_dots_packs_refuse_block_scaled_dtypes_over_bytes():
+    """Bytes carry no block scales for the packing kernel to read, so naming a block-scaled dtype raises."""
+    with pytest.raises(TypeError, match="no block scales"):
+        nk.DotsPackedMatrix(nk.ones((16, 16), dtype="u8"), "nvfp4")
+
+
+def test_symmetric_row_bounds_of_none_read_as_omitted():
+    """`None`, the default of `rows_begin` and `rows_end`, covers every row as leaving them out does."""
+    rows, bounded, omitted = nk.ones((4, 32), dtype="f32"), nk.zeros((4, 4), dtype="f64"), nk.zeros((4, 4), dtype="f64")
+    nk.dots_symmetric(rows, out=bounded, rows_begin=None, rows_end=None)
+    assert bounded == nk.dots_symmetric(rows, out=omitted)
+
+
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
 @pytest.mark.parametrize("dtype", ["bfloat16", "float16", "float32"])
 def test_transposed_pack_multiplies_like_a_pack_of_the_copy(dtype, np_rng: np.random.Generator):

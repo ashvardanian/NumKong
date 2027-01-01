@@ -13,43 +13,43 @@
 #include "tensor.h"       // `elementwise_prepare_out`
 
 char const doc_sin[] =                                                                               //
-    "Element-wise trigonometric sine.\n\n"                                                           //
+    "sin($module, a, /, dtype=None, *, out=None, capabilities=None, stream=None)\n--\n\n"            //
+    "Compute the sine of every element.\n\n"                                                         //
     "Args:\n"                                                                                        //
     "  a (Tensor): Input tensor of any rank, angles in radians.\n"                                   //
-    "  dtype (Union[IntegralType, FloatType], optional): Override the presumed numeric type name.\n" //
-    "  out (Tensor, optional): Vector for resulting values.\n"                                       //
+    "  dtype (str or scalar type, optional): Input dtype to read `a` as, overriding the one\n"       //
+    "    it reports.\n"                                                                              //
+    "  out (Tensor, optional): Output tensor for the result.\n"                                      //
     "  stream (Stream, optional): A Stream.cpu() of threads to share the call, or None for one.\n\n" //
     "Returns:\n"                                                                                     //
-    "  Tensor: The sine values if `out` is not provided.\n"                                          //
-    "  None: If `out` is provided.\n\n"                                                              //
-    "Signature:\n"                                                                                   //
-    "  >>> def sin(a, /, dtype, *, out, stream) -> Optional[Tensor]: ...";
+    "  Tensor: The result if `out` is not provided.\n"                                               //
+    "  None: If `out` is provided.";
 
 char const doc_cos[] =                                                                               //
-    "Element-wise trigonometric cosine.\n\n"                                                         //
+    "cos($module, a, /, dtype=None, *, out=None, capabilities=None, stream=None)\n--\n\n"            //
+    "Compute the cosine of every element.\n\n"                                                       //
     "Args:\n"                                                                                        //
     "  a (Tensor): Input tensor of any rank, angles in radians.\n"                                   //
-    "  dtype (Union[IntegralType, FloatType], optional): Override the presumed numeric type name.\n" //
-    "  out (Tensor, optional): Vector for resulting values.\n"                                       //
+    "  dtype (str or scalar type, optional): Input dtype to read `a` as, overriding the one\n"       //
+    "    it reports.\n"                                                                              //
+    "  out (Tensor, optional): Output tensor for the result.\n"                                      //
     "  stream (Stream, optional): A Stream.cpu() of threads to share the call, or None for one.\n\n" //
     "Returns:\n"                                                                                     //
-    "  Tensor: The cosine values if `out` is not provided.\n"                                        //
-    "  None: If `out` is provided.\n\n"                                                              //
-    "Signature:\n"                                                                                   //
-    "  >>> def cos(a, /, dtype, *, out, stream) -> Optional[Tensor]: ...";
+    "  Tensor: The result if `out` is not provided.\n"                                               //
+    "  None: If `out` is provided.";
 
 char const doc_atan[] =                                                                              //
-    "Element-wise trigonometric arctangent.\n\n"                                                     //
+    "atan($module, a, /, dtype=None, *, out=None, capabilities=None, stream=None)\n--\n\n"           //
+    "Compute the arctangent of every element, in radians.\n\n"                                       //
     "Args:\n"                                                                                        //
-    "  a (Tensor): Input vector of values.\n"                                                        //
-    "  dtype (Union[IntegralType, FloatType], optional): Override the presumed numeric type name.\n" //
-    "  out (Tensor, optional): Vector for resulting angles in radians.\n"                            //
+    "  a (Tensor): Input tensor of any rank.\n"                                                      //
+    "  dtype (str or scalar type, optional): Input dtype to read `a` as, overriding the one\n"       //
+    "    it reports.\n"                                                                              //
+    "  out (Tensor, optional): Output tensor for the result.\n"                                      //
     "  stream (Stream, optional): A Stream.cpu() of threads to share the call, or None for one.\n\n" //
     "Returns:\n"                                                                                     //
-    "  Tensor: The arctangent values if `out` is not provided.\n"                                    //
-    "  None: If `out` is provided.\n\n"                                                              //
-    "Signature:\n"                                                                                   //
-    "  >>> def atan(a, /, dtype, *, out, stream) -> Optional[Tensor]: ...";
+    "  Tensor: The result if `out` is not provided.\n"                                               //
+    "  None: If `out` is provided.";
 
 static PyObject *implement_trigonometry(nk_kernel_kind_t kernel_kind, PyObject *const *args,
                                         Py_ssize_t const positional_args_count, PyObject *args_names_tuple) {
@@ -114,6 +114,7 @@ static PyObject *implement_trigonometry(nk_kernel_kind_t kernel_kind, PyObject *
         goto cleanup;
     }
 
+    if (!check_item_size(dtype, a_buffer.itemsize)) goto cleanup;
     if (dtype == nk_dtype_unknown_k) dtype = resolve_nk_dtype_in_py_buffer(&a_buffer);
     if (dtype == nk_dtype_unknown_k) {
         PyErr_SetString(PyExc_TypeError, "Input tensor must have a known dtype, check with `X.__array_interface__`");

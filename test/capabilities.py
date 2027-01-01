@@ -16,9 +16,14 @@ Author: Ash Vardanian
 Date: July 16, 2026
 """
 
+import ast
+import inspect
 import platform
+import re
 import sys
 from array import array
+from collections.abc import Callable
+from pathlib import Path
 
 import pytest
 from base import GPU, GPU_VENDOR, SETTINGS, open_stream, requires_cuda_or_rocm, requires_gpu, requires_second_gpu
@@ -268,6 +273,21 @@ def test_gpu_bits_of_the_mask_pick_the_device():
             refused()
 
 
+@pytest.mark.parametrize("pack", ["haversines", "vincentys", "shapes"])
+def test_packs_copied_under_an_empty_mask_free_what_they_allocated(pack: str):
+    """`copy(0)` takes memory from no GPU, and the copy outlives its source and frees that memory the way it came."""
+    degrees, points, offsets = nk.ones((4,), dtype="f64"), nk.ones((4, 3), dtype="f64"), array("I", [0, 4])
+    source = {
+        "haversines": lambda: nk.HaversinesPackedMatrix(degrees, degrees),
+        "vincentys": lambda: nk.VincentysPackedMatrix(degrees, degrees),
+        "shapes": lambda: nk.ShapesPackedMatrix(points, offsets),
+    }[pack]()
+    score = {"haversines": nk.haversines_packed, "vincentys": nk.vincentys_packed, "shapes": nk.rmsds_packed}[pack]
+    expected, copy = score(source, source), source.copy(0)
+    del source
+    assert score(copy, copy) == expected
+
+
 @pytest.mark.parametrize("vendor", ["cuda", "rocm", "metal"])
 def test_adopting_a_stream_takes_a_device_and_a_handle(vendor: str):
     """`Stream.adopt_*` refuses a device its vendor does not have and anything but an integer handle."""
@@ -407,3 +427,155 @@ def test_constructors_take_the_memory_of_copies():
     ):
         with pytest.raises(TypeError, match="only with `capabilities`"):
             nk.empty((4,), **misplaced)
+
+
+def public_declarations(body: list[ast.stmt]) -> dict[str, list[ast.stmt]]:
+    """What each public name of a stub's module or class body declares, one entry for every overload."""
+    declarations: dict[str, list[ast.stmt]] = {}
+    for node in body:
+        if isinstance(node, ast.ClassDef | ast.FunctionDef):
+            declarations.setdefault(node.name, []).append(node)
+        elif isinstance(node, ast.Assign | ast.AnnAssign):
+            target = node.targets[0] if isinstance(node, ast.Assign) else node.target
+            declarations.setdefault(ast.unparse(target), []).append(node)
+    return {name: nodes for name, nodes in declarations.items() if name[0].isalpha()}
+
+
+def stub_signature(function: ast.FunctionDef) -> inspect.Signature:
+    """The signature of one overload without what it binds, spelling out `capabilities` and `stream`."""
+    arguments = ast.unparse(function.args).replace("**dispatch: Unpack[_Dispatch]", "capabilities=None, stream=None")
+    if not function.args.kwonlyargs and not function.args.vararg:
+        arguments = arguments.replace("capabilities=None, stream=None", "*, capabilities=None, stream=None")
+    namespace = dict(vars(nk))
+    exec(f"from __future__ import annotations\ndef function({arguments}): ...", namespace)
+    signature = inspect.signature(namespace["function"])
+    return signature.replace(
+        parameters=[each for each in signature.parameters.values() if each.name not in ("self", "cls")]
+    )
+
+
+STUB = ast.parse(Path(nk.__file__).with_name("__init__.pyi").read_text(encoding="utf-8"))
+"""The stub installed beside the module under test."""
+
+STUB_CLASSES = {
+    name: nodes[0].body for name, nodes in public_declarations(STUB.body).items() if isinstance(nodes[0], ast.ClassDef)
+}
+STUB_CALLABLES = {
+    name: [stub_signature(node) for node in nodes]
+    for name, nodes in [
+        *public_declarations(STUB.body).items(),
+        *(
+            (name, [node for node in body if getattr(node, "name", "") == "__new__"])
+            for name, body in STUB_CLASSES.items()
+        ),
+        *(
+            (f"{name}.{key}", nodes)
+            for name, body in STUB_CLASSES.items()
+            for key, nodes in public_declarations(body).items()
+        ),
+    ]
+    if nodes and isinstance(nodes[0], ast.FunctionDef) and "property" not in map(ast.unparse, nodes[0].decorator_list)
+}
+"""The signatures of every function, constructor and method of the stub, one for every overload."""
+
+STUB_KEYWORDS = sorted(
+    {name for overloads in STUB_CALLABLES.values() for each in overloads for name in each.parameters}
+)
+"""Every name an argument of the module has."""
+
+
+def stub_samples() -> dict[str, object]:
+    """One argument for every annotation that names its key, the more specific keys first."""
+    matrix, points, offsets = nk.ones((4, 32), dtype="f32"), nk.ones((4, 3), dtype="f32"), array("I", [0, 4])
+    degrees, tokens = nk.ones((4,), dtype="f64"), nk.ones((4, 2, 16), dtype="bf16")
+    return {
+        "BlockScaledTensor": matrix.cast("mxfp4"),
+        "Tensor": matrix,
+        "DotsPackedMatrix": nk.DotsPackedMatrix(matrix),
+        "MaxSimPackedMatrix": nk.MaxSimPackedMatrix(matrix),
+        "AttentionPackedMatrix": nk.AttentionPackedMatrix(tokens, tokens, key_offsets=offsets),
+        "ShapesPackedMatrix": nk.ShapesPackedMatrix(points, offsets),
+        "HaversinesPackedMatrix": nk.HaversinesPackedMatrix(degrees, degrees),
+        "VincentysPackedMatrix": nk.VincentysPackedMatrix(degrees, degrees),
+        "Capability": nk.capabilities_enabled_cpu,
+        "Stream": nk.Stream.cpu(1),
+        "MetricName": "dot",
+        "BlockScaledDType": "mxfp4",
+        "DType": "f32",
+        "TypeName": "f32",
+        "Literal": "f32",
+        "int": 1,
+        "float": 1.0,
+        "Any": matrix,
+    }
+
+
+def stub_callable(name: str, samples: dict[str, object]) -> Callable:
+    """The function or constructor of `name`, or its method bound to a sample or, where none can be made, its class."""
+    owner, _, method = name.rpartition(".")
+    return getattr(samples.get(owner, getattr(nk, owner)), method) if owner else getattr(nk, name)
+
+
+@pytest.mark.parametrize("name", ["numkong", *STUB_CLASSES])
+def test_stub_declares_the_names_the_module_has(name: str):
+    """The stub and the module, or one of its classes, list the same public names, neither more nor fewer."""
+    owner, body = (nk, STUB.body) if name == "numkong" else (getattr(nk, name), STUB_CLASSES[name])
+    # CPython counts the fields of its named tuples in these
+    counts = {"n_fields", "n_sequence_fields", "n_unnamed_fields"}
+    assert {public for public in vars(owner) if public[0].isalpha()} - counts == set(public_declarations(body))
+
+
+@pytest.mark.parametrize("name", STUB_CALLABLES)
+def test_docstrings_open_with_a_signature_of_the_stub(name: str):
+    """`inspect.signature` reads from the C docstring the names, order, kinds and defaults of one overload."""
+    parameters = [
+        [each.replace(annotation=each.empty) for each in signature.parameters.values()]
+        for signature in STUB_CALLABLES[name]
+    ]
+    assert list(inspect.signature(stub_callable(name, stub_samples())).parameters.values()) in parameters
+
+
+@pytest.mark.parametrize("name", STUB_CALLABLES)
+def test_parsers_take_the_arguments_the_stub_declares(name: str):
+    """A parser takes the declared keywords, no other the module knows, and no positional argument beyond them."""
+    samples = stub_samples()
+    function = stub_callable(name, samples)
+    overloads = [list(signature.parameters.values()) for signature in STUB_CALLABLES[name]]
+    parameters = max(overloads, key=lambda overload: sum(each.kind <= each.POSITIONAL_OR_KEYWORD for each in overload))
+
+    def given(*kinds, required: bool) -> dict[str, object]:
+        return {
+            each.name: next(sample for key, sample in samples.items() if key in each.annotation)
+            for each in parameters
+            if each.kind in kinds and (each.default is each.empty or not required)
+        }
+
+    def refusal(*arguments, **keywords) -> str:
+        try:
+            function(*arguments, **keywords)
+        except Exception as error:
+            return f"{type(error).__name__}: {error}"
+        return ""
+
+    unnamed, named, keyword_only = (
+        inspect.Parameter.POSITIONAL_ONLY,
+        inspect.Parameter.POSITIONAL_OR_KEYWORD,
+        inspect.Parameter.KEYWORD_ONLY,
+    )
+    arguments, required = given(unnamed, required=False).values(), given(named, keyword_only, required=True)
+    unknown = refusal(*arguments, **required, undeclared=None)
+    assert unknown.startswith("TypeError")
+    declared = {each.name for overload in overloads for each in overload if each.kind in (named, keyword_only)}
+    for keyword in STUB_KEYWORDS:
+        answer = refusal(*arguments, **(required | {keyword: None}))
+        if keyword in declared:
+            assert answer != unknown.replace("undeclared", keyword), keyword
+        else:
+            assert answer.startswith("TypeError"), keyword
+
+    if all(each.kind != each.VAR_POSITIONAL for each in parameters):
+        arguments, required = given(unnamed, named, required=False).values(), given(keyword_only, required=True)
+        excess = refusal(*arguments, None, **required)
+        assert excess.startswith("TypeError")
+        # Only the count differs when the declared arguments alone are too many already
+        assert re.sub(r"\d+", "", refusal(*arguments, **required)) != re.sub(r"\d+", "", excess)

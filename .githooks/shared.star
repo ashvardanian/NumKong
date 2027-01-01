@@ -3892,6 +3892,18 @@ def _python_module_fields(c):
         return []
     return [c.deny([fields], "%s opens without the module fields; end its docstring with File:, Author: and Date: lines:" % path)]
 
+def _python_stubs_hold_types(c):
+    """The module docstring that opens a stub holds its first two triple quotes, and every later one is refused."""
+    documented = []
+    quotes = 0
+    for index, line in enumerate(c.lines()):
+        if quotes >= 2 and '"""' in line and c.is_added(index + 1):
+            documented.append("line %d: %s" % (index + 1, line))
+        quotes += line.count('"""')
+    if not documented:
+        return []
+    return [c.deny(documented, "%s documents a binding; its docstrings live in its C sources, and the stub describes only types:" % c.path())]
+
 def _tsdoc_continuation_two_spaces(c):
     narrow = []
     inside = False
@@ -4151,7 +4163,7 @@ check("python_module_fields", _python_module_fields, paths = ["*.py", "*.pyi"], 
 example(rejects = "python_module_fields", path = "python/probe.py", text = "\"\"\"Probes a value.\"\"\"\n")
 example(accepts = "python_module_fields", path = "python/probe.py", text = source_file("python/probe.py", r"""PROBE_VALUE = 1
 """))
-check("python_attributes_use_docstrings", _python_attributes_use_docstrings, paths = ["*.py", "*.pyi"], view = "raw",
+check("python_attributes_use_docstrings", _python_attributes_use_docstrings, paths = ["*.py"], view = "raw",
       patterns = {"comment": r"^\s*#", "assignment": r"^\s*[A-Za-z_][A-Za-z0-9_]*\s*(:[^=]+)?=[^=]"})
 example(rejects = "python_attributes_use_docstrings", path = "python/probe.py", text = source_file("python/probe.py", r"""# Buffer-compatible inputs accepted by most functions.
 BufferType = bytes | memoryview
@@ -4164,6 +4176,19 @@ example(accepts = "python_attributes_use_docstrings", path = "golang/probe.go", 
 //	probe := bindings.NewProbe()
 //	defer probe.Close()
 func Probe() {}
+"""))
+check("python_stubs_hold_types", _python_stubs_hold_types, paths = ["*.pyi"], view = "raw")
+example(rejects = "python_stubs_hold_types", path = "python/probe.pyi", text = source_file("python/probe.pyi", "def probe(value: int) -> int:\n    \"\"\"Probes a value.\"\"\"\n    ...\n"))
+example(rejects = "python_stubs_hold_types", path = "python/probe.pyi", text = source_file("python/probe.pyi", "PROBE_VALUE: int\n\"\"\"The value\nprobed.\n\"\"\"\n"))
+example(accepts = "python_stubs_hold_types", path = "python/probe.pyi", text = source_file("python/probe.pyi", r"""from typing import Literal
+
+# Named as the C sources name them.
+_ProbeName = Literal[
+    "f32",
+    "float32",
+]
+
+def probe(value: _ProbeName) -> int: ...
 """))
 check("python_arguments_unaligned", paths = ["*.py", "*.pyi"], view = "raw",
       patterns = {"aligned": r"^\s+[A-Za-z_][A-Za-z0-9_]*( \([^)]*\))?:  +[^\s#]", "table": r"\S\s+#\s"}, unless = ["table"],

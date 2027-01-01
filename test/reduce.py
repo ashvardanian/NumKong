@@ -13,6 +13,7 @@ Date: December 28, 2025
 
 import math
 from collections.abc import Callable
+from functools import partial
 
 import pytest
 from base import (
@@ -726,6 +727,57 @@ def test_minmax_along_axes_write_out(np_rng: np.random.Generator):
     assert all(actual is given for actual, given in zip(result, out, strict=True))
     np.testing.assert_array_equal(np.asarray(out[1]), values.reshape(35, 3).argmin(axis=0))
     np.testing.assert_array_equal(np.asarray(out[3]), values.reshape(35, 3).argmax(axis=0))
+
+
+@pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
+@pytest.mark.parametrize(
+    ("reduction", "out_dtypes"),
+    [
+        pytest.param("moments", ("float64", "float64"), id="moments"),
+        pytest.param("minmax", ("float32", "uint64", "float32", "uint64"), id="minmax"),
+        pytest.param("sum", ("float64",), id="sum"),
+        pytest.param("norm", ("float64",), id="norm"),
+        pytest.param("min", ("float32",), id="min"),
+        pytest.param("max", ("float32",), id="max"),
+        pytest.param("argmin", ("int64",), id="argmin"),
+        pytest.param("argmax", ("int64",), id="argmax"),
+    ],
+)
+def test_reductions_of_every_element_write_out(capabilities, reduction, out_dtypes, np_rng: np.random.Generator):
+    """Without an axis, `out` receives what the call returns without `out`, and refuses another shape."""
+    matrix = np_rng.standard_normal((5, 7)).astype(np.float32)
+
+    def assert_fills(reduce: Callable, shape: tuple[int, ...], **options) -> None:
+        returned = reduce(capabilities=capabilities)
+        out = tuple(nk.full(shape, 99, dtype=dtype) for dtype in out_dtypes)
+        result = reduce(out=out if len(out) > 1 else out[0], capabilities=capabilities, **options)
+        assert all(actual is given for actual, given in zip(result if len(out) > 1 else [result], out, strict=True))
+        assert [np.asarray(given).item() for given in out] == list(returned if len(out) > 1 else [returned])
+
+    for values in (matrix, np.array(2.5, dtype=np.float32)):
+        # A Tensor reduces through its method, and any other buffer through the function
+        for reduce in (partial(getattr(nk, reduction), values), getattr(nk.Tensor(values), reduction)):
+            assert_fills(reduce, ())
+            assert_fills(reduce, (1,) * values.ndim, keepdims=True)
+            with pytest.raises(ValueError, match="out rank mismatch"):
+                assert_fills(reduce, (1,))
+    with pytest.raises(ValueError, match="out shape mismatch"):
+        assert_fills(partial(getattr(nk, reduction), matrix), (1, 7), keepdims=True)
+
+
+@pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
+@pytest.mark.parametrize("reduction", ["moments", "minmax", "sum", "norm", "min", "max", "argmin", "argmax"])
+def test_reductions_read_the_stored_bytes_as_dtype(reduction: str):
+    """`dtype` reads a Tensor and a buffer as the Tensor of that dtype, and refuses one of another item size."""
+    stored = np.arange(250, 266).astype(np.uint8).reshape(2, 8)
+    function, method = partial(getattr(nk, reduction), stored), getattr(nk.Tensor(stored), reduction)
+    for dtype in ("int8", "uint4"):
+        reinterpreted = nk.Tensor(stored, dtype=dtype)
+        assert function(dtype=dtype) == method(dtype=dtype) == getattr(reinterpreted, reduction)()
+        assert getattr(reinterpreted, reduction)(dtype="uint8") == method()
+    for reduce in (function, method):
+        with pytest.raises(ValueError, match="itemsize"):
+            reduce(dtype="float32")
 
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
