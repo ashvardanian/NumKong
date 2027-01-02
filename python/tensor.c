@@ -2116,11 +2116,14 @@ static void minmax_update(nk_scalar_buffer_t *running_min, nk_size_t *running_mi
                           nk_size_t *running_max_idx, nk_scalar_buffer_t const *partial_min, nk_size_t partial_min_idx,
                           nk_scalar_buffer_t const *partial_max, nk_size_t partial_max_idx, nk_dtype_t value_dtype,
                           size_t flat_offset) {
-    if (minmax_less_than(partial_min, running_min, value_dtype)) {
+    // A side without an index holds an infinite seed, which the same infinity cannot improve on
+    if (minmax_less_than(partial_min, running_min, value_dtype) ||
+        (*running_min_idx == NUMKONG_SIZE_MAX && partial_min_idx != NUMKONG_SIZE_MAX)) {
         memcpy(running_min, partial_min, sizeof(*running_min));
         *running_min_idx = flat_offset + partial_min_idx;
     }
-    if (minmax_less_than(running_max, partial_max, value_dtype)) {
+    if (minmax_less_than(running_max, partial_max, value_dtype) ||
+        (*running_max_idx == NUMKONG_SIZE_MAX && partial_max_idx != NUMKONG_SIZE_MAX)) {
         memcpy(running_max, partial_max, sizeof(*running_max));
         *running_max_idx = flat_offset + partial_max_idx;
     }
