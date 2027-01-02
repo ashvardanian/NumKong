@@ -779,18 +779,6 @@ NUMKONG_INLINE void nk_angular_through_i32_from_dot_serial_(nk_b128_vec_t const 
     }
 }
 
-/** Euclidean from_dot for i32 dots d against u32 norms a, b: a + b − 2d is the exact squared
- *  distance, below 2³⁵, and rounds once into F32 before its root. */
-NUMKONG_INLINE void nk_euclidean_through_i32_from_dot_serial_(nk_b128_vec_t const *dots_vec, nk_u32_t query_sumsq,
-                                                              nk_b128_vec_t const *target_sumsqs_vec,
-                                                              nk_b128_vec_t *result_vec) {
-    for (int i = 0; i < 4; ++i) {
-        nk_i64_t const distance_sq = (nk_i64_t)query_sumsq + target_sumsqs_vec->u32s[i] -
-                                     2 * (nk_i64_t)dots_vec->i32s[i];
-        result_vec->f32s[i] = nk_sqrt_f32_serial_((nk_f32_t)distance_sq);
-    }
-}
-
 /** Angular from_dot for u32 dots d and norms a, b: (ab − d²) / (ab + d · √(ab)) as in the i32
  *  variant, where an unsigned dot is never negative and a zero dot gives exactly 1. */
 NUMKONG_INLINE void nk_angular_through_u32_from_dot_serial_(nk_b128_vec_t const *dots_vec, nk_u32_t query_sumsq,
@@ -810,14 +798,12 @@ NUMKONG_INLINE void nk_angular_through_u32_from_dot_serial_(nk_b128_vec_t const 
     }
 }
 
-/** Euclidean from_dot for u32 dots d and norms a, b: a + b − 2d is exact in 64 bits and rounds
- *  once into F32 before its root. */
+/** Euclidean from u32 dots or i32 dot bits: ‖a‖² + ‖b‖² − 2d wraps at 32 bits like pair kernels. */
 NUMKONG_INLINE void nk_euclidean_through_u32_from_dot_serial_(nk_b128_vec_t const *dots_vec, nk_u32_t query_sumsq,
                                                               nk_b128_vec_t const *target_sumsqs_vec,
                                                               nk_b128_vec_t *result_vec) {
     for (int i = 0; i < 4; ++i) {
-        nk_u64_t const distance_sq = (nk_u64_t)query_sumsq + target_sumsqs_vec->u32s[i] -
-                                     2 * (nk_u64_t)dots_vec->u32s[i];
+        nk_u32_t const distance_sq = query_sumsq + target_sumsqs_vec->u32s[i] - 2u * dots_vec->u32s[i];
         result_vec->f32s[i] = nk_sqrt_f32_serial_((nk_f32_t)distance_sq);
     }
 }

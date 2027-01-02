@@ -15,7 +15,7 @@
 #include "numkong/spatial/haswell.h" // `nk_angular_through_f32_from_dot_haswell_`
 #include "numkong/dots/icelake.h"    // `nk_dots_sumsq_i8_icelake_`
 #include "numkong/dots/serial.h"     // `nk_define_dots_normalized_entries_`
-#include "numkong/reduce/skylake.h" // `nk_reduce_add_f32x16_skylake_`
+#include "numkong/reduce/skylake.h"  // `nk_reduce_add_f32x16_skylake_`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -172,7 +172,7 @@ nk_define_dots_normalized_entries_(angular, i8, icelake, nk_i8_t, nk_i32_t, nk_u
                                    nk_partial_store_b32x4_skylake_)
 nk_define_dots_normalized_entries_(euclidean, i8, icelake, nk_i8_t, nk_i32_t, nk_u32_t, nk_f32_t, nk_b128_vec_t,
                                    nk_dots_packed_i8_icelake, nk_dots_symmetric_i8_icelake,
-                                   nk_euclidean_through_i32_from_dot_haswell_, nk_dots_sumsq_i8_icelake_,
+                                   nk_euclidean_through_u32_from_dot_haswell_, nk_dots_sumsq_i8_icelake_,
                                    nk_load_b128_haswell_, nk_partial_load_b32x4_skylake_, nk_store_b128_haswell_,
                                    nk_partial_store_b32x4_skylake_)
 #endif
@@ -198,7 +198,7 @@ nk_define_dots_normalized_entries_(angular, i4, icelake, nk_i4x2_t, nk_i32_t, nk
                                    nk_partial_store_b32x4_skylake_)
 nk_define_dots_normalized_entries_(euclidean, i4, icelake, nk_i4x2_t, nk_i32_t, nk_u32_t, nk_f32_t, nk_b128_vec_t,
                                    nk_dots_packed_i4_icelake, nk_dots_symmetric_i4_icelake,
-                                   nk_euclidean_through_i32_from_dot_haswell_, nk_dots_sumsq_i4_skylake_,
+                                   nk_euclidean_through_u32_from_dot_haswell_, nk_dots_sumsq_i4_skylake_,
                                    nk_load_b128_haswell_, nk_partial_load_b32x4_skylake_, nk_store_b128_haswell_,
                                    nk_partial_store_b32x4_skylake_)
 #endif

@@ -713,15 +713,12 @@ NUMKONG_DEVICE nk_f32_t nk_f32_euclidean_simt_(nk_f32_t dot, nk_f32_t row_norm, 
 }
 
 /** The angular or euclidean distance of an integer pair from its exact @p dot bits, I32 or U32 as
- *  @p norm says, and wrapping U32 norms, as the serial backends finish it: ab − d² and a + b − 2d
- *  stay exact in 64 bits, so equal rows are exactly 0 apart, and each rounds once into F32. */
+ *  @p norm says, and wrapping U32 norms, as the serial backends finish it: a + b − 2d wraps at 32
+ *  bits, as pair kernels do, ab − d² stays exact in 64, and each rounds once into F32. */
 NUMKONG_DEVICE nk_f32_t nk_dots_integer_metric_simt_(nk_dots_metric_t metric, nk_dots_norm_t norm, nk_u32_t dot_bits,
                                                      nk_u32_t row_norm, nk_u32_t column_norm) {
     nk_i64_t const dot = norm == nk_dots_norm_u32_k ? (nk_i64_t)dot_bits : (nk_i64_t)(nk_i32_t)dot_bits;
-    if (metric == nk_dots_metric_euclidean_k) {
-        nk_i64_t const distance_sq = (nk_i64_t)row_norm + column_norm - 2 * dot;
-        return distance_sq > 0 ? sqrtf((nk_f32_t)distance_sq) : 0.0f;
-    }
+    if (metric == nk_dots_metric_euclidean_k) { return sqrtf((nk_f32_t)(row_norm + column_norm - 2u * dot_bits)); }
     nk_u64_t const product = (nk_u64_t)row_norm * column_norm;
     if (product == 0) return (row_norm | column_norm) != 0 ? 1.0f : 0.0f;
     nk_f32_t const product_f32 = (nk_f32_t)product, root = sqrtf(product_f32);

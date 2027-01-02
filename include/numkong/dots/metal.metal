@@ -545,13 +545,10 @@ float nk_f32_euclidean_metal_(float dot, float a_norm, float b_norm) {
 }
 
 /** A distance from an exact integer dot and squared norms, as @c nk_dots_integer_metric_simt_ in
- *  <tt>dots/simt.cuh</tt>: ab − d² and a + b − 2d stay exact in 64 bits, so equal rows are exactly 0 apart
- *  and only the correctly rounded F32 tail rounds. */
+ *  <tt>dots/simt.cuh</tt>: a + b − 2d wraps at 32 bits and ab − d² stays exact in 64, so equal rows are
+ *  exactly 0 apart and only the correctly rounded F32 tail rounds. */
 float nk_dots_integer_metric_metal_(nk_dots_metric_t metric, long dot, uint a_norm, uint b_norm) {
-    if (metric == nk_dots_metric_euclidean_k) {
-        long const distance_squared = long(a_norm) + long(b_norm) - 2 * dot;
-        return distance_squared > 0 ? precise::sqrt(float(distance_squared)) : 0.0f;
-    }
+    if (metric == nk_dots_metric_euclidean_k) { return precise::sqrt(float(a_norm + b_norm - 2u * uint(dot))); }
     ulong const product = ulong(a_norm) * b_norm;
     if (product == 0) return (a_norm | b_norm) != 0 ? 1.0f : 0.0f;
     float const root = precise::sqrt(float(product));

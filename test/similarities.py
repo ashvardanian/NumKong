@@ -462,6 +462,29 @@ def test_cdist_falls_back_to_pairs_for_exotic_dtypes(ndim, dtype, metric, np_rng
 
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
+@pytest.mark.parametrize("symmetric", [False, True])
+@pytest.mark.parametrize(
+    ("dtype", "x", "y", "depth"),
+    [
+        ("uint8", 255, 254, 66052),  # one squared norm passes 2³², the other doesn't
+        ("int8", -128, -127, 140000),  # the i32 dot passes 2³¹, neither norm passes 2³²
+        ("int8", -128, 127, 40000),  # the distance passes 2³¹
+        ("int8", -128, 127, 66052),  # the distance passes 2³² and wraps
+    ],
+)
+def test_cdist_euclidean_of_wrapped_byte_sums(capabilities, symmetric, dtype, x, y, depth):
+    """Batch distances match pair distances when the 32-bit sums behind them wrap, squared distance included."""
+    a = np.stack([np.full(depth, x, dtype=dtype), np.full(depth, y, dtype=dtype)])
+    b = a if symmetric else a.copy()
+
+    distances = np.array(nk.cdist(a, b, "euclidean", out_dtype="float32", capabilities=capabilities))
+
+    apart = float(np.sqrt(np.float32(depth * (x - y) ** 2 % 2**32)))
+    assert_allclose(distances, [[0, apart], [apart, 0]], rtol=1e-5)
+    assert_allclose(nk.euclidean(a[0], a[1], capabilities=capabilities), apart, rtol=1e-5)
+
+
+@pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
 @pytest.mark.skipif(not scipy_available, reason="SciPy is not installed")
 @pytest.mark.parametrize(
     ("rows", "columns", "depth"),

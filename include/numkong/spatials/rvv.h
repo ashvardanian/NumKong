@@ -132,25 +132,13 @@ NUMKONG_INLINE vfloat32m1_t nk_angular_u32m1_from_dot_rvv_(vuint32m1_t dots_u32m
     return __riscv_vfmerge_vfm_f32m1(angular_f32m1, 1.0f, one_b32, vector_length);
 }
 
-/** Euclidean distances of one i32 dot register group with u32 norms. Widening adds make the 34-bit
- *  q + t − 2d exact in 64 bits, and @c vfncvt rounds it once, in fewer ops than 16-bit halves. */
-NUMKONG_INLINE vfloat32m1_t nk_euclidean_i32m1_from_dot_rvv_(vint32m1_t dots_i32m1, nk_u32_t query_norm_sq,
-                                                             vuint32m1_t target_norms_sq_u32m1, size_t vector_length) {
-    vint64m2_t const distance_sq_i64m2 = __riscv_vsub_vv_i64m2(
-        __riscv_vreinterpret_v_u64m2_i64m2(
-            __riscv_vwaddu_vx_u64m2(target_norms_sq_u32m1, query_norm_sq, vector_length)),
-        __riscv_vwadd_vv_i64m2(dots_i32m1, dots_i32m1, vector_length), vector_length);
-    return __riscv_vfsqrt_v_f32m1(__riscv_vfncvt_f_x_w_f32m1(distance_sq_i64m2, vector_length), vector_length);
-}
-
-/** Euclidean distances of one u32 dot register group with u32 norms. Widening adds make the 33-bit
- *  q + t − 2d exact in 64 bits, and @c vfncvt rounds it once, in fewer ops than 16-bit halves. */
+/** Euclidean from u32 dots or i32 dot bits: ‖a‖² + ‖b‖² − 2d wraps at 32 bits like pair kernels. */
 NUMKONG_INLINE vfloat32m1_t nk_euclidean_u32m1_from_dot_rvv_(vuint32m1_t dots_u32m1, nk_u32_t query_norm_sq,
                                                              vuint32m1_t target_norms_sq_u32m1, size_t vector_length) {
-    vuint64m2_t const distance_sq_u64m2 = __riscv_vsub_vv_u64m2(
-        __riscv_vwaddu_vx_u64m2(target_norms_sq_u32m1, query_norm_sq, vector_length),
-        __riscv_vwaddu_vv_u64m2(dots_u32m1, dots_u32m1, vector_length), vector_length);
-    return __riscv_vfsqrt_v_f32m1(__riscv_vfncvt_f_xu_w_f32m1(distance_sq_u64m2, vector_length), vector_length);
+    vuint32m1_t const sums_u32m1 = __riscv_vadd_vx_u32m1(target_norms_sq_u32m1, query_norm_sq, vector_length);
+    vuint32m1_t const distance_sq_u32m1 = __riscv_vsub_vv_u32m1(
+        sums_u32m1, __riscv_vadd_vv_u32m1(dots_u32m1, dots_u32m1, vector_length), vector_length);
+    return __riscv_vfsqrt_v_f32m1(__riscv_vfcvt_f_xu_v_f32m1(distance_sq_u32m1, vector_length), vector_length);
 }
 
 #pragma region F32 Floats
@@ -1560,9 +1548,9 @@ NUMKONG_INLINE void nk_euclideans_packed_finalize_i8_rvv_(nk_i8_t const *a, void
         nk_u32_t const *norms_ptr = target_norms;
         while (count_columns > 0) {
             size_t vector_length = __riscv_vsetvl_e32m1(count_columns);
-            vint32m1_t dots_i32m1 = __riscv_vle32_v_i32m1((nk_i32_t const *)result_ptr, vector_length);
+            vuint32m1_t dots_u32m1 = __riscv_vle32_v_u32m1((nk_u32_t const *)result_ptr, vector_length);
             vuint32m1_t target_norms_sq_u32m1 = __riscv_vle32_v_u32m1(norms_ptr, vector_length);
-            vfloat32m1_t euclidean_f32m1 = nk_euclidean_i32m1_from_dot_rvv_(dots_i32m1, query_norm_sq,
+            vfloat32m1_t euclidean_f32m1 = nk_euclidean_u32m1_from_dot_rvv_(dots_u32m1, query_norm_sq,
                                                                             target_norms_sq_u32m1, vector_length);
             __riscv_vse32_v_f32m1(result_ptr, euclidean_f32m1, vector_length);
             result_ptr += vector_length;
@@ -1641,9 +1629,9 @@ NUMKONG_INLINE void nk_euclideans_symmetric_finalize_i8_rvv_(nk_i8_t const *vect
             nk_u32_t const *norms_ptr = norms_cache + (col_start - chunk_start);
             while (count_remaining > 0) {
                 size_t vector_length = __riscv_vsetvl_e32m1(count_remaining);
-                vint32m1_t dots_i32m1 = __riscv_vle32_v_i32m1((nk_i32_t const *)result_ptr, vector_length);
+                vuint32m1_t dots_u32m1 = __riscv_vle32_v_u32m1((nk_u32_t const *)result_ptr, vector_length);
                 vuint32m1_t target_norms_sq_u32m1 = __riscv_vle32_v_u32m1(norms_ptr, vector_length);
-                vfloat32m1_t euclidean_f32m1 = nk_euclidean_i32m1_from_dot_rvv_(dots_i32m1, query_norm_sq,
+                vfloat32m1_t euclidean_f32m1 = nk_euclidean_u32m1_from_dot_rvv_(dots_u32m1, query_norm_sq,
                                                                                 target_norms_sq_u32m1, vector_length);
                 __riscv_vse32_v_f32m1(result_ptr, euclidean_f32m1, vector_length);
                 result_ptr += vector_length;

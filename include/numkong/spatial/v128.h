@@ -25,9 +25,9 @@
 #if NUMKONG_ARCH_WASM_
 #if NUMKONG_ARCH_WASM_V128_
 
-#include "numkong/types.h"       // `nk_f32_t`
-#include "numkong/reduce/v128.h" // `nk_reduce_add_f32x4_v128_`, `nk_reduce_add_i32x4_to_i64_v128_`
-#include "numkong/cast/serial.h" // `nk_partial_load_b8x16_serial_`
+#include "numkong/types.h"          // `nk_f32_t`
+#include "numkong/reduce/v128.h"    // `nk_reduce_add_f32x4_v128_`, `nk_reduce_add_i32x4_to_i64_v128_`
+#include "numkong/cast/serial.h"    // `nk_partial_load_b8x16_serial_`
 #include "numkong/cast/v128.h"      // `nk_load_b128_v128_`
 #include "numkong/spatial/serial.h" // `nk_euclidean_recompute_bf16_serial_`
 
@@ -248,28 +248,6 @@ NUMKONG_INLINE void nk_angular_through_i32_from_dot_v128_(nk_b128_vec_t const *d
     result_vec->v128 = wasm_v128_andnot(angular_f32x4, wasm_v128_and(target_zero_i32x4, query_zero_i32x4));
 }
 
-/** Euclidean from_dot for 4 i32 dots and u32 norms. The exact q + t − 2d spans 34 bits, so
- *  it sums as 16-bit halves that f32 holds exactly, rounding once without 64-bit lanes. */
-NUMKONG_INLINE void nk_euclidean_through_i32_from_dot_v128_(nk_b128_vec_t const *dots_vec, nk_u32_t query_sumsq,
-                                                            nk_b128_vec_t const *target_sumsqs_vec,
-                                                            nk_b128_vec_t *result_vec) {
-    v128_t const low_mask_u32x4 = wasm_u32x4_splat(0xFFFF);
-    v128_t const dots_i32x4 = dots_vec->v128, targets_u32x4 = target_sumsqs_vec->v128;
-    // The arithmetic shift keeps d = (d >> 16) × 2¹⁶ + (d & 0xFFFF) for a negative dot
-    v128_t const dots_high_i32x4 = wasm_i32x4_shr(dots_i32x4, 16);
-    v128_t const dots_low_i32x4 = wasm_v128_and(dots_i32x4, low_mask_u32x4);
-    v128_t const high_i32x4 = wasm_i32x4_sub(
-        wasm_i32x4_add(wasm_u32x4_shr(targets_u32x4, 16), wasm_u32x4_splat(query_sumsq >> 16)),
-        wasm_i32x4_add(dots_high_i32x4, dots_high_i32x4));
-    v128_t const low_i32x4 = wasm_i32x4_sub(
-        wasm_i32x4_add(wasm_v128_and(targets_u32x4, low_mask_u32x4), wasm_u32x4_splat(query_sumsq & 0xFFFF)),
-        wasm_i32x4_add(dots_low_i32x4, dots_low_i32x4));
-    v128_t const distance_sq_f32x4 = wasm_f32x4_add(
-        wasm_f32x4_mul(wasm_f32x4_convert_i32x4(high_i32x4), wasm_f32x4_splat(65536.0f)),
-        wasm_f32x4_convert_i32x4(low_i32x4));
-    result_vec->v128 = wasm_f32x4_sqrt(distance_sq_f32x4);
-}
-
 /** Angular from_dot for 4 u32 dots and norms. The gap ab − d² is exact in 64-bit @c extmul
  *  products, as WASM has no fused multiply-add for an f32 TwoProduct and f64 cannot hold ab. */
 NUMKONG_INLINE void nk_angular_through_u32_from_dot_v128_(nk_b128_vec_t const *dots_vec, nk_u32_t query_sumsq,
@@ -304,25 +282,13 @@ NUMKONG_INLINE void nk_angular_through_u32_from_dot_v128_(nk_b128_vec_t const *d
     result_vec->v128 = wasm_v128_andnot(angular_f32x4, wasm_v128_and(target_zero_u32x4, query_zero_u32x4));
 }
 
-/** Euclidean from_dot for 4 u32 dots and norms. The exact q + t − 2d spans 33 bits, so it sums
- *  as 16-bit halves that f32 holds exactly, rounding once without 64-bit lanes. */
+/** Euclidean from u32 dots or i32 dot bits: ‖a‖² + ‖b‖² − 2d wraps at 32 bits like pair kernels. */
 NUMKONG_INLINE void nk_euclidean_through_u32_from_dot_v128_(nk_b128_vec_t const *dots_vec, nk_u32_t query_sumsq,
                                                             nk_b128_vec_t const *target_sumsqs_vec,
                                                             nk_b128_vec_t *result_vec) {
-    v128_t const low_mask_u32x4 = wasm_u32x4_splat(0xFFFF);
-    v128_t const dots_u32x4 = dots_vec->v128, targets_u32x4 = target_sumsqs_vec->v128;
-    v128_t const dots_high_u32x4 = wasm_u32x4_shr(dots_u32x4, 16);
-    v128_t const dots_low_u32x4 = wasm_v128_and(dots_u32x4, low_mask_u32x4);
-    v128_t const high_i32x4 = wasm_i32x4_sub(
-        wasm_i32x4_add(wasm_u32x4_shr(targets_u32x4, 16), wasm_u32x4_splat(query_sumsq >> 16)),
-        wasm_i32x4_add(dots_high_u32x4, dots_high_u32x4));
-    v128_t const low_i32x4 = wasm_i32x4_sub(
-        wasm_i32x4_add(wasm_v128_and(targets_u32x4, low_mask_u32x4), wasm_u32x4_splat(query_sumsq & 0xFFFF)),
-        wasm_i32x4_add(dots_low_u32x4, dots_low_u32x4));
-    v128_t const distance_sq_f32x4 = wasm_f32x4_add(
-        wasm_f32x4_mul(wasm_f32x4_convert_i32x4(high_i32x4), wasm_f32x4_splat(65536.0f)),
-        wasm_f32x4_convert_i32x4(low_i32x4));
-    result_vec->v128 = wasm_f32x4_sqrt(distance_sq_f32x4);
+    v128_t const sums_u32x4 = wasm_i32x4_add(wasm_u32x4_splat(query_sumsq), target_sumsqs_vec->v128);
+    v128_t const distance_sq_u32x4 = wasm_i32x4_sub(sums_u32x4, wasm_i32x4_shl(dots_vec->v128, 1));
+    result_vec->v128 = wasm_f32x4_sqrt(wasm_f32x4_convert_u32x4(distance_sq_u32x4));
 }
 
 #pragma endregion Spatial From Dot Helpers
@@ -559,8 +525,6 @@ NUMKONG_API nk_status_t nk_sqeuclidean_u1_v128(nk_u1x8_t const *a, nk_u1x8_t con
 #pragma endregion I8 and U8 Integers
 #endif // NUMKONG_FAMILY_SPATIAL
 #endif // NUMKONG_TARGET_V128
-
-
 
 #if defined(__clang__)
 #pragma clang attribute pop

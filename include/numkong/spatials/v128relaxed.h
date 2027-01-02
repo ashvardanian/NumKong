@@ -256,7 +256,7 @@ nk_define_dots_normalized_entries_(angular, i8, v128relaxed, nk_i8_t, nk_i32_t, 
                                    nk_partial_load_b32x4_serial_, nk_store_b128_v128_, nk_partial_store_b32x4_serial_)
 nk_define_dots_normalized_entries_(euclidean, i8, v128relaxed, nk_i8_t, nk_i32_t, nk_u32_t, nk_f32_t, nk_b128_vec_t,
                                    nk_dots_packed_i8_v128relaxed, nk_dots_symmetric_i8_v128relaxed,
-                                   nk_euclidean_through_i32_from_dot_v128_, nk_dots_sumsq_i8_v128_, nk_load_b128_v128_,
+                                   nk_euclidean_through_u32_from_dot_v128_, nk_dots_sumsq_i8_v128_, nk_load_b128_v128_,
                                    nk_partial_load_b32x4_serial_, nk_store_b128_v128_, nk_partial_store_b32x4_serial_)
 #endif
 
@@ -278,7 +278,7 @@ nk_define_dots_normalized_entries_(angular, i4, v128relaxed, nk_i4x2_t, nk_i32_t
                                    nk_partial_load_b32x4_serial_, nk_store_b128_v128_, nk_partial_store_b32x4_serial_)
 nk_define_dots_normalized_entries_(euclidean, i4, v128relaxed, nk_i4x2_t, nk_i32_t, nk_u32_t, nk_f32_t, nk_b128_vec_t,
                                    nk_dots_packed_i4_v128relaxed, nk_dots_symmetric_i4_v128relaxed,
-                                   nk_euclidean_through_i32_from_dot_v128_, nk_dots_sumsq_i4_serial_,
+                                   nk_euclidean_through_u32_from_dot_v128_, nk_dots_sumsq_i4_serial_,
                                    nk_load_b128_v128_, nk_partial_load_b32x4_serial_, nk_store_b128_v128_,
                                    nk_partial_store_b32x4_serial_)
 #endif
