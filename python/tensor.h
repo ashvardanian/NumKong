@@ -103,6 +103,9 @@ typedef struct PackedBuffer {
     /** Bytes occupied by the pack, including its header and any layout padding. */
     nk_size_t bytes;
 
+    /** Segments of an attention pack, which bound its query offsets, and zero for other packs. */
+    nk_size_t segments;
+
     /** The caller's @c out tensor or a unified copy, strongly referenced, or NULL inline. */
     Tensor *storage;
 

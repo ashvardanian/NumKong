@@ -543,7 +543,7 @@ static PyObject *AttentionPackedMatrix_pack(PyObject *self, PyObject *const *arg
                              v_stride, task.key_value_packed, 0, segment_count * heads, stream.handle)
                    : nk_parallel_for_tiles(segment_count * heads, stream.threads, attention_pack_tile_, &task);
         PyEval_RestoreThread(save);
-        if (check_status(status)) packed->bytes = workspace.device.fastest_bytes;
+        if (check_status(status)) packed->bytes = workspace.device.fastest_bytes, packed->segments = segment_count;
     }
 
 cleanup:
@@ -712,7 +712,7 @@ static int attention_arguments_parse_(char const *name, PyObject *queries_object
     if (!attention_parse_u32_vector(query_offsets_object, "query_offsets", &buffers->query_offsets,
                                     &buffers->query_offsets_backing, &query_offsets, &query_offsets_count))
         goto cleanup;
-    if (!query_offsets_count) {
+    if (query_offsets_count != packed->segments + 1) {
         PyErr_SetString(PyExc_ValueError, "query_offsets must have segments + 1 entries");
         goto cleanup;
     }
