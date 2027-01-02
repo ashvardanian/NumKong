@@ -1998,17 +1998,48 @@ static size_t build_collapsed_shape(Py_ssize_t const *shape, Py_ssize_t const *s
     return collapsed_rank;
 }
 
+enum { reduce_lanes_k_ = 16 };
+
+/** Adds @p count floats, a multiple of @c reduce_lanes_k_, and their squares into one @c f64 lane
+ *  each. The binding builds without auto-vectorization, so two-lane vectors are spelled out where
+ *  the compiler has them. Both branches add every lane in the same order. */
+static void reduce_floats_in_lanes_(nk_f32_t const *floats, nk_size_t count, nk_f64_t *sums, nk_f64_t *squares) {
+#if defined(__GNUC__)
+    typedef nk_f32_t floats_pair_t __attribute__((vector_size(8)));
+    typedef nk_f64_t doubles_pair_t __attribute__((vector_size(16)));
+    doubles_pair_t sum_pairs[reduce_lanes_k_ / 2], square_pairs[reduce_lanes_k_ / 2];
+    memcpy(sum_pairs, sums, sizeof(sum_pairs));
+    memcpy(square_pairs, squares, sizeof(square_pairs));
+    for (nk_size_t i = 0; i < count; i += reduce_lanes_k_)
+        for (int pair = 0; pair < reduce_lanes_k_ / 2; ++pair) {
+            floats_pair_t narrow;
+            memcpy(&narrow, floats + i + 2 * pair, sizeof(narrow));
+            doubles_pair_t const wide = __builtin_convertvector(narrow, doubles_pair_t);
+            sum_pairs[pair] += wide;
+            square_pairs[pair] += wide * wide;
+        }
+    memcpy(sums, sum_pairs, sizeof(sum_pairs));
+    memcpy(squares, square_pairs, sizeof(square_pairs));
+#else
+    for (nk_size_t i = 0; i < count; i += reduce_lanes_k_)
+        for (int lane = 0; lane < reduce_lanes_k_; ++lane) {
+            nk_f64_t const wide = floats[i + lane];
+            sums[lane] += wide;
+            squares[lane] += wide * wide;
+        }
+#endif
+}
+
 /** Moments of a strided @c f16 run in @c f64, widened to @c f32 one batch at a time. Widening is
  *  exact, so every CPU capability gives the same result; @p capabilities limit that kernel. */
 static nk_status_t reduce_f16_moments_f64(void const *data, nk_size_t count, nk_size_t stride, void *sum_out,
                                           void *sumsq_out, nk_capability_t capabilities) {
-    enum { batch_values = 256, lanes = 16 };
+    enum { batch_values = 256 };
     nk_f16_t halves[batch_values];
     nk_f32_t floats[batch_values];
     char const *bytes = (char const *)data;
     Py_ssize_t const step = (Py_ssize_t)stride;
-    // Independent lanes let the compiler vectorize without reordering any lane's additions.
-    nk_f64_t sums[lanes] = {0}, squares[lanes] = {0};
+    nk_f64_t sums[reduce_lanes_k_] = {0}, squares[reduce_lanes_k_] = {0};
     for (nk_size_t offset = 0; offset < count; offset += batch_values) {
         nk_size_t const batch = count - offset < batch_values ? count - offset : batch_values;
         void const *source = bytes + (Py_ssize_t)offset * step;
@@ -2020,16 +2051,12 @@ static nk_status_t reduce_f16_moments_f64(void const *data, nk_size_t count, nk_
         nk_status_t const status = nk_cast_best(source, nk_f16_k, floats, nk_f32_k, batch, capabilities, NULL);
         if (status != nk_success_k) return status;
         // Only the last batch can be short, so its zero padding adds nothing.
-        for (nk_size_t i = batch; i % lanes; ++i) floats[i] = 0;
-        for (nk_size_t i = 0; i < batch; i += lanes)
-            for (int lane = 0; lane < lanes; ++lane) {
-                nk_f64_t const wide = floats[i + lane];
-                sums[lane] += wide;
-                squares[lane] += wide * wide;
-            }
+        for (nk_size_t i = batch; i % reduce_lanes_k_; ++i) floats[i] = 0;
+        nk_size_t const padded = nk_size_round_up_to_multiple_(batch, reduce_lanes_k_);
+        reduce_floats_in_lanes_(floats, padded, sums, squares);
     }
     nk_f64_t sum = 0, sumsq = 0;
-    for (int lane = 0; lane < lanes; ++lane) sum += sums[lane], sumsq += squares[lane];
+    for (int lane = 0; lane < reduce_lanes_k_; ++lane) sum += sums[lane], sumsq += squares[lane];
     *(nk_f64_t *)sum_out = sum;
     *(nk_f64_t *)sumsq_out = sumsq;
     return nk_success_k;
