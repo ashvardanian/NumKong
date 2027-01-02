@@ -466,9 +466,9 @@ static PyObject *shapes_pack_common(PyObject *self, PyObject *const *args, Py_ss
 
     nk_size_t const count = (nk_size_t)points_buffer.shape[0], clouds = (nk_size_t)offsets_buffer.shape[0] - 1;
     points = ensure_contiguous_buffer(points_buffer.buf, points_dtype, dtype, 2, points_buffer.shape,
-                                      points_buffer.strides, count * 3);
+                                      points_buffer.strides, count * 3, capabilities);
     offsets = (nk_u32_t *)ensure_contiguous_buffer(offsets_buffer.buf, offsets_dtype, nk_u32_k, 1, offsets_buffer.shape,
-                                                   offsets_buffer.strides, clouds + 1);
+                                                   offsets_buffer.strides, clouds + 1, capabilities);
     if (PyErr_Occurred()) goto cleanup;
     // The kernels read as many points as the last offset names
     if (offsets[clouds] != count) {

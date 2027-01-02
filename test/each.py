@@ -1538,3 +1538,34 @@ def test_training_verbs_refuse_or_match_over_random_views(capabilities, verb: st
             lambda logits, targets: tuple(reversed(crossentropy_baseline(logits, targets))),
             lambda _: [out, losses],
         )
+
+
+def _adds_halves_with(mask: nk.Capability) -> bool:
+    """Whether `mask` alone holds a `float16` addition kernel on this CPU."""
+    halves = nk.zeros((1,), dtype="float16")
+    try:
+        nk.add(halves, halves, capabilities=mask)
+    except nk.MissingKernelError:
+        return False
+    return True
+
+
+@pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
+@pytest.mark.skipif(not _adds_halves_with(nk.Capability.NEONHALF), reason="no NEONHALF float16 addition")
+def test_each_conversions_use_only_allowed_capabilities():
+    """A mask with `float16` arithmetic but no conversion kernel fails the converted call."""
+    mask = nk.Capability.NEONHALF
+    halves = np.ones(8, dtype=np.float16)
+    integers = np.ones(8, dtype=np.int32)
+    for call in (
+        lambda: nk.add(integers, integers, out_dtype="float16", capabilities=mask),
+        lambda: nk.add(integers, 1, out_dtype="float16", capabilities=mask),
+        lambda: nk.multiply(integers, integers, out_dtype="float16", capabilities=mask),
+        lambda: nk.multiply(integers, 1, out_dtype="float16", capabilities=mask),
+        lambda: nk.add(halves, halves, out=np.empty(8, dtype=np.int32), out_dtype="float16", capabilities=mask),
+        lambda: nk.add(halves, 1, out=np.empty(8, dtype=np.int32), out_dtype="float16", capabilities=mask),
+        lambda: nk.multiply(halves, halves, out=np.empty(8, dtype=np.int32), out_dtype="float16", capabilities=mask),
+        lambda: nk.multiply(halves, 1, out=np.empty(8, dtype=np.int32), out_dtype="float16", capabilities=mask),
+    ):
+        with pytest.raises(nk.MissingKernelError):
+            call()

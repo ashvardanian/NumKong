@@ -840,34 +840,37 @@ void compute_contiguous_strides(size_t rank, Py_ssize_t const *shape, nk_dtype_t
  *
  *  Both sides carry explicit strides, matching each_scale_recursive. Walks the outer dimensions
  *  that either side leaves unpacked; once only jointly contiguous tail dimensions remain, converts
- *  the whole slice with one memcpy or nk_cast_best, which the default mask keeps from failing.
+ *  the whole slice with one memcpy or nk_cast_best, which fails if @p capabilities leave no kernel.
  */
-static void cast_strided_recursive(                                                 //
+static nk_status_t cast_strided_recursive(                                          //
     nk_byte_t const *src_data, nk_dtype_t src_dtype, Py_ssize_t const *src_strides, //
     nk_byte_t *dest_data, nk_dtype_t dest_dtype, Py_ssize_t const *dest_strides,    //
     size_t element_size, Py_ssize_t const *shape,                                   //
-    size_t remaining_dims, size_t contiguous_tail_dims) {
+    size_t remaining_dims, size_t contiguous_tail_dims, nk_capability_t capabilities) {
 
     // Base case: both sides pack the remaining dimensions — one operation
     if (remaining_dims <= contiguous_tail_dims) {
         size_t slice_elements = 1;
         for (size_t dimension = 0; dimension < remaining_dims; ++dimension) slice_elements *= (size_t)shape[dimension];
-        if (src_dtype == dest_dtype)
-            memcpy(dest_data, src_data, dimensions_to_values(src_dtype, slice_elements) * element_size);
-        else nk_cast_best(src_data, src_dtype, dest_data, dest_dtype, (nk_size_t)slice_elements, nk_cap_cpus_k, NULL);
-        return;
+        if (src_dtype != dest_dtype)
+            return nk_cast_best(src_data, src_dtype, dest_data, dest_dtype, (nk_size_t)slice_elements, capabilities,
+                                NULL);
+        memcpy(dest_data, src_data, dimensions_to_values(src_dtype, slice_elements) * element_size);
+        return nk_success_k;
     }
 
     // Recursive case: iterate the outermost dimension that is not jointly packed
     size_t const dim_extent = (size_t)shape[0];
-    for (size_t position = 0; position < dim_extent; ++position) {
+    nk_status_t status = nk_success_k;
+    for (size_t position = 0; position < dim_extent && status == nk_success_k; ++position) {
         Py_ssize_t const signed_position = (Py_ssize_t)position;
-        cast_strided_recursive(                                                      //
+        status = cast_strided_recursive(                                             //
             src_data + signed_position * src_strides[0], src_dtype, src_strides + 1, //
             dest_data + signed_position * dest_strides[0], dest_dtype,               //
             dest_strides + 1, element_size, shape + 1,                               //
-            remaining_dims - 1, contiguous_tail_dims);
+            remaining_dims - 1, contiguous_tail_dims, capabilities);
     }
+    return status;
 }
 
 /** Count trailing dimensions that both stride arrays pack at their own element width. */
@@ -887,32 +890,43 @@ static size_t jointly_contiguous_tail_dimensions(size_t rank, Py_ssize_t const *
     return contiguous_tail_dims;
 }
 
-void linearize_cast_into(nk_byte_t const *src_data, nk_dtype_t src_dtype, nk_byte_t *dest_data, nk_dtype_t dest_dtype,
-                         size_t rank, Py_ssize_t const *shape, Py_ssize_t const *strides, size_t total_elements) {
-    nk_unused_(total_elements);
+/** @c linearize_cast_into restricted to the caller's @p capabilities. */
+static nk_status_t linearize_cast_with_(nk_byte_t const *src_data, nk_dtype_t src_dtype, nk_byte_t *dest_data,
+                                        nk_dtype_t dest_dtype, size_t rank, Py_ssize_t const *shape,
+                                        Py_ssize_t const *strides, nk_capability_t capabilities) {
     Py_ssize_t dense_dest_strides[NUMKONG_TENSOR_MAX_RANK];
     compute_contiguous_strides(rank, shape, dest_dtype, dense_dest_strides);
     size_t const contiguous_tail_dims = jointly_contiguous_tail_dimensions(rank, shape, src_dtype, strides, dest_dtype,
                                                                            dense_dest_strides);
 
-    cast_strided_recursive(src_data, src_dtype, strides, dest_data, dest_dtype, dense_dest_strides,
-                           nk_dtype_bytes_per_value(dest_dtype), shape, rank, contiguous_tail_dims);
+    return cast_strided_recursive(src_data, src_dtype, strides, dest_data, dest_dtype, dense_dest_strides,
+                                  nk_dtype_bytes_per_value(dest_dtype), shape, rank, contiguous_tail_dims,
+                                  capabilities);
 }
 
-void cast_into_strided(nk_byte_t const *src_data, nk_dtype_t src_dtype, nk_byte_t *dest_data, nk_dtype_t dest_dtype,
-                       size_t rank, Py_ssize_t const *shape, Py_ssize_t const *dest_strides) {
+void linearize_cast_into(nk_byte_t const *src_data, nk_dtype_t src_dtype, nk_byte_t *dest_data, nk_dtype_t dest_dtype,
+                         size_t rank, Py_ssize_t const *shape, Py_ssize_t const *strides, size_t total_elements) {
+    nk_unused_(total_elements);
+    // Every CPU capability is allowed, so a kernel always exists
+    linearize_cast_with_(src_data, src_dtype, dest_data, dest_dtype, rank, shape, strides, nk_cap_cpus_k);
+}
+
+nk_status_t cast_into_strided(nk_byte_t const *src_data, nk_dtype_t src_dtype, nk_byte_t *dest_data,
+                              nk_dtype_t dest_dtype, size_t rank, Py_ssize_t const *shape,
+                              Py_ssize_t const *dest_strides, nk_capability_t capabilities) {
     Py_ssize_t dense_src_strides[NUMKONG_TENSOR_MAX_RANK];
     compute_contiguous_strides(rank, shape, src_dtype, dense_src_strides);
     size_t const contiguous_tail_dims = jointly_contiguous_tail_dimensions(rank, shape, src_dtype, dense_src_strides,
                                                                            dest_dtype, dest_strides);
 
-    cast_strided_recursive(src_data, src_dtype, dense_src_strides, dest_data, dest_dtype, dest_strides,
-                           nk_dtype_bytes_per_value(dest_dtype), shape, rank, contiguous_tail_dims);
+    return cast_strided_recursive(src_data, src_dtype, dense_src_strides, dest_data, dest_dtype, dest_strides,
+                                  nk_dtype_bytes_per_value(dest_dtype), shape, rank, contiguous_tail_dims,
+                                  capabilities);
 }
 
 nk_byte_t *ensure_contiguous_buffer(nk_byte_t const *src_data, nk_dtype_t src_dtype, nk_dtype_t target_dtype,
                                     size_t rank, Py_ssize_t const *shape, Py_ssize_t const *strides,
-                                    size_t total_elements) {
+                                    size_t total_elements, nk_capability_t capabilities) {
     // Zero-copy: contiguous + same dtype
     if (src_dtype == target_dtype && strides_are_c_contiguous(src_dtype, rank, shape, strides)) {
         return (nk_byte_t *)src_data;
@@ -926,7 +940,11 @@ nk_byte_t *ensure_contiguous_buffer(nk_byte_t const *src_data, nk_dtype_t src_dt
         PyErr_NoMemory();
         return NULL;
     }
-    linearize_cast_into(src_data, src_dtype, output, target_dtype, rank, shape, strides, total_elements);
+    if (!check_status(
+            linearize_cast_with_(src_data, src_dtype, output, target_dtype, rank, shape, strides, capabilities))) {
+        PyMem_Free(output);
+        return NULL;
+    }
     return output;
 }
 
@@ -3096,7 +3114,7 @@ static void *block_scaled_target_(nk_dtype_t dtype, void *elements, void *scales
  *  kernel a zero-initialised @c tensor_scale and reading the result back into `.tensor_scale`.
  *  The MX family carries no per-tensor scale, `.tensor_scale is None`.
  */
-static PyObject *Tensor_encode_block_scaled(Tensor *tensor, nk_dtype_t target_dtype) {
+static PyObject *Tensor_encode_block_scaled(Tensor *tensor, nk_dtype_t target_dtype, nk_capability_t capabilities) {
     nk_block_scaled_format_t to_format = nk_block_scaled_format_of_dtype(target_dtype);
     size_t block_size = to_format.block_size;
 
@@ -3117,7 +3135,7 @@ static PyObject *Tensor_encode_block_scaled(Tensor *tensor, nk_dtype_t target_dt
 
     // Linearize the (possibly strided) source into a contiguous f32 staging buffer.
     nk_byte_t *staging = ensure_contiguous_buffer(tensor->data, tensor->dtype, nk_f32_k, tensor->rank, tensor->shape,
-                                                  tensor->strides, total);
+                                                  tensor->strides, total, capabilities);
     if (!staging) return NULL;
 
     // Child tensor shapes: elements keep the dense shape, scales count blocks along the last axis.
@@ -3143,8 +3161,8 @@ static PyObject *Tensor_encode_block_scaled(Tensor *tensor, nk_dtype_t target_dt
                                             has_tensor_scale ? &to_tensor_scale : NULL, &to_storage);
 
     PyThreadState *gil = PyEval_SaveThread();
-    nk_status_t const status = nk_cast_best(staging, nk_f32_k, to_operand, target_dtype, (nk_size_t)total,
-                                            nk_cap_cpus_k, NULL);
+    nk_status_t const status = nk_cast_best(staging, nk_f32_k, to_operand, target_dtype, (nk_size_t)total, capabilities,
+                                            NULL);
     PyEval_RestoreThread(gil);
 
     if (staging != tensor->data) PyMem_Free(staging);
@@ -3227,28 +3245,26 @@ PyObject *Tensor_cast(PyObject *self, PyObject *const *args, Py_ssize_t nargs, P
                 return NULL;
             return Py_NewRef(out_obj);
         }
-        linearize_cast_into(tensor->data, tensor->dtype, out_data, target_dtype, tensor->rank, tensor->shape,
-                            tensor->strides, (size_t)out_total);
+        if (!check_status(linearize_cast_with_(tensor->data, tensor->dtype, out_data, target_dtype, tensor->rank,
+                                               tensor->shape, tensor->strides, capabilities)))
+            return NULL;
         Py_INCREF(out_obj);
         return out_obj;
     }
 
     // Block-scaled target → quantize into a BlockScaledTensor.
-    if (nk_dtype_is_block_scaled(target_dtype)) return Tensor_encode_block_scaled(tensor, target_dtype);
+    if (nk_dtype_is_block_scaled(target_dtype)) return Tensor_encode_block_scaled(tensor, target_dtype, capabilities);
 
     // Same dtype → return copy
     if (target_dtype == tensor->dtype) return Tensor_copy(self, NULL, 0, NULL);
-
-    // Compute total elements
-    Py_ssize_t total = 1;
-    for (size_t i = 0; i < tensor->rank; i++) total *= tensor->shape[i];
 
     // Allocate result tensor
     Tensor *result = Tensor_new(target_dtype, tensor->rank, tensor->shape);
     if (!result) return NULL;
 
-    linearize_cast_into(tensor->data, tensor->dtype, result->data, target_dtype, tensor->rank, tensor->shape,
-                        tensor->strides, (size_t)total);
+    if (!check_status(linearize_cast_with_(tensor->data, tensor->dtype, result->data, target_dtype, tensor->rank,
+                                           tensor->shape, tensor->strides, capabilities)))
+        Py_CLEAR(result);
     return (PyObject *)result;
 }
 
@@ -3345,9 +3361,11 @@ PyObject *api_cast(PyObject *self, PyObject *const *args, Py_ssize_t const nargs
         goto cleanup;
     }
     PyThreadState *gil = PyEval_SaveThread();
-    linearize_cast_into(input_buffer.buf, input_dtype, result_data, output_dtype, (size_t)input_buffer.ndim,
-                        input_buffer.shape, input_buffer.strides, total_elements);
+    nk_status_t const status = linearize_cast_with_(input_buffer.buf, input_dtype, result_data, output_dtype,
+                                                    (size_t)input_buffer.ndim, input_buffer.shape, input_buffer.strides,
+                                                    capabilities);
     PyEval_RestoreThread(gil);
+    if (!check_status(status)) Py_CLEAR(return_obj);
 
 cleanup:
     PyBuffer_Release(&input_buffer);
@@ -3768,9 +3786,9 @@ static PyObject *Tensor_richcompare(PyObject *self, PyObject *other, int op) {
         for (size_t i = 0; i < a->rank; i++) total *= (size_t)a->shape[i];
         size_t item_size = nk_dtype_bytes_per_value(a->dtype);
         nk_byte_t *a_buffer = ensure_contiguous_buffer(a->data, a->dtype, a->dtype, a->rank, a->shape, a->strides,
-                                                       total);
+                                                       total, nk_cap_cpus_k);
         nk_byte_t *b_buffer = ensure_contiguous_buffer(b->data, b->dtype, b->dtype, b->rank, b->shape, b->strides,
-                                                       total);
+                                                       total, nk_cap_cpus_k);
         if (!a_buffer || !b_buffer) {
             if (a_buffer != a->data) PyMem_Free(a_buffer);
             if (b_buffer != b->data) PyMem_Free(b_buffer);
@@ -4151,11 +4169,12 @@ static PyObject *BlockScaledTensor_transcode(BlockScaledTensor *scaled, nk_dtype
         scale_total *= (size_t)src_scales->shape[i];
     }
     nk_byte_t *elem_buf = ensure_contiguous_buffer(src_elements->data, src_elements->dtype, src_elements->dtype, rank,
-                                                   src_elements->shape, src_elements->strides, elem_total);
-    nk_byte_t *scale_buf = scale_total
-                               ? ensure_contiguous_buffer(src_scales->data, src_scales->dtype, src_scales->dtype, rank,
-                                                          src_scales->shape, src_scales->strides, scale_total)
-                               : src_scales->data;
+                                                   src_elements->shape, src_elements->strides, elem_total,
+                                                   nk_cap_cpus_k);
+    nk_byte_t *scale_buf = scale_total ? ensure_contiguous_buffer(src_scales->data, src_scales->dtype,
+                                                                  src_scales->dtype, rank, src_scales->shape,
+                                                                  src_scales->strides, scale_total, nk_cap_cpus_k)
+                                       : src_scales->data;
     if (!elem_buf || (scale_total && !scale_buf)) {
         if (elem_buf != src_elements->data) PyMem_Free(elem_buf);
         if (scale_buf != src_scales->data) PyMem_Free(scale_buf);
@@ -4244,11 +4263,11 @@ static PyObject *BlockScaledTensor_cast(PyObject *self, PyObject *dtype_arg) {
         scale_total *= (size_t)block_scales->shape[i];
     }
     nk_byte_t *elem_buf = ensure_contiguous_buffer(elements->data, elements->dtype, elements->dtype, rank,
-                                                   elements->shape, elements->strides, elem_total);
-    nk_byte_t *scale_buf = scale_total
-                               ? ensure_contiguous_buffer(block_scales->data, block_scales->dtype, block_scales->dtype,
-                                                          rank, block_scales->shape, block_scales->strides, scale_total)
-                               : block_scales->data;
+                                                   elements->shape, elements->strides, elem_total, nk_cap_cpus_k);
+    nk_byte_t *scale_buf = scale_total ? ensure_contiguous_buffer(block_scales->data, block_scales->dtype,
+                                                                  block_scales->dtype, rank, block_scales->shape,
+                                                                  block_scales->strides, scale_total, nk_cap_cpus_k)
+                                       : block_scales->data;
     if (!elem_buf || (scale_total && !scale_buf)) {
         if (elem_buf != elements->data) PyMem_Free(elem_buf);
         if (scale_buf != block_scales->data) PyMem_Free(scale_buf);
