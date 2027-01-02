@@ -840,30 +840,27 @@ void compute_contiguous_strides(size_t rank, Py_ssize_t const *shape, nk_dtype_t
  *
  *  Both sides carry explicit strides, matching each_scale_recursive. Walks the outer dimensions
  *  that either side leaves unpacked; once only jointly contiguous tail dimensions remain, converts
- *  the whole slice with one memcpy or nk_cast_best, which fails if @p capabilities leave no kernel.
+ *  the whole slice with one memcpy or @p kernel , which the caller resolved once: looking it up for
+ *  every slice costs more than a short slice takes to convert.
  */
 static nk_status_t cast_strided_recursive(                                          //
     nk_byte_t const *src_data, nk_dtype_t src_dtype, Py_ssize_t const *src_strides, //
     nk_byte_t *dest_data, nk_dtype_t dest_dtype, Py_ssize_t const *dest_strides,    //
     size_t element_size, Py_ssize_t const *shape,                                   //
-    size_t remaining_dims, size_t contiguous_tail_dims, nk_capability_t capabilities) {
+    size_t remaining_dims, size_t contiguous_tail_dims, nk_kernel_cast_punned_t kernel) {
 
     // Base case: both sides pack the remaining dimensions — one operation
     if (remaining_dims <= contiguous_tail_dims) {
         size_t slice_elements = 1;
         for (size_t dimension = 0; dimension < remaining_dims; ++dimension) slice_elements *= (size_t)shape[dimension];
         if (src_dtype != dest_dtype)
-            return nk_cast_best(src_data, src_dtype, dest_data, dest_dtype, (nk_size_t)slice_elements, capabilities,
-                                NULL);
+            return kernel(src_data, src_dtype, dest_data, dest_dtype, (nk_size_t)slice_elements, NULL);
         memcpy(dest_data, src_data, dimensions_to_values(src_dtype, slice_elements) * element_size);
         return nk_success_k;
     }
 
     // Recursive case: iterate the outermost dimension that is not jointly packed
     size_t const dim_extent = (size_t)shape[0];
-    // An empty dimension runs no slice, so a conversion asks for its kernel here
-    if (!dim_extent && src_dtype != dest_dtype)
-        return nk_cast_best(src_data, src_dtype, dest_data, dest_dtype, 0, capabilities, NULL);
     nk_status_t status = nk_success_k;
     for (size_t position = 0; position < dim_extent && status == nk_success_k; ++position) {
         Py_ssize_t const signed_position = (Py_ssize_t)position;
@@ -871,7 +868,7 @@ static nk_status_t cast_strided_recursive(                                      
             src_data + signed_position * src_strides[0], src_dtype, src_strides + 1, //
             dest_data + signed_position * dest_strides[0], dest_dtype,               //
             dest_strides + 1, element_size, shape + 1,                               //
-            remaining_dims - 1, contiguous_tail_dims, capabilities);
+            remaining_dims - 1, contiguous_tail_dims, kernel);
     }
     return status;
 }
@@ -893,18 +890,27 @@ static size_t jointly_contiguous_tail_dimensions(size_t rank, Py_ssize_t const *
     return contiguous_tail_dims;
 }
 
+/** The cast kernel @p capabilities leave, or NULL where a conversion has none. */
+static nk_kernel_cast_punned_t cast_kernel_(nk_capability_t capabilities) {
+    nk_kernel_punned_t kernel = NULL;
+    nk_capability_t capability = 0;
+    nk_cast_find_kernel(nk_kernel_cast_k, nk_dtype_unknown_k, capabilities, &kernel, &capability);
+    return (nk_kernel_cast_punned_t)kernel;
+}
+
 /** @c linearize_cast_into restricted to the caller's @p capabilities. */
 static nk_status_t linearize_cast_with_(nk_byte_t const *src_data, nk_dtype_t src_dtype, nk_byte_t *dest_data,
                                         nk_dtype_t dest_dtype, size_t rank, Py_ssize_t const *shape,
                                         Py_ssize_t const *strides, nk_capability_t capabilities) {
+    nk_kernel_cast_punned_t const kernel = cast_kernel_(capabilities);
+    if (!kernel && src_dtype != dest_dtype) return nk_missing_kernel_k;
     Py_ssize_t dense_dest_strides[NUMKONG_TENSOR_MAX_RANK];
     compute_contiguous_strides(rank, shape, dest_dtype, dense_dest_strides);
     size_t const contiguous_tail_dims = jointly_contiguous_tail_dimensions(rank, shape, src_dtype, strides, dest_dtype,
                                                                            dense_dest_strides);
 
     return cast_strided_recursive(src_data, src_dtype, strides, dest_data, dest_dtype, dense_dest_strides,
-                                  nk_dtype_bytes_per_value(dest_dtype), shape, rank, contiguous_tail_dims,
-                                  capabilities);
+                                  nk_dtype_bytes_per_value(dest_dtype), shape, rank, contiguous_tail_dims, kernel);
 }
 
 void linearize_cast_into(nk_byte_t const *src_data, nk_dtype_t src_dtype, nk_byte_t *dest_data, nk_dtype_t dest_dtype,
@@ -917,14 +923,15 @@ void linearize_cast_into(nk_byte_t const *src_data, nk_dtype_t src_dtype, nk_byt
 nk_status_t cast_into_strided(nk_byte_t const *src_data, nk_dtype_t src_dtype, nk_byte_t *dest_data,
                               nk_dtype_t dest_dtype, size_t rank, Py_ssize_t const *shape,
                               Py_ssize_t const *dest_strides, nk_capability_t capabilities) {
+    nk_kernel_cast_punned_t const kernel = cast_kernel_(capabilities);
+    if (!kernel && src_dtype != dest_dtype) return nk_missing_kernel_k;
     Py_ssize_t dense_src_strides[NUMKONG_TENSOR_MAX_RANK];
     compute_contiguous_strides(rank, shape, src_dtype, dense_src_strides);
     size_t const contiguous_tail_dims = jointly_contiguous_tail_dimensions(rank, shape, src_dtype, dense_src_strides,
                                                                            dest_dtype, dest_strides);
 
     return cast_strided_recursive(src_data, src_dtype, dense_src_strides, dest_data, dest_dtype, dest_strides,
-                                  nk_dtype_bytes_per_value(dest_dtype), shape, rank, contiguous_tail_dims,
-                                  capabilities);
+                                  nk_dtype_bytes_per_value(dest_dtype), shape, rank, contiguous_tail_dims, kernel);
 }
 
 nk_byte_t *ensure_contiguous_buffer(nk_byte_t const *src_data, nk_dtype_t src_dtype, nk_dtype_t target_dtype,
