@@ -20,6 +20,7 @@ from base import GPU, assert_allclose, numpy_available, requires_cuda_or_rocm
 
 import numkong as nk
 
+
 if numpy_available:
     import numpy as np
 
