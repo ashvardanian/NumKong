@@ -375,7 +375,11 @@ def test_dots_packed_gradients_match_the_float64_reference(dtype, rows, columns,
             )
     # dA multiplies c_gradient narrowed into the dtype of a, so the reference narrows it too
     c_narrowed = np.asarray(nk.Tensor(c_gradient).cast(dtype).cast("f32"), dtype=np.float64)
-    assert_allclose(fused[:rows, :depth], c_narrowed @ np.asarray(b_base, dtype=np.float64), atol=1e-3, rtol=1e-4)
+    b_wide = np.asarray(b_base, dtype=np.float64)
+    expected_a = c_narrowed @ b_wide
+    # Each dA value sums `columns` float32 terms, rounding in proportion to their summed magnitudes
+    accumulation = 2.0**-22 * (np.abs(c_narrowed) @ np.abs(b_wide))
+    assert np.all(np.abs(fused[:rows, :depth] - expected_a) <= 1e-3 + 1e-4 * np.abs(expected_a) + accumulation)
 
     # Every dB value sums its rows in order in float32, so any thread count stays in the same bound
     a_wide, c_wide = np.asarray(a_base, dtype=np.float64), c_gradient.astype(np.float64)
