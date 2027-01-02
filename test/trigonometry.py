@@ -140,6 +140,19 @@ def test_trigonometry_threads_never_change_bytes(capabilities, dtype: str, metri
         assert results.count(results[0]) == len(results), (a.shape, a.strides)
 
 
+@pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
+@pytest.mark.parametrize("metric", list(KERNELS_TRIGONOMETRY.keys()))
+def test_trigonometry_lanes_ignore_their_neighbors(capabilities, metric: str):
+    """Every float16 angle within ±256 keeps its bytes when large angles share its register."""
+    kernel = KERNELS_TRIGONOMETRY[metric][1]
+    every = np.arange(2**16, dtype=np.uint16).view(np.float16)
+    small = every[np.abs(every) <= 256]
+    mixed = np.stack([small, np.full_like(small, 1000)], axis=1).ravel()
+    alone = np.asarray(kernel(small, capabilities=capabilities))
+    crowded = np.asarray(kernel(mixed, capabilities=capabilities))[::2]
+    assert alone.tobytes() == crowded.tobytes()
+
+
 @pytest.mark.parametrize("dtype", ALGEBRAIC_DTYPES)
 @pytest.mark.parametrize("ndim", ALGEBRAIC_NDIMS)
 def test_trigonometry_holds_at_zero(capabilities, ndim: int, dtype: str):

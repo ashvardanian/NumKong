@@ -19,7 +19,7 @@
  *  @endverbatim
  *
  *  Sine, cosine and arctangent evaluate in F16 on 32 lanes, with polynomials fitted for F16.
- *  Sine and cosine reduce in F16 while every lane stays within |x| ≤ 256, and in F32 otherwise.
+ *  Sine and cosine reduce lanes within |x| ≤ 256 in F16, and larger ones in F32.
  */
 #ifndef NUMKONG_TRIGONOMETRY_SAPPHIRE_H
 #define NUMKONG_TRIGONOMETRY_SAPPHIRE_H
@@ -112,10 +112,18 @@ NUMKONG_INLINE __m512 nk_cos_reduce_f32x16_sapphire_(__m512 angles_f32x16) {
 
 /** Sine of 32 F16 angles within one F16 ULP. */
 NUMKONG_INLINE __m512h nk_sin_f16x32_sapphire_(__m512h angles_f16x32) {
-    __m512h reduced_f16x32;
-    // The F16 reduction holds one ULP only up to |x| ≤ 256
+    __m512h const quotients_f16x32 = _mm512_mul_ph(angles_f16x32,
+                                                   nk_set1_f16x32_sapphire_(0x3518 /* 0.31830988618379067154 */));
+    __m512h const multiples_f16x32 = _mm512_roundscale_ph(quotients_f16x32,
+                                                          _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC);
+    __m512h reduced_f16x32 = nk_reduce_pi_f16x32_sapphire_(angles_f16x32, multiples_f16x32);
+    reduced_f16x32 = nk_flip_odd_f16x32_sapphire_(reduced_f16x32, _mm512_cvttph_epi16(multiples_f16x32));
+    // The F16 reduction holds one ULP only up to |x| ≤ 256. Larger lanes take the F32 one, chosen
+    // per lane, so no result depends on its neighbors or on where a thread's slice begins
     __m512h const magnitudes_f16x32 = _mm512_abs_ph(angles_f16x32);
-    if (_mm512_cmp_ph_mask(magnitudes_f16x32, nk_set1_f16x32_sapphire_(0x5C00 /* 256.0 */), _CMP_GT_OQ)) {
+    __mmask32 const large_m32 = _mm512_cmp_ph_mask(magnitudes_f16x32, nk_set1_f16x32_sapphire_(0x5C00 /* 256.0 */),
+                                                   _CMP_GT_OQ);
+    if (large_m32) {
         __m512i const angles_b16x32 = _mm512_castph_si512(angles_f16x32);
         __m512 const low_f32x16 = nk_sin_reduce_f32x16_sapphire_(
             _mm512_cvtph_ps(_mm512_castsi512_si256(angles_b16x32)));
@@ -123,25 +131,30 @@ NUMKONG_INLINE __m512h nk_sin_f16x32_sapphire_(__m512h angles_f16x32) {
             _mm512_cvtph_ps(_mm512_extracti64x4_epi64(angles_b16x32, 1)));
         __m256i const low_b16x16 = _mm512_cvtps_ph(low_f32x16, _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC);
         __m256i const high_b16x16 = _mm512_cvtps_ph(high_f32x16, _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC);
-        reduced_f16x32 = _mm512_castsi512_ph(_mm512_inserti64x4(_mm512_castsi256_si512(low_b16x16), high_b16x16, 1));
-    }
-    else {
-        __m512h const quotients_f16x32 = _mm512_mul_ph(angles_f16x32,
-                                                       nk_set1_f16x32_sapphire_(0x3518 /* 0.31830988618379067154 */));
-        __m512h const multiples_f16x32 = _mm512_roundscale_ph(quotients_f16x32,
-                                                              _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC);
-        reduced_f16x32 = nk_reduce_pi_f16x32_sapphire_(angles_f16x32, multiples_f16x32);
-        reduced_f16x32 = nk_flip_odd_f16x32_sapphire_(reduced_f16x32, _mm512_cvttph_epi16(multiples_f16x32));
+        __m512h const wide_f16x32 = _mm512_castsi512_ph(
+            _mm512_inserti64x4(_mm512_castsi256_si512(low_b16x16), high_b16x16, 1));
+        reduced_f16x32 = _mm512_mask_blend_ph(large_m32, reduced_f16x32, wide_f16x32);
     }
     return nk_sin_reduced_f16x32_sapphire_(reduced_f16x32);
 }
 
 /** Cosine of 32 F16 angles within one F16 ULP. */
 NUMKONG_INLINE __m512h nk_cos_f16x32_sapphire_(__m512h angles_f16x32) {
-    __m512h reduced_f16x32;
-    // The F16 reduction holds one ULP only up to |x| ≤ 256
+    __m512h const quotients_f16x32 = _mm512_fmadd_ph(angles_f16x32,
+                                                     nk_set1_f16x32_sapphire_(0x3518 /* 0.31830988618379067154 */),
+                                                     nk_set1_f16x32_sapphire_(0xB800 /* -0.5 */));
+    __m512h const multiples_f16x32 = _mm512_roundscale_ph(quotients_f16x32,
+                                                          _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC);
+    __m512h const offsets_f16x32 = _mm512_add_ph(multiples_f16x32, nk_set1_f16x32_sapphire_(0x3800 /* 0.5 */));
+    __m512i const flips_i16x32 = _mm512_add_epi16(_mm512_cvttph_epi16(multiples_f16x32), _mm512_set1_epi16(1));
+    __m512h reduced_f16x32 = nk_reduce_pi_f16x32_sapphire_(angles_f16x32, offsets_f16x32);
+    reduced_f16x32 = nk_flip_odd_f16x32_sapphire_(reduced_f16x32, flips_i16x32);
+    // The F16 reduction holds one ULP only up to |x| ≤ 256. Larger lanes take the F32 one, chosen
+    // per lane, so no result depends on its neighbors or on where a thread's slice begins
     __m512h const magnitudes_f16x32 = _mm512_abs_ph(angles_f16x32);
-    if (_mm512_cmp_ph_mask(magnitudes_f16x32, nk_set1_f16x32_sapphire_(0x5C00 /* 256.0 */), _CMP_GT_OQ)) {
+    __mmask32 const large_m32 = _mm512_cmp_ph_mask(magnitudes_f16x32, nk_set1_f16x32_sapphire_(0x5C00 /* 256.0 */),
+                                                   _CMP_GT_OQ);
+    if (large_m32) {
         __m512i const angles_b16x32 = _mm512_castph_si512(angles_f16x32);
         __m512 const low_f32x16 = nk_cos_reduce_f32x16_sapphire_(
             _mm512_cvtph_ps(_mm512_castsi512_si256(angles_b16x32)));
@@ -149,18 +162,9 @@ NUMKONG_INLINE __m512h nk_cos_f16x32_sapphire_(__m512h angles_f16x32) {
             _mm512_cvtph_ps(_mm512_extracti64x4_epi64(angles_b16x32, 1)));
         __m256i const low_b16x16 = _mm512_cvtps_ph(low_f32x16, _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC);
         __m256i const high_b16x16 = _mm512_cvtps_ph(high_f32x16, _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC);
-        reduced_f16x32 = _mm512_castsi512_ph(_mm512_inserti64x4(_mm512_castsi256_si512(low_b16x16), high_b16x16, 1));
-    }
-    else {
-        __m512h const quotients_f16x32 = _mm512_fmadd_ph(angles_f16x32,
-                                                         nk_set1_f16x32_sapphire_(0x3518 /* 0.31830988618379067154 */),
-                                                         nk_set1_f16x32_sapphire_(0xB800 /* -0.5 */));
-        __m512h const multiples_f16x32 = _mm512_roundscale_ph(quotients_f16x32,
-                                                              _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC);
-        __m512h const offsets_f16x32 = _mm512_add_ph(multiples_f16x32, nk_set1_f16x32_sapphire_(0x3800 /* 0.5 */));
-        __m512i const flips_i16x32 = _mm512_add_epi16(_mm512_cvttph_epi16(multiples_f16x32), _mm512_set1_epi16(1));
-        reduced_f16x32 = nk_reduce_pi_f16x32_sapphire_(angles_f16x32, offsets_f16x32);
-        reduced_f16x32 = nk_flip_odd_f16x32_sapphire_(reduced_f16x32, flips_i16x32);
+        __m512h const wide_f16x32 = _mm512_castsi512_ph(
+            _mm512_inserti64x4(_mm512_castsi256_si512(low_b16x16), high_b16x16, 1));
+        reduced_f16x32 = _mm512_mask_blend_ph(large_m32, reduced_f16x32, wide_f16x32);
     }
     return nk_sin_reduced_f16x32_sapphire_(reduced_f16x32);
 }

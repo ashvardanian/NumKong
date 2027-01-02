@@ -19,7 +19,7 @@
  *  @endverbatim
  *
  *  Sine, cosine and arctangent evaluate in F16 on 8 lanes, with polynomials fitted for F16.
- *  Sine and cosine reduce in F16 while every lane stays within |x| ≤ 256, and in F32 otherwise.
+ *  Sine and cosine reduce lanes within |x| ≤ 256 in F16, and larger ones in F32.
  */
 #ifndef NUMKONG_TRIGONOMETRY_NEONHALF_H
 #define NUMKONG_TRIGONOMETRY_NEONHALF_H
@@ -104,38 +104,38 @@ NUMKONG_INLINE float32x4_t nk_cos_reduce_f32x4_neonhalf_(float32x4_t angles_f32x
 
 /** Sine of 8 F16 angles within one F16 ULP. */
 NUMKONG_INLINE float16x8_t nk_sin_f16x8_neonhalf_(float16x8_t angles_f16x8) {
-    float16x8_t reduced_f16x8;
-    // The F16 reduction holds one ULP only up to |x| ≤ 256
-    if (vmaxvq_u16(vcagtq_f16(angles_f16x8, nk_set1_f16x8_neonhalf_(0x5C00 /* 256 */)))) {
+    float16x8_t const multiples_f16x8 = vrndnq_f16(
+        vmulq_f16(angles_f16x8, nk_set1_f16x8_neonhalf_(0x3518 /* 0.31830988618379067154 */)));
+    float16x8_t reduced_f16x8 = nk_reduce_pi_f16x8_neonhalf_(angles_f16x8, multiples_f16x8);
+    reduced_f16x8 = nk_flip_odd_f16x8_neonhalf_(reduced_f16x8, vcvtq_s16_f16(multiples_f16x8));
+    // The F16 reduction holds one ULP only up to |x| ≤ 256. Larger lanes take the F32 one, chosen
+    // per lane, so no result depends on its neighbors or on where a thread's slice begins
+    uint16x8_t const large_u16x8 = vcagtq_f16(angles_f16x8, nk_set1_f16x8_neonhalf_(0x5C00 /* 256 */));
+    if (vmaxvq_u16(large_u16x8)) {
         float32x4_t const low_f32x4 = nk_sin_reduce_f32x4_neonhalf_(vcvt_f32_f16(vget_low_f16(angles_f16x8)));
         float32x4_t const high_f32x4 = nk_sin_reduce_f32x4_neonhalf_(vcvt_high_f32_f16(angles_f16x8));
-        reduced_f16x8 = vcvt_high_f16_f32(vcvt_f16_f32(low_f32x4), high_f32x4);
-    }
-    else {
-        float16x8_t const multiples_f16x8 = vrndnq_f16(
-            vmulq_f16(angles_f16x8, nk_set1_f16x8_neonhalf_(0x3518 /* 0.31830988618379067154 */)));
-        reduced_f16x8 = nk_reduce_pi_f16x8_neonhalf_(angles_f16x8, multiples_f16x8);
-        reduced_f16x8 = nk_flip_odd_f16x8_neonhalf_(reduced_f16x8, vcvtq_s16_f16(multiples_f16x8));
+        float16x8_t const wide_f16x8 = vcvt_high_f16_f32(vcvt_f16_f32(low_f32x4), high_f32x4);
+        reduced_f16x8 = vbslq_f16(large_u16x8, wide_f16x8, reduced_f16x8);
     }
     return nk_sin_reduced_f16x8_neonhalf_(reduced_f16x8);
 }
 
 /** Cosine of 8 F16 angles within one F16 ULP. */
 NUMKONG_INLINE float16x8_t nk_cos_f16x8_neonhalf_(float16x8_t angles_f16x8) {
-    float16x8_t reduced_f16x8;
-    // The F16 reduction holds one ULP only up to |x| ≤ 256
-    if (vmaxvq_u16(vcagtq_f16(angles_f16x8, nk_set1_f16x8_neonhalf_(0x5C00 /* 256 */)))) {
+    float16x8_t const quotients_f16x8 = vfmaq_f16(nk_set1_f16x8_neonhalf_(0xB800 /* -0.5 */), angles_f16x8,
+                                                  nk_set1_f16x8_neonhalf_(0x3518 /* 0.31830988618379067154 */));
+    float16x8_t const multiples_f16x8 = vrndnq_f16(quotients_f16x8);
+    float16x8_t const offsets_f16x8 = vaddq_f16(multiples_f16x8, nk_set1_f16x8_neonhalf_(0x3800 /* 0.5 */));
+    float16x8_t reduced_f16x8 = nk_reduce_pi_f16x8_neonhalf_(angles_f16x8, offsets_f16x8);
+    reduced_f16x8 = nk_flip_odd_f16x8_neonhalf_(reduced_f16x8, vmvnq_s16(vcvtq_s16_f16(multiples_f16x8)));
+    // The F16 reduction holds one ULP only up to |x| ≤ 256. Larger lanes take the F32 one, chosen
+    // per lane, so no result depends on its neighbors or on where a thread's slice begins
+    uint16x8_t const large_u16x8 = vcagtq_f16(angles_f16x8, nk_set1_f16x8_neonhalf_(0x5C00 /* 256 */));
+    if (vmaxvq_u16(large_u16x8)) {
         float32x4_t const low_f32x4 = nk_cos_reduce_f32x4_neonhalf_(vcvt_f32_f16(vget_low_f16(angles_f16x8)));
         float32x4_t const high_f32x4 = nk_cos_reduce_f32x4_neonhalf_(vcvt_high_f32_f16(angles_f16x8));
-        reduced_f16x8 = vcvt_high_f16_f32(vcvt_f16_f32(low_f32x4), high_f32x4);
-    }
-    else {
-        float16x8_t const quotients_f16x8 = vfmaq_f16(nk_set1_f16x8_neonhalf_(0xB800 /* -0.5 */), angles_f16x8,
-                                                      nk_set1_f16x8_neonhalf_(0x3518 /* 0.31830988618379067154 */));
-        float16x8_t const multiples_f16x8 = vrndnq_f16(quotients_f16x8);
-        float16x8_t const offsets_f16x8 = vaddq_f16(multiples_f16x8, nk_set1_f16x8_neonhalf_(0x3800 /* 0.5 */));
-        reduced_f16x8 = nk_reduce_pi_f16x8_neonhalf_(angles_f16x8, offsets_f16x8);
-        reduced_f16x8 = nk_flip_odd_f16x8_neonhalf_(reduced_f16x8, vmvnq_s16(vcvtq_s16_f16(multiples_f16x8)));
+        float16x8_t const wide_f16x8 = vcvt_high_f16_f32(vcvt_f16_f32(low_f32x4), high_f32x4);
+        reduced_f16x8 = vbslq_f16(large_u16x8, wide_f16x8, reduced_f16x8);
     }
     return nk_sin_reduced_f16x8_neonhalf_(reduced_f16x8);
 }
