@@ -7,13 +7,11 @@ Date: August 19, 2026
 
 import copy
 import math
-import os
 import pickle
 import subprocess
 import sys
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 from threading import Barrier
 
 import pytest
@@ -366,6 +364,4 @@ for method, kwargs in [
     assert isinstance(getattr(g, method)(size=7, **kwargs), nk.Tensor)
 assert 'numpy' not in sys.modules
 """
-    environment = os.environ.copy()
-    environment["PYTHONPATH"] = str(Path(nk.__file__).resolve().parents[1])
-    subprocess.run([sys.executable, "-S", "-c", code], env=environment, check=True)
+    subprocess.run([sys.executable, "-c", code], check=True)
