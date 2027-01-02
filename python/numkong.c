@@ -171,7 +171,7 @@ static int nk_py_buffer_from_array_interface(PyObject *obj, Py_buffer *buffer, n
         return 0;
     }
     Py_ssize_t rank = PyTuple_Size(shape_obj);
-    if (rank < 1 || rank > NUMKONG_TENSOR_MAX_RANK) {
+    if (rank > NUMKONG_TENSOR_MAX_RANK) {
         Py_DECREF(iface);
         PyErr_Format(PyExc_ValueError, "Tensor rank %zd exceeds maximum supported rank %d", rank,
                      NUMKONG_TENSOR_MAX_RANK);

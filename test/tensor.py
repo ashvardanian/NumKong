@@ -696,6 +696,17 @@ def test_distance_tensors_report_row_major_strides():
     assert strides == (7 * 8, 8)
 
 
+@pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
+def test_scalar_array_interface_becomes_a_tensor():
+    """A 0-D `__array_interface__` is read like the 0-D buffer it describes."""
+    scalar = np.array(2.5, dtype=np.float32)
+    interface_only = type("ArrayInterfaceOnly", (), {"__array_interface__": scalar.__array_interface__})()
+    tensor = nk.Tensor(interface_only)
+    assert tensor.shape == ()
+    assert tensor.dtype == "float32"
+    assert np.asarray(tensor) == 2.5
+
+
 def test_distance_tensors_expose_the_array_interface():
     """A distance matrix exposes version 3 of NumPy's `__array_interface__` with its shape and type."""
     a = nk.iota((5, 128), 0, dtype="f64")
