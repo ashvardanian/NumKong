@@ -19,6 +19,7 @@ import gc
 import multiprocessing
 import operator
 import pickle
+import platform
 import time
 import warnings
 from collections.abc import Callable
@@ -138,6 +139,26 @@ def test_cast_linearizes_strided_input():
 
     assert result.shape == source.shape
     assert_allclose(np.asarray(result), source.astype(np.float32))
+
+
+@pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
+def test_cast_uses_only_allowed_capabilities():
+    """A mask of another architecture leaves no cast kernel, on every CPU cast path."""
+    foreign = nk.Capability.NEON if platform.machine().startswith("riscv") else nk.Capability.RVV
+    values = np.ones((2, 64), dtype=np.float32)
+    tensor = nk.Tensor(values)
+    for call in (
+        lambda: nk.cast(values, "float16", capabilities=foreign),
+        lambda: nk.cast(values[:, ::2], "float16", capabilities=foreign),
+        lambda: tensor.cast("float16", capabilities=foreign),
+        lambda: tensor.cast("float16", out=nk.zeros((2, 64), dtype="float16"), capabilities=foreign),
+        lambda: tensor.cast("mxfp8e4m3", capabilities=foreign),
+        lambda: tensor[:0, ::2].cast("float16", capabilities=foreign),
+    ):
+        with pytest.raises(nk.MissingKernelError):
+            call()
+    serial = tensor.cast("float16", capabilities=nk.Capability.SERIAL)
+    np.testing.assert_array_equal(np.asarray(serial), values)
 
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")

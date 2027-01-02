@@ -236,10 +236,10 @@ static nk_dtype_t each_compute_dtype_(nk_dtype_t a_dtype, nk_dtype_t b_dtype, Py
 }
 
 /** Convert the compute-dtype staging buffer into the caller's possibly-strided output. */
-static void flush_cast_staging(nk_byte_t const *staging, nk_dtype_t compute_dtype, Py_buffer const *out_buffer,
-                               nk_dtype_t out_dtype) {
-    cast_into_strided(staging, compute_dtype, out_buffer->buf, out_dtype, (size_t)out_buffer->ndim, out_buffer->shape,
-                      out_buffer->strides);
+static nk_status_t flush_cast_staging(nk_byte_t const *staging, nk_dtype_t compute_dtype, Py_buffer const *out_buffer,
+                                      nk_dtype_t out_dtype, nk_capability_t capabilities) {
+    return cast_into_strided(staging, compute_dtype, out_buffer->buf, out_dtype, (size_t)out_buffer->ndim,
+                             out_buffer->shape, out_buffer->strides, capabilities);
 }
 
 /**
@@ -492,7 +492,7 @@ PyObject *api_fma(PyObject *self, PyObject *const *args, Py_ssize_t const positi
                         .data = {a_buffer.buf, b_buffer.buf, c_buffer.buf, result_data},
                         .rank = (size_t)a_buffer.ndim,
                         .contiguous_tail = (size_t)contiguous_tail};
-        nk_status_t const status = each_nd_run_(&nd, each_fma_slice_, stream.threads);
+        nk_status_t status = each_nd_run_(&nd, each_fma_slice_, stream.threads);
         PyEval_RestoreThread(gil);
         if (!check_status(status)) Py_CLEAR(return_obj);
     }
@@ -812,7 +812,7 @@ PyObject *api_scale(PyObject *self, PyObject *const *args, Py_ssize_t const posi
                         .data = {a_buffer.buf, result_data},
                         .rank = (size_t)a_buffer.ndim,
                         .contiguous_tail = (size_t)contiguous_tail};
-        nk_status_t const status = each_nd_run_(&nd, each_scale_slice_, stream.threads);
+        nk_status_t status = each_nd_run_(&nd, each_scale_slice_, stream.threads);
         PyEval_RestoreThread(gil);
         if (!check_status(status)) Py_CLEAR(return_obj);
     }
@@ -1392,7 +1392,7 @@ static PyObject *add_scalar_array(PyObject *array_obj, PyObject *scalar_obj, PyO
     Py_ssize_t promoted_strides[NUMKONG_TENSOR_MAX_RANK];
     if (a_dtype != dtype) {
         a_promoted = ensure_contiguous_buffer(a_buffer.buf, a_dtype, dtype, (size_t)a_buffer.ndim, a_buffer.shape,
-                                              a_buffer.strides, total_elements);
+                                              a_buffer.strides, total_elements, capabilities);
         if (!a_promoted) goto cleanup;
         compute_contiguous_strides((size_t)a_buffer.ndim, a_buffer.shape, dtype, promoted_strides);
         input.buf = a_promoted, input.itemsize = (Py_ssize_t)element_size, input.strides = promoted_strides;
@@ -1449,8 +1449,9 @@ static PyObject *add_scalar_array(PyObject *array_obj, PyObject *scalar_obj, PyO
                     .data = {input.buf, result_data},
                     .rank = (size_t)a_buffer.ndim,
                     .contiguous_tail = (size_t)contiguous_tail};
-    nk_status_t const status = each_nd_run_(&nd, each_scale_slice_, stream.threads);
-    if (status == nk_success_k && cast_staging) flush_cast_staging(cast_staging, dtype, &out_buffer, out_buffer_dtype);
+    nk_status_t status = each_nd_run_(&nd, each_scale_slice_, stream.threads);
+    if (status == nk_success_k && cast_staging)
+        status = flush_cast_staging(cast_staging, dtype, &out_buffer, out_buffer_dtype, capabilities);
     PyEval_RestoreThread(gil);
     if (!check_status(status)) Py_CLEAR(return_obj);
 
@@ -1517,10 +1518,10 @@ static PyObject *add_array_array(PyObject *a_obj, PyObject *b_obj, PyObject *out
         }
 
     a_promoted = ensure_contiguous_buffer(a_buffer.buf, a_dtype, dtype, rank, a_buffer.shape, a_buffer.strides,
-                                          total_elements);
+                                          total_elements, capabilities);
     if (!a_promoted) goto cleanup;
     b_promoted = ensure_contiguous_buffer(b_buffer.buf, b_dtype, dtype, rank, a_buffer.shape, b_buffer.strides,
-                                          total_elements);
+                                          total_elements, capabilities);
     if (!b_promoted) goto cleanup;
 
     size_t const element_size = nk_dtype_bytes_per_value(dtype);
@@ -1576,8 +1577,9 @@ static PyObject *add_array_array(PyObject *a_obj, PyObject *b_obj, PyObject *out
                     .data = {a_promoted, b_promoted, result_data},
                     .rank = (size_t)rank,
                     .contiguous_tail = (size_t)contiguous_tail};
-    nk_status_t const status = each_nd_run_(&nd, each_add_slice_, stream.threads);
-    if (status == nk_success_k && cast_staging) flush_cast_staging(cast_staging, dtype, &out_buffer, out_buffer_dtype);
+    nk_status_t status = each_nd_run_(&nd, each_add_slice_, stream.threads);
+    if (status == nk_success_k && cast_staging)
+        status = flush_cast_staging(cast_staging, dtype, &out_buffer, out_buffer_dtype, capabilities);
     PyEval_RestoreThread(gil);
     if (!check_status(status)) Py_CLEAR(return_obj);
 
@@ -1734,7 +1736,7 @@ static PyObject *multiply_scalar_array(PyObject *array_obj, PyObject *scalar_obj
     Py_ssize_t promoted_strides[NUMKONG_TENSOR_MAX_RANK];
     if (a_dtype != dtype) {
         a_promoted = ensure_contiguous_buffer(a_buffer.buf, a_dtype, dtype, (size_t)a_buffer.ndim, a_buffer.shape,
-                                              a_buffer.strides, total_elements);
+                                              a_buffer.strides, total_elements, capabilities);
         if (!a_promoted) goto cleanup;
         compute_contiguous_strides((size_t)a_buffer.ndim, a_buffer.shape, dtype, promoted_strides);
         input.buf = a_promoted, input.itemsize = (Py_ssize_t)element_size, input.strides = promoted_strides;
@@ -1791,8 +1793,9 @@ static PyObject *multiply_scalar_array(PyObject *array_obj, PyObject *scalar_obj
                     .data = {input.buf, result_data},
                     .rank = (size_t)a_buffer.ndim,
                     .contiguous_tail = (size_t)contiguous_tail};
-    nk_status_t const status = each_nd_run_(&nd, each_scale_slice_, stream.threads);
-    if (status == nk_success_k && cast_staging) flush_cast_staging(cast_staging, dtype, &out_buffer, out_buffer_dtype);
+    nk_status_t status = each_nd_run_(&nd, each_scale_slice_, stream.threads);
+    if (status == nk_success_k && cast_staging)
+        status = flush_cast_staging(cast_staging, dtype, &out_buffer, out_buffer_dtype, capabilities);
     PyEval_RestoreThread(gil);
     if (!check_status(status)) Py_CLEAR(return_obj);
 
@@ -1865,10 +1868,10 @@ static PyObject *multiply_array_array(PyObject *a_obj, PyObject *b_obj, PyObject
         }
 
     a_promoted = ensure_contiguous_buffer(a_buffer.buf, a_dtype, dtype, rank, a_buffer.shape, a_buffer.strides,
-                                          total_elements);
+                                          total_elements, capabilities);
     if (!a_promoted) goto cleanup;
     b_promoted = ensure_contiguous_buffer(b_buffer.buf, b_dtype, dtype, rank, a_buffer.shape, b_buffer.strides,
-                                          total_elements);
+                                          total_elements, capabilities);
     if (!b_promoted) goto cleanup;
 
     size_t const element_size = nk_dtype_bytes_per_value(dtype);
@@ -1931,8 +1934,9 @@ static PyObject *multiply_array_array(PyObject *a_obj, PyObject *b_obj, PyObject
                     .data = {a_promoted, b_promoted, result_data, result_data},
                     .rank = (size_t)rank,
                     .contiguous_tail = (size_t)contiguous_tail};
-    nk_status_t const status = each_nd_run_(&nd, each_fma_slice_, stream.threads);
-    if (status == nk_success_k && cast_staging) flush_cast_staging(cast_staging, dtype, &out_buffer, out_buffer_dtype);
+    nk_status_t status = each_nd_run_(&nd, each_fma_slice_, stream.threads);
+    if (status == nk_success_k && cast_staging)
+        status = flush_cast_staging(cast_staging, dtype, &out_buffer, out_buffer_dtype, capabilities);
     PyEval_RestoreThread(gil);
     if (!check_status(status)) Py_CLEAR(return_obj);
 

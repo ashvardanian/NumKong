@@ -1538,3 +1538,31 @@ def test_training_verbs_refuse_or_match_over_random_views(capabilities, verb: st
             lambda logits, targets: tuple(reversed(crossentropy_baseline(logits, targets))),
             lambda _: [out, losses],
         )
+
+
+def _multiplies_brain_floats_with(mask: nk.Capability) -> bool:
+    """Whether `mask` alone holds a `bfloat16` multiplication kernel on this CPU."""
+    brains = nk.zeros((1,), dtype="bfloat16")
+    try:
+        nk.multiply(brains, brains, capabilities=mask)
+    except nk.MissingKernelError:
+        return False
+    return True
+
+
+@pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
+@pytest.mark.skipif(
+    not _multiplies_brain_floats_with(nk.Capability.NEONBFDOT), reason="no NEONBFDOT bfloat16 multiplication"
+)
+def test_each_conversions_use_only_allowed_capabilities():
+    """A mask with `bfloat16` arithmetic but no conversion kernel fails only the converted call."""
+    mask = nk.Capability.NEONBFDOT
+    brains = nk.zeros((8,), dtype="bfloat16")
+    integers = np.ones(8, dtype=np.int32)
+    for verb, other in ((nk.add, brains), (nk.add, 1), (nk.multiply, brains), (nk.multiply, 1)):
+        verb(brains, other, capabilities=mask)
+        converted = integers if other is brains else 1
+        with pytest.raises(nk.MissingKernelError):
+            verb(integers, converted, out_dtype="bfloat16", capabilities=mask)
+        with pytest.raises(nk.MissingKernelError):
+            verb(brains, other, out=np.empty(8, dtype=np.int32), out_dtype="bfloat16", capabilities=mask)

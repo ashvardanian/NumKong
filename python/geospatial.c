@@ -306,11 +306,13 @@ static PyObject *GeospatialPackedMatrix_pack(PyObject *self, PyObject *const *ar
         PyErr_Format(PyExc_ValueError, "%s on a GPU needs contiguous float64 latitudes and longitudes", name);
         goto cleanup;
     }
+    // The inputs are converted on the host, whichever device packs them
+    nk_capability_t const staging_capabilities = on_gpu ? nk_cap_cpus_k : capabilities;
     latitudes_data = ensure_contiguous_buffer(latitudes.buf, latitudes_dtype, nk_f64_k, 1, latitudes.shape,
-                                              latitudes.strides, count);
+                                              latitudes.strides, count, staging_capabilities);
     if (!latitudes_data) goto cleanup;
     longitudes_data = ensure_contiguous_buffer(longitudes.buf, longitudes_dtype, nk_f64_k, 1, longitudes.shape,
-                                               longitudes.strides, count);
+                                               longitudes.strides, count, staging_capabilities);
     if (!longitudes_data) goto cleanup;
 
     Py_ssize_t const storage_bytes = (Py_ssize_t)workspace.device.fastest_bytes;
@@ -536,9 +538,9 @@ PyObject *api_sqeuclideans3d(PyObject *self, PyObject *const *args, Py_ssize_t n
     if (!check_status(nk_find_kernel_punned(nk_kernel_sqeuclideans3d_k, dtype, capabilities,
                                             (nk_kernel_punned_t *)&kernel, &cap)))
         goto cleanup;
-    a_data = ensure_contiguous_buffer(a.buf, dtype, dtype, 2, a.shape, a.strides, rows * 3);
+    a_data = ensure_contiguous_buffer(a.buf, dtype, dtype, 2, a.shape, a.strides, rows * 3, nk_cap_cpus_k);
     if (!a_data) goto cleanup;
-    b_data = ensure_contiguous_buffer(b.buf, dtype, dtype, 2, b.shape, b.strides, columns * 3);
+    b_data = ensure_contiguous_buffer(b.buf, dtype, dtype, 2, b.shape, b.strides, columns * 3, nk_cap_cpus_k);
     if (!b_data) goto cleanup;
 
     nk_dtype_t const out_dtype = nk_kernel_output_dtype(nk_kernel_sqeuclideans3d_k, dtype);

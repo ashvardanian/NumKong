@@ -378,8 +378,9 @@ void linearize_cast_into(nk_byte_t const *src_data, nk_dtype_t src_dtype, nk_byt
  *
  *  Collapses to a single nk_cast_best when the destination is fully packed. Zero allocations.
  */
-void cast_into_strided(nk_byte_t const *src_data, nk_dtype_t src_dtype, nk_byte_t *dest_data, nk_dtype_t dest_dtype,
-                       size_t rank, Py_ssize_t const *shape, Py_ssize_t const *dest_strides);
+nk_status_t cast_into_strided(nk_byte_t const *src_data, nk_dtype_t src_dtype, nk_byte_t *dest_data,
+                              nk_dtype_t dest_dtype, size_t rank, Py_ssize_t const *shape,
+                              Py_ssize_t const *dest_strides, nk_capability_t capabilities);
 
 /**
  *  @brief Produce a contiguous buffer in the target dtype from arbitrary-strided input.
@@ -388,7 +389,7 @@ void cast_into_strided(nk_byte_t const *src_data, nk_dtype_t src_dtype, nk_byte_
  */
 nk_byte_t *ensure_contiguous_buffer(nk_byte_t const *src_data, nk_dtype_t src_dtype, nk_dtype_t target_dtype,
                                     size_t rank, Py_ssize_t const *shape, Py_ssize_t const *strides,
-                                    size_t total_elements);
+                                    size_t total_elements, nk_capability_t capabilities);
 
 /** Compute the number of trailing contiguous dimensions shared across multiple buffers. */
 size_t shared_contiguous_tail_dimensions(Py_buffer const *buffers[], size_t buffer_count, size_t rank);
