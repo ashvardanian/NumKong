@@ -19,7 +19,7 @@
  *  @endverbatim
  *
  *  Sine, cosine and arctangent evaluate in F16 on every lane, with polynomials fitted for F16.
- *  Sine and cosine reduce in F16 while every lane stays within |x| ≤ 256, and in F32 otherwise.
+ *  Sine and cosine reduce lanes within |x| ≤ 256 in F16, and larger ones in F32.
  *  The F32 reduction widens even and odd F16 lanes apart and interleaves them back.
  */
 #ifndef NUMKONG_TRIGONOMETRY_SVEHALF_H
@@ -113,18 +113,18 @@ NUMKONG_INLINE svfloat16_t nk_cos_reduce_even_f16x_svehalf_(svfloat16_t angles_f
 /** Sine of F16 angles within one F16 ULP. */
 NUMKONG_INLINE svfloat16_t nk_sin_f16x_svehalf_(svfloat16_t angles_f16x) {
     svbool_t const predicate_b16x = svptrue_b16();
-    svfloat16_t reduced_f16x;
-    // The F16 reduction holds one ULP only up to |x| ≤ 256
-    if (svptest_any(predicate_b16x, svacgt_n_f16(predicate_b16x, angles_f16x, 256))) {
+    svfloat16_t const quotients_f16x = svmul_n_f16_x(predicate_b16x, angles_f16x, 0.31830988618379067154);
+    svfloat16_t const multiples_f16x = svrintn_f16_x(predicate_b16x, quotients_f16x);
+    svfloat16_t reduced_f16x = nk_reduce_pi_f16x_svehalf_(angles_f16x, multiples_f16x);
+    reduced_f16x = nk_flip_odd_f16x_svehalf_(reduced_f16x, svcvt_s16_f16_x(predicate_b16x, multiples_f16x));
+    // The F16 reduction holds one ULP only up to |x| ≤ 256. Larger lanes take the F32 one, chosen
+    // per lane, so no result depends on its neighbors or on where a thread's slice begins
+    svbool_t const large_b16x = svacgt_n_f16(predicate_b16x, angles_f16x, 256);
+    if (svptest_any(predicate_b16x, large_b16x)) {
         svfloat16_t const even_f16x = nk_sin_reduce_even_f16x_svehalf_(angles_f16x);
         svfloat16_t const odd_f16x = nk_sin_reduce_even_f16x_svehalf_(svext_f16(angles_f16x, angles_f16x, 1));
-        reduced_f16x = svtrn1_f16(even_f16x, odd_f16x);
-    }
-    else {
-        svfloat16_t const quotients_f16x = svmul_n_f16_x(predicate_b16x, angles_f16x, 0.31830988618379067154);
-        svfloat16_t const multiples_f16x = svrintn_f16_x(predicate_b16x, quotients_f16x);
-        reduced_f16x = nk_reduce_pi_f16x_svehalf_(angles_f16x, multiples_f16x);
-        reduced_f16x = nk_flip_odd_f16x_svehalf_(reduced_f16x, svcvt_s16_f16_x(predicate_b16x, multiples_f16x));
+        svfloat16_t const wide_f16x = svtrn1_f16(even_f16x, odd_f16x);
+        reduced_f16x = svsel_f16(large_b16x, wide_f16x, reduced_f16x);
     }
     return nk_sin_reduced_f16x_svehalf_(reduced_f16x);
 }
@@ -132,21 +132,21 @@ NUMKONG_INLINE svfloat16_t nk_sin_f16x_svehalf_(svfloat16_t angles_f16x) {
 /** Cosine of F16 angles within one F16 ULP. */
 NUMKONG_INLINE svfloat16_t nk_cos_f16x_svehalf_(svfloat16_t angles_f16x) {
     svbool_t const predicate_b16x = svptrue_b16();
-    svfloat16_t reduced_f16x;
-    // The F16 reduction holds one ULP only up to |x| ≤ 256
-    if (svptest_any(predicate_b16x, svacgt_n_f16(predicate_b16x, angles_f16x, 256))) {
+    svfloat16_t const quotients_f16x = svmad_n_f16_x(predicate_b16x, angles_f16x, svdup_n_f16(0.31830988618379067154),
+                                                     -0.5);
+    svfloat16_t const multiples_f16x = svrintn_f16_x(predicate_b16x, quotients_f16x);
+    svfloat16_t const offsets_f16x = svadd_n_f16_x(predicate_b16x, multiples_f16x, 0.5);
+    svint16_t const flips_i16x = svnot_s16_x(predicate_b16x, svcvt_s16_f16_x(predicate_b16x, multiples_f16x));
+    svfloat16_t reduced_f16x = nk_reduce_pi_f16x_svehalf_(angles_f16x, offsets_f16x);
+    reduced_f16x = nk_flip_odd_f16x_svehalf_(reduced_f16x, flips_i16x);
+    // The F16 reduction holds one ULP only up to |x| ≤ 256. Larger lanes take the F32 one, chosen
+    // per lane, so no result depends on its neighbors or on where a thread's slice begins
+    svbool_t const large_b16x = svacgt_n_f16(predicate_b16x, angles_f16x, 256);
+    if (svptest_any(predicate_b16x, large_b16x)) {
         svfloat16_t const even_f16x = nk_cos_reduce_even_f16x_svehalf_(angles_f16x);
         svfloat16_t const odd_f16x = nk_cos_reduce_even_f16x_svehalf_(svext_f16(angles_f16x, angles_f16x, 1));
-        reduced_f16x = svtrn1_f16(even_f16x, odd_f16x);
-    }
-    else {
-        svfloat16_t const quotients_f16x = svmad_n_f16_x(predicate_b16x, angles_f16x,
-                                                         svdup_n_f16(0.31830988618379067154), -0.5);
-        svfloat16_t const multiples_f16x = svrintn_f16_x(predicate_b16x, quotients_f16x);
-        svfloat16_t const offsets_f16x = svadd_n_f16_x(predicate_b16x, multiples_f16x, 0.5);
-        svint16_t const flips_i16x = svnot_s16_x(predicate_b16x, svcvt_s16_f16_x(predicate_b16x, multiples_f16x));
-        reduced_f16x = nk_reduce_pi_f16x_svehalf_(angles_f16x, offsets_f16x);
-        reduced_f16x = nk_flip_odd_f16x_svehalf_(reduced_f16x, flips_i16x);
+        svfloat16_t const wide_f16x = svtrn1_f16(even_f16x, odd_f16x);
+        reduced_f16x = svsel_f16(large_b16x, wide_f16x, reduced_f16x);
     }
     return nk_sin_reduced_f16x_svehalf_(reduced_f16x);
 }
