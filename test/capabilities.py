@@ -499,6 +499,8 @@ def stub_samples() -> dict[str, object]:
         "VincentysPackedMatrix": nk.VincentysPackedMatrix(degrees, degrees),
         "Capability": nk.capabilities_enabled_cpu,
         "Stream": nk.Stream.cpu(1),
+        "Generator": nk.Generator(137),
+        "bool": True,
         "MetricName": "dot",
         "BlockScaledDType": "mxfp4",
         "DType": "f32",

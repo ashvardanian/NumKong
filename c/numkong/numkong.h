@@ -33,6 +33,7 @@
 #include "numkong/maxsim.h"       // `nk_maxsim_packed_f32_best`
 #include "numkong/attention.h"    // `nk_attention_packed_bf16_best`
 #include "numkong/trigonometry.h" // `nk_trig_sin_f64_best`
+#include "numkong/random.h"       // `nk_random_seed`
 
 #if defined(__cplusplus)
 extern "C" {

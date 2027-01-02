@@ -104,6 +104,7 @@
 #include "alignments.h"     // `api_alignment`
 #include "attention.h"      // `api_attention_packed`
 #include "maxsim.h"         // `api_maxsim_packed`
+#include "random.h"         // `RandomGenerator_spec`
 #include "numpy_interop.h"  // `nk_register_numpy_dtypes`
 #include "dlpack_interop.h" // `api_from_dlpack`
 
@@ -1420,6 +1421,7 @@ PyMODINIT_FUNC PyInit__numkong(void) {
     if (!(ShapesPackedMatrixType = (PyTypeObject *)PyType_FromSpec(&ShapesPackedMatrix_spec))) return NULL;
     if (!(HaversinesPackedMatrixType = (PyTypeObject *)PyType_FromSpec(&HaversinesPackedMatrix_spec))) return NULL;
     if (!(VincentysPackedMatrixType = (PyTypeObject *)PyType_FromSpec(&VincentysPackedMatrix_spec))) return NULL;
+    if (!(RandomGeneratorType = (PyTypeObject *)PyType_FromSpec(&RandomGenerator_spec))) return NULL;
 
     m = PyModule_Create(&nk_module);
     if (m == NULL) return NULL;
@@ -1509,6 +1511,11 @@ PyMODINIT_FUNC PyInit__numkong(void) {
     if (PyModule_AddObject(m, "VincentysPackedMatrix", (PyObject *)VincentysPackedMatrixType) < 0) {
         Py_XDECREF((PyObject *)VincentysPackedMatrixType);
         Py_XDECREF(m);
+        return NULL;
+    }
+
+    if (PyModule_AddObjectRef(m, "Generator", (PyObject *)RandomGeneratorType) < 0) {
+        Py_DECREF(m);
         return NULL;
     }
 
