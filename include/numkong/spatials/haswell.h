@@ -387,7 +387,7 @@ nk_define_dots_normalized_entries_(angular, i8, haswell, nk_i8_t, nk_i32_t, nk_u
 
 nk_define_dots_normalized_entries_(euclidean, i8, haswell, nk_i8_t, nk_i32_t, nk_u32_t, nk_f32_t, nk_b128_vec_t,
                                    nk_dots_packed_i8_haswell, nk_dots_symmetric_i8_haswell,
-                                   nk_euclidean_through_i32_from_dot_haswell_, nk_dots_sumsq_i8_haswell_,
+                                   nk_euclidean_through_u32_from_dot_haswell_, nk_dots_sumsq_i8_haswell_,
                                    nk_load_b128_haswell_, nk_partial_load_b32x4_haswell_, nk_store_b128_haswell_,
                                    nk_partial_store_b32x4_haswell_)
 #endif
@@ -414,7 +414,7 @@ nk_define_dots_normalized_entries_(angular, i4, haswell, nk_i4x2_t, nk_i32_t, nk
                                    nk_partial_store_b32x4_haswell_)
 nk_define_dots_normalized_entries_(euclidean, i4, haswell, nk_i4x2_t, nk_i32_t, nk_u32_t, nk_f32_t, nk_b128_vec_t,
                                    nk_dots_packed_i4_haswell, nk_dots_symmetric_i4_haswell,
-                                   nk_euclidean_through_i32_from_dot_haswell_, nk_dots_sumsq_i4_haswell_,
+                                   nk_euclidean_through_u32_from_dot_haswell_, nk_dots_sumsq_i4_haswell_,
                                    nk_load_b128_haswell_, nk_partial_load_b32x4_haswell_, nk_store_b128_haswell_,
                                    nk_partial_store_b32x4_haswell_)
 #endif

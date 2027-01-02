@@ -271,27 +271,6 @@ NUMKONG_INLINE void nk_angular_through_i32_from_dot_powervsx_(nk_b128_vec_t cons
     result_vec->vf32x4 = vec_sel(angular_f32x4, zeros_f32x4, vec_and(target_zero_u32x4, query_zero_u32x4));
 }
 
-/** Euclidean from_dot for 4 i32 dots and u32 norms. The exact q + t − 2d spans 34 bits, so
- *  it sums as 16-bit halves that f32 holds exactly, rounding once without 64-bit lanes. */
-NUMKONG_INLINE void nk_euclidean_through_i32_from_dot_powervsx_(nk_b128_vec_t const *dots_vec, nk_u32_t query_sumsq,
-                                                                nk_b128_vec_t const *target_sumsqs_vec,
-                                                                nk_b128_vec_t *result_vec) {
-    nk_vu32x4_t const shift_u32x4 = vec_splats(16u), low_mask_u32x4 = vec_splats(0xFFFFu);
-    nk_vi32x4_t const dots_i32x4 = dots_vec->vi32x4;
-    nk_vu32x4_t const targets_u32x4 = target_sumsqs_vec->vu32x4;
-    // The arithmetic shift keeps d = (d >> 16) × 2¹⁶ + (d & 0xFFFF) for a negative dot
-    nk_vi32x4_t const dots_high_i32x4 = vec_sra(dots_i32x4, shift_u32x4);
-    nk_vi32x4_t const dots_low_i32x4 = vec_and(dots_i32x4, (nk_vi32x4_t)low_mask_u32x4);
-    nk_vi32x4_t const high_i32x4 = vec_sub(
-        (nk_vi32x4_t)vec_add(vec_sr(targets_u32x4, shift_u32x4), vec_splats(query_sumsq >> 16)),
-        vec_add(dots_high_i32x4, dots_high_i32x4));
-    nk_vi32x4_t const low_i32x4 = vec_sub(
-        (nk_vi32x4_t)vec_add(vec_and(targets_u32x4, low_mask_u32x4), vec_splats(query_sumsq & 0xFFFFu)),
-        vec_add(dots_low_i32x4, dots_low_i32x4));
-    nk_vf32x4_t const distance_sq_f32x4 = vec_madd(vec_ctf(high_i32x4, 0), vec_splats(65536.0f), vec_ctf(low_i32x4, 0));
-    result_vec->vf32x4 = vec_sqrt(distance_sq_f32x4);
-}
-
 /** Angular from_dot for 4 u32 dots and norms. @c vec_mule/vec_mulo make ab and d² exact in
  *  64 bits, and @c vec_floato rounds each gap ab − d² once, so FMA keeps the rest in f32. */
 NUMKONG_INLINE void nk_angular_through_u32_from_dot_powervsx_(nk_b128_vec_t const *dots_vec, nk_u32_t query_sumsq,
@@ -319,23 +298,13 @@ NUMKONG_INLINE void nk_angular_through_u32_from_dot_powervsx_(nk_b128_vec_t cons
     result_vec->vf32x4 = vec_sel(angular_f32x4, zeros_f32x4, vec_and(target_zero_u32x4, query_zero_u32x4));
 }
 
-/** Euclidean from_dot for 4 u32 dots and norms. The exact q + t − 2d spans 33 bits, so it sums
- *  as 16-bit halves that f32 holds exactly, rounding once without 64-bit lanes. */
+/** Euclidean from u32 dots or i32 dot bits: ‖a‖² + ‖b‖² − 2d wraps at 32 bits like pair kernels. */
 NUMKONG_INLINE void nk_euclidean_through_u32_from_dot_powervsx_(nk_b128_vec_t const *dots_vec, nk_u32_t query_sumsq,
                                                                 nk_b128_vec_t const *target_sumsqs_vec,
                                                                 nk_b128_vec_t *result_vec) {
-    nk_vu32x4_t const shift_u32x4 = vec_splats(16u), low_mask_u32x4 = vec_splats(0xFFFFu);
-    nk_vu32x4_t const dots_u32x4 = dots_vec->vu32x4, targets_u32x4 = target_sumsqs_vec->vu32x4;
-    nk_vu32x4_t const dots_high_u32x4 = vec_sr(dots_u32x4, shift_u32x4);
-    nk_vu32x4_t const dots_low_u32x4 = vec_and(dots_u32x4, low_mask_u32x4);
-    nk_vi32x4_t const high_i32x4 = (nk_vi32x4_t)vec_sub(
-        vec_add(vec_sr(targets_u32x4, shift_u32x4), vec_splats(query_sumsq >> 16)),
-        vec_add(dots_high_u32x4, dots_high_u32x4));
-    nk_vi32x4_t const low_i32x4 = (nk_vi32x4_t)vec_sub(
-        vec_add(vec_and(targets_u32x4, low_mask_u32x4), vec_splats(query_sumsq & 0xFFFFu)),
-        vec_add(dots_low_u32x4, dots_low_u32x4));
-    nk_vf32x4_t const distance_sq_f32x4 = vec_madd(vec_ctf(high_i32x4, 0), vec_splats(65536.0f), vec_ctf(low_i32x4, 0));
-    result_vec->vf32x4 = vec_sqrt(distance_sq_f32x4);
+    nk_vu32x4_t const sums_u32x4 = vec_add(vec_splats(query_sumsq), target_sumsqs_vec->vu32x4);
+    nk_vu32x4_t const distance_sq_u32x4 = vec_sub(sums_u32x4, vec_add(dots_vec->vu32x4, dots_vec->vu32x4));
+    result_vec->vf32x4 = vec_sqrt(vec_ctf(distance_sq_u32x4, 0));
 }
 
 #pragma endregion Distances from Dot Products

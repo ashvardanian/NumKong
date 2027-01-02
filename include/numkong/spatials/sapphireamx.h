@@ -123,40 +123,12 @@ NUMKONG_INLINE __m512 nk_angular_u32x16_from_dot_sapphireamx_(__m512i dots_u32x1
                                _mm512_mask_mov_ps(angular_f32x16, unit_m16, _mm512_set1_ps(1.0f)));
 }
 
-/** Euclidean from 16 i32 dots: a + b − 2d is exact in i64 lanes, which AVX-512DQ rounds once. */
-NUMKONG_INLINE __m512 nk_euclidean_i32x16_from_dot_sapphireamx_(__m512i dots_i32x16, __m512i query_norm_sq_u64x8,
+/** Euclidean from u32 dots or i32 dot bits: ‖a‖² + ‖b‖² − 2d wraps at 32 bits like pair kernels. */
+NUMKONG_INLINE __m512 nk_euclidean_u32x16_from_dot_sapphireamx_(__m512i dots_u32x16, __m512i query_norm_sq_u32x16,
                                                                 __m512i target_norms_sq_u32x16) {
-    // Shifts split the even and odd 32-bit lanes into 64-bit ones, doubling the dots on the way
-    __m512i const interleave_i32x16 = _mm512_setr_epi32(0, 16, 1, 17, 2, 18, 3, 19, 4, 20, 5, 21, 6, 22, 7, 23);
-    __m512i const even_doubled_dots_i64x8 = _mm512_srai_epi64(_mm512_slli_epi64(dots_i32x16, 32), 31);
-    __m512i const odd_doubled_dots_i64x8 = _mm512_srai_epi64(_mm512_maskz_mov_epi32(0xAAAA, dots_i32x16), 31);
-    __m512i const even_sums_u64x8 = _mm512_add_epi64(query_norm_sq_u64x8,
-                                                     _mm512_maskz_mov_epi32(0x5555, target_norms_sq_u32x16));
-    __m512i const odd_sums_u64x8 = _mm512_add_epi64(query_norm_sq_u64x8, _mm512_srli_epi64(target_norms_sq_u32x16, 32));
-    __m512i const even_dist_sq_i64x8 = _mm512_sub_epi64(even_sums_u64x8, even_doubled_dots_i64x8);
-    __m512i const odd_dist_sq_i64x8 = _mm512_sub_epi64(odd_sums_u64x8, odd_doubled_dots_i64x8);
-    __m512 const dist_sq_f32x16 = _mm512_permutex2var_ps(_mm512_castps256_ps512(_mm512_cvtepi64_ps(even_dist_sq_i64x8)),
-                                                         interleave_i32x16,
-                                                         _mm512_castps256_ps512(_mm512_cvtepi64_ps(odd_dist_sq_i64x8)));
-    return _mm512_sqrt_ps(_mm512_max_ps(_mm512_setzero_ps(), dist_sq_f32x16));
-}
-
-/** Euclidean from 16 u32 dots: a + b − 2d is exact in i64 lanes, which AVX-512DQ rounds once. */
-NUMKONG_INLINE __m512 nk_euclidean_u32x16_from_dot_sapphireamx_(__m512i dots_u32x16, __m512i query_norm_sq_u64x8,
-                                                                __m512i target_norms_sq_u32x16) {
-    // Shifts split the even and odd 32-bit lanes into 64-bit ones, doubling the dots on the way
-    __m512i const interleave_i32x16 = _mm512_setr_epi32(0, 16, 1, 17, 2, 18, 3, 19, 4, 20, 5, 21, 6, 22, 7, 23);
-    __m512i const even_doubled_dots_u64x8 = _mm512_srli_epi64(_mm512_slli_epi64(dots_u32x16, 32), 31);
-    __m512i const odd_doubled_dots_u64x8 = _mm512_srli_epi64(_mm512_maskz_mov_epi32(0xAAAA, dots_u32x16), 31);
-    __m512i const even_sums_u64x8 = _mm512_add_epi64(query_norm_sq_u64x8,
-                                                     _mm512_maskz_mov_epi32(0x5555, target_norms_sq_u32x16));
-    __m512i const odd_sums_u64x8 = _mm512_add_epi64(query_norm_sq_u64x8, _mm512_srli_epi64(target_norms_sq_u32x16, 32));
-    __m512i const even_dist_sq_i64x8 = _mm512_sub_epi64(even_sums_u64x8, even_doubled_dots_u64x8);
-    __m512i const odd_dist_sq_i64x8 = _mm512_sub_epi64(odd_sums_u64x8, odd_doubled_dots_u64x8);
-    __m512 const dist_sq_f32x16 = _mm512_permutex2var_ps(_mm512_castps256_ps512(_mm512_cvtepi64_ps(even_dist_sq_i64x8)),
-                                                         interleave_i32x16,
-                                                         _mm512_castps256_ps512(_mm512_cvtepi64_ps(odd_dist_sq_i64x8)));
-    return _mm512_sqrt_ps(_mm512_max_ps(_mm512_setzero_ps(), dist_sq_f32x16));
+    __m512i const sums_u32x16 = _mm512_add_epi32(query_norm_sq_u32x16, target_norms_sq_u32x16);
+    __m512i const distance_sq_u32x16 = _mm512_sub_epi32(sums_u32x16, _mm512_slli_epi32(dots_u32x16, 1));
+    return _mm512_sqrt_ps(_mm512_cvtepu32_ps(distance_sq_u32x16));
 }
 
 NUMKONG_INLINE void nk_angulars_row_f32dots_sapphireamx_(nk_f32_t *results, nk_f32_t const *norms,
@@ -221,27 +193,6 @@ NUMKONG_INLINE void nk_angulars_row_i32dots_sapphireamx_(nk_f32_t *results, nk_u
     }
 }
 
-NUMKONG_INLINE void nk_euclideans_row_i32dots_sapphireamx_(nk_f32_t *results, nk_u32_t const *norms,
-                                                           nk_u32_t query_norm_sq, nk_size_t count) {
-    nk_i32_t *results_i32 = (nk_i32_t *)results;
-    __m512i query_norm_sq_u64x8 = _mm512_set1_epi64((nk_i64_t)query_norm_sq);
-    nk_size_t i = 0;
-    for (; i + 16 <= count; i += 16) {
-        __m512i dots_i32x16 = _mm512_loadu_si512((__m512i const *)(results_i32 + i));
-        __m512i norms_u32x16 = _mm512_loadu_si512((__m512i const *)(norms + i));
-        _mm512_storeu_ps(results + i,
-                         nk_euclidean_i32x16_from_dot_sapphireamx_(dots_i32x16, query_norm_sq_u64x8, norms_u32x16));
-    }
-    if (i < count) {
-        __mmask16 tail_m16 = (__mmask16)((1u << (count - i)) - 1);
-        __m512i dots_i32x16 = _mm512_maskz_loadu_epi32(tail_m16, results_i32 + i);
-        __m512i norms_u32x16 = _mm512_maskz_loadu_epi32(tail_m16, norms + i);
-        _mm512_mask_storeu_ps(
-            results + i, tail_m16,
-            nk_euclidean_i32x16_from_dot_sapphireamx_(dots_i32x16, query_norm_sq_u64x8, norms_u32x16));
-    }
-}
-
 NUMKONG_INLINE void nk_angulars_row_u32dots_sapphireamx_(nk_f32_t *results, nk_u32_t const *norms,
                                                          nk_u32_t query_norm_sq, nk_size_t count) {
     nk_u32_t *results_u32 = (nk_u32_t *)results;
@@ -265,13 +216,13 @@ NUMKONG_INLINE void nk_angulars_row_u32dots_sapphireamx_(nk_f32_t *results, nk_u
 NUMKONG_INLINE void nk_euclideans_row_u32dots_sapphireamx_(nk_f32_t *results, nk_u32_t const *norms,
                                                            nk_u32_t query_norm_sq, nk_size_t count) {
     nk_u32_t *results_u32 = (nk_u32_t *)results;
-    __m512i query_norm_sq_u64x8 = _mm512_set1_epi64((nk_i64_t)query_norm_sq);
+    __m512i query_norm_sq_u32x16 = _mm512_set1_epi32((int)query_norm_sq);
     nk_size_t i = 0;
     for (; i + 16 <= count; i += 16) {
         __m512i dots_u32x16 = _mm512_loadu_si512((__m512i const *)(results_u32 + i));
         __m512i norms_u32x16 = _mm512_loadu_si512((__m512i const *)(norms + i));
         _mm512_storeu_ps(results + i,
-                         nk_euclidean_u32x16_from_dot_sapphireamx_(dots_u32x16, query_norm_sq_u64x8, norms_u32x16));
+                         nk_euclidean_u32x16_from_dot_sapphireamx_(dots_u32x16, query_norm_sq_u32x16, norms_u32x16));
     }
     if (i < count) {
         __mmask16 tail_m16 = (__mmask16)((1u << (count - i)) - 1);
@@ -279,7 +230,7 @@ NUMKONG_INLINE void nk_euclideans_row_u32dots_sapphireamx_(nk_f32_t *results, nk
         __m512i norms_u32x16 = _mm512_maskz_loadu_epi32(tail_m16, norms + i);
         _mm512_mask_storeu_ps(
             results + i, tail_m16,
-            nk_euclidean_u32x16_from_dot_sapphireamx_(dots_u32x16, query_norm_sq_u64x8, norms_u32x16));
+            nk_euclidean_u32x16_from_dot_sapphireamx_(dots_u32x16, query_norm_sq_u32x16, norms_u32x16));
     }
 }
 
@@ -518,7 +469,7 @@ NUMKONG_INLINE void nk_euclideans_packed_finalize_i8_sapphireamx_(nk_i8_t const 
     nk_u32_t const *b_norms = (nk_u32_t const *)nk_advance_bytes_const_(b_packed, header->norms_byte_offset);
     for (nk_size_t row = 0; row < rows; row++) {
         nk_u32_t query_norm_sq = nk_dots_sumsq_i8_skylake_(a + row * a_stride_elements, depth, sizeof(nk_i8_t));
-        nk_euclideans_row_i32dots_sapphireamx_((nk_f32_t *)nk_advance_bytes_(c, row * c_stride), b_norms, query_norm_sq,
+        nk_euclideans_row_u32dots_sapphireamx_((nk_f32_t *)nk_advance_bytes_(c, row * c_stride), b_norms, query_norm_sq,
                                                columns);
     }
 }
@@ -591,7 +542,7 @@ NUMKONG_INLINE void nk_euclideans_symmetric_finalize_i8_sapphireamx_(nk_i8_t con
             if (col_start >= chunk_end) continue;
             nk_u32_t const *r_row_norms = (nk_u32_t const *)r_row;
             nk_u32_t const query_norm_sq = r_row_norms[row];
-            nk_euclideans_row_i32dots_sapphireamx_(r_row + col_start, column_norms_cache + col_start - chunk_start,
+            nk_euclideans_row_u32dots_sapphireamx_(r_row + col_start, column_norms_cache + col_start - chunk_start,
                                                    query_norm_sq, chunk_end - col_start);
         }
     }

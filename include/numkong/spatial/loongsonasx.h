@@ -212,23 +212,6 @@ NUMKONG_INLINE void nk_angular_through_i32_from_dot_loongsonasx_(nk_b128_vec_t c
     result_vec->xmm = __lsx_vandn_v(__lsx_vand_v(target_zero_i32x4, query_zero_i32x4), result_i32x4);
 }
 
-/** Euclidean from_dot for 4 i32 dots and u32 norms (LSX 128-bit). @c vaddwev/vaddwod make the
- *  34-bit q + t − 2d exact in 64 bits, rounding once in fewer ops than 16-bit halves would. */
-NUMKONG_INLINE void nk_euclidean_through_i32_from_dot_loongsonasx_(nk_b128_vec_t const *dots_vec, nk_u32_t query_sumsq,
-                                                                   nk_b128_vec_t const *target_sumsqs_vec,
-                                                                   nk_b128_vec_t *result_vec) {
-    __m128i const dots_i32x4 = dots_vec->xmm, targets_u32x4 = target_sumsqs_vec->xmm;
-    __m128i const query_u32x4 = __lsx_vreplgr2vr_w((int)query_sumsq);
-    __m128i const distance_sq_even_i64x2 = __lsx_vsub_d(__lsx_vaddwev_d_wu(targets_u32x4, query_u32x4),
-                                                        __lsx_vaddwev_d_w(dots_i32x4, dots_i32x4));
-    __m128i const distance_sq_odd_i64x2 = __lsx_vsub_d(__lsx_vaddwod_d_wu(targets_u32x4, query_u32x4),
-                                                       __lsx_vaddwod_d_w(dots_i32x4, dots_i32x4));
-    // The conversion packs lanes {0, 2} low and {1, 3} high, which the shuffle interleaves
-    __m128i const distance_sq_f32x4 = __lsx_vshuf4i_w(
-        (__m128i)__lsx_vffint_s_l(distance_sq_odd_i64x2, distance_sq_even_i64x2), 0b11011000);
-    result_vec->xmm_ps = __lsx_vfsqrt_s((__m128)distance_sq_f32x4);
-}
-
 /** Angular from_dot for 4 u32 dots and norms (LSX 128-bit). @c vmulwev/vmulwod make ab and d²
  *  exact in 64 bits, the gap ab − d² rounds into f32, and FMA keeps the rest in f32. */
 NUMKONG_INLINE void nk_angular_through_u32_from_dot_loongsonasx_(nk_b128_vec_t const *dots_vec, nk_u32_t query_sumsq,
@@ -257,21 +240,13 @@ NUMKONG_INLINE void nk_angular_through_u32_from_dot_loongsonasx_(nk_b128_vec_t c
     result_vec->xmm = __lsx_vandn_v(__lsx_vand_v(target_zero_i32x4, query_zero_i32x4), result_i32x4);
 }
 
-/** Euclidean from_dot for 4 u32 dots and norms (LSX 128-bit). @c vaddwev/vaddwod make the 33-bit
- *  q + t − 2d exact in 64 bits, rounding once in fewer ops than 16-bit halves would. */
+/** Euclidean from u32 dots or i32 dot bits: ‖a‖² + ‖b‖² − 2d wraps at 32 bits like pair kernels. */
 NUMKONG_INLINE void nk_euclidean_through_u32_from_dot_loongsonasx_(nk_b128_vec_t const *dots_vec, nk_u32_t query_sumsq,
                                                                    nk_b128_vec_t const *target_sumsqs_vec,
                                                                    nk_b128_vec_t *result_vec) {
-    __m128i const dots_u32x4 = dots_vec->xmm, targets_u32x4 = target_sumsqs_vec->xmm;
-    __m128i const query_u32x4 = __lsx_vreplgr2vr_w((int)query_sumsq);
-    __m128i const distance_sq_even_i64x2 = __lsx_vsub_d(__lsx_vaddwev_d_wu(targets_u32x4, query_u32x4),
-                                                        __lsx_vaddwev_d_wu(dots_u32x4, dots_u32x4));
-    __m128i const distance_sq_odd_i64x2 = __lsx_vsub_d(__lsx_vaddwod_d_wu(targets_u32x4, query_u32x4),
-                                                       __lsx_vaddwod_d_wu(dots_u32x4, dots_u32x4));
-    // The conversion packs lanes {0, 2} low and {1, 3} high, which the shuffle interleaves
-    __m128i const distance_sq_f32x4 = __lsx_vshuf4i_w(
-        (__m128i)__lsx_vffint_s_l(distance_sq_odd_i64x2, distance_sq_even_i64x2), 0b11011000);
-    result_vec->xmm_ps = __lsx_vfsqrt_s((__m128)distance_sq_f32x4);
+    __m128i const sums_u32x4 = __lsx_vadd_w(__lsx_vreplgr2vr_w((int)query_sumsq), target_sumsqs_vec->xmm);
+    __m128i const distance_sq_u32x4 = __lsx_vsub_w(sums_u32x4, __lsx_vslli_w(dots_vec->xmm, 1));
+    result_vec->xmm_ps = __lsx_vfsqrt_s(__lsx_vffint_s_wu(distance_sq_u32x4));
 }
 
 #pragma endregion Vectorized From Dot Helpers

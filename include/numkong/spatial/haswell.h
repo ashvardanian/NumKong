@@ -155,17 +155,6 @@ NUMKONG_INLINE __m256 nk_u64x4x2_to_f32x8_haswell_(__m256i first_u64x4, __m256i 
     return _mm256_castpd_ps(_mm256_permute4x64_pd(_mm256_castps_pd(values_f32x8), _MM_SHUFFLE(3, 1, 2, 0)));
 }
 
-/** Rounds 4 i64 lanes within ±2⁴⁸ into f32 once, as the exact halves above and below bit 24. */
-NUMKONG_INLINE __m128 nk_i64x4_to_f32x4_haswell_(__m256i values_i64x4) {
-    __m256i const order_i32x8 = _mm256_setr_epi32(0, 2, 4, 6, 1, 3, 5, 7);
-    // Within ±2⁴⁸ the low word of a logical shift equals the arithmetic one
-    __m128i const high_i32x4 = _mm256_castsi256_si128(
-        _mm256_permutevar8x32_epi32(_mm256_srli_epi64(values_i64x4, 24), order_i32x8));
-    __m128i const low_i32x4 = _mm256_castsi256_si128(
-        _mm256_permutevar8x32_epi32(_mm256_and_si256(values_i64x4, _mm256_set1_epi64x(0xFFFFFF)), order_i32x8));
-    return _mm_fmadd_ps(_mm_cvtepi32_ps(high_i32x4), _mm_set1_ps(16777216.0f), _mm_cvtepi32_ps(low_i32x4));
-}
-
 /** Angular from i32 dots: ab and d² are exact in u64 lanes, and their gap and ab round into f32. */
 NUMKONG_INLINE void nk_angular_through_i32_from_dot_haswell_(nk_b128_vec_t const *dots_vec, nk_u32_t query_sumsq,
                                                              nk_b128_vec_t const *target_sumsqs_vec,
@@ -192,17 +181,6 @@ NUMKONG_INLINE void nk_angular_through_i32_from_dot_haswell_(nk_b128_vec_t const
     __m128i const empty_i32x4 = _mm_cmpeq_epi32(_mm_or_si128(query_sumsq_u32x4, target_sumsqs_u32x4), zeros_i32x4);
     angular_f32x4 = _mm_blendv_ps(angular_f32x4, _mm_set1_ps(1.0f), _mm_castsi128_ps(unit_i32x4));
     result_vec->xmm_ps = _mm_andnot_ps(_mm_castsi128_ps(empty_i32x4), angular_f32x4);
-}
-
-/** Euclidean from i32 dots: a + b − 2d is exact in i64 lanes and rounds once into f32. */
-NUMKONG_INLINE void nk_euclidean_through_i32_from_dot_haswell_(nk_b128_vec_t const *dots_vec, nk_u32_t query_sumsq,
-                                                               nk_b128_vec_t const *target_sumsqs_vec,
-                                                               nk_b128_vec_t *result_vec) {
-    __m256i const sums_i64x4 = _mm256_add_epi64(_mm256_set1_epi64x(query_sumsq),
-                                                _mm256_cvtepu32_epi64(target_sumsqs_vec->xmm));
-    __m256i const dist_sq_i64x4 = _mm256_sub_epi64(sums_i64x4,
-                                                   _mm256_slli_epi64(_mm256_cvtepi32_epi64(dots_vec->xmm), 1));
-    result_vec->xmm_ps = nk_sqrt_f32x4_haswell_(nk_i64x4_to_f32x4_haswell_(dist_sq_i64x4));
 }
 
 /** Angular from u32 dots: ab and d² are exact in u64 lanes, and their gap and ab round into f32. */
@@ -233,15 +211,14 @@ NUMKONG_INLINE void nk_angular_through_u32_from_dot_haswell_(nk_b128_vec_t const
     result_vec->xmm_ps = _mm_andnot_ps(_mm_castsi128_ps(empty_i32x4), angular_f32x4);
 }
 
-/** Euclidean from u32 dots: a + b − 2d is exact in i64 lanes and rounds once into f32. */
+/** Euclidean from u32 dots or i32 dot bits: ‖a‖² + ‖b‖² − 2d wraps at 32 bits like pair kernels. */
 NUMKONG_INLINE void nk_euclidean_through_u32_from_dot_haswell_(nk_b128_vec_t const *dots_vec, nk_u32_t query_sumsq,
                                                                nk_b128_vec_t const *target_sumsqs_vec,
                                                                nk_b128_vec_t *result_vec) {
-    __m256i const sums_i64x4 = _mm256_add_epi64(_mm256_set1_epi64x(query_sumsq),
-                                                _mm256_cvtepu32_epi64(target_sumsqs_vec->xmm));
-    __m256i const dist_sq_i64x4 = _mm256_sub_epi64(sums_i64x4,
-                                                   _mm256_slli_epi64(_mm256_cvtepu32_epi64(dots_vec->xmm), 1));
-    result_vec->xmm_ps = nk_sqrt_f32x4_haswell_(nk_i64x4_to_f32x4_haswell_(dist_sq_i64x4));
+    __m128i const sums_u32x4 = _mm_add_epi32(_mm_set1_epi32((int)query_sumsq), target_sumsqs_vec->xmm);
+    __m128i const distance_sq_u32x4 = _mm_sub_epi32(sums_u32x4, _mm_slli_epi32(dots_vec->xmm, 1));
+    __m256 const distance_sq_f32x8 = nk_u32x8_to_f32x8_haswell_(_mm256_castsi128_si256(distance_sq_u32x4));
+    result_vec->xmm_ps = nk_sqrt_f32x4_haswell_(_mm256_castps256_ps128(distance_sq_f32x8));
 }
 
 NUMKONG_INLINE nk_f64_t nk_angular_normalize_f64_haswell_(nk_f64_t ab, nk_f64_t a2, nk_f64_t b2) {

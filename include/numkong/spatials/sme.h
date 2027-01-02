@@ -327,13 +327,6 @@ NUMKONG_INLINE svfloat32_t nk_f32x_from_u64x2_sme_streaming_(svuint64_t even_u64
     return svtrn1_f32(svcvt_f32_u64_x(predicate_all_b64x, even_u64x), svcvt_f32_u64_x(predicate_all_b64x, odd_u64x));
 }
 
-/** F32 of the exact I64 values of the even and odd 32-bit lanes, back in those lanes. */
-NUMKONG_INLINE svfloat32_t nk_f32x_from_i64x2_sme_streaming_(svint64_t even_i64x,
-                                                             svint64_t odd_i64x) NUMKONG_STREAMING_ {
-    svbool_t const predicate_all_b64x = svptrue_b64();
-    return svtrn1_f32(svcvt_f32_s64_x(predicate_all_b64x, even_i64x), svcvt_f32_s64_x(predicate_all_b64x, odd_i64x));
-}
-
 /** Angular distances from i32 dots d, the u32 query norm a with its F32 root, and u32 target norms
  *  b with their roots and @c nk_floors_u32_sme_streaming_ floors. With s = √a · √b, a positive dot
  *  takes 1 − d / s as (ab − d²) / (ab + d · s), whose numerator is exact in 64-bit lanes, so equal
@@ -415,23 +408,7 @@ NUMKONG_INLINE void nk_angulars_from_u32_sme_streaming_(nk_f32_t *row, nk_size_t
     }
 }
 
-/** Euclidean distances from i32 dots d and u32 norms a, b: a + b − 2d is exact in 64-bit lanes
- *  and rounds once into F32 before the root. */
-NUMKONG_INLINE void nk_euclideans_from_i32_sme_streaming_(nk_f32_t *row, nk_size_t first, nk_size_t end,
-                                                          nk_u32_t query_norm,
-                                                          nk_u32_t const *target_norms) NUMKONG_STREAMING_ {
-    for (nk_size_t column = first & ~(svcntw() - 1); column < end; column += svcntw()) {
-        svbool_t const predicate_b32x = nk_row_lanes_b32x_sme_streaming_(column, first, end);
-        svint32_t const dots_i32x = svld1_s32(predicate_b32x, (nk_i32_t const *)row + column);
-        svuint32_t const targets_u32x = svld1_u32(predicate_b32x, target_norms + column);
-        svfloat32_t const squares_f32x = nk_f32x_from_i64x2_sme_streaming_(
-            svmlslb_n_s64(svreinterpret_s64_u64(svaddlb_n_u64(targets_u32x, query_norm)), dots_i32x, 2),
-            svmlslt_n_s64(svreinterpret_s64_u64(svaddlt_n_u64(targets_u32x, query_norm)), dots_i32x, 2));
-        svst1_f32(predicate_b32x, row + column, svsqrt_f32_x(predicate_b32x, squares_f32x));
-    }
-}
-
-/** Euclidean distances from u32 dots, as @c nk_euclideans_from_i32_sme_streaming_ forms them. */
+/** Euclidean from u32 dots or i32 dot bits: ‖a‖² + ‖b‖² − 2d wraps at 32 bits like pair kernels. */
 NUMKONG_INLINE void nk_euclideans_from_u32_sme_streaming_(nk_f32_t *row, nk_size_t first, nk_size_t end,
                                                           nk_u32_t query_norm,
                                                           nk_u32_t const *target_norms) NUMKONG_STREAMING_ {
@@ -439,9 +416,9 @@ NUMKONG_INLINE void nk_euclideans_from_u32_sme_streaming_(nk_f32_t *row, nk_size
         svbool_t const predicate_b32x = nk_row_lanes_b32x_sme_streaming_(column, first, end);
         svuint32_t const dots_u32x = svld1_u32(predicate_b32x, (nk_u32_t const *)row + column);
         svuint32_t const targets_u32x = svld1_u32(predicate_b32x, target_norms + column);
-        svfloat32_t const squares_f32x = nk_f32x_from_u64x2_sme_streaming_(
-            svmlslb_n_u64(svaddlb_n_u64(targets_u32x, query_norm), dots_u32x, 2),
-            svmlslt_n_u64(svaddlt_n_u64(targets_u32x, query_norm), dots_u32x, 2));
+        svuint32_t const squares_u32x = svmls_n_u32_x(
+            predicate_b32x, svadd_n_u32_x(predicate_b32x, targets_u32x, query_norm), dots_u32x, 2);
+        svfloat32_t const squares_f32x = svcvt_f32_u32_x(predicate_b32x, squares_u32x);
         svst1_f32(predicate_b32x, row + column, svsqrt_f32_x(predicate_b32x, squares_f32x));
     }
 }
@@ -1384,7 +1361,7 @@ NUMKONG_OUTLINED void nk_euclideans_packed_finalize_i8_sme_streaming_( //
         nk_i8_t const *a_row = a + row_index * a_stride_elements;
         nk_f32_t *result_row = c + row_index * c_stride_elements;
         nk_u32_t query_norm_sq_u32 = nk_dots_sumsq_i8_sme_streaming_(a_row, depth);
-        nk_euclideans_from_i32_sme_streaming_(result_row, 0, columns, query_norm_sq_u32, b_norms);
+        nk_euclideans_from_u32_sme_streaming_(result_row, 0, columns, query_norm_sq_u32, b_norms);
     }
 }
 
@@ -1447,7 +1424,7 @@ NUMKONG_OUTLINED void nk_euclideans_symmetric_finalize_i8_sme_streaming_( //
             nk_size_t const first = row_index + 1 > chunk_start ? row_index + 1 : chunk_start;
             if (first >= chunk_end) break;
             nk_f32_t *result_row = result + row_index * result_stride_elements;
-            nk_euclideans_from_i32_sme_streaming_(result_row + chunk_start, first - chunk_start,
+            nk_euclideans_from_u32_sme_streaming_(result_row + chunk_start, first - chunk_start,
                                                   chunk_end - chunk_start, ((nk_u32_t const *)result_row)[row_index],
                                                   norms_cache);
         }
@@ -1604,7 +1581,7 @@ NUMKONG_OUTLINED void nk_euclideans_packed_finalize_i4_sme_streaming_( //
         nk_i4x2_t const *a_row = a + row_index * a_stride_elements;
         nk_f32_t *result_row = c + row_index * c_stride_elements;
         nk_u32_t query_norm_sq_u32 = nk_dots_sumsq_i4_sme_streaming_(a_row, depth);
-        nk_euclideans_from_i32_sme_streaming_(result_row, 0, columns, query_norm_sq_u32, b_norms);
+        nk_euclideans_from_u32_sme_streaming_(result_row, 0, columns, query_norm_sq_u32, b_norms);
     }
 }
 
@@ -1667,7 +1644,7 @@ NUMKONG_OUTLINED void nk_euclideans_symmetric_finalize_i4_sme_streaming_( //
             nk_size_t const first = row_index + 1 > chunk_start ? row_index + 1 : chunk_start;
             if (first >= chunk_end) break;
             nk_f32_t *result_row = result + row_index * result_stride_elements;
-            nk_euclideans_from_i32_sme_streaming_(result_row + chunk_start, first - chunk_start,
+            nk_euclideans_from_u32_sme_streaming_(result_row + chunk_start, first - chunk_start,
                                                   chunk_end - chunk_start, ((nk_u32_t const *)result_row)[row_index],
                                                   norms_cache);
         }
