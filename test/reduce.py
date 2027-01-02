@@ -19,9 +19,9 @@ import pytest
 from base import (
     ALGEBRAIC_DTYPES,
     ALGEBRAIC_NDIMS,
+    GPU,
     NUMKONG_ATOL,
     NUMKONG_RTOL,
-    GPU,
     SETTINGS,
     assert_allclose,
     make_nk,
