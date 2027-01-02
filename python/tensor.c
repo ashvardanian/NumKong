@@ -861,6 +861,9 @@ static nk_status_t cast_strided_recursive(                                      
 
     // Recursive case: iterate the outermost dimension that is not jointly packed
     size_t const dim_extent = (size_t)shape[0];
+    // An empty dimension runs no slice, so a conversion asks for its kernel here
+    if (!dim_extent && src_dtype != dest_dtype)
+        return nk_cast_best(src_data, src_dtype, dest_data, dest_dtype, 0, capabilities, NULL);
     nk_status_t status = nk_success_k;
     for (size_t position = 0; position < dim_extent && status == nk_success_k; ++position) {
         Py_ssize_t const signed_position = (Py_ssize_t)position;

@@ -153,6 +153,7 @@ def test_cast_uses_only_allowed_capabilities():
         lambda: tensor.cast("float16", capabilities=foreign),
         lambda: tensor.cast("float16", out=nk.zeros((2, 64), dtype="float16"), capabilities=foreign),
         lambda: tensor.cast("mxfp8e4m3", capabilities=foreign),
+        lambda: tensor[:0, ::2].cast("float16", capabilities=foreign),
     ):
         with pytest.raises(nk.MissingKernelError):
             call()
