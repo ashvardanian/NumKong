@@ -587,10 +587,11 @@ def test_attention_refuses_malformed_offsets_and_operands():
 
     with pytest.raises(TypeError):
         nk.attention_packed(matrix, "not-packed", query_offsets=offsets, key_value_head_count=1, depth=128)
-    with pytest.raises(ValueError, match="unexpected dimensions"):  # more segments than the cache holds
-        nk.attention_packed(
-            matrix, kv, query_offsets=np.array([0, 2, 4], dtype=np.uint32), key_value_head_count=1, depth=128
-        )
+    for entries in ([0], [0, 2, 4], [0, 4, 4, 4], [4, 2, 4]):  # not one more than the segments the cache holds
+        with pytest.raises(ValueError, match=r"query_offsets must have segments \+ 1 entries"):
+            nk.attention_packed(
+                matrix, kv, query_offsets=np.array(entries, dtype=np.uint32), key_value_head_count=1, depth=128
+            )
     with pytest.raises(ValueError, match="query_offsets must not decrease"):
         nk.attention_packed(
             matrix, kv, query_offsets=np.array([4, 3], dtype=np.uint32), key_value_head_count=1, depth=128
@@ -599,11 +600,10 @@ def test_attention_refuses_malformed_offsets_and_operands():
         nk.attention_packed(
             matrix, kv, query_offsets=np.array([0, 9], dtype=np.uint32), key_value_head_count=1, depth=128, keys_after=0
         )
-    for empty_grid in ([0, 0], [4, 2, 4]):  # no tasks between equal endpoints, still refused
-        with pytest.raises(ValueError, match="unexpected dimensions"):
-            nk.attention_packed(
-                matrix, kv, query_offsets=np.array(empty_grid, dtype=np.uint32), key_value_head_count=1, depth=128
-            )
+    with pytest.raises(ValueError, match="unexpected dimensions"):  # no tasks between equal endpoints, still refused
+        nk.attention_packed(
+            matrix, kv, query_offsets=np.array([0, 0], dtype=np.uint32), key_value_head_count=1, depth=128
+        )
     with pytest.raises(TypeError):  # the old diagonal and window keywords are gone
         nk.attention_packed(matrix, kv, query_offsets=offsets, key_value_head_count=1, depth=128, window=4)
     with pytest.raises(ValueError, match="key_offsets must not decrease"):

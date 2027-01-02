@@ -664,6 +664,7 @@ PackedBuffer *PackedBuffer_new(PyTypeObject *type, nk_dtype_t dtype, nk_size_t b
     if (!packed) return NULL;
     packed->dtype = dtype;
     packed->bytes = bytes;
+    packed->segments = 0;
     packed->storage = storage ? (Tensor *)tensor_export_((PyObject *)storage) : NULL;
     return packed;
 }

@@ -1292,6 +1292,11 @@ error_stats_t test_tensor_attention() {
                                            output.value.span(), {}, key_value_heads, scale, NUMKONG_SIZE_MAX,
                                            NUMKONG_SIZE_MAX, {}) == nk::status_t::unexpected_dimensions_k,
                       "a query directory missing a segment was accepted");
+    nk_u32_t const extra_segment[] = {0, tokens, tokens, tokens};
+    stats.expect_true(nk::attention_packed(queries.value.view(), packed, nk::vector_view<nk_u32_t>(extra_segment, 4u),
+                                           output.value.span(), {}, key_value_heads, scale, NUMKONG_SIZE_MAX,
+                                           NUMKONG_SIZE_MAX, {}) == nk::status_t::unexpected_dimensions_k,
+                      "a query directory with an extra segment was accepted");
     auto narrow = nk::tensor<result_t>::zeros({tokens, heads, depth / 2});
     stats.expect_true(narrow && nk::attention_packed(queries.value.view(), packed, key_offsets, narrow.value.span(), {},
                                                      key_value_heads, scale, NUMKONG_SIZE_MAX, NUMKONG_SIZE_MAX,

@@ -156,6 +156,7 @@ status_t attention_pack_(packed_matrix_<allocator_type_> &packed, keys_type_ con
 template <a_dtype value_type_, typename allocator_type_ = heap_allocator<byte_t>>
 class attention_packed_matrix {
     packed_matrix_<allocator_type_> packed_;
+    std::size_t segments_ = 0;
 
   public:
     using value_type = value_type_;
@@ -170,6 +171,9 @@ class attention_packed_matrix {
     void const *data() const noexcept nk_lifetime_bound_ { return packed_.data(); }
     /** @copydoc packed_matrix_::get_allocator */
     allocator_type get_allocator() const noexcept { return packed_.get_allocator(); }
+
+    /** Segments of the last pack, known on the host for a device pack too. */
+    std::size_t segments() const noexcept { return segments_; }
     /** @copydoc packed_matrix_::size_bytes */
     std::size_t size_bytes() const noexcept { return packed_.size_bytes(); }
     /** @copydoc packed_matrix_::capacity_bytes */
@@ -220,7 +224,9 @@ class attention_packed_matrix {
     status_t assign(a_readable_tensor_of<value_type_> auto const &keys,
                     a_readable_tensor_of<value_type_> auto const &values, vector_view<std::uint32_t> key_offsets,
                     vector_view<std::uint32_t> key_lengths) noexcept {
-        return attention_pack_<value_type_>(packed_, keys, values, key_offsets, key_lengths);
+        status_t const status = attention_pack_<value_type_>(packed_, keys, values, key_offsets, key_lengths);
+        if (succeeded(status)) segments_ = key_offsets.size() - 1;
+        return status;
     }
 };
 
@@ -295,8 +301,9 @@ status_t attention_packed(queries_type_ const &queries,
     auto const [queries_view, queries_status] = view_of<value_type_, 3>(queries);
     if (failed(queries_status)) return queries_status;
     if (key_value_packed.empty() || !attention_rows_supported_(queries_view) || !attention_rows_supported_(output) ||
-        !key_value_head_count || queries_view.extent(1) % key_value_head_count || query_offsets.empty() ||
-        !query_offsets.data() || !query_offsets.is_contiguous())
+        !key_value_head_count || queries_view.extent(1) % key_value_head_count ||
+        query_offsets.size() != key_value_packed.segments() + 1 || !query_offsets.data() ||
+        !query_offsets.is_contiguous())
         return status_t::unexpected_dimensions_k;
     if (stream.capabilities() != allocator_stream_(key_value_packed.get_allocator()).capabilities())
         return status_t::missing_kernel_k;
@@ -410,9 +417,10 @@ status_t attention_packed_gradients(
     auto const [queries_view, queries_status] = view_of<value_type_, 3>(queries);
     if (failed(queries_status)) return queries_status;
     if (key_value_packed.empty() || !attention_rows_supported_(queries_view) || !key_value_head_count ||
-        queries_view.extent(1) % key_value_head_count || query_offsets.empty() || !query_offsets.data() ||
-        !query_offsets.is_contiguous() || log_sum_exp.rank() != 2 || !log_sum_exp.is_contiguous() ||
-        log_sum_exp.extent(0) != queries_view.extent(0) || log_sum_exp.extent(1) != queries_view.extent(1))
+        queries_view.extent(1) % key_value_head_count || query_offsets.size() != key_value_packed.segments() + 1 ||
+        !query_offsets.data() || !query_offsets.is_contiguous() || log_sum_exp.rank() != 2 ||
+        !log_sum_exp.is_contiguous() || log_sum_exp.extent(0) != queries_view.extent(0) ||
+        log_sum_exp.extent(1) != queries_view.extent(1))
         return status_t::unexpected_dimensions_k;
     if (stream.capabilities() != allocator_stream_(key_value_packed.get_allocator()).capabilities())
         return status_t::missing_kernel_k;
