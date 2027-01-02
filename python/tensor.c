@@ -2116,11 +2116,14 @@ static void minmax_update(nk_scalar_buffer_t *running_min, nk_size_t *running_mi
                           nk_size_t *running_max_idx, nk_scalar_buffer_t const *partial_min, nk_size_t partial_min_idx,
                           nk_scalar_buffer_t const *partial_max, nk_size_t partial_max_idx, nk_dtype_t value_dtype,
                           size_t flat_offset) {
-    if (minmax_less_than(partial_min, running_min, value_dtype)) {
+    // A side without an index holds a placeholder: only a partial with an index replaces it
+    if (partial_min_idx != NUMKONG_SIZE_MAX &&
+        (*running_min_idx == NUMKONG_SIZE_MAX || minmax_less_than(partial_min, running_min, value_dtype))) {
         memcpy(running_min, partial_min, sizeof(*running_min));
         *running_min_idx = flat_offset + partial_min_idx;
     }
-    if (minmax_less_than(running_max, partial_max, value_dtype)) {
+    if (partial_max_idx != NUMKONG_SIZE_MAX &&
+        (*running_max_idx == NUMKONG_SIZE_MAX || minmax_less_than(running_max, partial_max, value_dtype))) {
         memcpy(running_max, partial_max, sizeof(*running_max));
         *running_max_idx = flat_offset + partial_max_idx;
     }
@@ -2153,8 +2156,9 @@ static nk_status_t reduce_minmax_recursive(                                 //
             nk_status_t const status = kernel(base, (nk_size_t)collapsed_count, (nk_size_t)stride_magnitude,
                                               &partial_min, &partial_min_idx, &partial_max, &partial_max_idx, stream);
             if (collapsed_stride < 0) {
-                partial_min_idx = (nk_size_t)(collapsed_count - 1) - partial_min_idx;
-                partial_max_idx = (nk_size_t)(collapsed_count - 1) - partial_max_idx;
+                nk_size_t const last = (nk_size_t)(collapsed_count - 1);
+                if (partial_min_idx != NUMKONG_SIZE_MAX) partial_min_idx = last - partial_min_idx;
+                if (partial_max_idx != NUMKONG_SIZE_MAX) partial_max_idx = last - partial_max_idx;
             }
             minmax_update(min_accum, min_idx_accum, max_accum, max_idx_accum, &partial_min, partial_min_idx,
                           &partial_max, partial_max_idx, value_dtype, flat_offset);

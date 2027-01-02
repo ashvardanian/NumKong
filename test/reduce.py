@@ -903,4 +903,30 @@ def test_singleton_dimensions_collapse_in_reductions(np_rng: np.random.Generator
     _nd_axis_case("singleton axis=3", arr, 3)
 
 
+@pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
+@pytest.mark.parametrize("dtype", ["float64", "float32", "float16"])
+@pytest.mark.parametrize("infinity", [np.inf, -np.inf] if numpy_available else [])
+def test_minmax_finds_an_infinity_after_a_leading_nan(dtype: str, infinity: float):
+    """A NaN first element must not hide a tensor whose only other values are one infinity."""
+    values = np.array([np.nan, infinity, infinity], dtype)
+    assert nk.Tensor(values).minmax() == (infinity, 1, infinity, 1)
+
+
+@pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
+@pytest.mark.parametrize("dtype", ["float64", "float32", "float16"])
+@pytest.mark.parametrize("infinity", [np.inf, -np.inf] if numpy_available else [])
+def test_minmax_keeps_an_infinity_across_nan_only_rows(dtype: str, infinity: float):
+    """Rows of NaN only, reduced after the infinities, must not replace them."""
+    rows = np.full((3, 4), np.nan, dtype)
+    rows[1] = infinity
+    assert nk.Tensor(rows)[:, :2].minmax() == (infinity, 2, infinity, 2)
+
+
+@pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
+@pytest.mark.parametrize("dtype", ["float64", "float32", "float16"])
+def test_minmax_of_a_reversed_view_of_nans_is_none(dtype: str):
+    """Reversing the indices of a view must not turn a missing index into a real one."""
+    assert nk.minmax(np.full((2, 2), np.nan, dtype)[::-1, ::-1]) is None
+
+
 # endregion N-D tensor contraction tests
