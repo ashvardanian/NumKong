@@ -1200,6 +1200,8 @@ def cast(
 
 # region Reductions
 
+def histogram_u8(a: _PlainTensorLike, /) -> Tensor: ...
+
 def moments(
     a: _PlainTensorLike,
     /,
