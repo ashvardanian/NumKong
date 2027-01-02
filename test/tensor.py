@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import concurrent.futures
 import gc
+import math
 import multiprocessing
 import operator
 import pickle
@@ -138,6 +139,48 @@ def test_cast_linearizes_strided_input():
 
     assert result.shape == source.shape
     assert_allclose(np.asarray(result), source.astype(np.float32))
+
+
+@pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
+@pytest.mark.parametrize(
+    ("source_dtype", "target_dtype"), [("float16", "float32"), ("float32", "float16"), ("int16", "float64")]
+)
+@pytest.mark.parametrize(("length", "stride"), [(0, 2), (1, -1), (255, 2), (256, -1), (257, 0), (513, 2)])
+def test_cast_strided_batches(source_dtype, target_dtype, length, stride):
+    """Cast strided, reversed, broadcast and unaligned rows across batch boundaries."""
+    source = np.arange(2 * length, dtype=source_dtype).reshape(2, length)
+    source = np.broadcast_to(source[:, :1], source.shape) if stride == 0 else source[:, ::stride]
+    reference = source.astype(target_dtype)
+    if stride < 0:
+        unaligned = np.ndarray(source.shape, dtype=source_dtype, buffer=bytearray(source.nbytes + 1), offset=1)
+        unaligned[...] = source[:, ::-1]
+        unaligned = unaligned[:, ::-1]
+        source = nk.from_pointer(
+            unaligned.ctypes.data, unaligned.shape, source_dtype, strides=unaligned.strides, owner=unaligned
+        )
+    for output in (None, np.empty(source.shape, dtype=target_dtype)):
+        result = nk.cast(source, target_dtype, out=output)
+        if output is not None:
+            assert result is output
+        np.testing.assert_array_equal(np.asarray(result), reference)
+
+
+@pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
+@pytest.mark.parametrize(
+    ("source_dtype", "target_dtype"),
+    [("float16", "float32"), ("float32", "float16"), ("int8", "float64"), ("float64", "float32")],
+)
+@pytest.mark.parametrize("shape", [(1030, 33), (33, 1030), (1024, 200), (1, 40, 33, 40), (9, 120, 1, 35)])
+def test_cast_transposed_tiles(source_dtype, target_dtype, shape):
+    """Cast from and into layouts whose fastest axes differ, across tile boundaries."""
+    source = (np.arange(math.prod(shape)) % 251).reshape(shape).astype(source_dtype)
+    reference = source.astype(target_dtype)
+    for view in (np.asfortranarray(source), np.asfortranarray(source)[::-1]):
+        np.testing.assert_array_equal(np.asarray(nk.cast(view, target_dtype)), view.astype(target_dtype))
+    # `add` converts its result into a strided `out`, which `cast` itself refuses
+    output = np.empty(shape, dtype=target_dtype, order="F")
+    nk.add(source, np.zeros_like(source), out=output)
+    np.testing.assert_array_equal(output, reference)
 
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")

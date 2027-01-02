@@ -835,6 +835,245 @@ void compute_contiguous_strides(size_t rank, Py_ssize_t const *shape, nk_dtype_t
     for (size_t d = rank - 1; d > 0; --d) strides_out[d - 1] = strides_out[d] * storage_extent(dtype, rank, shape, d);
 }
 
+#if NUMKONG_TARGET_NEON
+
+/** Gathers reversed or every-other values 16 bytes at a time, returning how many; scalar loads
+ *  move one value each, which the casts outrun. */
+NUMKONG_INLINE size_t gather_blocks_neon_(nk_byte_t *to, nk_byte_t const *from, Py_ssize_t from_stride_bytes,
+                                          size_t count, size_t width) {
+    size_t const lanes = 16 / width;
+    size_t done = 0;
+    if (from_stride_bytes == -(Py_ssize_t)width)
+        for (; done + lanes <= count; done += lanes) {
+            uint8x16_t block = vld1q_u8(from - (done + lanes - 1) * width);
+            if (width == 1) block = vrev64q_u8(block);
+            else if (width == 2) block = vreinterpretq_u8_u16(vrev64q_u16(vreinterpretq_u16_u8(block)));
+            else if (width == 4) block = vreinterpretq_u8_u32(vrev64q_u32(vreinterpretq_u32_u8(block)));
+            vst1q_u8(to + done * width, vextq_u8(block, block, 8));
+        }
+    else if (from_stride_bytes == 2 * (Py_ssize_t)width)
+        // The second register ends in a skipped value, so a following value must exist
+        for (; done + lanes < count; done += lanes) {
+            uint8x16_t const low = vld1q_u8(from + 2 * done * width), high = vld1q_u8(from + 2 * done * width + 16);
+            uint8x16_t block;
+            if (width == 1) block = vuzp1q_u8(low, high);
+            else if (width == 2)
+                block = vreinterpretq_u8_u16(vuzp1q_u16(vreinterpretq_u16_u8(low), vreinterpretq_u16_u8(high)));
+            else if (width == 4)
+                block = vreinterpretq_u8_u32(vuzp1q_u32(vreinterpretq_u32_u8(low), vreinterpretq_u32_u8(high)));
+            else block = vreinterpretq_u8_u64(vuzp1q_u64(vreinterpretq_u64_u8(low), vreinterpretq_u64_u8(high)));
+            vst1q_u8(to + done * width, block);
+        }
+    return done;
+}
+
+/** Transposes the square block of @p width -byte lanes held in @p registers. */
+NUMKONG_INLINE void transpose_block_neon_(uint8x16_t *registers, size_t width) {
+    // Swap off-diagonal squares of lanes, doubling their side until it spans half a register
+    for (size_t half = 1, bytes = width; bytes < 16; half *= 2, bytes *= 2)
+        for (size_t i = 0; i < 16 / width; ++i) {
+            if (i & half) continue;
+            uint8x16_t const a = registers[i], b = registers[i + half];
+            if (bytes == 1) registers[i] = vtrn1q_u8(a, b), registers[i + half] = vtrn2q_u8(a, b);
+            else if (bytes == 2) {
+                uint16x8_t const x = vreinterpretq_u16_u8(a), y = vreinterpretq_u16_u8(b);
+                registers[i] = vreinterpretq_u8_u16(vtrn1q_u16(x, y));
+                registers[i + half] = vreinterpretq_u8_u16(vtrn2q_u16(x, y));
+            }
+            else if (bytes == 4) {
+                uint32x4_t const x = vreinterpretq_u32_u8(a), y = vreinterpretq_u32_u8(b);
+                registers[i] = vreinterpretq_u8_u32(vtrn1q_u32(x, y));
+                registers[i + half] = vreinterpretq_u8_u32(vtrn2q_u32(x, y));
+            }
+            else {
+                uint64x2_t const x = vreinterpretq_u64_u8(a), y = vreinterpretq_u64_u8(b);
+                registers[i] = vreinterpretq_u8_u64(vtrn1q_u64(x, y));
+                registers[i + half] = vreinterpretq_u8_u64(vtrn2q_u64(x, y));
+            }
+        }
+}
+
+/** Gathers a tile whose rows are contiguous in the source, as transposed square blocks; returns
+ *  how many leading columns of the first @p block_rows rows it filled. */
+NUMKONG_INLINE size_t transpose_tile_neon_(nk_byte_t *tile, nk_byte_t const *corner, Py_ssize_t column_stride_bytes,
+                                           size_t block_rows, size_t columns, size_t width) {
+    size_t const lanes = 16 / width;
+    size_t const block_columns = columns - columns % lanes;
+    for (size_t row = 0; row < block_rows; row += lanes)
+        for (size_t column = 0; column < block_columns; column += lanes) {
+            uint8x16_t registers[16];
+            for (size_t i = 0; i < lanes; ++i)
+                registers[i] = vld1q_u8(corner + (Py_ssize_t)(column + i) * column_stride_bytes + row * width);
+            transpose_block_neon_(registers, width);
+            for (size_t i = 0; i < lanes; ++i) vst1q_u8(tile + ((row + i) * columns + column) * width, registers[i]);
+        }
+    return block_columns;
+}
+#endif
+
+/** Copies values between strided runs, with @p width bytes known where this inlines. */
+NUMKONG_INLINE void copy_values_(nk_byte_t *to, Py_ssize_t to_stride_bytes, nk_byte_t const *from,
+                                 Py_ssize_t from_stride_bytes, size_t count, size_t width) {
+    size_t i = 0;
+#if NUMKONG_TARGET_NEON
+    if (to_stride_bytes == (Py_ssize_t)width && width <= 8)
+        i = gather_blocks_neon_(to, from, from_stride_bytes, count, width);
+#endif
+#if NUMKONG_TARGET_NEON
+    // Four values per step, as far apart values are bound by the loop otherwise, and only on Arm:
+    // GCC turns the plain loop into better x86 code
+    for (; i + 4 <= count; i += 4)
+        for (size_t j = i; j < i + 4; ++j)
+            nk_copy_bytes_(to + (Py_ssize_t)j * to_stride_bytes, from + (Py_ssize_t)j * from_stride_bytes, width);
+#endif
+    for (; i < count; ++i)
+        nk_copy_bytes_(to + (Py_ssize_t)i * to_stride_bytes, from + (Py_ssize_t)i * from_stride_bytes, width);
+}
+
+/** Dispatches on the value width, so that each one compiles to plain loads and stores. */
+static void copy_strided_values_(nk_byte_t *to, Py_ssize_t to_stride_bytes, nk_byte_t const *from,
+                                 Py_ssize_t from_stride_bytes, size_t count, size_t width) {
+    switch (width) {
+    case 1: copy_values_(to, to_stride_bytes, from, from_stride_bytes, count, 1); break;
+    case 2: copy_values_(to, to_stride_bytes, from, from_stride_bytes, count, 2); break;
+    case 4: copy_values_(to, to_stride_bytes, from, from_stride_bytes, count, 4); break;
+    case 8: copy_values_(to, to_stride_bytes, from, from_stride_bytes, count, 8); break;
+    default: copy_values_(to, to_stride_bytes, from, from_stride_bytes, count, width); break;
+    }
+}
+
+/** Copies a tile of a plane into @p tile, row by row, with @p width bytes known where inlined. */
+NUMKONG_INLINE void gather_rows_(nk_byte_t *tile, nk_byte_t const *corner, Py_ssize_t const *strides, size_t rows,
+                                 size_t columns, size_t width) {
+    size_t block_rows = 0, block_columns = 0;
+#if NUMKONG_TARGET_NEON
+    if (width <= 8 && strides[0] == (Py_ssize_t)width) {
+        block_rows = rows - rows % (16 / width);
+        block_columns = transpose_tile_neon_(tile, corner, strides[1], block_rows, columns, width);
+    }
+#endif
+    // The rows and columns that whole blocks leave
+    for (size_t i = 0; i < rows; ++i) {
+        size_t const done = i < block_rows ? block_columns : 0;
+        nk_byte_t *row = tile + (i * columns + done) * width;
+        nk_byte_t const *source = corner + (Py_ssize_t)i * strides[0] + (Py_ssize_t)done * strides[1];
+        if (strides[1] == (Py_ssize_t)width) memcpy(row, source, (columns - done) * width);
+        else copy_values_(row, (Py_ssize_t)width, source, strides[1], columns - done, width);
+    }
+}
+
+/** Dispatches @ref gather_rows_ on the value width, once for all the rows. */
+static void gather_tile_(nk_byte_t *tile, nk_byte_t const *corner, Py_ssize_t const *strides, size_t rows,
+                         size_t columns, size_t width) {
+    switch (width) {
+    case 1: gather_rows_(tile, corner, strides, rows, columns, 1); break;
+    case 2: gather_rows_(tile, corner, strides, rows, columns, 2); break;
+    case 4: gather_rows_(tile, corner, strides, rows, columns, 4); break;
+    case 8: gather_rows_(tile, corner, strides, rows, columns, 8); break;
+    default: gather_rows_(tile, corner, strides, rows, columns, width); break;
+    }
+}
+
+/** Casts a strided run in contiguous batches; packed values are @c unexpected_dimensions_k. */
+static nk_status_t cast_strided_run_(nk_byte_t const *from, nk_dtype_t from_dtype, Py_ssize_t from_stride_bytes,
+                                     nk_byte_t *to, nk_dtype_t to_dtype, Py_ssize_t to_stride_bytes, size_t count) {
+    size_t const from_bytes = nk_dtype_bits(from_dtype) / NUMKONG_BITS_PER_BYTE;
+    size_t const to_bytes = nk_dtype_bits(to_dtype) / NUMKONG_BITS_PER_BYTE;
+    if (!from_bytes || !to_bytes || nk_dimensions_per_value(from_dtype) != 1 || nk_dimensions_per_value(to_dtype) != 1)
+        return nk_unexpected_dimensions_k;
+
+    // A spare cache line accommodates older MSVC masked-store lowering.
+    enum { batch_bytes = 1024, padding_bytes = 64 };
+    nk_align_(64) nk_byte_t gathered[batch_bytes + padding_bytes];
+    nk_align_(64) nk_byte_t converted[batch_bytes + padding_bytes];
+    size_t const batch_count = batch_bytes / (from_bytes > to_bytes ? from_bytes : to_bytes);
+    for (size_t offset = 0; offset < count;) {
+        size_t const batch = count - offset < batch_count ? count - offset : batch_count;
+        nk_byte_t const *source = from + (Py_ssize_t)offset * from_stride_bytes;
+        nk_byte_t *destination = to + (Py_ssize_t)offset * to_stride_bytes;
+        if (from_stride_bytes != (Py_ssize_t)from_bytes) {
+            copy_strided_values_(gathered, (Py_ssize_t)from_bytes, source, from_stride_bytes, batch, from_bytes);
+            source = gathered;
+        }
+        nk_byte_t *output = to_stride_bytes == (Py_ssize_t)to_bytes ? destination : converted;
+        nk_status_t const status = nk_cast_best(source, from_dtype, output, to_dtype, batch, nk_cap_cpus_k, NULL);
+        if (status != nk_success_k) return status;
+        if (to_stride_bytes != (Py_ssize_t)to_bytes)
+            copy_strided_values_(destination, to_stride_bytes, converted, (Py_ssize_t)to_bytes, batch, to_bytes);
+        offset += batch;
+    }
+    return nk_success_k;
+}
+
+/** Whether two axes are faster cast in tiles than as runs of @p extent_b values along @c b, which
+ *  lie farther apart than those of axis @c a: when SIMD can transpose the tiles, or when the runs
+ *  lie far apart and are either too short to batch or too long to stay cached until the next one,
+ *  which power-of-two strides bring on early. */
+static int cast_tiles_(Py_ssize_t extent_a, Py_ssize_t extent_b, Py_ssize_t source_stride_a, Py_ssize_t source_stride_b,
+                       nk_dtype_t source_dtype, nk_dtype_t dest_dtype) {
+    size_t const far_stride_bytes = 1024, short_run = 128;
+    // Measured on Apple M4, whose L1 has 8 ways of 16 KiB; runs past `longest_run` fall out anyway,
+    // though 8-byte outputs gain nothing from tiles there, as their writes dominate
+    size_t const ways = 8, way_bytes = 16384;
+    size_t const longest_run = nk_dtype_bits(dest_dtype) < 64 ? 1600 : (size_t)-1;
+    size_t const a = (size_t)(source_stride_a < 0 ? -source_stride_a : source_stride_a);
+    size_t const b = (size_t)(source_stride_b < 0 ? -source_stride_b : source_stride_b);
+    if (extent_a < 8 || a == 0 || a >= b) return 0;
+#if NUMKONG_TARGET_NEON
+    // Transposing registers beats gathering one value per load, once those lie a cache line apart
+    size_t const width = nk_dtype_bits(source_dtype) / NUMKONG_BITS_PER_BYTE, line_bytes = 128;
+    if (source_stride_a == (Py_ssize_t)width && b >= line_bytes && extent_a >= 16 && extent_b >= 16) return 1;
+#else
+    nk_unused_(source_dtype);
+#endif
+    if (b < far_stride_bytes) return 0;
+
+    size_t const alignment = b & (~b + 1);
+    size_t const in_one_way = way_bytes / (alignment < way_bytes ? alignment : way_bytes);
+    size_t const cached = ways * in_one_way < longest_run ? ways * in_one_way : longest_run;
+    return (size_t)extent_b <= short_run || (size_t)extent_b > cached;
+}
+
+/** Casts a plane in blocks gathered in the destination's order: square tiles when @p tiled, as the
+ *  source runs fastest along axis 0 and the destination along axis 1, else whole short rows. */
+static nk_status_t cast_strided_plane_(nk_byte_t const *from, nk_dtype_t from_dtype, Py_ssize_t const *from_strides,
+                                       nk_byte_t *to, nk_dtype_t to_dtype, Py_ssize_t const *to_strides,
+                                       Py_ssize_t const *shape, int tiled) {
+    enum { side = 32, widest_value_bytes = 8 };
+    size_t const from_bytes = nk_dtype_bits(from_dtype) / NUMKONG_BITS_PER_BYTE;
+    size_t const to_bytes = nk_dtype_bits(to_dtype) / NUMKONG_BITS_PER_BYTE;
+    if (!from_bytes || from_bytes > widest_value_bytes || !to_bytes || to_bytes > widest_value_bytes ||
+        nk_dimensions_per_value(from_dtype) != 1 || nk_dimensions_per_value(to_dtype) != 1)
+        return nk_unexpected_dimensions_k;
+
+    // The kernel takes a whole block at once: dispatching once per row costs more than a short row
+    Py_ssize_t const block_columns = tiled ? side : shape[1];
+    Py_ssize_t const block_rows = tiled ? side : side * side / shape[1];
+    int const packed = to_strides[1] == (Py_ssize_t)to_bytes && to_strides[0] == shape[1] * (Py_ssize_t)to_bytes;
+    nk_align_(64) nk_byte_t tile[side * side * widest_value_bytes];
+    nk_align_(64) nk_byte_t converted[side * side * widest_value_bytes];
+    for (Py_ssize_t row = 0; row < shape[0]; row += block_rows) {
+        size_t const rows = (size_t)(shape[0] - row < block_rows ? shape[0] - row : block_rows);
+        for (Py_ssize_t column = 0; column < shape[1]; column += block_columns) {
+            size_t const columns = (size_t)(shape[1] - column < block_columns ? shape[1] - column : block_columns);
+            nk_byte_t const *corner = from + row * from_strides[0] + column * from_strides[1];
+            gather_tile_(tile, corner, from_strides, rows, columns, from_bytes);
+            nk_byte_t *destination = to + row * to_strides[0] + column * to_strides[1];
+            nk_status_t const status = nk_cast_best(tile, from_dtype, packed && !tiled ? destination : converted,
+                                                    to_dtype, rows * columns, nk_cap_cpus_k, NULL);
+            if (status != nk_success_k) return status;
+            if (packed && !tiled) continue;
+            for (size_t i = 0; i < rows; ++i) {
+                nk_byte_t *row_start = destination + (Py_ssize_t)i * to_strides[0];
+                nk_byte_t const *values = converted + i * columns * to_bytes;
+                if (to_strides[1] == (Py_ssize_t)to_bytes) memcpy(row_start, values, columns * to_bytes);
+                else copy_strided_values_(row_start, to_strides[1], values, (Py_ssize_t)to_bytes, columns, to_bytes);
+            }
+        }
+    }
+    return nk_success_k;
+}
+
 /**
  *  @brief Recursive stride walker shared by linearize_cast_into and cast_into_strided.
  *
@@ -856,6 +1095,21 @@ static void cast_strided_recursive(                                             
             memcpy(dest_data, src_data, dimensions_to_values(src_dtype, slice_elements) * element_size);
         else nk_cast_best(src_data, src_dtype, dest_data, dest_dtype, (nk_size_t)slice_elements, nk_cap_cpus_k, NULL);
         return;
+    }
+
+    if (remaining_dims == 1 && src_dtype != dest_dtype &&
+        cast_strided_run_(src_data, src_dtype, src_strides[0], dest_data, dest_dtype, dest_strides[0],
+                          (size_t)shape[0]) == nk_success_k)
+        return;
+
+    if (remaining_dims == 2 && src_dtype != dest_dtype) {
+        // Rows of up to `short_row` values share a kernel call
+        Py_ssize_t const short_row = 256;
+        int const tiled = cast_tiles_(shape[0], shape[1], src_strides[0], src_strides[1], src_dtype, dest_dtype);
+        if ((tiled || (shape[1] > 0 && shape[1] <= short_row)) &&
+            cast_strided_plane_(src_data, src_dtype, src_strides, dest_data, dest_dtype, dest_strides, shape, tiled) ==
+                nk_success_k)
+            return;
     }
 
     // Recursive case: iterate the outermost dimension that is not jointly packed
@@ -887,27 +1141,56 @@ static size_t jointly_contiguous_tail_dimensions(size_t rank, Py_ssize_t const *
     return contiguous_tail_dims;
 }
 
+/** Runs @ref cast_strided_recursive, first moving the destination's fastest axis last and the
+ *  source's before it when @ref cast_tiles_ holds for them; values map one to one in any order. */
+static void cast_strided_(nk_byte_t const *src_data, nk_dtype_t src_dtype, Py_ssize_t const *src_strides,
+                          nk_byte_t *dest_data, nk_dtype_t dest_dtype, Py_ssize_t const *dest_strides, size_t rank,
+                          Py_ssize_t const *shape) {
+    size_t fast_dest = rank, fast_src = rank;
+    for (size_t d = 0; d < rank; ++d)
+        if (shape[d] > 1 && (fast_dest == rank || Py_ABS(dest_strides[d]) <= Py_ABS(dest_strides[fast_dest])))
+            fast_dest = d;
+    for (size_t d = 0; d < rank && fast_dest != rank && src_dtype != dest_dtype; ++d)
+        if (d != fast_dest &&
+            cast_tiles_(shape[d], shape[fast_dest], src_strides[d], src_strides[fast_dest], src_dtype, dest_dtype) &&
+            (fast_src == rank || Py_ABS(src_strides[d]) <= Py_ABS(src_strides[fast_src])))
+            fast_src = d;
+
+    Py_ssize_t ordered_shape[NUMKONG_TENSOR_MAX_RANK];
+    Py_ssize_t ordered_src[NUMKONG_TENSOR_MAX_RANK], ordered_dest[NUMKONG_TENSOR_MAX_RANK];
+    if (fast_src != rank) {
+        size_t next = 0;
+        for (size_t d = 0; d < rank; ++d) {
+            if (d == fast_src || d == fast_dest) continue;
+            ordered_shape[next] = shape[d], ordered_src[next] = src_strides[d];
+            ordered_dest[next++] = dest_strides[d];
+        }
+        ordered_shape[next] = shape[fast_src], ordered_src[next] = src_strides[fast_src];
+        ordered_dest[next++] = dest_strides[fast_src];
+        ordered_shape[next] = shape[fast_dest], ordered_src[next] = src_strides[fast_dest];
+        ordered_dest[next] = dest_strides[fast_dest];
+        shape = ordered_shape, src_strides = ordered_src, dest_strides = ordered_dest;
+    }
+
+    size_t const contiguous_tail_dims = jointly_contiguous_tail_dimensions(rank, shape, src_dtype, src_strides,
+                                                                           dest_dtype, dest_strides);
+    cast_strided_recursive(src_data, src_dtype, src_strides, dest_data, dest_dtype, dest_strides,
+                           nk_dtype_bytes_per_value(dest_dtype), shape, rank, contiguous_tail_dims);
+}
+
 void linearize_cast_into(nk_byte_t const *src_data, nk_dtype_t src_dtype, nk_byte_t *dest_data, nk_dtype_t dest_dtype,
                          size_t rank, Py_ssize_t const *shape, Py_ssize_t const *strides, size_t total_elements) {
     nk_unused_(total_elements);
     Py_ssize_t dense_dest_strides[NUMKONG_TENSOR_MAX_RANK];
     compute_contiguous_strides(rank, shape, dest_dtype, dense_dest_strides);
-    size_t const contiguous_tail_dims = jointly_contiguous_tail_dimensions(rank, shape, src_dtype, strides, dest_dtype,
-                                                                           dense_dest_strides);
-
-    cast_strided_recursive(src_data, src_dtype, strides, dest_data, dest_dtype, dense_dest_strides,
-                           nk_dtype_bytes_per_value(dest_dtype), shape, rank, contiguous_tail_dims);
+    cast_strided_(src_data, src_dtype, strides, dest_data, dest_dtype, dense_dest_strides, rank, shape);
 }
 
 void cast_into_strided(nk_byte_t const *src_data, nk_dtype_t src_dtype, nk_byte_t *dest_data, nk_dtype_t dest_dtype,
                        size_t rank, Py_ssize_t const *shape, Py_ssize_t const *dest_strides) {
     Py_ssize_t dense_src_strides[NUMKONG_TENSOR_MAX_RANK];
     compute_contiguous_strides(rank, shape, src_dtype, dense_src_strides);
-    size_t const contiguous_tail_dims = jointly_contiguous_tail_dimensions(rank, shape, src_dtype, dense_src_strides,
-                                                                           dest_dtype, dest_strides);
-
-    cast_strided_recursive(src_data, src_dtype, dense_src_strides, dest_data, dest_dtype, dest_strides,
-                           nk_dtype_bytes_per_value(dest_dtype), shape, rank, contiguous_tail_dims);
+    cast_strided_(src_data, src_dtype, dense_src_strides, dest_data, dest_dtype, dest_strides, rank, shape);
 }
 
 nk_byte_t *ensure_contiguous_buffer(nk_byte_t const *src_data, nk_dtype_t src_dtype, nk_dtype_t target_dtype,
