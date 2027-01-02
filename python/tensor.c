@@ -5013,6 +5013,52 @@ PyObject *api_hash(PyObject *self, PyObject *const *args, Py_ssize_t const nargs
     return (PyObject *)result;
 }
 
+char const doc_histogram_u8[] =                                                                        //
+    "histogram_u8($module, a, /)\n--\n\n"                                                              //
+    "Count the occurrences of every byte in a C-contiguous uint8 array.\n\n"                           //
+    "Args:\n"                                                                                          //
+    "  a: C-contiguous uint8 array of any rank, a Tensor, NumPy array, or buffer-protocol object.\n\n" //
+    "Returns:\n"                                                                                       //
+    "  256-element uint64 Tensor ordered by input value, all zeros for empty input.";
+
+PyObject *api_histogram_u8(PyObject *self, PyObject *source) {
+    nk_unused_(self);
+    Py_buffer buffer;
+    nk_buffer_backing_t backing;
+    nk_tensor_view_t view;
+    if (!tensor_view_from_object(source, nk_dtype_unknown_k, &buffer, &backing, &view)) return NULL;
+    Tensor *result = NULL;
+    Py_ssize_t const bins = 256;
+    if (view.dtype != nk_u8_k) PyErr_SetString(PyExc_TypeError, "histogram_u8 requires uint8 input");
+    else if (!PyBuffer_IsContiguous(&buffer, 'C'))
+        PyErr_SetString(PyExc_ValueError, "histogram_u8 requires C-contiguous input");
+    else result = Tensor_new(nk_u64_k, 1, &bins);
+    if (!result) {
+        PyBuffer_Release(&buffer);
+        return NULL;
+    }
+
+    nk_u8_t const *values = (nk_u8_t const *)view.data;
+    size_t const length = (size_t)buffer.len;
+    nk_u64_t *counts = (nk_u64_t *)result->data;
+    PyThreadState *gil = PyEval_SaveThread();
+    // Independent counters avoid a dependency chain when adjacent bytes have the same value.
+    nk_u64_t partial[4][256] = {{0}};
+    size_t position = 0;
+    for (; position + 4 <= length; position += 4) {
+        ++partial[0][values[position]];
+        ++partial[1][values[position + 1]];
+        ++partial[2][values[position + 2]];
+        ++partial[3][values[position + 3]];
+    }
+    for (; position < length; ++position) ++partial[0][values[position]];
+    for (size_t bin = 0; bin < 256; ++bin)
+        counts[bin] = partial[0][bin] + partial[1][bin] + partial[2][bin] + partial[3][bin];
+    PyEval_RestoreThread(gil);
+    PyBuffer_Release(&buffer);
+    return (PyObject *)result;
+}
+
 char const doc_reduce_moments[] =                                                                            //
     "moments($module, a, /, axis=None, *, keepdims=False, out=None, dtype=None, capabilities=None, "         //
     "stream=None)\n--\n\n"                                                                                   //
